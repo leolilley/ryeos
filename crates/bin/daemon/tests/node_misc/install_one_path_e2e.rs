@@ -1,16 +1,18 @@
 //! A bundle installed by `ryeos init` and by `ryeos bundle install` leaves the
 //! same registration and the same admission record.
 //!
-//! Two fresh nodes share one operator key. The first is initialised with a
-//! profile that names the scheduling bundle, so init installs it. The second is
-//! initialised with the core profile, and `ryeos bundle install` then installs
-//! the same source. Each driven step is the built `ryeos` binary. What differs
-//! legitimately is ignored: the time on the registration's signature line and
-//! each node's own root path.
+//! One node is made by `ryeos init` with a profile that names the scheduling
+//! bundle, so init installs it. A second node, started once and stopped, has
+//! `ryeos bundle install` install the same source. Each driven step is the
+//! built `ryeos` binary. What differs legitimately is ignored: the time on the
+//! registration's signature line, each node's own root path, and the key that
+//! installed the bundle, which is each node's own first holder.
 
 use ryeosd::test_support as common;
 
 use std::path::Path;
+
+use common::DaemonHarness;
 use std::process::Output;
 
 const BUNDLE: &str = "scheduling";
@@ -77,7 +79,7 @@ fn init(app_root: &Path, home: &Path, key: &Path, profile: &str) {
 
 /// The registration without its signature line, and the admission record, as
 /// a node left them, with the node's own root path replaced.
-fn left_behind(app_root: &Path) -> (String, String) {
+fn left_behind(app_root: &Path) -> (String, serde_json::Value) {
     let ai = app_root.join(ryeos_engine::AI_DIR);
     let root = text(app_root);
     let registration = std::fs::read_to_string(ai.join(format!("node/bundles/{BUNDLE}.yaml")))
@@ -89,31 +91,36 @@ fn left_behind(app_root: &Path) -> (String, String) {
     let record = std::fs::read_to_string(ai.join(format!("node/bundle-admissions/{BUNDLE}.json")))
         .expect("the bundle's admission record")
         .replace(root, "<app-root>");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&record).expect("the admission record is JSON");
+    record["installer"] = "<first holder>".into();
     (registration, record)
 }
 
-#[test]
-fn init_and_bundle_install_leave_the_same_registration_and_admission_record() {
+#[tokio::test(flavor = "multi_thread")]
+async fn init_and_bundle_install_leave_the_same_registration_and_admission_record() {
+    common::require_bundles_prepared(&["core"]).expect("bundles prepared");
     let held = tempfile::tempdir().expect("the operator's own key directory");
     let key = held.path().join("operator.pem");
     lillux::crypto::create_signing_key(&key).expect("operator key");
-
-    let (by_init, by_install) = (
-        tempfile::tempdir().expect("app root"),
-        tempfile::tempdir().expect("app root"),
-    );
+    let by_init = tempfile::tempdir().expect("app root");
     let home = tempfile::tempdir().expect("home");
-
     init(by_init.path(), home.path(), &key, "core-scheduling");
 
-    init(by_install.path(), home.path(), &key, "core");
+    let (mut node, _fixture) = DaemonHarness::start_fast_core_only_prepared()
+        .await
+        .expect("start the node once");
+    node.stop_gracefully().await.expect("stop it");
     let source = common::workspace_root().join("bundles").join(BUNDLE);
-    let installed = ryeos(
-        by_install.path(),
-        home.path(),
-        &key,
-        &["bundle", "install", BUNDLE, text(&source)],
-    );
+    let installed = std::process::Command::new(common::ryeos_binary())
+        .args(["bundle", "install", BUNDLE, text(&source)])
+        .env("RYEOS_APP_ROOT", &node.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", node.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos");
     assert!(
         installed.status.success(),
         "bundle install failed: {}",
@@ -121,7 +128,7 @@ fn init_and_bundle_install_leave_the_same_registration_and_admission_record() {
     );
 
     let (init_registration, init_record) = left_behind(by_init.path());
-    let (install_registration, install_record) = left_behind(by_install.path());
+    let (install_registration, install_record) = left_behind(&node.state_path);
     assert_eq!(
         init_registration, install_registration,
         "the registration differs between init and bundle install"
