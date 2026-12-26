@@ -885,7 +885,7 @@ pub mod recorded_guest {
 
     impl RecordedGuest {
         pub fn prepare() -> anyhow::Result<Self> {
-            let flow = GuestFlow::prepare()?;
+            let flow = GuestFlow::prepare_with_private_source(1024 * 1024 * 1024, 4096)?;
             flow.hand_over_staged()?;
             Ok(Self(flow))
         }

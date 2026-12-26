@@ -44,12 +44,15 @@ pub fn synthetic(name: &str) -> Result<PathBuf> {
 
 /// The three-member guest owner tree the daemon reads the delivery account
 /// from: the owner executable and its profile, nothing else.
-pub fn guest_owner_members() -> Result<Vec<(&'static str, Vec<u8>, u32)>> {
+pub fn guest_owner_members(
+    private_source_max_bytes: u64,
+    private_source_max_inodes: u64,
+) -> Result<Vec<(&'static str, Vec<u8>, u32)>> {
     let profile = ryeos_external_execution_contract::canonical_json(&json!({
         "schema": 2,
         "account": lillux::GuestRuntimeAccount::Unix { uid: 65534, gid: 65534 },
-        "private_source_max_bytes": 32 * 1024 * 1024,
-        "private_source_max_inodes": 1024,
+        "private_source_max_bytes": private_source_max_bytes,
+        "private_source_max_inodes": private_source_max_inodes,
         "owner_timeout_seconds": 600,
     }))?;
     Ok(vec![
@@ -112,6 +115,16 @@ pub struct QualifiedGuest {
 
 impl GuestFlow {
     pub fn prepare() -> Result<Self> {
+        Self::prepare_with_private_source(32 * 1024 * 1024, 1024)
+    }
+
+    /// The guest owner's private source holds the package the snapshot is
+    /// staged as; the ordinary fixture's debug-built executables need the
+    /// production profile's ceiling, not the small default.
+    pub fn prepare_with_private_source(
+        private_source_max_bytes: u64,
+        private_source_max_inodes: u64,
+    ) -> Result<Self> {
         let inputs = tempfile::tempdir()?;
         let candidate = synthetic("ryeos-synthetic-external-candidate-runtime")?;
         let provider = synthetic("ryeos-synthetic-external-provider-runtime")?;
@@ -125,7 +138,7 @@ impl GuestFlow {
         let verifier_hash = predicted_manifest_hash(&verifier_tree)?;
 
         // Guest owner tree, staged where the producer retains it.
-        let members = guest_owner_members()?;
+        let members = guest_owner_members(private_source_max_bytes, private_source_max_inodes)?;
         let guest_stage = tempfile::tempdir()?;
         let borrowed = borrow(&members);
         stage_tree(guest_stage.path(), &borrowed)?;
