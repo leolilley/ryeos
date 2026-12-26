@@ -22,6 +22,7 @@ mod live_acts_log;
 mod live_revoke_log;
 mod local_grant_reconciliation;
 mod local_only_services;
+mod node_name_disclosure;
 mod node_role_log;
 mod node_secret_recipients;
 mod offline_stop_scope;

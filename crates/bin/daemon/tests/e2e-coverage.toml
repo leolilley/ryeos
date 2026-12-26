@@ -587,6 +587,10 @@ covers = ["ryeos-cli", "ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/init.rs", "crates/daemon/ryeos-node/src/native_capacity/account.rs", "crates/engine/ryeos-engine/src/authority/trust/acting_operator.rs"]
 authority = true
 
+[tests.first_holder_rename_top_up_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/bin/cli/src/node_rename_command.rs", "crates/daemon/ryeos-node/src/offline_operation/node_rename.rs"]
+
 [tests.reissue_registrations_e2e]
 covers = ["ryeos-cli", "ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/registrations_reissue.rs", "crates/bin/cli/src/reissue_registrations_command.rs"]
