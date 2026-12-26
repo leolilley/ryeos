@@ -4,8 +4,11 @@
 //!
 //! A role found in two spaces is refused as ambiguous rather than letting one
 //! shadow the other. A node-space role counts only when the node's own key
-//! signed it, so a change to one goes through the node and the capability it
-//! checks; a bundle's role counts under the bundle's publisher trust.
+//! signed it and its bytes are the ones the node's authority log head records
+//! ([`NodeRoleRecord`]), so a change to one goes through the node and the
+//! capability it checks, and an older copy the node also signed, put back,
+//! counts for nothing; a bundle's role counts under the bundle's publisher
+//! trust.
 
 use std::path::PathBuf;
 
@@ -15,6 +18,32 @@ use crate::engine::Engine;
 
 /// The kind role items are.
 pub const ROLE_KIND: &str = "role";
+
+/// What the node's authority log head records of the role files in the
+/// node's own space, read at each call: no copy is kept, so a role act is
+/// seen by the next read after its append.
+pub trait NodeRoleRecord: Send + Sync + std::fmt::Debug {
+    /// The digest the current head records for the role file at `path`, or
+    /// `None` when the head records no such file. An `Err` is a head that
+    /// cannot be read or trusted, named.
+    fn recorded(&self, path: &std::path::Path) -> Result<Option<String>, NodeRoleRecordError>;
+
+    /// Whether the current head records a role file named `name` (any role
+    /// extension) in the node's own space: one that must be there, so a read
+    /// that finds it gone, or finds the name elsewhere, is refused.
+    fn records_role(&self, name: &str) -> Result<bool, NodeRoleRecordError>;
+}
+
+/// Why a [`NodeRoleRecord`] gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeRoleRecordError {
+    /// The head or log could not be read; the cause is kept.
+    Unreadable(String),
+    /// The head was read and is not one the node signed.
+    Untrusted(String),
+    /// The head stands behind one this process already verified.
+    Rollback { head_seq: u64, verified_seq: u64 },
+}
 
 /// A role item's verified body.
 #[derive(Debug, Clone)]
@@ -48,6 +77,20 @@ pub enum RoleSourceRefusal {
     /// file: an I/O error that a retry may clear.
     #[error("role `{name}` is unavailable: {reason}")]
     Unavailable { name: String, reason: String },
+    #[error("role `{name}` at {file} is not the file the node's authority log records: {reason}")]
+    NotLogged {
+        name: String,
+        file: String,
+        reason: String,
+    },
+    #[error(
+        "role `{name}` was not read: the authority log's head stands at {head_seq}, behind {verified_seq} this node already verified"
+    )]
+    Rollback {
+        name: String,
+        head_seq: u64,
+        verified_seq: u64,
+    },
 }
 
 impl RoleSourceRefusal {
@@ -58,6 +101,8 @@ impl RoleSourceRefusal {
             Self::Untrusted { .. } => "role_untrusted",
             Self::Unreadable { .. } => "role_unreadable",
             Self::Unavailable { .. } => "role_unavailable",
+            Self::NotLogged { .. } => "node_space_role_not_logged",
+            Self::Rollback { .. } => "authority_log_rollback",
         }
     }
 
@@ -67,7 +112,9 @@ impl RoleSourceRefusal {
             | Self::Ambiguous { name, .. }
             | Self::Untrusted { name, .. }
             | Self::Unreadable { name, .. }
-            | Self::Unavailable { name, .. } => name,
+            | Self::Unavailable { name, .. }
+            | Self::NotLogged { name, .. }
+            | Self::Rollback { name, .. } => name,
         }
     }
 }
@@ -98,13 +145,36 @@ impl Engine {
             &self.trust_store,
             name,
             node_fingerprint,
+            self.node_role_record(),
         )
     }
 }
 
-/// The one role reader: `name` resolved through `roots` (the node-config
-/// root and the installed bundles, no project), its signer judged against
-/// `trust_store`. The live engine and a stopped node both read through it.
+/// `error`, a record that gave no answer for role `name` at `file`, as the
+/// refusal it is: a read failure keeps its cause and is not a judgement of the
+/// file; only a head that fails its signature says the file is not logged.
+fn record_refusal(name: &str, file: String, error: NodeRoleRecordError) -> RoleSourceRefusal {
+    match error {
+        NodeRoleRecordError::Unreadable(cause) => RoleSourceRefusal::Unreadable {
+            name: name.to_owned(),
+            reason: format!("the node's authority log could not be read: {cause}"),
+        },
+        NodeRoleRecordError::Untrusted(reason) => RoleSourceRefusal::NotLogged {
+            name: name.to_owned(),
+            file,
+            reason,
+        },
+        NodeRoleRecordError::Rollback {
+            head_seq,
+            verified_seq,
+        } => RoleSourceRefusal::Rollback {
+            name: name.to_owned(),
+            head_seq,
+            verified_seq,
+        },
+    }
+}
+
 /// Whether `error` is an I/O failure other than the file's absence: a
 /// condition of the machine at that moment, not of the file.
 fn is_io_failure(error: &anyhow::Error) -> bool {
@@ -114,12 +184,19 @@ fn is_io_failure(error: &anyhow::Error) -> bool {
         .any(|io| io.kind() != std::io::ErrorKind::NotFound)
 }
 
+/// The one role reader: `name` resolved through `roots` (the node-config
+/// root and the installed bundles, no project), its signer judged against
+/// `trust_store`, and a role in the node's own space compared with what
+/// `logged` says the authority log's head records; with no record, a
+/// node-space role is refused. The live engine and a stopped node both read
+/// through it.
 pub fn read_role_in(
     kinds: &crate::kind_registry::KindRegistry,
     roots: &crate::item_resolution::ResolutionRoots,
     trust_store: &crate::trust::TrustStore,
     name: &str,
     node_fingerprint: &str,
+    logged: Option<&dyn NodeRoleRecord>,
 ) -> Result<RoleSource, RoleSourceRefusal> {
     let unreadable = |reason: String| RoleSourceRefusal::Unreadable {
         name: name.to_owned(),
@@ -132,15 +209,43 @@ pub fn read_role_in(
     };
     let reference = CanonicalRef::parse(&format!("{ROLE_KIND}:{name}"))
         .map_err(|error| unreadable(error.to_string()))?;
+    // A role file the log records that is not the one read (deleted, so the
+    // name is not found or is found only outside the node's space) is refused
+    // as not logged: the node's roles are what its log says they are.
+    let missing_logged = |found: Option<&std::path::Path>| -> Result<(), RoleSourceRefusal> {
+        let Some(logged) = logged else {
+            return Ok(());
+        };
+        let not_logged = |reason: String| RoleSourceRefusal::NotLogged {
+            name: name.to_owned(),
+            file: found.map_or_else(String::new, |path| path.display().to_string()),
+            reason,
+        };
+        let file = found.map_or_else(String::new, |path| path.display().to_string());
+        if logged
+            .records_role(name)
+            .map_err(|error| record_refusal(name, file, error))?
+        {
+            return Err(not_logged(
+                "the log records a role file of this name in the node's own space, and it is not there"
+                    .to_owned(),
+            ));
+        }
+        Ok(())
+    };
     let resolved = match crate::item_resolution::resolve_item_full(roots, schema, &reference) {
         Ok(resolved) => resolved,
         Err(crate::error::EngineError::ItemNotFound { .. }) => {
+            missing_logged(None)?;
             return Err(RoleSourceRefusal::Unknown {
                 name: name.to_owned(),
             });
         }
         Err(error) => return Err(unreadable(error.to_string())),
     };
+    if resolved.winner_space != ItemSpace::Node && resolved.shadowed.is_empty() {
+        missing_logged(Some(&resolved.winner_path))?;
+    }
     if let Some(other) = resolved.shadowed.first() {
         return Err(RoleSourceRefusal::Ambiguous {
             name: name.to_owned(),
@@ -178,6 +283,31 @@ pub fn read_role_in(
         return Err(untrusted(
             "a role in the node's own space counts only when the node's key signed it".to_owned(),
         ));
+    }
+    if resolved.winner_space == ItemSpace::Node {
+        let not_logged = |reason: String| RoleSourceRefusal::NotLogged {
+            name: name.to_owned(),
+            file: file.clone(),
+            reason,
+        };
+        let logged = logged.ok_or_else(|| {
+            not_logged("this reader holds no record of the node's authority log".to_owned())
+        })?;
+        let digest = lillux::cas::sha256_hex(content.as_bytes());
+        match logged
+            .recorded(&resolved.winner_path)
+            .map_err(|error| record_refusal(name, file.clone(), error))?
+        {
+            Some(recorded) if recorded == digest => {}
+            Some(recorded) => {
+                return Err(not_logged(format!(
+                    "the log records {recorded} and the file is {digest}"
+                )));
+            }
+            None => {
+                return Err(not_logged("the log records no such role file".to_owned()));
+            }
+        }
     }
     let context =
         crate::trust::SignerContext::new(resolved.winner_space, ROLE_KIND, roots.signer_project());

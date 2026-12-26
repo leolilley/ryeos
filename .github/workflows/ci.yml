@@ -225,7 +225,20 @@ jobs:
       ui_assets: ${{ steps.classify.outputs.ui_assets || 'ERROR' }}
       dockerfile_apt: ${{ steps.classify.outputs.dockerfile_apt || 'ERROR' }}
     steps:
+      # The checkout takes 40 s (median of 62 gates on 25 Dec, slowest 73 s) and once hung
+      # for the job's whole 10 minutes (run 51848719809), which ended the gate. Each try is
+      # bounded to 3 minutes and a failed first try is made once more.
       - name: Check out repository history
+        id: checkout
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Check out repository history (second try)
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        timeout-minutes: 3
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           fetch-depth: 0
@@ -510,6 +523,12 @@ jobs:
 
       - name: Check the ignored-tests guard fails on each way a test goes unaccounted
         run: python3 -B tests/development/test_ignored_tests.py
+
+      - name: Check every service name in test code names a shipped service item
+        run: python3 -B tests/development/service_names.py
+
+      - name: Check the service-names guard fails on a planted stale name
+        run: python3 -B tests/development/test_service_names.py
 
       - name: Check the gate leaves out the browser and Dockerfile jobs only for a Rust-only change
         run: python3 -B tests/development/test_always_job_selection.py

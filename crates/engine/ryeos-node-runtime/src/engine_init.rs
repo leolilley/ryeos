@@ -1008,6 +1008,9 @@ fn build_engine_for_roots_with_isolation(
     let engine = Engine::new(kinds, parser_dispatcher, bundle_roots)
         .with_registered_bundle_roots(registered_bundle_roots.unwrap_or_default())
         .with_node_config_root(config.app_root.clone())
+        .with_node_role_record(Arc::new(
+            crate::authority_log::node_roles::LoggedNodeRoles::of_node(&config.app_root)?,
+        ))
         .with_isolation_generation(Arc::clone(&isolation))
         .with_trust_store(node_trust_store.clone())
         .with_node_trust_store(node_trust_store)

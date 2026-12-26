@@ -16,12 +16,184 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use lillux::crypto::PublicKey;
+use ryeos_engine::role_source::NodeRoleRecordError;
 
 /// Where node-space role items live under the app root.
 pub const NODE_ROLES_DIR: &str = ".ryeos/node/roles";
 
 /// Role files are small; anything larger is not one.
 pub const ROLE_FILE_MAX_BYTES: u64 = 1024 * 1024;
+
+/// The node-space role files the current head records, read for each role
+/// read: head.json is read and verified under the node key at every call,
+/// and nothing is kept but the highest head position verified, so a head
+/// put back from before it is refused instead of read.
+#[derive(Debug)]
+pub struct LoggedNodeRoles {
+    app_root: std::path::PathBuf,
+    node_key: PublicKey,
+}
+
+impl LoggedNodeRoles {
+    pub fn new(app_root: &Path, node_key: PublicKey) -> Self {
+        Self {
+            app_root: app_root.to_path_buf(),
+            node_key,
+        }
+    }
+
+    /// The node at `app_root`, its key read from its identity.
+    pub fn of_node(app_root: &Path) -> Result<Self> {
+        let (_, node_key) = crate::identity::node_identity_key(app_root)?;
+        Ok(Self::new(app_root, node_key))
+    }
+}
+
+type Floors = std::collections::HashMap<std::path::PathBuf, u64>;
+
+/// The highest head position verified per app root in this process.
+fn floors() -> std::sync::MutexGuard<'static, Floors> {
+    static FLOORS: std::sync::OnceLock<std::sync::Mutex<Floors>> = std::sync::OnceLock::new();
+    FLOORS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn floor_key(app_root: &Path) -> std::path::PathBuf {
+    std::fs::canonicalize(app_root).unwrap_or_else(|_| app_root.to_path_buf())
+}
+
+/// Refuse a head behind what this process already verified, then raise the
+/// floor to it.
+fn head_floor(app_root: &Path, seq: u64) -> Result<(), NodeRoleRecordError> {
+    let mut floors = floors();
+    let floor = floors.entry(floor_key(app_root)).or_insert(0);
+    if seq < *floor {
+        return Err(NodeRoleRecordError::Rollback {
+            head_seq: seq,
+            verified_seq: *floor,
+        });
+    }
+    *floor = seq;
+    Ok(())
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(a), Ok(b)) if a == b
+        )
+}
+
+impl ryeos_engine::role_source::NodeRoleRecord for LoggedNodeRoles {
+    fn recorded(&self, path: &Path) -> Result<Option<String>, NodeRoleRecordError> {
+        let Some(name) = role_file_name(&self.app_root, path) else {
+            return Ok(None);
+        };
+        Ok(self.head_roles()?.remove(&name))
+    }
+
+    fn records_role(&self, name: &str) -> Result<bool, NodeRoleRecordError> {
+        Ok(records_role_in(&self.head_roles()?, name))
+    }
+}
+
+impl LoggedNodeRoles {
+    /// The role map of the current head, its signature verified and its
+    /// sequence held against the process's floor. No head records nothing.
+    fn head_roles(&self) -> Result<BTreeMap<String, String>, NodeRoleRecordError> {
+        let dir = super::authority_log_dir(&self.app_root);
+        let Some(head) = super::store::read_head(&dir)
+            .map_err(|error| NodeRoleRecordError::Unreadable(format!("{error:#}")))?
+        else {
+            return Ok(BTreeMap::new());
+        };
+        head.verify(&self.node_key)
+            .map_err(|error| NodeRoleRecordError::Untrusted(error.to_string()))?;
+        head_floor(&self.app_root, head.body.seq)?;
+        Ok(head.body.node_roles.unwrap_or_default())
+    }
+}
+
+/// Whether `roles` holds a role file whose name, less its extension, is `name`.
+fn records_role_in(roles: &BTreeMap<String, String>, name: &str) -> bool {
+    roles.keys().any(|file| {
+        is_role_file_name(file) && Path::new(file).file_stem().is_some_and(|stem| stem == name)
+    })
+}
+
+/// The node-space role files a log opened with its whole chain verified
+/// records at its head: the stopped node's record, taken from the log it
+/// opens rather than from a bare read of the head file.
+#[derive(Debug)]
+pub struct OpenedLogRoles {
+    app_root: std::path::PathBuf,
+    /// The head's role map, or why the log did not open, its cause kept.
+    roles: std::result::Result<BTreeMap<String, String>, String>,
+}
+
+impl OpenedLogRoles {
+    /// The record of `log`, the log of the node at `app_root`. A log with no
+    /// head records no role.
+    pub fn of(app_root: &Path, log: &super::AuthorityLog) -> Self {
+        Self {
+            app_root: app_root.to_path_buf(),
+            roles: Ok(log
+                .head()
+                .and_then(|head| head.body.node_roles.clone())
+                .unwrap_or_default()),
+        }
+    }
+
+    /// The record of the log of the node at `app_root`, opened with its whole
+    /// chain verified; a log that does not open answers every read with its
+    /// cause.
+    pub fn open(app_root: &Path, node_key: &PublicKey) -> Self {
+        match super::AuthorityLog::open_read(app_root, node_key) {
+            Ok(log) => Self::of(app_root, &log),
+            Err(error) => Self {
+                app_root: app_root.to_path_buf(),
+                roles: Err(format!("{error:#}")),
+            },
+        }
+    }
+
+    fn roles(&self) -> Result<&BTreeMap<String, String>, NodeRoleRecordError> {
+        self.roles
+            .as_ref()
+            .map_err(|cause| NodeRoleRecordError::Unreadable(cause.clone()))
+    }
+}
+
+impl ryeos_engine::role_source::NodeRoleRecord for OpenedLogRoles {
+    fn recorded(&self, path: &Path) -> Result<Option<String>, NodeRoleRecordError> {
+        let roles = self.roles()?;
+        Ok(role_file_name(&self.app_root, path).and_then(|name| roles.get(&name).cloned()))
+    }
+
+    fn records_role(&self, name: &str) -> Result<bool, NodeRoleRecordError> {
+        Ok(records_role_in(self.roles()?, name))
+    }
+}
+
+/// The name of `path` when it is a file directly in the node-space role
+/// directory of `app_root`.
+fn role_file_name(app_root: &Path, path: &Path) -> Option<String> {
+    let directory = app_root.join(NODE_ROLES_DIR);
+    let (parent, name) = (path.parent()?, path.file_name()?);
+    same_dir(parent, &directory).then(|| name.to_string_lossy().into_owned())
+}
+
+/// Raise the process's floor for `app_root` to `seq`, the head a full open
+/// of its log verified: a start's open seeds it, and every act's open moves
+/// it on.
+pub fn raise_head_floor(app_root: &Path, seq: u64) {
+    let mut floors = floors();
+    let floor = floors.entry(floor_key(app_root)).or_insert(0);
+    *floor = (*floor).max(seq);
+}
 
 /// Whether `name` is a role file's name.
 pub fn is_role_file_name(name: &str) -> bool {
@@ -122,3 +294,7 @@ pub(super) fn carry<'a>(
     }
     roles
 }
+
+#[cfg(test)]
+#[path = "node_roles_tests.rs"]
+mod tests;

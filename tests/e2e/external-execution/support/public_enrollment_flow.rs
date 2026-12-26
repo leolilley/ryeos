@@ -226,9 +226,9 @@ async fn enroll(
     );
     let imported = crate::production_service(
         harness,
-        "service:external-content/import",
+        "service:external-content/import-retained-product",
         json!({
-            "source":"retained_product", "witness_hash":captured["witness_hash"],
+            "witness_hash":captured["witness_hash"],
             "witness_source":{"kind":"local_capture"}, "maximum_bytes":32768,
         }),
     )
@@ -239,11 +239,10 @@ async fn enroll(
     );
     let bound = crate::production_service(
         harness,
-        "service:external-content/bind",
+        "service:external-content/bind-installed",
         json!({
             "staging_id":imported["staging_id"], "request_digest":imported["request_digest"],
             "manifest_hash":expected_manifest, "consumer_ref":public_enrollment::WORKER_REF,
-            "consumer_kind":"installed_bundle",
         }),
     )
     .await?;

@@ -6275,12 +6275,12 @@ async fn run(
             // with it a clone of the live Store and a possible scheduler gate.
             // Admission stayed open through the running-thread drain above, so
             // a launch a finishing runtime started is in the count; join them
-            // all before the scheduler database and the live Store close.
+            // all before the scheduler database and the live Store close. The
+            // bound is the node's own budget for a killed runtime's owners to
+            // settle, not a number of this call's own.
             let state_tasks_left = startup
                 .uds_state()
-                .join_state_tasks(Duration::from_secs(
-                    process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS,
-                ))
+                .join_state_tasks(process::POST_SIGKILL_SETTLE_BOUND)
                 .await;
             if state_tasks_left != 0 {
                 tracing::error!(
