@@ -124,7 +124,7 @@ impl SetUp {
 
     /// The holder's grant as a node set up before `scope` existed wrote it:
     /// every capability but that one.
-    fn without(&self, scope: &str) {
+    pub(super) fn without(&self, scope: &str) {
         self.without_for(&self.holder, scope);
     }
 
@@ -198,7 +198,7 @@ pub(super) fn a_table_scope_the_completion_does_not_need() -> String {
         .scope()
 }
 
-fn the_completion_scope() -> String {
+pub(super) fn the_completion_scope() -> String {
     table::operations()
         .iter()
         .find(|spec| spec.id == super::super::COMPLETION_OPERATION)
@@ -616,7 +616,7 @@ fn without_log(node: &SetUp) {
 /// A node as it stood before its authority log began: the log is gone and the
 /// holder-signed completion on disk is the one such a node wrote, with no mark
 /// that a log held an entry, signed again by the holder and sealed by the node.
-fn before_the_log(node: &SetUp) {
+pub(super) fn before_the_log(node: &SetUp) {
     without_log(node);
     let path = super::super::init_completion_path(&node.root);
     let mut document: serde_json::Value =
@@ -634,7 +634,7 @@ fn before_the_log(node: &SetUp) {
     std::fs::write(&path, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
 }
 
-fn rerun(node: &SetUp, confirm: Option<&str>) -> super::super::InitReport {
+pub(super) fn rerun(node: &SetUp, confirm: Option<&str>) -> super::super::InitReport {
     try_rerun(node, confirm).expect("init over the set-up node")
 }
 

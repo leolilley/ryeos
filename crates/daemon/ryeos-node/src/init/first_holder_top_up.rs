@@ -322,3 +322,7 @@ mod rotation_tests;
 #[cfg(test)]
 #[path = "first_holder_top_up_second_tests.rs"]
 mod second_tests;
+
+#[cfg(test)]
+#[path = "first_holder_top_up_logged_tests.rs"]
+mod logged_tests;
