@@ -2423,6 +2423,9 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/daemon-e2e-test-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, e2e-shard-plan.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-matrix-case-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
             "reads its case lines without a YAML library and verifies no signature",
