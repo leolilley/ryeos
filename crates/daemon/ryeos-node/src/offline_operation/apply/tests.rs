@@ -4503,6 +4503,8 @@ mod admission;
 
 mod act_log;
 
+mod log_repair;
+
 mod node_space_edit;
 
 mod apply_authority_judge;
