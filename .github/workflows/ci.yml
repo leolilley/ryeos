@@ -635,7 +635,9 @@ jobs:
       - name: Check gate package selection
         run: python3 -B scripts/test-gate-package-selection.py
       - name: Check the workspace test archive shard planner
-        run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-test-archive-shards.py
+        run: |
+          python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-shard-plan.py
+          python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-test-archive-shards.py
       - name: Check the measured test-seconds merge resolver
         run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-merge-seconds.py
 
@@ -1513,10 +1515,15 @@ jobs:
           E2E_EXCLUDE: ${{ needs.classify.outputs.e2e_exclude }}
         run: |
           set -o pipefail
-          exclude=()
-          if [[ -n "$E2E_EXCLUDE" ]]; then exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass); fi
+          # The plan says what this shard runs: its whole binaries and, for a binary too
+          # heavy for one shard, only its parts of it. A shard whose filterset selects no
+          # test fails, unless the e2e exclusion can empty it.
+          run_filter="$(cat "$RUNNER_TEMP/test-archive/run-filterset")"
+          [[ -n "$run_filter" ]] || { echo "::error::this shard's archive carries no run filterset"; exit 1; }
+          selected=(-E "$run_filter" --no-tests=fail)
+          if [[ -n "$E2E_EXCLUDE" ]]; then selected=(-E "($run_filter) & not ($E2E_EXCLUDE)" --no-tests=pass); fi
           ./scripts/gate.sh --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
-            "${exclude[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
+            "${selected[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
 
       - name: Run the ignored ryeos-ui tests and require the exact count
         # The ryeos-ui tests marked #[ignore] need populated handler binaries, which

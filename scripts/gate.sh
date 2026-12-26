@@ -552,8 +552,16 @@ if [[ "$crash_qualification_only" != "1" ]]; then
                 >"$nextest_archive_shards/plan/group-$group.json"
             group_args+=(--group-listing "$group=$nextest_archive_shards/plan/group-$group.json")
         done < <(python3 -I -B "$shard_tool" groups)
-        select_args=()
-        [[ -z "$archive_select" ]] || select_args=(--select "$archive_select")
+        # The binaries too heavy for one shard are cut into parts from this very build's test listing.
+        split_filterset=""
+        while IFS= read -r split_binary; do
+            split_filterset+="${split_filterset:+ | }binary_id(=$split_binary)"
+        done < <(python3 -I -B "$shard_tool" split-binaries)
+        gate_info "cargo nextest list for the binaries that may be split"
+        "$CARGO" nextest list "${workspace_args[@]}" "${feature_args[@]}" "${cargo_jobs_args[@]}" "${nextest_args[@]}" \
+            -E "${split_filterset:-none()}" --message-format json >"$nextest_archive_shards/plan/split-tests.json"
+        select_args=(--split-listing "$nextest_archive_shards/plan/split-tests.json")
+        [[ -z "$archive_select" ]] || select_args+=(--select "$archive_select")
         python3 -I -B "$shard_tool" plan --binaries "$nextest_archive_shards/plan/binaries.json" \
             "${group_args[@]}" "${select_args[@]}" --shards "$archive_shards" --out-dir "$nextest_archive_shards/plan"
         archived_shards=()
@@ -572,6 +580,9 @@ if [[ "$crash_qualification_only" != "1" ]]; then
             # The shard's plan travels with its archive, for the check above.
             cp "$nextest_archive_shards/plan/shard-$shard.binaries" "$nextest_archive_shards/shard-$shard/planned-binaries"
             chmod 0644 "$nextest_archive_shards/shard-$shard/planned-binaries"
+            # What the shard runs: its whole binaries and only its parts of a split binary.
+            cp "$nextest_archive_shards/plan/shard-$shard.run-filterset" "$nextest_archive_shards/shard-$shard/run-filterset"
+            chmod 0644 "$nextest_archive_shards/shard-$shard/run-filterset"
             verify_args=(--archive "$nextest_archive_shards/shard-$shard/workspace.tar.zst"
                 --planned "$nextest_archive_shards/shard-$shard/planned-binaries")
             if ((shard == archive_shards)) && [[ -z "$archive_select" ]]; then
@@ -591,7 +602,10 @@ if [[ "$crash_qualification_only" != "1" ]]; then
         for shard in "${archived_shards[@]}"; do
             shard_archives+=("$nextest_archive_shards/shard-$shard/workspace.tar.zst")
         done
-        python3 -I -B "$shard_tool" union --binaries "$nextest_archive_shards/plan/binaries.json" "${select_args[@]}" "${shard_archives[@]}" \
+        union_select=()
+        [[ -z "$archive_select" ]] || union_select=(--select "$archive_select")
+        python3 -I -B "$shard_tool" union --binaries "$nextest_archive_shards/plan/binaries.json" "${union_select[@]}" \
+            --split "$nextest_archive_shards/plan/split.json" "${shard_archives[@]}" \
             || { gate_fail "the shard archives together do not hold exactly the workspace's test binaries"; exit 1; }
         printf '%s\n' "${archived_shards[@]}" | python3 -I -c 'import json,sys; print(json.dumps([int(l) for l in sys.stdin.read().split()]))' \
             >"$nextest_archive_shards/plan/archived-shards.json"

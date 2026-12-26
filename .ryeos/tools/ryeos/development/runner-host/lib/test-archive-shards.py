@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-21T09:52:12Z:62f4a81922a8e1d7c0e176fb2ceb6df28476524f93c59a7b1f2b2c9c85ffbd08:ed25519.VpCw1NkzcSmE4zXHNN1eKCZQuw2f/qQemFTbp31xgxxdXtnQy5kftNEAOb95nsVvSqo2CHiskFwrW3OHIi+uBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T10:17:13Z:9ff8a522acf9654692815afc3ca7aeb3b1bb264a7f427fee1c30fc23aba26369:ed25519.Y01MWmGxQAl9ntK2Fslx6imTpBV5yH76mCDCMsOEZL9TCwRsMjiez5kxV64LNPaob3Qs4B9T2UYJpuyadrKDDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -37,13 +37,29 @@ own binaries, and the shard runs every test in it.
   union     refuses unless the shard archives together hold exactly the
             binaries of the whole-workspace listing
 
+A binary too heavy for one shard is run in parts. A binary named in workspace-test-seconds.yaml is planned in
+`ceil(its seconds / (all binaries' seconds / shards))` parts (none when that is 1, or when a consumer group holds
+it). The parts are cut from the listing of the very archive the shards run (`plan --split-listing`, a `cargo
+nextest list` of the named binaries from the same build), so no test can exist at run time that the plan never
+saw. The unit is a module (the first path segment, then the next, down to one test) and a module heavier than a
+part's share is opened into its children; a test the table lacks is weighed at the median of the binary's known
+tests and is named in the planner's output and the step summary. Before it writes anything the plan checks, from
+the filters it will write, that every listed test of a split binary is selected by exactly one part. Each part
+enters the binary plan as a unit of its own, the binary is in the archive of every shard that holds a part
+(shard-<k>.binaries), and `shard-<k>.run-filterset` is what the shard runs: its whole binaries, and for a split
+binary only its parts. The last shard's catch-all (`not (...)`) excludes every split binary and adds back only
+the parts the last shard holds.
+
 A binary's weight is its measured test seconds (the mean of the measured
 binaries when it has none) plus a download share proportional to its size.
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import math
+import os
 import re
 import subprocess
 import sys
@@ -52,15 +68,23 @@ from pathlib import Path
 import yaml
 
 HERE = Path(__file__).resolve().parent
+# The placement rule every shard planner shares lives in shard_plan.py beside this file; `python3 -I`
+# leaves a script's own folder off the import path, so it is loaded by path.
+_spec = importlib.util.spec_from_file_location("shard_plan", HERE / "shard_plan.py")
+shard_plan = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(shard_plan)
 SECONDS_FILE = HERE / "workspace-test-binary-seconds.yaml"
 GROUPS_FILE = HERE / "workspace-archive-groups.yaml"
+# Measured seconds per test for the binaries that are too heavy for one shard; a binary this file names is
+# run in parts when its seconds, divided by the shard's fair share, say it must be.
+TEST_SECONDS_FILE = HERE / "workspace-test-seconds.yaml"
 # Test-seconds charged per MiB of binary: a shard runs its tests on about four
 # threads and fetches a test binary at roughly 1/5 of its size compressed, so
 # a 480 MiB binary costs about as much shard time as 12 test-seconds.
 SECONDS_PER_MIB = 0.025
 RUN_IGNORED = ("default", "only", "all")
 RESULT_LINE = re.compile(
-    r"\b(PASS|FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGKILL|LEAK(?:-FAIL)?)\s+\[\s*([0-9.]+)s\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+\S+"
+    r"\b(PASS|FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGKILL|LEAK(?:-FAIL)?)\s+\[\s*([0-9.]+)s\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+(\S+)"
 )
 
 
@@ -210,42 +234,142 @@ def weights(paths: dict[str, Path | None], seconds: dict[str, float]) -> dict[st
     return out
 
 
+def load_test_seconds(path: Path = TEST_SECONDS_FILE) -> dict[str, dict[str, float]]:
+    if not path.is_file():
+        return {}
+    data = yaml.safe_load(path.read_text()) or {}
+    return {
+        str(binary): {str(t): float(v) for t, v in (tests or {}).items()}
+        for binary, tests in (data.get("tests") or {}).items()
+    }
+
+
+def split_binaries() -> list[str]:
+    """The binaries workspace-test-seconds.yaml names, which the split listing must cover."""
+    return sorted(load_test_seconds())
+
+
+def part_counts(
+    present: set[str],
+    seconds: dict[str, float],
+    test_seconds: dict[str, dict[str, float]],
+    shards: int,
+    held: set[str],
+) -> dict[str, int]:
+    """Parts per split binary: ceil(binary seconds / (total seconds / shards)), at most one per shard."""
+    if shards < 2 or not seconds:
+        return {}
+    share = sum(seconds.values()) / shards
+    counts = {}
+    for binary in sorted(test_seconds):
+        if binary not in present or binary in held or binary not in seconds:
+            continue
+        parts = min(shards, math.ceil(seconds[binary] / share))
+        if parts >= 2:
+            counts[binary] = parts
+    return counts
+
+
+def cut_binary(
+    binary: str, names: list[str], test_seconds: dict[str, float], parts: int
+) -> tuple[list[list[tuple[str, str]]], list[str]]:
+    """The parts of one binary, refusing unless every listed test is selected by exactly one part."""
+    cut, missing = shard_plan.cut_parts(names, test_seconds, parts)
+    for name in names:
+        hits = sum(1 for part in cut if shard_plan.part_selects(part, name))
+        if hits != 1:
+            raise Fault(f"{binary}: test {name} is selected by {hits} parts, not exactly one")
+    return cut, missing
+
+
+def listed_tests(listing: dict) -> dict[str, list[str]]:
+    """Binary id -> the tests a full `cargo nextest list` of the split binaries selected."""
+    suites = listing.get("rust-suites")
+    if not isinstance(suites, dict):
+        raise Fault("the split listing has no rust-suites")
+    out: dict[str, list[str]] = {}
+    for binary_id, suite in suites.items():
+        names = [
+            name
+            for name, case in (suite.get("testcases") or {}).items()
+            if (case.get("filter-match") or {}).get("status") == "matches"
+        ]
+        if names:
+            out[binary_id] = sorted(names)
+    return out
+
+
+def run_expr(whole: list[str], parts: dict[str, str], rest_excluding: list[str] | None) -> str:
+    """What a shard runs: its whole binaries and, for a split binary, only its part's tests.
+
+    The last shard (`rest_excluding` is the binaries it must not take whole) runs every binary no other shard
+    names, so the catch-all excludes every split binary and the parts it holds are added back."""
+    pieces = []
+    if rest_excluding is not None:
+        pieces.append(f"not ({binary_filterset(rest_excluding)})")
+    else:
+        pieces.extend(f"binary_id(={b})" for b in sorted(whole))
+    pieces.extend(f"(binary_id(={b}) & ({parts[b]}))" for b in sorted(parts))
+    return " | ".join(pieces)
+
+
 def write_plan(
     out_dir: Path,
     assigned: list[list[str]],
     where: dict[str, int],
     all_ids: list[str],
     selected: bool = False,
+    parts: list[dict[str, str]] | None = None,
 ) -> None:
+    """Write the plan. `parts[k]` maps a split binary to the filter of the part shard k+1 runs; a split binary
+    is named by every shard that holds a part, and by no one as a whole binary."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    parts = parts or [{} for _ in assigned]
+    split = sorted({b for shard in parts for b in shard})
+    for k, shard_parts in enumerate(parts):
+        stray = sorted(set(shard_parts) - set(assigned[k]))
+        if stray:
+            raise Fault(f"shard {k + 1} runs a part of {stray} but does not hold the binary")
+    (out_dir / "split.json").write_text(
+        json.dumps({b: sum(1 for shard in parts if b in shard) for b in split}, sort_keys=True) + "\n"
+    )
     if selected:
         # A selection names every binary it runs on exactly one shard; nothing is left for a last shard to take.
-        every = [b for group in assigned for b in group]
+        every = [b for group in assigned for b in group if b not in split]
         if len(every) != len(set(every)):
             raise Fault("a binary is named by two shards")
-        if sorted(every) != sorted(all_ids):
+        if sorted(set(every) | set(split)) != sorted(all_ids):
             raise Fault("the shards do not name exactly the selected binaries")
         for k, group in enumerate(assigned, start=1):
             (out_dir / f"shard-{k}.filterset").write_text(binary_filterset(group) + "\n" if group else "")
             (out_dir / f"shard-{k}.binaries").write_text("".join(f"{b}\n" for b in group))
+            whole = [b for b in group if b not in split]
+            run = run_expr(whole, parts[k - 1], None)
+            (out_dir / f"shard-{k}.run-filterset").write_text(run + "\n" if group else "")
         (out_dir / "groups.json").write_text(json.dumps(where, sort_keys=True) + "\n")
         return
-    named = [b for group in assigned[:-1] for b in group]
-    if len(named) != len(set(named)):
+    count = len(assigned)
+    last = set(assigned[-1])
+    named = sorted({b for group in assigned[:-1] for b in group} - last)
+    named_all = sorted({b for group in assigned[:-1] for b in group} | set(split))
+    whole_named = [b for group in assigned[:-1] for b in group if b not in split]
+    if len(whole_named) != len(set(whole_named)):
         raise Fault("a binary is named by two shards")
     rest = sorted(set(all_ids) - set(named))
     if rest != assigned[-1]:
         raise Fault("the last shard's binaries are not exactly those the other shards leave")
-    count = len(assigned)
     for k, group in enumerate(assigned, start=1):
         if k < count:
             if not group:
                 raise Fault(f"shard {k} has no binary")
             expr = binary_filterset(group)
+            run = run_expr([b for b in group if b not in split], parts[k - 1], None)
         else:
             expr = f"not ({binary_filterset(named)})"
+            run = run_expr([], parts[k - 1], named_all)
         (out_dir / f"shard-{k}.filterset").write_text(expr + "\n")
         (out_dir / f"shard-{k}.binaries").write_text("".join(f"{b}\n" for b in group))
+        (out_dir / f"shard-{k}.run-filterset").write_text(run + "\n")
     (out_dir / "groups.json").write_text(json.dumps(where, sort_keys=True) + "\n")
 
 
@@ -279,16 +403,24 @@ def verify_ids(planned: list[str], present: set[str], rest: bool) -> list[str]:
     return faults
 
 
-def union_faults(all_ids: set[str], per_archive: dict[str, set[str]]) -> list[str]:
+def union_faults(all_ids: set[str], per_archive: dict[str, set[str]], split: dict[str, int] | None = None) -> list[str]:
+    """Faults of the archives together: every binary in at least one, none unknown, and a binary in several
+    only when it is a split binary, in as many archives as it has shards with a part."""
+    split = split or {}
     held = set().union(*per_archive.values()) if per_archive else set()
     faults = [f"binary {b} is in no shard archive" for b in sorted(all_ids - held)]
     faults += [f"binary {b} is in a shard archive but not in the workspace listing" for b in sorted(held - all_ids)]
-    seen: dict[str, str] = {}
+    holders: dict[str, list[str]] = {}
     for name, ids in sorted(per_archive.items()):
         for b in sorted(ids):
-            if b in seen:
-                faults.append(f"binary {b} is in two shard archives ({seen[b]}, {name})")
-            seen[b] = name
+            holders.setdefault(b, []).append(name)
+    for b, names in sorted(holders.items()):
+        allowed = split.get(b, 1)
+        if len(names) != allowed and not (b not in split and len(names) == 1):
+            if b in split:
+                faults.append(f"binary {b} is in {len(names)} shard archives, its plan has {allowed} parts")
+            else:
+                faults.append(f"binary {b} is in two shard archives ({names[0]}, {names[1]})")
     return faults
 
 
@@ -312,6 +444,17 @@ def parse_seconds(texts: list[str]) -> dict[str, float]:
     return table
 
 
+def parse_test_seconds(texts: list[str], binaries: set[str]) -> dict[str, dict[str, float]]:
+    """Binary id -> test -> seconds, for the named binaries; a test seen twice keeps the later reading."""
+    table: dict[str, dict[str, float]] = {}
+    for text in texts:
+        for line in text.splitlines():
+            match = RESULT_LINE.search(re.sub(r"\x1b\[[0-9;]*m", "", line))
+            if match and match.group(3) in binaries:
+                table.setdefault(match.group(3), {})[match.group(4)] = float(match.group(2))
+    return table
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -323,7 +466,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--group-listing", action="append", default=[], metavar="NAME=FILE")
     p.add_argument("--shards", type=int, required=True)
     p.add_argument("--select", help="the classifier's test_packages JSON: plan only the binaries it runs")
+    p.add_argument("--split-listing", help="`cargo nextest list` JSON of the binaries `split-binaries` names, from the same build")
     p.add_argument("--out-dir", required=True)
+    sub.add_parser("split-binaries", help="prints the binary ids workspace-test-seconds.yaml names, one per line")
+    ts = sub.add_parser("test-seconds", help="prints per-test seconds of the named binaries in the form of workspace-test-seconds.yaml")
+    ts.add_argument("--binary", action="append", required=True)
+    ts.add_argument("logs", nargs="+")
     s = sub.add_parser("seconds")
     s.add_argument("logs", nargs="+")
     v = sub.add_parser("verify")
@@ -333,6 +481,7 @@ def main(argv: list[str] | None = None) -> int:
     u = sub.add_parser("union")
     u.add_argument("--binaries", required=True, help="binaries-only nextest list JSON of the whole workspace")
     u.add_argument("--select", help="the classifier's test_packages JSON: the archives must hold exactly its binaries")
+    u.add_argument("--split", help="plan/split.json: a split binary is held by one archive per shard with a part of it")
     u.add_argument("archives", nargs="+")
     args = parser.parse_args(argv)
     try:
@@ -352,6 +501,19 @@ def main(argv: list[str] | None = None) -> int:
                 raise Fault("no nextest result line in the given output")
             print(yaml.safe_dump({"seconds": {b: round(table[b], 1) for b in sorted(table)}}, sort_keys=True), end="")
             return 0
+        if args.command == "split-binaries":
+            print("\n".join(split_binaries()))
+            return 0
+        if args.command == "test-seconds":
+            table = parse_test_seconds([Path(p).read_text(errors="replace") for p in args.logs], set(args.binary))
+            if not table:
+                raise Fault("no nextest result line of the named binaries in the given output")
+            print("tests:")
+            for binary in sorted(table):
+                print(f"  {binary}:")
+                for name in sorted(table[binary]):
+                    print(f"    {name}: {round(table[binary][name], 1)}")
+            return 0
         if args.command == "verify":
             planned = [l.strip() for l in Path(args.planned).read_text().splitlines() if l.strip()]
             present = archive_ids(archive_listing(Path(args.archive)))
@@ -366,7 +528,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.select:
                 all_ids = selection(all_ids, args.select)
             per = {a: archive_ids(archive_listing(Path(a))) for a in args.archives}
-            faults = union_faults(all_ids, per)
+            split = json.loads(Path(args.split).read_text()) if args.split else {}
+            faults = union_faults(all_ids, per, split)
             if faults:
                 raise Fault("; ".join(faults))
             print(f"verified: the {len(per)} shard archives hold exactly the {len(all_ids)} workspace test binaries")
@@ -387,11 +550,58 @@ def main(argv: list[str] | None = None) -> int:
             paths = {b: p for b, p in paths.items() if b in chosen}
             listings = {n: m & chosen for n, m in listings.items()}
             listings = {n: m for n, m in listings.items() if m}
-        weight = weights(paths, load_seconds())
+        seconds = load_seconds()
+        weight = weights(paths, seconds)
+        split_parts = {}
+        test_seconds = load_test_seconds()
+        counts = part_counts(
+            set(paths), seconds, test_seconds, args.shards, set().union(*listings.values()) if listings else set()
+        )
+        if counts:
+            if not args.split_listing:
+                raise Fault(f"{sorted(counts)} must be split but --split-listing was not given")
+            tests = listed_tests(json.loads(Path(args.split_listing).read_text()))
+            summary = []
+            for binary, count in sorted(counts.items()):
+                if binary not in tests:
+                    raise Fault(f"{binary} must be split but the split listing selects none of its tests")
+                cut, median_weighted = cut_binary(binary, tests[binary], test_seconds[binary], count)
+                part_seconds = [sum(test_seconds[binary].get(t, 0.0) for t in tests[binary] if shard_plan.part_selects(part, t)) for part in cut]
+                mib = weight[binary] - seconds.get(binary, 0.0)
+                del weight[binary]
+                for index, part in enumerate(cut):
+                    weight[f"{binary}#{index + 1}"] = part_seconds[index] + mib
+                    split_parts[f"{binary}#{index + 1}"] = (binary, shard_plan.part_filter(part))
+                summary.append(f"{binary}: {count} parts of {', '.join(f'{x:.0f}' for x in part_seconds)} test-seconds")
+                if median_weighted:
+                    summary.append(f"{binary}: {len(median_weighted)} tests weighed at the median: {', '.join(median_weighted)}")
+            print("split binaries: " + "; ".join(summary))
+            summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+            if summary_file:
+                with open(summary_file, "a") as out:
+                    out.write("### Split test binaries\n" + "".join(f"- {line}\n" for line in summary))
         assigned, where = plan(weight, listings, args.shards, allow_empty=bool(args.select))
-        write_plan(Path(args.out_dir), assigned, where, sorted(paths), selected=bool(args.select))
+        shard_parts: list[dict[str, str]] = []
+        filtered = []
+        for group in assigned:
+            mine: dict[str, list[str]] = {}
+            names = []
+            for unit in group:
+                if unit in split_parts:
+                    binary, expr = split_parts[unit]
+                    mine.setdefault(binary, []).append(expr)
+                    names.append(binary)
+                else:
+                    names.append(unit)
+            shard_parts.append({b: " | ".join(exprs) for b, exprs in mine.items()})
+            filtered.append(sorted(set(names)))
+        for binary in counts:
+            if sum(1 for sp in shard_parts if binary in sp) < 1:
+                raise Fault(f"{binary} was split but no shard holds a part")
+        units_assigned, assigned = assigned, filtered
+        write_plan(Path(args.out_dir), assigned, where, sorted(paths), selected=bool(args.select), parts=shard_parts)
         for k, group in enumerate(assigned, start=1):
-            print(f"shard {k}: {len(group)} binaries, weight {sum(weight[b] for b in group):.0f}")
+            print(f"shard {k}: {len(group)} binaries, weight {sum(weight[u] for u in units_assigned[k - 1]):.0f}")
         for name in sorted(where):
             print(f"group {name}: shard {where[name]}")
         return 0
