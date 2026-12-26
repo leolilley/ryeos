@@ -39,10 +39,9 @@ impl QualificationInvocation {
         limits: ryeos_state::object_closure::ObjectClosureLimits,
         coordinate: &ConsumerRuntimeVerificationCoordinate,
         qualification_operation_id: &str,
-    ) -> anyhow::Result<
-        crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
-    > {
-        use crate::operator_external_content::product_qualification::{
+    ) -> anyhow::Result<crate::external_content::product_qualification::AuthenticatedConsumerRoot>
+    {
+        use crate::external_content::product_qualification::{
             authenticate_consumer_callback_root, authenticate_consumer_root,
         };
         match &self.owner {

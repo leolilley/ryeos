@@ -113,7 +113,7 @@ pub(crate) fn authenticate_push_origin(
     state: &AppState,
     ctx: &HandlerContext,
 ) -> Result<PushAuthority> {
-    let stage_owner = ryeos_app::operator_external_content::acting_key(ctx)?;
+    let stage_owner = ryeos_app::external_content::acting_key(ctx)?;
     let site_id = ctx.authenticated_origin_site_id.as_deref().ok_or_else(|| {
         typed_refusal(
             "origin_site_required",
@@ -273,12 +273,10 @@ fn stage_offer(
             // as a stage that does not exist; a stage begun for a witness
             // another identity's product then took is never continued either,
             // and the node's retirement of unused stages clears it.
-            let judged_key = ryeos_app::operator_external_content::product_witness_key(
-                state,
-                &req.witness_hash,
-            )?
-            .map(|key| key.strip_prefix("fp:").map(str::to_owned).unwrap_or(key))
-            .unwrap_or_else(|| authority.stage_owner.clone());
+            let judged_key =
+                ryeos_app::external_content::product_witness_key(state, &req.witness_hash)?
+                    .map(|key| key.strip_prefix("fp:").map(str::to_owned).unwrap_or(key))
+                    .unwrap_or_else(|| authority.stage_owner.clone());
             let trust = &state.engine.trust_store;
             let held_by = match trust.owner_for(&format!("fp:{holder}")) {
                 Ok(owner) => owner.principal,

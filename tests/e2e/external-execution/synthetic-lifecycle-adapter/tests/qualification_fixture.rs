@@ -38,11 +38,11 @@ use runtime_qualification_fixture::{
     QualifiedActivatedRuntime, QualifiedGuestRuntime, activate_and_qualify_runtime,
     assert_logical_entry_count, qualify_guest_runtime, write_guest_runtime_sources,
 };
-use ryeos_app::operator_external_content::candidate_program::{
+use ryeos_app::external_content::candidate_program::{
     CandidateProgramRequest, CandidateRemoteTestimony, RemoteContentTestimonyUse,
     check_remote_testimony,
 };
-use ryeos_app::operator_external_content::qualification_testimony::{
+use ryeos_app::external_content::qualification_testimony::{
     ContentExportSelection, RemoteContentTestimonyRefusal, accept_testimony,
     finish_testimony_export, prepare_content_testimony_blocking,
 };
@@ -597,7 +597,7 @@ fn run_receiver(
                 ],
             );
             let outcome = check(request).await.unwrap().map_err(typed);
-            let doctor = ryeos_app::operator_external_content::remote_testimony_inspection::inspect_remote_content_testimonies(
+            let doctor = ryeos_app::external_content::remote_testimony_inspection::inspect_remote_content_testimonies(
             &state.config.app_root,
         )
         .unwrap()

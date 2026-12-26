@@ -1837,7 +1837,7 @@ pub(super) fn reset_bundle_events(ctx: &HandlerContext<'_>) -> Result<Value> {
 pub(super) fn purge_quarantined_large_objects(ctx: &HandlerContext<'_>) -> Result<Value> {
     let _: EmptyArguments = ctx.arguments()?;
     let config = config(ctx)?;
-    let purged = ryeos_app::operator_external_content::purge_quarantined_large_objects(
+    let purged = ryeos_app::external_content::purge_quarantined_large_objects(
         &config,
         ctx.state_lock,
         false,
