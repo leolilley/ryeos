@@ -6,6 +6,9 @@ use ryeos_runtime::graph_result::GraphRunStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[path = "follow_member_code_tests.rs"]
+mod follow_member_code;
+
 fn live_dispatch_response(result: Value) -> Value {
     json!({
         "thread": {},
