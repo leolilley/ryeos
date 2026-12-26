@@ -235,6 +235,21 @@ impl AppStateTasks {
         }
     }
 
+    /// Run `work` unless the tracker closes first. A request that writes
+    /// nothing uses this so shutdown can end it at any moment: it answers with
+    /// [`AppStateTasksClosed`] instead of holding the join to the end of its
+    /// own timeout. Closing wins over work that is ready at the same time.
+    pub async fn unless_closed<F: std::future::Future>(
+        &self,
+        work: F,
+    ) -> Result<F::Output, AppStateTasksClosed> {
+        tokio::select! {
+            biased;
+            () = self.closed() => Err(AppStateTasksClosed),
+            output = work => Ok(output),
+        }
+    }
+
     /// Whether the calling code runs inside a task this tracker (or any
     /// tracker) admitted. A task spawned bare from such a task is not.
     /// Feature-only, read by the qualification boundary alone.
@@ -301,6 +316,26 @@ pub mod phase_hold;
 mod tests {
     use super::*;
     use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn a_blocked_request_ends_soon_after_the_tracker_closes() {
+        let owners = AppStateTasks::default();
+        // Work that would block for a day: only the close can end it.
+        let blocked = owners.unless_closed(tokio::time::sleep(Duration::from_secs(86_400)));
+        let closer = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            owners.close_and_join(Duration::from_millis(10)).await;
+        };
+        let (ended, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(blocked, closer)
+        })
+        .await
+        .expect("a close ends the blocked request promptly");
+        assert!(matches!(ended, Err(AppStateTasksClosed)));
+        // Work that finishes first is not refused.
+        let open = AppStateTasks::default();
+        assert_eq!(open.unless_closed(async { 7 }).await.ok(), Some(7));
+    }
 
     #[tokio::test]
     async fn close_and_join_waits_for_a_task_and_for_what_it_captured() {
