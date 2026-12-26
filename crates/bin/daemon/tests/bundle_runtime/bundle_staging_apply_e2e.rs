@@ -503,6 +503,17 @@ async fn a_staged_apply_leaves_what_bundle_install_leaves() {
 
     let (staged_registration, staged_record) =
         common::bundle_left_behind::left_behind(app_root(&b), BUNDLE);
+    // A staged bundle's registration also names the publication it came from;
+    // nothing else may differ.
+    assert!(
+        staged_registration.contains("\nlane:\n"),
+        "a staged apply's registration names its publication: {staged_registration}"
+    );
+    let staged_registration = staged_registration
+        .lines()
+        .filter(|line| *line != "lane:" && !line.starts_with("  "))
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
     let (install_registration, install_record) =
         common::bundle_left_behind::left_behind(&other.state_path, BUNDLE);
     assert_eq!(
