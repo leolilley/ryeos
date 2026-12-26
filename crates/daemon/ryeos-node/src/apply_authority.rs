@@ -208,12 +208,15 @@ pub fn require_node_seal(
             "{what} is signed by a key and carries no node seal, so this node never installed it"
         ))
     })?;
-    let seal = crate::offline_operation::contract::decode_signature(seal)
-        .map_err(|_| refuse(format!("the node seal on {what} is not readable")))?;
-    node_key.verify(canonical, &seal).map_err(|_| {
+    let seal = crate::offline_operation::contract::decode_signature(seal).map_err(|error| {
+        refuse(format!(
+            "the node seal on {what} is not readable: {error:#}"
+        ))
+    })?;
+    node_key.verify(canonical, &seal).map_err(|error| {
         refuse(format!(
             "the node seal on {what} does not verify under this node's key, so this node never \
-             installed it"
+             installed it: {error:#}"
         ))
     })
 }
