@@ -7472,12 +7472,14 @@ mod tests {
         // The body changed, so the node signature no longer covers it.
         fs::write(&path, serde_json::to_vec_pretty(&tampered).unwrap()).unwrap();
         let refused = format!("{:#}", verify_init_completion(&state).unwrap_err());
+        // The request's signer is judged first: a key that holds no grant here
+        // verifies nothing, whatever the node's seal says.
         assert!(
-            refused.contains("apply_authority_signature_invalid"),
+            refused.contains("completion_root_signer_unrecorded"),
             "{refused}"
         );
-        // Re-signed by the node over the forged digest: the signature holds,
-        // and the request's own signer is what is refused.
+        // Re-signed by the node over the forged digest: the seal holds, and the
+        // request's own signer is still what is refused.
         let node_key = ryeos_node_runtime::identity::NodeIdentity::load(
             &state.join(".ryeos/node/identity/private_key.pem"),
         )
@@ -7490,7 +7492,7 @@ mod tests {
         fs::write(&path, serde_json::to_vec_pretty(&tampered).unwrap()).unwrap();
         let refused = format!("{:#}", verify_init_completion(&state).unwrap_err());
         assert!(
-            refused.contains("apply_authority_request_not_operator"),
+            refused.contains("completion_root_signer_unrecorded"),
             "{refused}"
         );
         fs::write(&path, &original).unwrap();

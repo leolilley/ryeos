@@ -171,9 +171,14 @@ fn a_run_over_an_initialized_node_writes_no_grant() {
         completion_before,
         "a refused run leaves the earlier completion as it was"
     );
-    verify_init_completion(&state)
-        .expect("the earlier completion still verifies")
-        .expect("completion present");
+    // The completion is the key's root, judged by the grant the key holds
+    // now: with the grant gone, the node names the cure and does not boot.
+    let boot = verify_init_completion(&state)
+        .expect_err("a root signed by a key that holds no grant is not read");
+    assert!(
+        format!("{boot:#}").contains("completion_root_signer_unrecorded"),
+        "{boot:#}"
+    );
 }
 
 #[test]

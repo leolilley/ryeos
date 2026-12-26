@@ -713,8 +713,9 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
     sealed
 }
 
-/// Log `key`'s grant file as it stands, unless the log already holds it.
-fn log_grant_as_it_stands(
+/// Log `key`'s grant file as it stands, unless the log already holds it: what
+/// an offline grant operation does when it issues a grant to a stopped node.
+pub fn log_grant_as_it_stands(
     state_path: &Path,
     key: &Ed25519SigningKey,
     node: &Ed25519SigningKey,

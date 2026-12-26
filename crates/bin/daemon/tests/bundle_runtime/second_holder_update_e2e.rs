@@ -111,8 +111,17 @@ async fn update(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_holder_of_the_replace_grant_runs_an_update_to_its_end_and_the_node_boots() {
+    // The second holder: a key the node was not initialized with, named as a
+    // second holder at first init, so its grant is written and logged at
+    // genesis as `ryeos init --holder` leaves it.
+    let second_dir = tempfile::tempdir().expect("temporary second holder");
+    let key_path = second_dir.path().join("second-key.pem");
+    let second = ryeos_node_runtime::identity::NodeIdentity::create(&key_path)
+        .expect("create the second holder's key");
+    let second_fingerprint =
+        ryeos_engine::trust::compute_fingerprint(&second.signing_key().public_key());
     let (mut b, fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
-        common::fast_fixture::log_genesis_for_operator(state_path)
+        common::fast_fixture::log_genesis_for_holders(state_path, &[second.signing_key()])
     })
     .await
     .expect("start the node");
@@ -121,26 +130,7 @@ async fn a_second_holder_of_the_replace_grant_runs_an_update_to_its_end_and_the_
     let initial = ryeos_node::init::verify_init_completion(&app_root)
         .expect("the completion verifies")
         .expect("a completion exists");
-
-    // The second holder: a key the node was not initialized with, granted the
-    // replace scope and nothing else.
-    let second_dir = tempfile::tempdir().expect("temporary second holder");
-    let key_path = second_dir.path().join("second-key.pem");
-    let second = ryeos_node_runtime::identity::NodeIdentity::create(&key_path)
-        .expect("create the second holder's key");
-    let second_fingerprint =
-        ryeos_engine::trust::compute_fingerprint(&second.signing_key().public_key());
     assert_ne!(second_fingerprint, initial.operator_fingerprint);
-    let scope = ryeos_node::offline_operation::table::lookup("node.bundle.replace")
-        .expect("the replace operation")
-        .scope();
-    common::fast_fixture::write_authorized_key_with_scopes(
-        &app_root,
-        second.signing_key(),
-        &fixture.node,
-        &[scope.as_str()],
-    )
-    .expect("grant the second key the replace scope");
     // The grant says what the key may do; the signer registry says whose
     // signatures the node trusts. A key that signs the node's documents needs
     // both.

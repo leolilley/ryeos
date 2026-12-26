@@ -63,9 +63,8 @@ pub(crate) fn rotation_record(
     node_key: &PublicKey,
     request_digest: &str,
 ) -> Result<RotationRecord> {
-    let log = AuthorityLog::open_read(app_root, node_key).map_err(|error| {
-        anyhow!("{ROTATION_UNRECORDED}: the authority log does not read: {error:#}")
-    })?;
+    let log = AuthorityLog::open_read(app_root, node_key)
+        .context("read the authority log for the rotation's record")?;
     let entry = rotation_entry(&log, request_digest)?.ok_or_else(|| {
         anyhow!("{ROTATION_UNRECORDED}: the log holds no rotation for request {request_digest}")
     })?;
@@ -121,9 +120,25 @@ fn root_signer_key(
     resuming: Option<&str>,
     logged: bool,
 ) -> Result<PublicKey> {
-    let log = AuthorityLog::open_read(app_root, node_key).map_err(|error| {
-        anyhow!("{GRANT_UNRECORDED}: the authority log does not read: {error:#}")
-    })?;
+    // A log that is absent holds no entry. A log that is there and does not
+    // read is a fault with its own cause, not a finding that the grant is
+    // unrecorded.
+    let log = match AuthorityLog::open_read(app_root, node_key) {
+        Ok(log) => log,
+        Err(_)
+            if std::fs::symlink_metadata(ryeos_node_runtime::authority_log::authority_log_dir(
+                app_root,
+            ))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            bail!(
+                "{GRANT_UNRECORDED}: the node has no authority log, so it holds no grant of the signer"
+            );
+        }
+        Err(error) => {
+            return Err(error).context("read the authority log to judge the completion's root");
+        }
+    };
     match (authority, rotation) {
         (
             Authority::Key {

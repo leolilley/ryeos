@@ -125,6 +125,18 @@ async fn standalone_service_under_the_full_role_is_admitted_by_custody() {
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
     )
     .expect("write the operator's grant naming the full role");
+    // The grant is in the authority log, as an offline operation leaves it.
+    let operator_key = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(harness.app_root.clone())
+            .operator_signing_key_path(),
+    )
+    .expect("the operator's key");
+    ryeosd::test_support::fast_fixture::log_grant_as_it_stands(
+        &harness.app_root,
+        &operator_key,
+        &harness.fixture.node,
+    )
+    .expect("log the operator's grant");
 
     let out = harness
         .run_service("service:projection/rebuild", None)

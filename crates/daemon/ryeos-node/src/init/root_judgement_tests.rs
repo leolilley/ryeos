@@ -269,6 +269,20 @@ fn a_node_with_no_authority_log_refuses_a_root_typed() {
     assert!(text.contains(GRANT_UNRECORDED), "{text}");
 }
 
+#[test]
+fn an_authority_log_that_does_not_read_is_a_failure_with_its_cause_not_an_unrecorded_grant() {
+    let node = Node::new();
+    let holder = Ed25519SigningKey::from_seed(&[3; 32]);
+    let digest = node.grant(&holder, &["*"]);
+    let log = ryeos_node_runtime::authority_log::authority_log_dir(node.path());
+    std::fs::remove_dir_all(&log).unwrap();
+    // The log's place is taken by a plain file: there, and not a log.
+    std::fs::write(&log, b"not a log").unwrap();
+    let text = refused(node.judge(&key_root(&holder, &digest), None));
+    assert!(!text.contains(GRANT_UNRECORDED), "{text}");
+    assert!(text.contains("read the authority log"), "{text}");
+}
+
 /// A rotation of `old` to `new` under `request`, applied as the node applies one.
 fn rotate(node: &Node, old: &Ed25519SigningKey, new: &Ed25519SigningKey, request: &SignedRequest) {
     let lock = StateLock::acquire(&default_lock_path(node.path())).unwrap();
