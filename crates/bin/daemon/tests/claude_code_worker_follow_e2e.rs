@@ -1865,6 +1865,29 @@ async fn a_changed_executable_is_refused_typed(sidecar: bool, continuation: bool
         "graph run {status}: {body:#}"
     );
     let result = &body["result"];
+    if sidecar {
+        // A changed sidecar is refused when the follow is admitted, before the
+        // parent suspends, so the refusal is the follow step's failure: the
+        // graph's `on_error` branch runs and reads the daemon's own code, as
+        // the platform's, from `state._outcome` (the graph here names one).
+        let probe = &result["result"]["result"]["probe"];
+        anyhow::ensure!(
+            probe["route"] == json!("recovered")
+                && probe["outcome_dump"]["failure_code"] == json!(EXECUTOR_IDENTITY_CHANGED)
+                && probe["outcome_dump"]["failure_origin"] == json!("platform"),
+            "a changed sidecar must reach `on_error` with its typed code: {body:#}"
+        );
+        let events = daemon.principal_events().await;
+        anyhow::ensure!(
+            contacting_facts(&events) == contacting_before,
+            "the refused turn wrote a contacting fact"
+        );
+        anyhow::ensure!(
+            candidate_facts(&events) == candidates_before,
+            "the refused turn left candidate facts"
+        );
+        return Ok(());
+    }
     anyhow::ensure!(
         result["status"] == json!("failed") && result["success"] == json!(false),
         "a substituted executable must fail the turn: {body:#}"
