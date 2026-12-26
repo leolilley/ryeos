@@ -186,18 +186,21 @@ async fn a_group_member_refused_at_launch_is_a_failed_member_under_a_continue_po
     assert_eq!(starts_of(&events, "recover"), 0, "{events:#?}");
     let mut records = Vec::new();
     error_records(&result, &mut records);
-    assert_eq!(
-        records.len(),
-        1,
-        "one failed member, one record: {result:#}"
-    );
-    let record = records[0];
-    assert!(record["step"].is_number(), "{record:#}");
-    assert_eq!(record["node"], "fan", "{record:#}");
     assert!(
-        record["error"]
-            .as_str()
-            .is_some_and(|text| text.contains(CODE)),
-        "the record's text names the refusal's code: {record:#}"
+        !records.is_empty(),
+        "a failed member leaves an error record: {result:#}"
     );
+    // The same record is held by the node's receipt and the thread's result,
+    // so every one found must be the one failed member's.
+    for record in &records {
+        assert!(record["step"].is_number(), "{record:#}");
+        assert_eq!(record["node"], "fan", "{record:#}");
+        assert!(
+            record["error"]
+                .as_str()
+                .is_some_and(|text| text.contains(CODE) && text.contains("follow item")),
+            "the record's text names the refusal's code: {record:#}"
+        );
+        assert_eq!(record["fanout"]["failed"], 1, "{record:#}");
+    }
 }
