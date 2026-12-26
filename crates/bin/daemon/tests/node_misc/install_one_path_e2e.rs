@@ -77,29 +77,6 @@ fn init(app_root: &Path, home: &Path, key: &Path, profile: &str) {
     assert!(output.status.success(), "init failed: {}", printed(&output));
 }
 
-/// The registration without its signature line, and the admission record, as
-/// a node left them, with the node's own root path replaced.
-fn left_behind(app_root: &Path) -> (String, serde_json::Value) {
-    let ai = app_root.join(ryeos_engine::AI_DIR);
-    let root = text(app_root);
-    let registration = std::fs::read_to_string(ai.join(format!("node/bundles/{BUNDLE}.yaml")))
-        .expect("the bundle's registration");
-    let registration = registration
-        .split_once('\n')
-        .map_or("", |(_, rest)| rest)
-        .replace(root, "<app-root>");
-    let record = std::fs::read_to_string(ai.join(format!("node/bundle-admissions/{BUNDLE}.json")))
-        .expect("the bundle's admission record")
-        .replace(root, "<app-root>");
-    // The record is signed by the node: the signature line carries a time and
-    // the node's signature, the body is what the install admitted.
-    let mut record: serde_json::Value =
-        serde_json::from_str(&lillux::signature::strip_signature_lines(&record))
-            .expect("the admission record is JSON");
-    record["installer"] = "<first holder>".into();
-    (registration, record)
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn init_and_bundle_install_leave_the_same_registration_and_admission_record() {
     common::require_bundles_prepared(&["core"]).expect("bundles prepared");
@@ -130,8 +107,10 @@ async fn init_and_bundle_install_leave_the_same_registration_and_admission_recor
         printed(&installed)
     );
 
-    let (init_registration, init_record) = left_behind(by_init.path());
-    let (install_registration, install_record) = left_behind(&node.state_path);
+    let (init_registration, init_record) =
+        common::bundle_left_behind::left_behind(by_init.path(), BUNDLE);
+    let (install_registration, install_record) =
+        common::bundle_left_behind::left_behind(&node.state_path, BUNDLE);
     assert_eq!(
         init_registration, install_registration,
         "the registration differs between init and bundle install"

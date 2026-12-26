@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:02Z:3ae83f0bc242c7c37f7a0747ae03ea6bace2604c7f547cbbbda7ad54ed7328e8:ed25519.y4F0pJ3KBsX8Ooofj0b/qQN/QEnAZlrXgS4JvFwoXF6HMK/pN+EnprynkMjyuAe3SshPECZ5G+NfTgsZQV31Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-26T10:06:53Z:5b7b26890e34e4a83161519b9d51066c903bb801d3e94aad37f23c73316cada5:ed25519.4uaL6Gh04Bv5tbGH2qipgZah5T7LM1YBJk9o6ljDPugmsYTiWmh+9pyp5RPBs78IKWa3Mysz7dTe4Gq92doLCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [models, providers, routing, tiers, llm]
@@ -171,7 +171,7 @@ the same snapshot as one without. When the effort came from the provider's
 `default`, that effort is what is sealed, so what was judged is what runs. A thread's effort is fixed by its sealed
 binding and the hash-pinned provider config, so changing a provider's `default`
 later never moves a running thread or a plain continuation; only a new launch,
-or an operator rebind, judges the current config again.
+or a rebind, judges the current config again.
 
 An effort variant of a model is its own signed binding item (for example one
 binding for a tier at `high` and another at `max`). Each is a separate option
@@ -185,7 +185,7 @@ or `order`, and a binding that carries `max_effort`, as unknown keys.
 
 `models.options` reads the model a thread or an item runs with and the model
 choices that can replace it. It changes nothing. State exactly one of
-`thread_id` (a thread you own) or `item_ref`; naming neither or both is refused
+`thread_id` (a thread your scope reaches) or `item_ref`; naming neither or both is refused
 with `model_options_target_required`; an `item_ref` that is not a canonical
 reference is refused with `model_options_item_ref_invalid`. It needs the capability
 `ryeos.execute.service.models/options`.
@@ -195,11 +195,11 @@ reference is refused with `model_options_item_ref_invalid`. It needs the capabil
   never the routing as it is now; for an item they come from the item's own
   `model` block resolved against the routing a launch would read. An item with
   no `model` block says `current_unavailable: model_comes_from_the_binding`.
-- `choices` has one row per signed model binding item the runtime lets an
-  operator rebind. Each row has an opaque `option_id`, `tier`, `provider`,
-  `model`, `context_window` and `enabled`. A disabled row carries a `reason`:
-  `rebind_operator_only` (every row, for a caller who is not the operator),
-  `not_executable_by_caller`, `model_tier_not_found`, `binding_unresolvable`,
+- `choices` has one row per signed model binding item the runtime lets a
+  continuation rebind. Each row has an opaque `option_id`, `tier`, `provider`,
+  `model`, `context_window` and `enabled`. Every caller sees the same reasons:
+  who may rebind is a capability judged when the rebind is asked for (below).
+  A disabled row carries a `reason`: `not_executable_by_caller`, `model_tier_not_found`, `binding_unresolvable`,
   `model_target_invalid` or `model_context_window_invalid` (the binding's
   `model` block carries a value the launch refuses: a `reasoning` block with an
   unknown key, a blank or over-long provider or model name, a model name with
@@ -217,43 +217,51 @@ reference is refused with `model_options_item_ref_invalid`. It needs the capabil
   detail) or `context_window_below_carry_minimum` (the window is under
   `carry_minimum`, the signed floor for a rebind). A runtime whose binding is signed
   `continuation_rebind: never` (the default when the field is absent) lets no
-  one replace the model, the operator included: the read says
-  `rebindable: false` and lists no choices, and the judgement behind that is
-  the code `continuation_rebind_never`.
+  one replace the model: the read says `rebindable: false` and lists no
+  choices, and the judgement behind that is the code
+  `continuation_rebind_never`. A thread admitted under a contract that states
+  the binding with the word read before `by_capability` says the same, with
+  the code `continuation_rebind_old_word`.
 - `applies` is `next_continuation` for a thread that has not settled, since it
   keeps its model until its next continuation, and `now` otherwise.
 
 The provider and model names are copied from the signed routing. A routing
 that is absent or invalid is refused with `model_routing_missing` or
-`model_routing_invalid`, never answered with an empty list. A thread you do not
-own is not found. No cost or spend is returned.
+`model_routing_invalid`, never answered with an empty list. A thread your
+scope does not reach is not found: the service item names the thread's owner,
+and the gate judges it. No cost or spend is returned.
 
 ### Rebinding the model of a continuation
 
 A continuation that names a different model at the `model` ref binding is
 checked before any successor thread exists, and refused with a typed code:
 
-- `rebind_operator_only` (HTTP 403): the caller is not the operator. It is
-  judged on the names the request asks to replace, before anything about their
-  values is read: what the thread's sealed runtime contract declares as
-  `continuation_rebind` for each name decides. `operator` means only the
-  operator may replace it, so any other caller is refused this way, whatever
-  the value is (an offered choice, the current binding, a malformed reference).
-  `never`, or a name the contract does not declare, means no one may replace
-  it, and the refusal is `continuation_rebind_never` (HTTP 403) for everyone,
-  the operator included. The refusal says nothing about the thread or the
-  choices.
+- `service_cap_denied` (HTTP 403), naming
+  `ryeos.execute.service.threads/input.rebind`: a request to `threads.input`
+  whose `target` carries a `rebind` field, whatever it holds, needs that
+  capability at the thread's owner, besides the follow-up act. The service
+  gate judges it before anything about the thread or the values is read, so
+  the refusal says nothing about the thread or the choices.
+- `continuation_rebind_never` (HTTP 403): the thread's sealed runtime contract
+  declares the name `never`, or does not declare it. It is judged on the names
+  the request asks to replace, before anything about their values is read. A
+  name declared `continuation_rebind: by_capability` may be replaced by a
+  caller the gate admitted.
+- `continuation_rebind_old_word` (HTTP 409): the thread was admitted under a
+  contract that states the name with the word read before `by_capability`.
+  Continue it without a rebind, or launch it afresh.
 - `model_choice_not_offered` (HTTP 409): the model named is not an enabled
   choice in the `models.options` list for that thread. The check is made over
-  the same list, with the same reasons, as that read gives the operator, so a
-  choice shown as disabled there is refused here. The refusal carries the
+  the same list, with the same reasons, as that read gives, so a choice shown
+  as disabled there is refused here. The refusal carries the
   opaque `option_id` of what was named (never the reference) and a `reason`:
   the disabled reason when the choice is listed but disabled, `not_listed`
   when it is not listed or the thread has no sealed model binding, and
-  `continuation_rebind_never` when the runtime lets no one replace the model.
+  `continuation_rebind_never` when the runtime lets no one replace the model
+  (`continuation_rebind_old_word` for a thread sealed with the old word).
 
 A retry of a rebind that already produced its successor is answered from that
-successor. It is still judged by name first (the operator and `never` checks
+successor. It is still judged by name first (the capability and `never` checks
 above apply to the retry too); only the membership check, that the model named
 is an enabled choice in the list, is skipped.
 

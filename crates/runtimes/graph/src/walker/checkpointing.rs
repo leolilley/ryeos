@@ -337,6 +337,7 @@ mod tests {
             step: 3,
             node: "previous".to_string(),
             error: "suppressed".to_string(),
+            code: None,
         }];
 
         let state = json!({"answer": 42});
@@ -417,6 +418,7 @@ mod tests {
                 step,
                 node: "previous".to_string(),
                 error: chunk.clone(),
+                code: None,
             })
             .collect::<Vec<_>>();
         let error_value = serde_json::to_value(&errors).unwrap();

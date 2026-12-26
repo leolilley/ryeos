@@ -41,6 +41,16 @@ fn refusal_400(code: &str, message: String) -> DispatchError {
     }
 }
 
+/// The request value at `path`, kept when it is `null`: what a `present`
+/// clause reads, since a field that exists counts whatever it holds.
+fn field_present<'a>(params: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut current = params;
+    for segment in path.split('.') {
+        current = current.get(segment)?;
+    }
+    Some(current)
+}
+
 /// The request's value at `path`, a dotted path of named fields; `None` when
 /// any step is absent or null.
 fn field_at<'a>(params: &'a Value, path: &str) -> Option<&'a Value> {
@@ -251,8 +261,8 @@ pub(crate) fn target_of(
 }
 
 /// The capabilities the gate requires of this request: the item's own, and
-/// the one its `capability_by_value` clause adds for the request's value. A
-/// clause the node cannot read is the node's refusal (503).
+/// every one its `capability_by_value` clauses add for the request's values.
+/// A clause the node cannot read is the node's refusal (503).
 pub(crate) fn required_for(
     verified: &ryeos_engine::contracts::VerifiedItem,
     params: &Value,
@@ -260,38 +270,42 @@ pub(crate) fn required_for(
     service_ref: &str,
     required_caps: &[String],
 ) -> Result<Vec<String>, DispatchError> {
-    let clause = ryeos_app::service_capability_clause::extract_capability_by_value(
+    let clauses = ryeos_app::service_capability_clause::extract_capability_by_value(
         &verified.resolved.metadata.extra,
     )
     .map_err(|refusal| DispatchError::AuthorityUnavailable {
         service_ref: service_ref.to_owned(),
         cause: format!("{}: {refusal}", refusal.code()),
     })?;
-    needed_under(clause.as_ref(), params, acts.record_named, required_caps)
+    needed_under(&clauses, params, acts.record_named, required_caps)
 }
 
 /// [`required_for`] once the clause is read. A value the clause refuses is
 /// answered 400 naming the field, never the value.
 fn needed_under(
-    clause: Option<&ryeos_app::service_capability_clause::CapabilityByValue>,
+    clauses: &[ryeos_app::service_capability_clause::CapabilityByValue],
     params: &Value,
     record_named: bool,
     required_caps: &[String],
 ) -> Result<Vec<String>, DispatchError> {
     use ryeos_app::service_capability_clause::Applies;
     let mut needed = required_caps.to_vec();
-    let Some(clause) = clause else {
-        return Ok(needed);
-    };
-    if clause.applies == Applies::RecordNamed && !record_named {
-        return Ok(needed);
+    for clause in clauses {
+        if clause.applies == Applies::RecordNamed && !record_named {
+            continue;
+        }
+        // A word a record declares is read only once the caller is judged
+        // for that record: see `declared_for`.
+        if clause.declared_by.is_some() {
+            continue;
+        }
+        let value = if clause.present.is_some() {
+            field_present(params, &clause.request_field)
+        } else {
+            field_at(params, &clause.request_field)
+        };
+        add_required(clause, value, &mut needed)?;
     }
-    // A word a record declares is read only once the caller is judged for
-    // that record: see `declared_for`.
-    if clause.declared_by.is_some() {
-        return Ok(needed);
-    }
-    add_required(clause, field_at(params, &clause.request_field), &mut needed)?;
     Ok(needed)
 }
 
@@ -342,14 +356,16 @@ pub(crate) fn declared_for(
         service_ref: service_ref.to_owned(),
         cause,
     };
-    let clause = ryeos_app::service_capability_clause::extract_capability_by_value(
+    let clauses = ryeos_app::service_capability_clause::extract_capability_by_value(
         &verified.resolved.metadata.extra,
     )
     .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
-    let Some(clause) = clause else {
-        return Ok(None);
-    };
-    let Some(source) = &clause.declared_by else {
+    // An item has at most one clause whose word a record declares: it
+    // resolves one record, the one the gate has judged.
+    let Some((clause, source)) = clauses
+        .iter()
+        .find_map(|clause| clause.declared_by.as_ref().map(|source| (clause, source)))
+    else {
         return Ok(None);
     };
     if clause.applies == Applies::RecordNamed && !acts.record_named {
@@ -368,11 +384,7 @@ pub(crate) fn declared_for(
         _ => Default::default(),
     };
     let mut more = needed.to_vec();
-    add_required(
-        &clause,
-        resolved.word.map(Value::String).as_ref(),
-        &mut more,
-    )?;
+    add_required(clause, resolved.word.map(Value::String).as_ref(), &mut more)?;
     Ok(Some((more, resolved.at)))
 }
 
