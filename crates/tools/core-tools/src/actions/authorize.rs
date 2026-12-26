@@ -419,7 +419,45 @@ pub fn run_authorize_client_with_authority(
             .context("semantic authorized-key conversion requires stopped-node authority")?
             .ensure_protects_app_root(&params.app_root)?;
     }
-    reconcile_client_grant(params, terms, node_identity, auth_dir)
+    let (_, result, _) =
+        reconcile_client_grant(params, terms, node_identity, auth_dir, Write::Publish)?;
+    Ok(result)
+}
+
+/// A live client grant worked out but not written: the reconcile plan the
+/// act applier writes with its log entry, the result to answer with once it
+/// is written, and the identity the grant is held by.
+pub struct PlannedClientGrant {
+    pub plan: ryeos_node_runtime::identity::AuthorizedKeyReconcilePlan,
+    pub result: AuthorizeClientResult,
+    pub holder: ryeos_node_runtime::identity::PrincipalId,
+}
+
+/// [`run_authorize_client_with_authority`]'s judgement and signed bytes for
+/// a running node, writing nothing: the live handler hands the plan to the
+/// act applier. A semantic conversion needs the stopped node and is refused.
+pub fn plan_authorize_client(
+    params: AuthorizeClientParams,
+    terms: &ryeos_node_runtime::identity::GrantTerms,
+    node_identity: &ryeos_node_runtime::identity::NodeIdentity,
+    auth_dir: &std::path::Path,
+) -> Result<PlannedClientGrant> {
+    if params.allow_semantic_conversion {
+        bail!("semantic authorized-key conversion requires stopped-node authority");
+    }
+    let (plan, result, holder) =
+        reconcile_client_grant(params, terms, node_identity, auth_dir, Write::Plan)?;
+    Ok(PlannedClientGrant {
+        plan: plan.context("a planned grant carries its plan")?,
+        result,
+        holder,
+    })
+}
+
+/// Whether a client grant reconcile publishes the grant or only plans it.
+enum Write {
+    Publish,
+    Plan,
 }
 
 fn acquire_semantic_conversion_lock(
@@ -446,7 +484,12 @@ fn reconcile_client_grant(
     terms: &ryeos_node_runtime::identity::GrantTerms,
     node_identity: &ryeos_node_runtime::identity::NodeIdentity,
     auth_dir: &std::path::Path,
-) -> Result<AuthorizeClientResult> {
+    write: Write,
+) -> Result<(
+    Option<ryeos_node_runtime::identity::AuthorizedKeyReconcilePlan>,
+    AuthorizeClientResult,
+    ryeos_node_runtime::identity::PrincipalId,
+)> {
     if params.subject != AuthorizeClientSubject::LocalClient && params.allow_wildcard {
         bail!("remote grants require exact, non-wildcard scopes");
     }
@@ -457,10 +500,11 @@ fn reconcile_client_grant(
     // The grant is held by the identity the authorized key acts for.
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(&params.app_root)
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
+    let holder = ryeos_node_runtime::identity::identity_of_key(&trust, &fp)?;
     let content = ryeos_node_runtime::identity::GrantContent {
         conditions: params.conditions.clone(),
         ..ryeos_node_runtime::identity::GrantContent::direct_any(
-            ryeos_node_runtime::identity::identity_of_key(&trust, &fp)?,
+            holder.clone(),
             params.label.as_str(),
             &params.scopes,
         )
@@ -486,23 +530,52 @@ fn reconcile_client_grant(
             ryeos_node_runtime::identity::AuthorizedKeySubject::RemotePrincipal { origin_site_id }
         }
     };
-    let (path, dropped_scopes, transition) =
-        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes_for_subject(
-            auth_dir,
-            &fp,
-            &key_b64,
-            &content,
-            &now,
-            terms,
-            node_identity,
-            wildcard,
-            params.merge,
-            identity_subject,
-            params.allow_semantic_conversion,
-        )
-        .context("failed to write authorized-key TOML")?;
+    let (plan, path, dropped_scopes, transition) = match write {
+        Write::Publish => {
+            let (path, dropped, transition) =
+                ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes_for_subject(
+                    auth_dir,
+                    &fp,
+                    &key_b64,
+                    &content,
+                    &now,
+                    terms,
+                    node_identity,
+                    wildcard,
+                    params.merge,
+                    identity_subject,
+                    params.allow_semantic_conversion,
+                )
+                .context("failed to write authorized-key TOML")?;
+            (None, path, dropped, transition)
+        }
+        Write::Plan => {
+            let mut plan = ryeos_node_runtime::identity::plan_authorized_key_reconcile_for_subject(
+                auth_dir,
+                &fp,
+                &key_b64,
+                &content,
+                &now,
+                terms,
+                node_identity,
+                wildcard,
+                params.merge,
+                identity_subject,
+                params.allow_semantic_conversion,
+            )
+            .context("failed to work out the authorized-key TOML")?;
+            let dropped = std::mem::take(&mut plan.dropped);
+            let transition = plan.transition.clone();
+            (
+                Some(plan),
+                auth_dir.join(format!("{fp}.toml")),
+                dropped,
+                transition,
+            )
+        }
+    };
 
-    Ok(AuthorizeClientResult {
+    let result = AuthorizeClientResult {
         fingerprint: fp,
         path,
         dropped_scopes,
@@ -513,7 +586,8 @@ fn reconcile_client_grant(
             .map(|class| class.as_str().to_string()),
         previous_origin_site_id: transition.previous_origin_site_id,
         principal_class: transition.principal_class.as_str().to_string(),
-    })
+    };
+    Ok((plan, result, holder))
 }
 
 pub fn run_mint_admission_token(

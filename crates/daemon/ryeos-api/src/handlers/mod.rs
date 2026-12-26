@@ -71,6 +71,7 @@ pub mod external_execution_status;
 pub mod federated_follow;
 pub mod federation_capabilities;
 pub mod federation_heads_list;
+pub(crate) mod grant_acts;
 pub(crate) mod grant_schedules;
 pub(crate) mod grant_terms;
 pub mod grants_list;
