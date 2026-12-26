@@ -365,6 +365,19 @@ impl Walker {
         )
         .await;
 
+        // A follow the daemon refused, ending the graph with no `on_error`,
+        // fails it with the refusal's own code, from the same outcome object a
+        // redirect would put in `state._outcome`.
+        let refused_failure = if emit_started {
+            None
+        } else {
+            worker_outcome.as_ref().and_then(|outcome| {
+                super::follow::member_failure(
+                    outcome,
+                    Some(format!("node '{current}' failed: {error}").as_str()),
+                )
+            })
+        };
         if let Some(worker_outcome) = worker_outcome
             && !matches!(next_on_error, NextOnError::PolicyFail)
         {
@@ -481,7 +494,7 @@ impl Walker {
                     output: None,
                     guard,
                     inputs,
-                    failure: None,
+                    failure: refused_failure,
                 })
                 .await
             }
