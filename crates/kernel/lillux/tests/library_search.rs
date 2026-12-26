@@ -306,3 +306,27 @@ fn the_filesystem_view_reads_the_running_systems_loader_for_this_test() {
         LibraryVerdict::Missing { .. }
     ));
 }
+
+#[test]
+fn another_loader_is_not_judged() {
+    let mut musl = program(&["libx.so"]);
+    musl.interpreter = Some("/lib/ld-musl-x86_64.so.1");
+    assert!(matches!(
+        judge(&musl.build(), Path::new("/app"), &config(), &host_with(&[])),
+        LibraryVerdict::Uncertain(_)
+    ));
+}
+
+#[test]
+fn an_enclosure_that_shows_nothing_refuses_a_dynamic_program_by_its_interpreter() {
+    let bytes = program(&["libx.so"]).build();
+    let LibraryVerdict::Missing { kind, .. } = judge(
+        &bytes,
+        Path::new("/app"),
+        &LoaderConfig::glibc_defaults(),
+        &lillux::library_search::EmptyView,
+    ) else {
+        panic!("a dynamic program has no loader in an empty view");
+    };
+    assert_eq!(kind, MissingKind::Interpreter);
+}

@@ -65,6 +65,16 @@ impl LoaderHost for FilesystemView {
     }
 }
 
+/// A view that shows nothing: the filesystem of an enclosure that mounts no
+/// system directory.
+pub struct EmptyView;
+
+impl LoaderHost for EmptyView {
+    fn file(&self, _path: &Path) -> HostFile {
+        HostFile::Absent
+    }
+}
+
 /// What the loader searches besides the program's own tables.
 pub struct LoaderConfig {
     /// The session's `LD_LIBRARY_PATH`, split on `:`.
@@ -73,6 +83,21 @@ pub struct LoaderConfig {
     pub cache_path: PathBuf,
     /// The loader's directories after the cache.
     pub default_dirs: Vec<PathBuf>,
+}
+
+impl LoaderConfig {
+    /// The glibc loader's own cache and default directories, with no
+    /// `LD_LIBRARY_PATH`.
+    pub fn glibc_defaults() -> Self {
+        Self {
+            ld_library_path: Vec::new(),
+            cache_path: PathBuf::from("/etc/ld.so.cache"),
+            default_dirs: ["/lib64", "/usr/lib64", "/lib", "/usr/lib"]
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
+        }
+    }
 }
 
 /// One thing the loader could not find.
@@ -186,6 +211,17 @@ pub fn judge(
         }
     };
     let mut uncertain: Option<String> = None;
+    if let Some(interpreter) = &linkage.interpreter {
+        // Only the glibc loader's search rules are known here; another loader
+        // (musl reads its own path files) is not judged.
+        let base = Path::new(interpreter)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !(base.starts_with("ld-linux") || base.starts_with("ld64.so") || base == "ld.so") {
+            return LibraryVerdict::Uncertain(format!("{interpreter} is not a glibc loader"));
+        }
+    }
     let interpreter_name = linkage.interpreter.clone();
     if let Some(interpreter) = &interpreter_name {
         match host.file(Path::new(interpreter)) {
