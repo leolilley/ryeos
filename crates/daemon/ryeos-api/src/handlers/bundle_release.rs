@@ -3441,6 +3441,12 @@ fn input_inspect_handler(
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
         let request: InputInspectRequest = crate::handler_error::parse_request(params)?;
+        // A frozen namespace refuses before any work on the request.
+        let policy = state.node_policy.require::<
+            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
+        >()?;
+        let catalog = policy.require_catalog(&request.catalog_namespace)?;
+        catalog.ensure_not_frozen()?;
         let root = std::path::PathBuf::from(&request.project_path);
         let (source_generation, _source_context) = resolve_release_source_generation(
             &root,
@@ -3449,11 +3455,6 @@ fn input_inspect_handler(
             &state,
         )
         .await?;
-        let policy = state.node_policy.require::<
-            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
-        >()?;
-        let catalog = policy.require_catalog(&request.catalog_namespace)?;
-        catalog.ensure_not_frozen()?;
         let ownership = exact_release_payload_ownership(&source_generation, &state)?;
         let inspected = ryeos_app::bundle_publication::admitted_build::inspect_release_input(
             &ownership,
@@ -3532,6 +3533,12 @@ fn generation_build_handler(
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
         let request: GenerationBuildRequest = crate::handler_error::parse_request(params)?;
+        // A frozen namespace refuses before any work on the request.
+        let policy = state.node_policy.require::<
+            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
+        >()?;
+        let catalog = policy.require_catalog(&request.catalog_namespace)?;
+        catalog.ensure_not_frozen()?;
         BundleReleaseOperation::GenerationBuild(request.clone()).validate()?;
         let project = request
             .release_input
@@ -3562,11 +3569,6 @@ fn generation_build_handler(
             request.release_input["authored_manifest"] == serde_json::to_value(authored_manifest)?,
             "release manifest differs from the exact source snapshot"
         );
-        let policy = state.node_policy.require::<
-            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
-        >()?;
-        let catalog = policy.require_catalog(&request.catalog_namespace)?;
-        catalog.ensure_not_frozen()?;
         anyhow::ensure!(
             policy.section_digest()? == request.bundle_publication_policy_section_digest
                 && catalog.trust_epoch == request.trust_epoch,
@@ -3891,6 +3893,12 @@ fn generation_qualify_handler(
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
         let request: GenerationQualifyRequest = crate::handler_error::parse_request(params)?;
+        // A frozen namespace refuses before any work on the request.
+        let policy = state.node_policy.require::<
+            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
+        >()?;
+        let catalog = policy.require_catalog(&request.catalog_namespace)?;
+        catalog.ensure_not_frozen()?;
         BundleReleaseOperation::GenerationQualify(request.clone()).validate()?;
         let project = request
             .release_input
@@ -3905,11 +3913,6 @@ fn generation_qualify_handler(
         let (source_generation, _source_context) =
             resolve_release_source_generation(Path::new(project), source_hash, &context, &state)
                 .await?;
-        let policy = state.node_policy.require::<
-            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
-        >()?;
-        let catalog = policy.require_catalog(&request.catalog_namespace)?;
-        catalog.ensure_not_frozen()?;
         let environment =
             calibrated_catalog_environment(catalog, &source_generation, &context, &state)?;
         let admitted_input =
