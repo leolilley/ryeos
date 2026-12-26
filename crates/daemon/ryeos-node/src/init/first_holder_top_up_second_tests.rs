@@ -75,6 +75,7 @@ fn ceremony(
                 .with_custody(ryeos_node_runtime::condition::KeyCustody::HardwareStore)
         }),
         holders: Vec::new(),
+        node_name: None,
         confirm_first_holder_scope_additions: confirm.map(str::to_owned),
     }
 }

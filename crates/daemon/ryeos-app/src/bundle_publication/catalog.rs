@@ -148,9 +148,13 @@ pub fn inspect_catalog(
         db.read_generic_head_ref(BUNDLE_CATALOG_HEAD_NAMESPACE, catalog_namespace)
     })?;
     let current_hash = head.as_ref().map(|value| value.target_hash.as_str());
-    let candidate = attestation_hash
-        .or(current_hash)
-        .context("catalog head is absent")?;
+    let candidate = attestation_hash.or(current_hash).ok_or_else(|| {
+        crate::handler_error::typed_refusal(
+            "catalog_head_absent",
+            404,
+            "nobody has published to this catalog yet, so it has no head",
+        )
+    })?;
     require_hash(candidate, "catalog publication attestation")?;
     let policy_section_digest = publication_policy.section_digest()?;
     let publisher = format!("fp:{}", catalog_policy.publisher_fingerprint);
@@ -413,9 +417,7 @@ impl CatalogPolicyAuthority for CurrentCatalogPolicyAuthority<'_> {
     fn verify_current_binding(&self, binding: &CatalogPolicyBinding) -> anyhow::Result<()> {
         self.policy.validate()?;
         let catalog = self.policy.require_catalog(&binding.catalog_namespace)?;
-        if catalog.frozen {
-            return Err(ryeos_node_runtime::node_policy::sections::bundle_publication::CatalogUploaderRefusal::Frozen.into());
-        }
+        catalog.ensure_not_frozen()?;
         if binding.policy_section_digest != self.policy_section_digest
             || binding.node_policy_generation_digest != self.node_policy_generation_digest
         {

@@ -150,3 +150,16 @@ async fn an_upload_or_publish_to_a_frozen_catalog_is_refused_with_its_own_code()
     assert_eq!(status, 409, "{body:#}");
     assert_eq!(body["code"], "catalog_namespace_frozen", "{body:#}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_catalog_has_no_head() {
+    let h = start(None).await;
+    let (status, body) = service(
+        &h,
+        "service:bundle-catalog/inspect",
+        json!({ "catalog_namespace": NAMESPACE }),
+    )
+    .await;
+    assert_eq!(status, 404, "{body:#}");
+    assert_eq!(body["code"], "catalog_head_absent", "{body:#}");
+}

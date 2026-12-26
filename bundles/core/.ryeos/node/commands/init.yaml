@@ -1,8 +1,8 @@
-# ryeos:signed:2026-12-25T09:59:13Z:9c9b1e7d2171e598a15ffbdb2e8aacada54a212345fb2439a4eb647276d067b2:ed25519.KlsmXusyoasFsbv4iKnH+IZRlLgOZjKLAzCxw0WfIFBHRbYs/Cakh3SrJLXBGEU+tA74Pq5Tb4PQwf/s+x+VDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T22:42:08Z:45bc563061682cc2095139846cbff5470f34eec949fb225b858e025b181935c5:ed25519.Ihq0wCeS6I17nsx5nwOSDb3RMHwr5NWWn8SllZJX/giGjmO9v3HJVXFmWFR4CfG4ikgzJGxh8FYunFhYakqUBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [init]
 description: Initialize ryeos with an interactive first-contact ceremony
 help:
-  usage: "ryeos init [--non-interactive | --json] [--confirm-plan] [--node-profile <NAME>] [--host-class <NAME>] [--source <DIR>] [--trust-file <FILE>]... [--app-root <DIR>] [OPTIONS]"
+  usage: "ryeos init [--non-interactive | --json] [--confirm-plan] [--node-profile <NAME>] [--host-class <NAME>] [--source <DIR>] [--trust-file <FILE>]... [--node-name <NAME>] [--app-root <DIR>] [OPTIONS]"
   examples:
     - "ryeos init"
     - "ryeos init --non-interactive --confirm-plan"
@@ -54,6 +54,8 @@ help:
       summary: "Where the --operator-key key is held: file or hardware_store; required with --operator-key"
     - flag: --holder
       summary: "Another identity to hold the first grant, as <public key file>=<custody> (repeatable; read only by a first initialization)"
+    - flag: --node-name
+      summary: "A name for the node, signed into its public identity: 1 to 32 lowercase letters, digits or hyphens, starting with a letter. Public to anyone who can reach the node, and only a label. Read only by a first initialization (rename later with `ryeos node rename`); naming the node here skips the interactive prompts"
 dispatch:
   kind: local_handler
   handler: lifecycle_init

@@ -1,7 +1,8 @@
 //! A keyless claim through the shipped `admission/claim` route: a request
 //! that carries no key reaches the claim through the node's no-key role,
 //! and the claim itself decides. A minted token is admitted once; a spent,
-//! an unknown and an expired token each get the same refusal.
+//! an unknown and an expired token each get the same refusal. The admitted
+//! answer carries exactly the claim's public fields.
 
 use std::sync::Arc;
 
@@ -99,6 +100,26 @@ async fn a_keyless_claim_through_the_route_admits_a_minted_token_once_and_refuse
 
     let (status, body) = post_claim(&api, &valid).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // A keyless caller gets the claim's public fields and nothing else: the
+    // grant's label and its granter stay with the node.
+    let keys: std::collections::BTreeSet<&str> = body
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let expected: std::collections::BTreeSet<&str> = [
+        "admitted",
+        "fingerprint",
+        "scopes",
+        "created_at",
+        "principal_class",
+        "origin_site_id",
+        "expires_at",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(keys, expected, "{body}");
     assert_eq!(body["admitted"], true, "{body}");
 
     let mut refusals = Vec::new();

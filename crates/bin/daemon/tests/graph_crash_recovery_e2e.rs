@@ -560,7 +560,7 @@ async fn run_graph_midflight_stop(rollover: bool) {
         "an orderly stop must not end in held custody\n--- daemon stderr ---\n{stderr}"
     );
     assert!(
-        ryeos_node::lifecycle_marker::read_restart_inhibition(&h.state_path)
+        common::restart_record::restart_inhibition_in(&h.state_path)
             .expect("read restart inhibition")
             .is_none(),
         "an orderly end must not inhibit restart"
