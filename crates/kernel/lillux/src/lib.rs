@@ -20,6 +20,7 @@ pub mod identity;
 pub mod inherited_pipes;
 pub mod invocation;
 pub mod json;
+pub mod library_search;
 pub mod local_ipc;
 
 /// Signal numbers applications name when asking Lillux-owned process
