@@ -64,7 +64,7 @@ pub(crate) fn confirm_preflighted_binding_unmoved(
             .node_policy
             .require::<NodeObjectClosurePolicy>()?
             .closure_limits()?;
-        crate::operator_external_content::product_qualification::load_current_qualification_with_key(
+        crate::external_content::product_qualification::load_current_qualification_with_key(
             authority,
             guard,
             limits,
