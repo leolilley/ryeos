@@ -79,6 +79,18 @@ fn head_floor(app_root: &Path, seq: u64) -> Result<(), NodeRoleRecordError> {
     Ok(())
 }
 
+/// A read of the head or the log that failed: an I/O failure of the machine
+/// is unavailable, which a retry may clear; anything else is about what the
+/// head or log holds.
+fn read_failure(error: &anyhow::Error) -> NodeRoleRecordError {
+    let cause = format!("{error:#}");
+    if ryeos_engine::role_source::is_io_failure(error) {
+        NodeRoleRecordError::Unavailable(cause)
+    } else {
+        NodeRoleRecordError::Unreadable(cause)
+    }
+}
+
 fn same_dir(a: &Path, b: &Path) -> bool {
     a == b
         || matches!(
@@ -105,8 +117,7 @@ impl LoggedNodeRoles {
     /// sequence held against the process's floor. No head records nothing.
     fn head_roles(&self) -> Result<BTreeMap<String, String>, NodeRoleRecordError> {
         let dir = super::authority_log_dir(&self.app_root);
-        let Some(head) = super::store::read_head(&dir)
-            .map_err(|error| NodeRoleRecordError::Unreadable(format!("{error:#}")))?
+        let Some(head) = super::store::read_head(&dir).map_err(|error| read_failure(&error))?
         else {
             return Ok(BTreeMap::new());
         };
@@ -131,7 +142,7 @@ fn records_role_in(roles: &BTreeMap<String, String>, name: &str) -> bool {
 pub struct OpenedLogRoles {
     app_root: std::path::PathBuf,
     /// The head's role map, or why the log did not open, its cause kept.
-    roles: std::result::Result<BTreeMap<String, String>, String>,
+    roles: std::result::Result<BTreeMap<String, String>, NodeRoleRecordError>,
 }
 
 impl OpenedLogRoles {
@@ -155,15 +166,13 @@ impl OpenedLogRoles {
             Ok(log) => Self::of(app_root, &log),
             Err(error) => Self {
                 app_root: app_root.to_path_buf(),
-                roles: Err(format!("{error:#}")),
+                roles: Err(read_failure(&error)),
             },
         }
     }
 
     fn roles(&self) -> Result<&BTreeMap<String, String>, NodeRoleRecordError> {
-        self.roles
-            .as_ref()
-            .map_err(|cause| NodeRoleRecordError::Unreadable(cause.clone()))
+        self.roles.as_ref().map_err(Clone::clone)
     }
 }
 

@@ -37,8 +37,12 @@ pub trait NodeRoleRecord: Send + Sync + std::fmt::Debug {
 /// Why a [`NodeRoleRecord`] gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeRoleRecordError {
-    /// The head or log could not be read; the cause is kept.
+    /// The head or log could not be read for a reason that is about what it
+    /// holds; the cause is kept.
     Unreadable(String),
+    /// The head or log could not be read because of an I/O failure of the
+    /// machine at that moment, which a retry may clear; the cause is kept.
+    Unavailable(String),
     /// The head was read and is not one the node signed.
     Untrusted(String),
     /// The head stands behind one this process already verified.
@@ -159,6 +163,10 @@ fn record_refusal(name: &str, file: String, error: NodeRoleRecordError) -> RoleS
             name: name.to_owned(),
             reason: format!("the node's authority log could not be read: {cause}"),
         },
+        NodeRoleRecordError::Unavailable(cause) => RoleSourceRefusal::Unavailable {
+            name: name.to_owned(),
+            reason: format!("the node's authority log could not be read: {cause}"),
+        },
         NodeRoleRecordError::Untrusted(reason) => RoleSourceRefusal::NotLogged {
             name: name.to_owned(),
             file,
@@ -177,7 +185,7 @@ fn record_refusal(name: &str, file: String, error: NodeRoleRecordError) -> RoleS
 
 /// Whether `error` is an I/O failure other than the file's absence: a
 /// condition of the machine at that moment, not of the file.
-fn is_io_failure(error: &anyhow::Error) -> bool {
+pub fn is_io_failure(error: &anyhow::Error) -> bool {
     error
         .chain()
         .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
