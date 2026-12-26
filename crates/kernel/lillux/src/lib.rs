@@ -7,6 +7,7 @@ pub mod custody;
 pub mod descriptor_budget;
 pub mod descriptor_seals;
 pub mod digest;
+pub mod elf_linkage;
 pub mod environment;
 pub mod exec;
 pub mod executable_checks;
@@ -19,6 +20,7 @@ pub mod identity;
 pub mod inherited_pipes;
 pub mod invocation;
 pub mod json;
+pub mod library_search;
 pub mod local_ipc;
 
 /// Signal numbers applications name when asking Lillux-owned process
