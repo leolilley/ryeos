@@ -7,13 +7,14 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ryeos_external_execution::guest_import_authorization::{
     GuestOwnerRuntimeProfile, ObservedGuestRuntime,
 };
+use ryeos_external_execution::guest_owner_start::seal_measured_owner;
 use ryeos_external_execution_contract::guest_import_authorization::{
     MAX_GUEST_IMPORT_AUTHORIZATION_BYTES, MAX_SIGNED_GUEST_OCCURRENCE_ASSIGNMENT_BYTES,
 };
@@ -29,7 +30,6 @@ const RUNTIME_DIRECTORY: &str = "guest-runtime";
 const ACTIVATION_DIRECTORY: &str = "activation";
 const IMPORT_FILE: &str = "signed-import.json";
 const PACKAGE_FILE: &str = "guest-package";
-const OWNER_NAME: &str = "ryeos-external-guest-occurrence-owner";
 
 /// The runtime archive is at most the snapshot producer's bound plus tar
 /// framing; the package is at most the facade's slot bound.
@@ -48,13 +48,6 @@ pub struct Layout {
 impl Layout {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
-    }
-
-    fn owner_program(&self) -> PathBuf {
-        self.root
-            .join(RUNTIME_DIRECTORY)
-            .join("bin")
-            .join(OWNER_NAME)
     }
 }
 
@@ -227,13 +220,14 @@ fn install_runtime(archive: &[u8], root: &lillux::PinnedDirectory) -> Result<()>
 
 /// Verify the staged inputs, install them and start the owner. Returns the
 /// owner's exit code. `account` is the account-transition gate and `exec`
-/// starts the owner; both are injected so tests never switch accounts or
-/// start a process.
+/// starts the owner from the sealed descriptor of the measured owner bytes,
+/// under the profile's owner timeout; both are injected so tests never switch
+/// accounts or start a process.
 pub fn launch(
     layout: &Layout,
     assignment: &[u8],
     account: &dyn Fn(&GuestOwnerRuntimeProfile) -> Result<()>,
-    exec: &mut dyn FnMut(&Path, &[OsString]) -> Result<i32>,
+    exec: &mut dyn FnMut(&lillux::InheritedDescriptorAuthority, &[OsString], f64) -> Result<i32>,
 ) -> Result<i32> {
     ensure!(
         (1..=MAX_SIGNED_GUEST_OCCURRENCE_ASSIGNMENT_BYTES).contains(&assignment.len()),
@@ -265,6 +259,7 @@ pub fn launch(
         "installed runtime differs from the assigned runtime manifest"
     );
     account(observed.profile())?;
+    let owner = seal_measured_owner("modal guest launcher", &observed, &runtime_root, &manifest)?;
 
     let activation = root.create_child(OsStr::new(ACTIVATION_DIRECTORY), 0o700)?;
     activation.set_mode(0o700)?;
@@ -298,16 +293,18 @@ pub fn launch(
         OsString::from("--assignment-b64"),
         OsString::from(URL_SAFE_NO_PAD.encode(assignment)),
     ];
-    exec(&layout.owner_program(), &args)
+    exec(&owner, &args, observed.profile().owner_timeout_seconds())
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
     use std::io::Read as _;
+    use std::path::Path;
 
+    use ryeos_external_execution::guest_owner_start::GuestOwnerNotMeasured;
     use ryeos_external_execution::guest_runtime_product::{
-        produce_guest_owner_runtime, seal_guest_owner_snapshot_upload,
+        OWNER_NAME, produce_guest_owner_runtime, seal_guest_owner_snapshot_upload,
     };
 
     use super::*;
@@ -424,16 +421,35 @@ mod tests {
         }
     }
 
-    fn run(fixture: &Fixture) -> (Result<i32>, Vec<(PathBuf, Vec<OsString>)>) {
+    fn owner_path(fixture: &Fixture) -> PathBuf {
+        fixture
+            .root
+            .path()
+            .join("guest-runtime/bin")
+            .join(OWNER_NAME)
+    }
+
+    /// What a started owner would run: the digest of the bytes behind the
+    /// descriptor, and the arguments.
+    type Started = (String, Vec<OsString>);
+
+    fn started_digest(owner: &lillux::InheritedDescriptorAuthority) -> String {
+        let observation = owner.regular_file_observation().unwrap();
+        owner
+            .digest_regular_file_stable_exact(&observation)
+            .unwrap()
+    }
+
+    fn run(fixture: &Fixture) -> (Result<i32>, Vec<Started>) {
         let calls = RefCell::new(Vec::new());
         let result = launch(
             &Layout::new(fixture.root.path()),
             &fixture.assignment,
             &|_| Ok(()),
-            &mut |program, args| {
+            &mut |owner, args, _| {
                 calls
                     .borrow_mut()
-                    .push((program.to_path_buf(), args.to_vec()));
+                    .push((started_digest(owner), args.to_vec()));
                 Ok(7)
             },
         );
@@ -446,14 +462,8 @@ mod tests {
         let (result, calls) = run(&fixture);
         assert_eq!(result.unwrap(), 7);
         assert_eq!(calls.len(), 1);
-        let (program, args) = &calls[0];
-        assert_eq!(
-            program,
-            &fixture
-                .root
-                .path()
-                .join("guest-runtime/bin/ryeos-external-guest-occurrence-owner")
-        );
+        let (started, args) = &calls[0];
+        assert_eq!(started, &lillux::sha256_hex(b"owner-fixture"));
         assert_eq!(
             args,
             &[
@@ -480,6 +490,58 @@ mod tests {
             )
             .unwrap(),
             b"owner-fixture"
+        );
+    }
+
+    #[test]
+    fn an_owner_changed_after_observation_is_refused_and_never_started() {
+        let fixture = fixture();
+        let calls = RefCell::new(0);
+        let result = launch(
+            &Layout::new(fixture.root.path()),
+            &fixture.assignment,
+            &|_| {
+                let path = owner_path(&fixture);
+                let mut bytes = std::fs::read(&path)?;
+                bytes[0] ^= 1;
+                write(&path, &bytes);
+                Ok(())
+            },
+            &mut |_, _, _| {
+                *calls.borrow_mut() += 1;
+                Ok(0)
+            },
+        );
+        let error = result.unwrap_err();
+        assert!(error.downcast_ref::<GuestOwnerNotMeasured>().is_some());
+        assert_eq!(*calls.borrow(), 0);
+        assert!(!fixture.root.path().join("activation").exists());
+    }
+
+    #[test]
+    fn a_swap_planted_after_the_seal_still_starts_the_measured_bytes() {
+        let fixture = fixture();
+        let started = RefCell::new(Vec::new());
+        let result = launch(
+            &Layout::new(fixture.root.path()),
+            &fixture.assignment,
+            &|_| Ok(()),
+            &mut |owner, _, _| {
+                // The owner is about to start. A swap of the installed path now
+                // cannot change what the sealed descriptor runs.
+                write(&owner_path(&fixture), b"planted-owner");
+                started.borrow_mut().push(started_digest(owner));
+                Ok(0)
+            },
+        );
+        assert_eq!(result.unwrap(), 0);
+        assert_eq!(
+            started.into_inner(),
+            vec![lillux::sha256_hex(b"owner-fixture")]
+        );
+        assert_eq!(
+            std::fs::read(owner_path(&fixture)).unwrap(),
+            b"planted-owner"
         );
     }
 
@@ -567,7 +629,7 @@ mod tests {
             &Layout::new(fixture.root.path()),
             &fixture.assignment,
             &|_| anyhow::bail!("account transition refused"),
-            &mut |_, _| {
+            &mut |_, _, _| {
                 *calls.borrow_mut() += 1;
                 Ok(0)
             },
@@ -585,16 +647,14 @@ mod tests {
             &Layout::new(fixture.root.path()),
             &fixture.assignment,
             &require_administrator_start,
-            &mut |program, args| {
-                calls
-                    .borrow_mut()
-                    .push((program.to_path_buf(), args.to_vec()));
+            &mut |_, args, _| {
+                calls.borrow_mut().push(args.to_vec());
                 Ok(0)
             },
         );
         assert_eq!(result.unwrap(), 0);
         assert_eq!(calls.borrow().len(), 1);
-        assert_eq!(calls.borrow()[0].1.len(), 2);
+        assert_eq!(calls.borrow()[0].len(), 2);
     }
 
     #[test]

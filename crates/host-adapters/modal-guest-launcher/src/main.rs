@@ -12,7 +12,6 @@ mod launch;
 
 use std::ffi::OsString;
 use std::io::Read as _;
-use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{Context as _, Result, ensure};
@@ -21,6 +20,9 @@ use ryeos_external_execution_contract::guest_import_authorization::MAX_SIGNED_GU
 use launch::{Layout, launch, require_administrator_start};
 
 const GUEST_ROOT: &str = "/ryeos";
+
+/// The child descriptor the sealed owner executable is started from.
+const OWNER_EXECUTABLE_FD: u32 = 3;
 
 /// Read the whole assignment, refusing an empty or oversize one.
 fn read_assignment(input: &mut impl std::io::Read) -> Result<Vec<u8>> {
@@ -37,18 +39,43 @@ fn read_assignment(input: &mut impl std::io::Read) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Run the owner with exactly these arguments, no shell, no inherited
-/// environment and no stdin, and report its exit code. The owner is run as a
-/// child rather than replacing this process because Lillux has no
-/// process-replacing exec helper yet.
-fn run_owner(program: &Path, args: &[OsString]) -> Result<i32> {
-    let status = std::process::Command::new(program)
-        .args(args)
-        .env_clear()
-        .stdin(std::process::Stdio::null())
-        .status()
-        .with_context(|| format!("start {}", program.display()))?;
-    Ok(status.code().unwrap_or(1))
+/// Run the sealed owner executable with exactly these arguments, no shell, no
+/// inherited environment and no stdin, and report its exit code. The owner is
+/// run as a child rather than replacing this process because Lillux has no
+/// process-replacing exec helper yet. The child's output is passed on.
+fn run_owner(
+    owner: &lillux::InheritedDescriptorAuthority,
+    args: &[OsString],
+    timeout_seconds: f64,
+) -> Result<i32> {
+    let mut request = lillux::SubprocessRequest {
+        cmd: String::new(),
+        argv0: Some("ryeos-external-guest-occurrence-owner".to_owned()),
+        args: args
+            .iter()
+            .map(|arg| {
+                arg.to_str()
+                    .map(str::to_owned)
+                    .context("owner argument is not UTF-8")
+            })
+            .collect::<Result<_>>()?,
+        cwd: None,
+        envs: Vec::new(),
+        stdin_data: None,
+        timeout: timeout_seconds,
+        limits: None,
+        inherited_fds: Vec::new(),
+        inherited_fd_mappings: Vec::new(),
+        supervised_status: None,
+    };
+    owner
+        .bind_as_subprocess_executable(&mut request, OWNER_EXECUTABLE_FD)
+        .map_err(anyhow::Error::msg)?;
+    let result = lillux::run(request);
+    eprint!("{}", result.stderr);
+    print!("{}", result.stdout);
+    ensure!(!result.timed_out, "the owner timed out");
+    Ok(result.exit_code)
 }
 
 fn run() -> Result<i32> {
