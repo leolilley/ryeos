@@ -3,7 +3,7 @@
 
 Every `"service:<name>` string literal in Rust test code that runs against the shipped bundles
 (`tests/` and `crates/bin/daemon/tests/`) must name a service item under `bundles/*/.ryeos/services/`,
-or carry a `service-name-not-an-item: <reason>` comment on its line or the line above, for a test that
+or carry a `service-name-not-an-item: <reason>` comment (the reason must be there) on its line or the line above, for a test that
 plants or refuses a name on purpose. A stale name compiles (it is a string) and fails only when the test
 runs, which for an ignored test is never. Prints each finding as `file:line: service:<name>` and exits 1.
 Unit-test fixtures under `crates/*/src` name items they build in a temp tree and are not scanned.
@@ -14,7 +14,7 @@ from pathlib import Path
 TOP = Path(__file__).resolve().parents[2]
 SCOPES = ("tests", "crates/bin/daemon/tests")
 LITERAL = re.compile(r'"service:([a-z0-9_/\-]+)')
-MARKER = "service-name-not-an-item:"
+MARKER = re.compile(r"service-name-not-an-item:\s*\S")
 
 
 def tracked(pattern_roots):
@@ -43,7 +43,7 @@ def findings(files=None, items=None):
                 if m.group(1) in items:
                     continue
                 above = lines[number - 2] if number > 1 else ""
-                if MARKER in line or MARKER in above:
+                if MARKER.search(line) or MARKER.search(above):
                     continue
                 out.append(f"{f}:{number}: service:{m.group(1)}")
     return out

@@ -41,6 +41,10 @@ class ServiceNames(unittest.TestCase):
         self.assertEqual(run('call("service:nope"); // service-name-not-an-item: refused on purpose\n'), [])
         self.assertEqual(run('// service-name-not-an-item: refused on purpose\ncall("service:nope");\n'), [])
 
+    def test_a_marker_with_no_reason_does_not_allow_it(self):
+        self.assertEqual(len(run('call("service:nope"); // service-name-not-an-item:\n')), 1)
+        self.assertEqual(len(run('// service-name-not-an-item:   \ncall("service:nope");\n')), 1)
+
     def test_a_marker_two_lines_up_does_not_allow_it(self):
         self.assertEqual(len(run('// service-name-not-an-item: x\n\ncall("service:nope");\n')), 1)
 
