@@ -310,8 +310,16 @@ async fn a_key_that_can_push_but_lacks_the_restore_grant_is_refused_and_the_head
 
     let (status, body) = restore_as(&h, &key, &a, &c).await?;
     ensure!(
-        status >= 400,
-        "a key without the restore grant restored: {status} {body}"
+        status == 403,
+        "a key without the restore grant must be refused 403: {status} {body}"
+    );
+    ensure!(
+        body["error_code"] == "missing_required_capability",
+        "expected missing_required_capability: {body}"
+    );
+    ensure!(
+        body["required_capability"] == "ryeos.execute.service.project/restore",
+        "the refusal must name the project/restore grant: {body}"
     );
     ensure!(
         body["result"]["snapshot_hash"].is_null(),
