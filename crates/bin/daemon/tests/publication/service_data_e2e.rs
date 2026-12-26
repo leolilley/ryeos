@@ -473,6 +473,7 @@ async fn tool_fetch_unknown_ref_errors() {
     let (status, body) = exec(
         &h,
         "tool:ryeos/core/fetch",
+        // service-name-not-an-item: the refusal of a service that does not exist
         json!({"item_ref": "service:does/not/exist"}),
     )
     .await;
