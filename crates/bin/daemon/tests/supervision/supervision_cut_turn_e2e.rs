@@ -562,7 +562,7 @@ async fn a_dedicated_session_command_held_at_the_stop_executes_nothing_and_the_r
 -> Result<()> {
     let stage = "dedicated_command_held";
     let (mut gate, mut child) = common::runtime_phase_cut::RuntimePhaseCutGate::pair(stage)?;
-    let (mut daemon, fixture) = start_node_with(|command| {
+    let (daemon, fixture) = start_node_with(|command| {
         child
             .configure_command(command, stage)
             .expect("configure the held-command channel");
