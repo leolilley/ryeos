@@ -340,6 +340,33 @@ pub fn deliver_queued_act(
     Ok(judgement)
 }
 
+/// Refuse the queued act at `queued_chain_seq` with `code` when it was never
+/// staged (the queue was full, closed or too small). Does nothing for an act
+/// that already has an outcome.
+pub fn refuse_unstaged(
+    state: &AppState,
+    chain_root_id: &str,
+    thread_id: &str,
+    queued_chain_seq: i64,
+    code: &str,
+) -> Result<()> {
+    let _one_at_a_time = JUDGING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (seq, queued, outcome) in read_chain(state, chain_root_id)? {
+        if seq == queued_chain_seq && outcome.is_none() {
+            append(
+                state,
+                chain_root_id,
+                thread_id,
+                ryeos_state::event_types::ACT_OUTCOME,
+                outcome_payload(seq, queued.act, &Judgement::Refused(code.to_owned())),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Close every queued act of `chain_root_id` that has no outcome with a typed
 /// `act_queue_lost` refusal: the staging that would deliver it is gone (the
 /// thread ended, or the node restarted). Nothing is delivered. Returns how many

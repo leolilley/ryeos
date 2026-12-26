@@ -1908,6 +1908,48 @@ fn handle_read_attachment(
     }))
 }
 
+/// Judge each drained input again by the one check, in order. An input is
+/// handed on only when its queued act answers `Delivered`, which it does only
+/// after its outcome is on the chain; a refused input is dropped with its
+/// refusal recorded; an input the node could not judge (and every one behind
+/// it, to keep order) goes back to the front of the queue for the next boundary.
+fn judge_staged_inputs(
+    state: &AppState,
+    chain_root_id: &str,
+    thread_id: &str,
+    drained: Vec<ryeos_state::objects::LiveInput>,
+) -> Result<Vec<ryeos_state::objects::LiveInput>> {
+    use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+    let mut delivered = Vec::new();
+    let mut dropped = 0usize;
+    let mut rest = drained.into_iter();
+    while let Some(input) = rest.next() {
+        let judged = match input.queued_chain_seq {
+            Some(seq) => deliver_queued_act(state, chain_root_id, thread_id, seq),
+            None => Err(anyhow!("a staged operator input has no queued-act record")),
+        };
+        match judged {
+            Ok(Judgement::Delivered) => delivered.push(input),
+            Ok(Judgement::Refused(_)) => dropped += 1,
+            Ok(Judgement::Unavailable(_)) => {
+                let mut held_back = vec![input];
+                held_back.extend(rest);
+                state.live_input.restore_front(thread_id, held_back);
+                break;
+            }
+            Err(error) => {
+                let mut held_back = vec![input];
+                held_back.extend(rest);
+                state.live_input.restore_front(thread_id, held_back);
+                state.live_input.ack_drained(thread_id, dropped);
+                return Err(error.context("judge a staged operator input again"));
+            }
+        }
+    }
+    state.live_input.ack_drained(thread_id, dropped);
+    Ok(delivered)
+}
+
 /// `runtime.poll_input` — poll-and-persist staged operator inputs for a running
 /// thread. The queue is daemon-side scratch; this is the ONLY place a queued
 /// input becomes a durable braid event.
@@ -1932,7 +1974,12 @@ fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<ser
         return Ok(json!({ "inputs": [] }));
     };
 
-    let pending = state.live_input.drain(thread_id);
+    let pending = judge_staged_inputs(
+        state,
+        &detail.chain_root_id,
+        thread_id,
+        state.live_input.drain(thread_id),
+    )?;
     if pending.is_empty() {
         return Ok(json!({ "inputs": [] }));
     }
