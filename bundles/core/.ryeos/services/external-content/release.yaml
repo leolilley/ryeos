@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:54Z:98fc9140050be9040d1e44f9c6274cedf8cdf9504af28117638391570a092582:ed25519.17zMcMm/ayUggGpKjbP5BlzL97WvM1tckHP5MP0w8n4NlFa1y2qj/Dflgp6UO4n7PUt00ESKdWr46E5VQdfADQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T13:39:43Z:6a52b26fef5f06476fae9cfddb0d7c6d213b797a58d26807b5fbadbff6f32479:ed25519.63schr5Oje80n9Aj3Poobf5LqUo2fxX9DK44O2aYerXHqGV1vwFT/hwF2/zrKVrEhQhj6+ulrCW2MRbO43TmDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.release
 owner:
@@ -6,8 +6,8 @@ owner:
 issues_authority: false
 requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/release"]
+exact_grant: true
 schema:
   binding_subject_id: string
 description: "Release a permanent external-content consumer binding for future launch admission"
-# Releases an operator's external-content binding; requires the local configured operator.
 disclosure: {}
