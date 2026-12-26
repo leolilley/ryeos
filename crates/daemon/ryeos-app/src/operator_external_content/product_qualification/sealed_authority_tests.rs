@@ -51,3 +51,31 @@ fn another_principal_is_refused_even_holding_every_sealed_scope() {
         .to_string();
     assert!(refusal.contains("handler fingerprint differs"), "{refusal}");
 }
+
+#[test]
+fn an_unverified_caller_carrying_only_a_grant_is_refused_before_it_is_narrowed() {
+    let mut unverified = HandlerContext::new(
+        "fp:caller".into(),
+        vec!["a".into(), "b".into(), "c".into()],
+        false,
+    );
+    unverified.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+        identity: None,
+        entries: vec![ryeos_runtime::grant_check::GrantEntry {
+            capability: "a".into(),
+            scope: ryeos_runtime::grant_check::Scope::Any,
+            resources: None,
+            conditions: ryeos_runtime::grant_check::Judged::Met,
+            source: ryeos_runtime::grant_check::EntrySource::Role {
+                name: "full".into(),
+            },
+        }],
+    });
+    let refusal = narrowed_to_sealed_authority(&unverified, &sealed(), "site:a", "site:a")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.contains("unverified handler context carries authenticated execution authority"),
+        "{refusal}"
+    );
+}
