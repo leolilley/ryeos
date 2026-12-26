@@ -393,6 +393,61 @@ mod tests {
         assert_eq!(response["live_work"]["cancelled"], serde_json::json!([]));
     }
 
+    /// Revoking is the compromise act: a grant whose role requires notice
+    /// before an end, and does not allow a short one, is revoked at once, and
+    /// the key is refused from then on.
+    #[tokio::test]
+    async fn a_revocation_is_accepted_at_once_under_a_role_that_requires_notice() {
+        let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
+        crate::test_support::start_authority_log(&state);
+        let body = "capabilities: []\nexpiry_required: false\nnotice_before_end_days: 14\ndata_period_days: 30\nallow_short_notice_end: false\nleaver_role: none\n";
+        crate::test_support::plant_node_role(
+            &state,
+            "strict",
+            &lillux::signature::sign_content(body, state.identity.signing_key(), "#", None),
+        );
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[44u8; 32]);
+        let public = key.public_key();
+        let fingerprint = lillux::signature::compute_fingerprint(&public);
+        let mut content = ryeos_node_runtime::identity::GrantContent::for_tests("grantee", &[]);
+        content.roles = vec!["strict".to_owned()];
+        ryeos_node_runtime::identity::create_authorized_key_toml(
+            &state.config.authorized_keys_dir,
+            &fingerprint,
+            &base64::engine::general_purpose::STANDARD.encode(public.raw_bytes()),
+            &content,
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms {
+                expires_at: GrantExpiry::At(4_000_000_000),
+                authorized_by: AuthorizedBy::principal_request(&granter(), None),
+                issued: ryeos_node_runtime::identity::Issuance::for_tests(&granter()),
+            },
+            state.identity.signing_key(),
+        )
+        .unwrap();
+        let state = Arc::new(state);
+
+        let response = handle(request(&fingerprint), context(granter()), state.clone())
+            .await
+            .expect("a revocation is never refused for notice");
+        assert_eq!(response["revoked"][0]["fingerprint"], fingerprint.as_str());
+        assert!(!grant_exists(&state, &fingerprint));
+
+        let error = ryeos_node_runtime::identity::load_verified_authorized_key(
+            &fingerprint,
+            &state.config.authorized_keys_dir,
+            &state.identity,
+        )
+        .expect_err("the revoked key holds nothing");
+        assert_eq!(
+            error
+                .downcast_ref::<ryeos_node_runtime::identity::AuthorizedKeyError>()
+                .map(|typed| typed.code()),
+            Some("grant_revoked"),
+            "{error:#}"
+        );
+    }
+
     #[tokio::test]
     async fn revoke_by_stranger_refused() {
         let (_guard, state) = fixture();
