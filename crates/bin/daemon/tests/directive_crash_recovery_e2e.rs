@@ -1929,9 +1929,11 @@ async fn orderly_stop_with_a_follow_child_launch_in_flight_closes_clean_and_the_
         );
     }
     assert!(
-        ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
-            .expect("read restart inhibition")
-            .is_none(),
+        ryeos_node::lifecycle_marker::read_restart_inhibition(
+            &harness.state_path.join(".ryeos/state")
+        )
+        .expect("read restart inhibition")
+        .is_none(),
         "an orderly end must not inhibit restart"
     );
 
@@ -2099,9 +2101,16 @@ async fn a_refused_stop_names_its_late_task_and_a_start_after_allow_restart_is_s
         said.contains("native_custody_unresolved") && said.contains("allow-restart"),
         "the stop names the refusal and the step: {said}"
     );
-    let record = ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
-        .expect("read restart inhibition")
-        .expect("the refused stop leaves its record");
+    let record = ryeos_node::lifecycle_marker::read_restart_inhibition(
+        &harness.state_path.join(".ryeos/state"),
+    )
+    .expect("read restart inhibition")
+    .unwrap_or_else(|| {
+        panic!(
+            "the refused stop leaves its record; the stop said: {said}\n--- daemon stderr ---\n{}",
+            harness.stderr_so_far()
+        )
+    });
     assert_eq!(record.reason, "native_custody_unresolved");
     assert!(
         record
@@ -2128,9 +2137,11 @@ async fn a_refused_stop_names_its_late_task_and_a_start_after_allow_restart_is_s
         String::from_utf8_lossy(&allowed.stderr)
     );
     assert!(
-        ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
-            .expect("read restart inhibition")
-            .is_none(),
+        ryeos_node::lifecycle_marker::read_restart_inhibition(
+            &harness.state_path.join(".ryeos/state")
+        )
+        .expect("read restart inhibition")
+        .is_none(),
         "allow-restart clears the record"
     );
 
