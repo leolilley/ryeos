@@ -114,6 +114,23 @@ pub fn check_service_limits(
     Ok(())
 }
 
+/// Refuses a service item whose media-type declaration is not exactly what its
+/// handler reads, typed and naming the field.
+pub fn check_service_media_types(
+    service_ref: &str,
+    metadata_extra: &HashMap<String, Value>,
+    read_by_handler: bool,
+) -> Result<(), String> {
+    let limits = ryeos_app::service_registry::extract_service_limits(metadata_extra)
+        .map_err(|error| format!("service_limit_invalid: {service_ref}: {error:#}"))?;
+    ryeos_app::service_media_types::check_service_media_types(
+        metadata_extra,
+        &limits,
+        read_by_handler,
+    )
+    .map_err(|refusal| format!("{}: {service_ref}: {refusal}", refusal.code()))
+}
+
 /// The service namespaces of every installed bundle, read once at start.
 pub struct InstalledServiceNamespaces {
     bundles: Vec<(

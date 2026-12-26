@@ -11,7 +11,9 @@
 //!
 //! A blob larger than the service item's `max_result_bytes` is refused as
 //! `blob_read_over_limit`, naming its size and the limit; no part of it is
-//! sent. The bytes come back base64-encoded.
+//! sent. The bytes come back base64-encoded, labelled with the media type the
+//! item declares for the file's extension (its declared default for a name
+//! with none, and for a read by digest alone).
 
 use std::io::Read as _;
 use std::sync::Arc;
@@ -34,8 +36,12 @@ use ryeos_executor::executor::ServiceAvailability;
 /// The most blob bytes one answer carries, from the signed service item.
 const MAX_RESULT_BYTES_LIMIT: &str = "max_result_bytes";
 
-/// The limits this handler reads from its signed item.
-pub const LIMITS: &[&str] = &[MAX_RESULT_BYTES_LIMIT];
+/// The most extensions the item's `media_types` table may name; read when the
+/// item is loaded.
+const MAX_MEDIA_TYPES_LIMIT: &str = ryeos_app::service_media_types::MAX_MEDIA_TYPES_LIMIT;
+
+/// The limits this handler's signed item declares.
+pub const LIMITS: &[&str] = &[MAX_RESULT_BYTES_LIMIT, MAX_MEDIA_TYPES_LIMIT];
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,9 +155,11 @@ pub async fn handle(
     })
     .await
     .map_err(|e| HandlerError::Internal(format!("blob/read task stopped: {e}")))??;
+    let media_type = ctx.service_media_type(path.as_deref())?;
     let mut answer = json!({
         "digest": digest,
         "size": size,
+        "media_type": media_type,
         "encoding": "base64",
         "data": base64::engine::general_purpose::STANDARD.encode(bytes),
     });

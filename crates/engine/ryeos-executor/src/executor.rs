@@ -359,6 +359,8 @@ fn select_service_handler_context(
     // The bounds the signed item declares for its handler travel with the
     // context, whichever way the context was chosen.
     let limits = ryeos_app::service_registry::extract_service_limits(metadata)?;
+    let media_types =
+        ryeos_app::service_media_types::extract_service_media_types(metadata, &limits)?;
     let context = match ryeos_app::service_registry::extract_ui_dispatch(metadata)? {
         ryeos_app::service_registry::UiDispatchMode::SessionLocal => local_handler_context
             .ok_or_else(|| {
@@ -392,7 +394,9 @@ fn select_service_handler_context(
             }
         }
     }?;
-    Ok(context.with_service_limits(limits))
+    Ok(context
+        .with_service_limits(limits)
+        .with_service_media_types(media_types))
 }
 
 /// The terminal a durable stop intent commits for any later finalizer. A

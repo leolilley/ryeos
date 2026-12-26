@@ -5,3 +5,7 @@ Two new reads answer from the caller's own project head, the tree its last push 
 Detector: none: two new reads; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.tree/list` and `ryeos.execute.service.blob/read` to any key that should read a project head's tree; a grant that holds every capability holds them already. To change a bound, edit `limits` in the service item and sign it; it takes effect at the next start.
+
+## `blob/read` names the media type of the bytes
+
+The answer of `blob/read` gains `media_type`, a label for a reader's screen. It is the type the service's signed item (`media_types`, keyed by lower-case extension) declares for the extension of the requested path, folded to lower case: the text after the last dot of the path's last component, when that dot is neither the first nor the last character. A name with no such extension, an extension the table does not list, and a read by digest alone take the item's `default_media_type`. The bytes are never inspected to choose it. A service item that reads media types must declare both fields and `limits.max_media_types`; one that lacks them, or that declares them without reading them, is refused when the node starts (`service_media_types_missing`, `service_media_types_unread`, `service_media_types_invalid`, `service_media_types_over_limit`). Re-sign any service item of your own that you edit. Existing nodes need no step.

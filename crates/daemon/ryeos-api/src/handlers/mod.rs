@@ -248,6 +248,16 @@ pub fn declared_limits(service_ref: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, limits)| limits)
 }
 
+/// The services whose handler labels what it returns with the media types its
+/// signed item declares.
+const READS_MEDIA_TYPES: &[&str] = &[blob_read::DESCRIPTOR.service_ref];
+
+/// Whether the handler of `service_ref` reads `media_types` and
+/// `default_media_type` from its signed item.
+pub fn reads_media_types(service_ref: &str) -> bool {
+    READS_MEDIA_TYPES.contains(&service_ref)
+}
+
 pub const ALL: &[ServiceDescriptor] = &[
     admission_claim::DESCRIPTOR,
     admission_token::DESCRIPTOR,

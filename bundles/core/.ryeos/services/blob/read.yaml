@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T22:27:37Z:4e0aa39c19f77205f25e06eaa0eb005effc9390ff131fbd40d9161203bd79f2a:ed25519.fW86tsg11ggTvC07CkxnEBsCXyBk065LvLaYYmXvH5wvNjV+eS0rbL0BYwbQZk1ymiT3xtCOmn8HvKGrm4jGDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T09:54:34Z:2a59eb96480add61bdfc2fbe54d5ece7544f175d5e38db68a1a2c4f02087ebbe:ed25519.RU24DDbkjf6yYZzc7ZolvLd0xbNDhm0dlRkPlMb+yQh+x/QI1DSr42DsiX/lCxS1LBx6rZ6lALXGm5LcCxePAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "blob"
 name: "read"
 kind: service
@@ -21,6 +21,39 @@ schema:
 # sent. A change takes effect at the next start.
 limits:
   max_result_bytes: 1048576
+  max_media_types: 64
+# The answer's media_type is a label for a reader's screen; nothing trusts it
+# and the bytes are never inspected to choose it. It is the type declared here
+# for the file's extension: the text after the last dot of the path's last
+# component, when that dot is neither the component's first nor last
+# character, folded to lower case (keys here are lower case, with no dot). A
+# name with no such extension, and a read by digest alone, takes
+# default_media_type. A change takes effect at the next start.
+default_media_type: "application/octet-stream"
+media_types:
+  md: "text/markdown"
+  txt: "text/plain"
+  json: "application/json"
+  yaml: "application/yaml"
+  yml: "application/yaml"
+  toml: "application/toml"
+  html: "text/html"
+  css: "text/css"
+  js: "text/javascript"
+  csv: "text/csv"
+  xml: "application/xml"
+  rs: "text/x-rust"
+  py: "text/x-python"
+  sh: "text/x-shellscript"
+  png: "image/png"
+  jpg: "image/jpeg"
+  jpeg: "image/jpeg"
+  gif: "image/gif"
+  webp: "image/webp"
+  svg: "image/svg+xml"
+  pdf: "application/pdf"
+  gz: "application/gzip"
+  zip: "application/zip"
 description: "Read the bytes of one file in the captured tree at the named project head, by its path (a digest sent beside it must match what the tree holds there) or by a blob digest reachable from the root. A blob over max_result_bytes is refused with its size and the limit"
 # The answer carries the bytes base64-encoded, 4 bytes for every 3, so this cap
 # must stay at least a third above limits.max_result_bytes plus the envelope; a
@@ -32,4 +65,5 @@ disclosure:
     - "/size"
     - "/encoding"
     - "/data"
+    - "/media_type"
   max_result_bytes: 2097152

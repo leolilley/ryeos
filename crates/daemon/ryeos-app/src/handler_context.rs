@@ -292,6 +292,11 @@ pub struct HandlerContext {
     /// and never serialized.
     #[serde(skip)]
     service_limits: crate::service_registry::ServiceLimits,
+    /// The media types the invoked service's signed item declares, when its
+    /// handler labels what it returns. Set only by the executor from the
+    /// verified item; never request input and never serialized.
+    #[serde(skip)]
+    service_media_types: Option<crate::service_media_types::ServiceMediaTypes>,
     /// The thread reader of the browser seat whose compiled binding made this
     /// call, set by that dispatch alone. A core thread read judges the seat
     /// through it instead of its bare key. It is never serialized, never
@@ -337,6 +342,7 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
             arrived_without_a_key: false,
             identity: None,
@@ -374,6 +380,7 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
             arrived_without_a_key: false,
             identity: None,
@@ -412,6 +419,7 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
             arrived_without_a_key: false,
             identity: None,
@@ -451,6 +459,7 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
             arrived_without_a_key: false,
             identity: None,
@@ -773,6 +782,29 @@ impl HandlerContext {
         self.service_limits.get(name).ok_or_else(|| {
             HandlerError::Internal(format!("the service definition declares no `{name}` limit"))
         })
+    }
+
+    /// Install the media types the invoked service's signed item declares.
+    pub fn with_service_media_types(
+        mut self,
+        media_types: Option<crate::service_media_types::ServiceMediaTypes>,
+    ) -> Self {
+        self.service_media_types = media_types;
+        self
+    }
+
+    /// The media type the service's item declares for the file `name`, or its
+    /// declared default when there is no name or no listed extension. A
+    /// handler whose item declares no media types cannot run.
+    pub fn service_media_type(&self, name: Option<&str>) -> Result<String, HandlerError> {
+        self.service_media_types
+            .as_ref()
+            .map(|declared| declared.for_name(name).to_owned())
+            .ok_or_else(|| {
+                HandlerError::Internal(
+                    "the service definition declares no `media_types`".to_owned(),
+                )
+            })
     }
 
     pub fn recorded_service_root_id(&self) -> Option<&str> {
@@ -1104,6 +1136,7 @@ impl HandlerContext {
         // The bounds belong to the service that was invoked, not to whatever
         // the nested execution runs.
         narrowed.service_limits = crate::service_registry::ServiceLimits::default();
+        narrowed.service_media_types = None;
         // A seat reader belongs to the one call its seat made.
         narrowed.seat_reader = None;
         // Nested work is neither the request that launched it nor the

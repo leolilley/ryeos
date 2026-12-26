@@ -228,6 +228,13 @@ async fn a_blob_over_the_limit_is_refused_naming_its_size_and_one_at_the_limit_i
     let (status, body) = call(&harness, &operator, "service:blob/read", at_limit).await?;
     let read = result(status, &body, "blob/read of a blob at the limit")?;
     assert_eq!(read["size"], READ_LIMIT);
+    // The label is the type the item declares for the `.md` extension.
+    assert_eq!(read["media_type"], "text/markdown");
+    // A read by digest alone has no name, so it takes the declared default.
+    let by_digest = json!({"root": root(PROJECT), "digest": read["digest"]});
+    let (status, body) = call(&harness, &operator, "service:blob/read", by_digest).await?;
+    let read = result(status, &body, "blob/read by digest alone")?;
+    assert_eq!(read["media_type"], "application/octet-stream");
 
     // One byte more is refused with its size and the limit, and none of its
     // bytes are sent.
