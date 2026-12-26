@@ -616,7 +616,7 @@ mod tests {
         )
         .await
         .expect("one inside the limit is stored");
-        assert!(stored.get("digest").is_some(), "{stored}");
+        assert!(stored.get("delegation_digest").is_some(), "{stored}");
     }
 
     #[tokio::test]
