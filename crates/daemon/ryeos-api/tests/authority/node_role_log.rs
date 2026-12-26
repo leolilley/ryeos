@@ -143,13 +143,15 @@ fn a_node_signed_role_file_the_log_does_not_record_is_refused() {
 }
 
 #[test]
-fn a_head_that_cannot_be_read_is_unreadable_not_unlogged() {
+fn a_head_that_cannot_be_read_for_the_machine_is_unavailable_not_unlogged() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
     plant(&state, NARROW);
     std::fs::remove_file(head_file(&state)).unwrap();
     std::fs::create_dir(head_file(&state)).unwrap();
     let refused = read(&state).unwrap_err();
-    assert_eq!(refused.code(), "role_unreadable", "{refused}");
+    // An I/O failure of the machine is asked to be retried, not judged as a
+    // head or role that is bad.
+    assert_eq!(refused.code(), "role_unavailable", "{refused}");
     assert!(refused.to_string().contains("head.json"), "{refused}");
 }

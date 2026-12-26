@@ -5,6 +5,7 @@ pub(crate) const NODE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::n
 
 pub mod accounting_reset;
 pub mod apply_authority;
+pub mod bundle_install;
 pub mod bundle_set_apply;
 pub mod bundle_set_update;
 pub mod bundle_set_update_outcome;

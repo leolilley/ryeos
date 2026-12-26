@@ -161,11 +161,11 @@ isolation = "process_scope"
 
 [tests.bundle_staging_apply_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-http-egress", "ryeos-node", "ryeos-node-runtime"]
-paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/daemon/ryeos-api/src/handlers/bundle_list.rs", "crates/daemon/ryeos-api/src/handlers/bundle_stage_clear.rs", "crates/daemon/ryeos-api/src/handlers/remote_bundle_install.rs"]
+paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/daemon/ryeos-node/src/bundle_install/**", "crates/daemon/ryeos-api/src/handlers/bundle_list.rs", "crates/daemon/ryeos-api/src/handlers/bundle_stage_clear.rs", "crates/daemon/ryeos-api/src/handlers/remote_bundle_install.rs"]
 
 [tests.bundle_staging_lane_e2e]
 covers = ["ryeos-api", "ryeos-bundle", "ryeos-engine", "ryeos-http-egress", "ryeos-node", "ryeos-node-runtime"]
-paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/daemon/ryeos-api/src/handlers/stage_lane.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-app/src/bundle_transaction.rs", "crates/engine/ryeos-node-runtime/src/bundle_bootstrap.rs"]
+paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/daemon/ryeos-node/src/bundle_install/**", "crates/daemon/ryeos-api/src/handlers/stage_lane.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-app/src/bundle_transaction.rs", "crates/engine/ryeos-node-runtime/src/bundle_bootstrap.rs"]
 
 [tests.bundle_state_home_e2e]
 covers = ["ryeos-bundle"]
@@ -546,6 +546,10 @@ paths = ["crates/daemon/ryeos-app/src/command_service.rs", "crates/daemon/ryeos-
 covers = []
 paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/supervision.md"]
 
+[tests.supervision_cut_turn_e2e]
+covers = ["lillux", "ryeos-claude-code-adapter", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-session-exec"]
+paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/supervision.md", "crates/bin/daemon/src/uds/server/**", "crates/daemon/ryeos-app/src/app_state_tasks.rs", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
+
 [tests.supervision_waiting_run_e2e]
 covers = ["lillux", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/supervision.md", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
@@ -752,7 +756,7 @@ paths = ["crates/daemon/ryeos-api/src/handlers/system_routes.rs", "crates/daemon
 
 [tests.public_route_install_e2e]
 covers = ["ryeos-bundle"]
-paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/engine/ryeos-engine/src/route_raw.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/public_routes.rs"]
+paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/daemon/ryeos-node/src/bundle_install/**", "crates/engine/ryeos-engine/src/route_raw.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/public_routes.rs"]
 
 [tests.publication_e2e]
 covers = ["ryeos-api", "ryeos-app", "ryeos-engine", "ryeos-node", "ryeos-node-runtime"]
@@ -928,7 +932,7 @@ paths = ["crates/daemon/ryeos-app/src/event_stream.rs", "crates/daemon/ryeos-app
 
 [tests.set_aside_commands_e2e]
 covers = ["ryeos-cli", "ryeos-node"]
-paths = ["crates/daemon/ryeos-node/src/init/bundle_admit.rs", "crates/engine/ryeos-node-runtime/src/bundle_admission/scan.rs"]
+paths = ["crates/daemon/ryeos-node/src/init/bundle_judge.rs", "crates/engine/ryeos-node-runtime/src/bundle_admission/scan.rs"]
 authority = true
 
 [tests.state_span_tree]
@@ -1091,6 +1095,7 @@ paths = [
     "crates/bin/daemon/tests/launch/worker_session_on_pushed_head_e2e.rs",
     "crates/bin/daemon/tests/launch_thread_acts_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
+    "crates/bin/daemon/tests/supervision/supervision_cut_turn_e2e.rs",
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",
     "crates/daemon/ryeos-app/src/dedicated_session_service.rs",
