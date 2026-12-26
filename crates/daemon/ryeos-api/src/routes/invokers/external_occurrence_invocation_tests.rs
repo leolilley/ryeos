@@ -388,3 +388,116 @@ fn a_call_for_an_unplaced_occurrence_logs_no_failure() {
         );
     }
 }
+
+/// An occurrence that was bound and has ended is refused exactly as one the
+/// node never placed: the same status and body byte for byte, nothing written,
+/// no failure logged, for both services and for more than one way to end.
+#[test]
+fn an_ended_placement_is_refused_byte_for_byte_like_an_unplaced_one() {
+    use ryeos_node_runtime::node_policy::sections::caller_roles::{
+        CURRENT_SCHEMA, CallerRolesPolicy, UnknownKeyRoles,
+    };
+    ryeos_engine::skip_without_live_bundles!();
+    let (tmp, _store, mut state) = crate::test_support::build_test_state_with_bundles();
+    state.node_policy = std::sync::Arc::new((*state.node_policy).clone().with_test_record(
+        std::sync::Arc::new(CallerRolesPolicy {
+            schema: CURRENT_SCHEMA,
+            no_key: "channel-live".to_owned(),
+            unknown_key: UnknownKeyRoles {
+                token: None,
+                listed: None,
+                open: None,
+            },
+        }),
+    ));
+    crate::test_support::plant_node_role(
+        &state,
+        "channel-live",
+        &lillux::signature::sign_content(
+            &no_key_role_without(&[]),
+            state.identity.signing_key(),
+            "#",
+            None,
+        ),
+    );
+    ryeos_tracing::test::prime_callsites();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let refused = |service: &ChannelService| {
+        let (answer, capture) = ryeos_tracing::test::capture_full(|| {
+            runtime.block_on(call_as_occurrence(&state, service))
+        });
+        fn failures(span: &ryeos_tracing::test::RecordedSpan) -> usize {
+            span.events
+                .iter()
+                .filter(|event| event.level <= tracing::Level::WARN)
+                .count()
+                + span.children.iter().map(failures).sum::<usize>()
+        }
+        let logged = capture
+            .orphan_events
+            .iter()
+            .filter(|event| event.level <= tracing::Level::WARN)
+            .count()
+            + capture.roots.iter().map(failures).sum::<usize>();
+        assert_eq!(logged, 0, "{}: a failure was logged", service.service);
+        match answer {
+            Err(RouteDispatchError::Structured {
+                code, status, body, ..
+            }) => {
+                assert_eq!(code, "external_channel_no_live_placement", "{body}");
+                assert_eq!(status, 404, "{body}");
+                serde_json::to_vec(&body).unwrap()
+            }
+            other => panic!(
+                "{}: not the typed refusal: {:?}",
+                service.service,
+                other.is_ok()
+            ),
+        }
+    };
+    let services = channel_services();
+    let never_placed: Vec<Vec<u8>> = services.iter().map(&refused).collect();
+    assert_eq!(
+        never_placed[0], never_placed[1],
+        "the two services answer alike"
+    );
+
+    // A placement bound to the occurrence the calls name, then ended.
+    state
+        .state_store
+        .install_unsettled_dedicated_session_allocation("T-placement", "W-ended", "worker-ended")
+        .unwrap();
+    for phase in ["terminated", "quarantined"] {
+        state
+            .state_store
+            .with_runtime_sql_for_test(|connection| {
+                connection.execute(
+                    "UPDATE external_execution_allocation
+                        SET phase=?1,
+                            occurrence_json=REPLACE(occurrence_json,'seeded-occurrence','occurrence-one')
+                      WHERE placement_thread_id='T-placement'",
+                    [phase],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        for (service, baseline) in services.iter().zip(&never_placed) {
+            let before = snapshot(tmp.path());
+            assert_eq!(
+                &refused(service),
+                baseline,
+                "{} ended as {phase}: not the unplaced answer",
+                service.service
+            );
+            assert_eq!(
+                snapshot(tmp.path()),
+                before,
+                "{} ended as {phase}: the refused call wrote",
+                service.service
+            );
+        }
+    }
+}
