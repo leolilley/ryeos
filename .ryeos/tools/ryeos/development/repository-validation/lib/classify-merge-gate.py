@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-26T12:15:47Z:3f0e7155bf78f7c959d7142b355c655ee63cec6f96e6a8ed345886c810bb3c0a:ed25519.pH5HcJV+0tlDcNMs0woTpsjLM/eTbsSpfCXLIiy8DlHUyXIuSX7FDQ+DMp9v2/ntNx2byIVsjexjbU0J7owtDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T12:22:57Z:51d5c66ea7d9baa1dad3410bbd0d03b87c12f3bf0435cff46d14adc743674c34:ed25519.szfYUqUfudDKVOAabV1Yaw0XT66Weca4WSi2rQF0KpZotovZ12RtcOMaYJfdmsi6h6RUxC6sAP/kSxKih1RXCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1231,6 +1231,12 @@ def support_binary_packages(root: Path) -> set[str]:
     return out - {E2E_PACKAGE}
 
 
+def inert_path(root: Path, path: str, whole: set[str]) -> bool:
+    """Whether a changed file selects every daemon test through the whole closure already."""
+    owner = owning_package(root, path)
+    return owner is not None and owner[2] is None and owner[0] in whole
+
+
 def whole_closure(root: Path) -> set[str]:
     """Every package a daemon test can exercise: the daemon's closure (normal, build and dev
     dependencies), the closure of each package the signed payload ownership builds a bundle bin
@@ -1238,11 +1244,7 @@ def whole_closure(root: Path) -> set[str]:
     every daemon test: the map keeps no hand list of which package a test drives."""
     edges = workspace_edges(root, ("dependencies", "build-dependencies", "dev-dependencies"))
     reach: set[str] = set()
-    try:
-        payload = bundle_bin_packages(root)
-    except FileNotFoundError:
-        payload = []  # a tree with no payload ownership builds no bundle bin
-    for package in [E2E_PACKAGE, *payload, *sorted(support_binary_packages(root))]:
+    for package in [E2E_PACKAGE, *bundle_bin_packages(root), *sorted(support_binary_packages(root))]:
         reach |= package_closure(edges, package)
     return reach
 
@@ -1391,12 +1393,19 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         faults.append(f"[tests.{name}] names no test file (expected tests/{name}.rs or a family module {name})")
     files = [f for f in git(root, "ls-files", "-z").decode().split("\0") if f]
     by_path: set[str] = set()
+    try:
+        whole = whole_closure(top)
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+        faults.append(f"the daemon's whole closure cannot be read: {error}")
+        whole = set()
     for name, entry in sorted(coverage.items()):
         for pattern in entry["paths"]:
             regex = glob_regex(pattern)
             matched = [f for f in files if regex.match(f)]
             if not matched:
                 faults.append(f"[tests.{name}] path glob {pattern!r} matches no tracked file")
+            if matched and all(inert_path(top, f, whole) for f in matched):
+                faults.append(f"[tests.{name}] path glob {pattern!r} matches only files of packages in the daemon's whole closure, which already select every test: delete it")
             by_path |= {p for p, d in packages.items() if any(f.startswith(d + "/") for f in matched)}
     try:
         for suite, entry in sorted(load_full_ci(top).items()):
@@ -1436,7 +1445,7 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
     for pattern in readers["fixture_globs"]:
         if not any(glob_regex(pattern).match(f) for f in files):
             faults.append(f"[readers] fixture glob {pattern!r} matches no tracked file")
-    covered = set(whole_closure(top)) | by_path
+    covered = whole | by_path
     gaps = sorted(set(packages) - covered - {E2E_PACKAGE})
     return faults, gaps
 

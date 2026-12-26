@@ -288,6 +288,7 @@ class E2ESelection(unittest.TestCase):
         "crates/bin/daemon/tests/one_e2e.rs": "// e2e\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",
         "crates/bin/daemon/tests/common/mod.rs": "// helper\n",
+        "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml": "payloads:\n  - cargo_package: pkg-a\n",
         "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
     }
 
@@ -318,6 +319,22 @@ class E2ESelection(unittest.TestCase):
 
     def test_a_package_in_the_daemon_closure_selects_every_binary(self):
         self.assertEqual(self.select({"crates/a/src/lib.rs": "pub fn f() { }\n"}), (["one_e2e", "two_e2e"], []))
+
+    def test_a_tree_with_no_payload_ownership_file_is_an_error_not_an_empty_closure(self):
+        root, paths = self.repo({})
+        (Path(root) / "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml").unlink()
+        with self.assertRaises(FileNotFoundError):
+            classify_mod.select_e2e_tests(root, ["crates/a/src/lib.rs"])
+        faults, _ = classify_mod.check_e2e_coverage(root)
+        self.assertTrue(any("whole closure cannot be read" in f for f in faults), faults)
+
+    def test_a_path_glob_over_files_the_whole_closure_already_selects_is_refused(self):
+        bad = self.MAP.replace('[tests.one_e2e]\n', '[tests.one_e2e]\npaths = ["crates/a/src/**"]\n', 1)
+        root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad})
+        faults, _ = classify_mod.check_e2e_coverage(root)
+        self.assertTrue(any("crates/a/src/**" in f and "delete it" in f for f in faults), faults)
+        root, _ = self.repo({})
+        self.assertFalse(any("delete it" in f for f in classify_mod.check_e2e_coverage(root)[0]))
 
     def test_a_binary_the_daemon_tests_name_puts_its_package_in_the_closure(self):
         # pkg-b is not a dependency of the daemon; one test runs its binary by name.
@@ -1066,6 +1083,7 @@ class AuthoritySelection(unittest.TestCase):
         '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
     BASE_FILES = {
+        "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml": "payloads:\n  - cargo_package: pkg-a\n",
         "tests/e2e/init-profiles/check.sh": "# init\n",
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
         "crates/a/Cargo.toml": '[package]\nname = "pkg-a"\nversion = "0"\n',
