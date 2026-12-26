@@ -65,6 +65,9 @@ const MAX_LINKS: u64 = 4096;
 pub(crate) struct ChainRefusal {
     code: &'static str,
     detail: String,
+    /// The refusal reports a failure to read the chain, not what it says. The
+    /// same chain may read fine next time, so this never stops a supervisor.
+    unreadable: bool,
 }
 
 impl ChainRefusal {
@@ -72,7 +75,20 @@ impl ChainRefusal {
         Self {
             code,
             detail: detail.into(),
+            unreadable: false,
         }
+    }
+
+    /// A refusal for a read that failed, whatever the file says.
+    fn unreadable(detail: impl Into<String>) -> Self {
+        Self {
+            unreadable: true,
+            ..Self::new("completion_chain_broken", detail)
+        }
+    }
+
+    pub(crate) fn is_unreadable(&self) -> bool {
+        self.unreadable
     }
 
     pub(crate) fn code(&self) -> &'static str {
@@ -545,20 +561,15 @@ pub(super) fn read_chain(
             ));
         }
         Err(error) => {
-            return Err(ChainRefusal::new(
-                "completion_chain_broken",
-                format!("read the chain directory: {error}"),
-            ));
+            return Err(ChainRefusal::unreadable(format!(
+                "read the chain directory: {error}"
+            )));
         }
     };
     let mut files: Vec<(u64, String, PathBuf)> = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|error| {
-            ChainRefusal::new(
-                "completion_chain_broken",
-                format!("read a chain entry: {error}"),
-            )
-        })?;
+        let entry = entry
+            .map_err(|error| ChainRefusal::unreadable(format!("read a chain entry: {error}")))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some((sequence, digest)) = parse_link_file_name(&name) else {
             return Err(ChainRefusal::new(
@@ -566,12 +577,9 @@ pub(super) fn read_chain(
                 format!("`{name}` is not a chain link name"),
             ));
         };
-        let file_type = entry.file_type().map_err(|error| {
-            ChainRefusal::new(
-                "completion_chain_broken",
-                format!("inspect `{name}`: {error}"),
-            )
-        })?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| ChainRefusal::unreadable(format!("inspect `{name}`: {error}")))?;
         if !file_type.is_file() {
             return Err(ChainRefusal::new(
                 "completion_chain_link_name",
@@ -597,9 +605,7 @@ pub(super) fn read_chain(
         }
         let bytes =
             lillux::read_regular_file_bounded_no_follow(path, super::INIT_COMPLETION_MAX_BYTES)
-                .map_err(|error| {
-                    ChainRefusal::new("completion_chain_broken", format!("{error:#}"))
-                })?;
+                .map_err(|error| ChainRefusal::unreadable(format!("{error:#}")))?;
         let link = Link::parse(bytes)
             .map_err(|error| ChainRefusal::new("completion_chain_broken", format!("{error:#}")))?;
         if &link.digest != digest {
@@ -848,7 +854,21 @@ pub(super) fn verify_head_chain(
         root_operations,
         position: &position,
     };
-    let chain = read_chain(onboarding, head_bytes, &verifier)?;
+    // A refusal about what the completion files say stops the node's
+    // supervisor until a person acts. A failure to read them stays a plain
+    // error: the next start may read them fine.
+    let chain = read_chain(onboarding, head_bytes, &verifier).map_err(|refusal| {
+        if refusal.is_unreadable() {
+            anyhow::Error::new(refusal)
+        } else {
+            anyhow::Error::new(
+                ryeos_node_runtime::startup_refusal::StartupRefused::from_error(
+                    refusal.code(),
+                    refusal,
+                ),
+            )
+        }
+    })?;
     set_aside_unpublished(onboarding, &chain)?;
     Ok(())
 }

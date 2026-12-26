@@ -510,6 +510,7 @@ pub const PACKAGE_ONLY_VERBS: &[&[&str]] = &[
     &["node", "allow-restart"],
     &["node", "substrate-digest"],
     &["node", "authority-log", "check"],
+    &["node", "authority-log", "examine"],
     &["node", "sign-edit"],
     &["node", "bundle-state", "export"],
     &["node", "bundle-state", "import"],

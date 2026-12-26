@@ -62,6 +62,7 @@ use zeroize::Zeroizing;
 
 use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
+use ryeos_node_runtime::startup_refusal::StartupRefused;
 
 mod bundle_install;
 mod bundle_judge;
@@ -646,12 +647,9 @@ fn rebind_substrate_node_profile(app_root: &Path, node_profile: Option<&str>) ->
 /// read only to fill in the command; a node whose identity cannot be read
 /// gets the command with placeholders.
 pub fn name_policy_generation_cure(app_root: &Path, error: anyhow::Error) -> anyhow::Error {
-    let Some(stale) = error
-        .chain()
-        .find_map(|cause| {
-            cause.downcast_ref::<ryeos_node_runtime::node_policy::generation::NodePolicySectionSchemaStale>()
-        })
-        .cloned()
+    let Some(stale) =
+        ryeos_node_runtime::node_policy::generation::NodePolicySectionSchemaStale::of(&error)
+            .cloned()
     else {
         return error;
     };
@@ -659,7 +657,9 @@ pub fn name_policy_generation_cure(app_root: &Path, error: anyhow::Error) -> any
         Ok(identity) => (identity.node_profile, identity.host_class),
         Err(_) => (None, None),
     };
-    stale.with_installed_profile(profile, host_class).into()
+    stale
+        .with_installed_profile(profile, host_class)
+        .into_start_refusal()
 }
 
 fn load_substrate_identity_record(app_root: &Path) -> Result<SubstrateIdentity> {
@@ -3628,14 +3628,30 @@ fn refuse_old_completion(bytes: &[u8]) -> Result<()> {
         .pointer("/body/schema")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("none");
-    ensure!(
-        schema == INIT_COMPLETION_SCHEMA,
-        "init_completion_old_shape: the init completion has schema `{schema}`; this build reads \
-         `{INIT_COMPLETION_SCHEMA}`, which the node signs under the operator's request or the \
-         operator signs in the command-line tool, never from a key on the node volume. Stop the \
-         node and run `ryeos init` on this app root with its original arguments, which reseals \
-         the completion"
-    );
+    if schema != INIT_COMPLETION_SCHEMA {
+        return Err(anyhow::Error::new(StartupRefused::new(
+            "init_completion_old_shape",
+            format!(
+                "init_completion_old_shape: the init completion has schema `{schema}`; this build \
+                 reads `{INIT_COMPLETION_SCHEMA}`, which the node signs under the operator's \
+                 request or the operator signs in the command-line tool, never from a key on \
+                 the node volume. Stop the node and run `ryeos init` on this app root with its \
+                 original arguments, which reseals the completion"
+            ),
+        )));
+    }
+    // The form that predates a key carrying its own authority is read by
+    // nothing: say so by name before the document is parsed further.
+    if value
+        .pointer("/body/authority/signed_by")
+        .and_then(serde_json::Value::as_str)
+        == Some("operator")
+    {
+        return Err(anyhow::Error::new(StartupRefused::new(
+            crate::apply_authority::OLD_SIGNER_FORM,
+            crate::apply_authority::old_signer_form(),
+        )));
+    }
     Ok(())
 }
 
