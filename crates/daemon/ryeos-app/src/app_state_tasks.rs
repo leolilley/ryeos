@@ -57,6 +57,10 @@ pub struct AppStateTasks {
     inner: Arc<Inner>,
 }
 
+/// The refusal code of a request that arrives after shutdown closed the
+/// tracker, or that is still waiting when it does.
+pub const SHUTDOWN_REFUSAL_CODE: &str = "daemon_shutting_down";
+
 /// A request arrived after shutdown closed the tracker.
 #[derive(Debug)]
 pub struct AppStateTasksClosed;

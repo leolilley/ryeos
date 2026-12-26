@@ -344,7 +344,7 @@ impl AuthorityLog {
     }
 }
 
-fn read_head(dir: &Path) -> Result<Option<SignedHead>> {
+pub(super) fn read_head(dir: &Path) -> Result<Option<SignedHead>> {
     let path = dir.join(HEAD_FILE);
     match std::fs::read(&path) {
         Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).map_err(|error| {
