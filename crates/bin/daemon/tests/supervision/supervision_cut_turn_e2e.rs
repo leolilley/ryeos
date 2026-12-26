@@ -470,6 +470,26 @@ async fn a_held_worker_turn_is_abandoned_and_its_run_cancelled_by_the_documented
         "the node still reports running after the stop"
     );
 
+    // The held turn is a `runtime.dedicated_session_command` request open in
+    // the daemon at the stop: the live tracker labels as the drain began name
+    // it, and the session's own command record shows what became of it.
+    let stderr = daemon.stderr_so_far();
+    let live = stderr
+        .lines()
+        .find(|line| line.contains("state tasks live as the drain begins"))
+        .unwrap_or_default();
+    assert!(
+        live.contains("runtime.dedicated_session_command"),
+        "a dedicated-session command must be in flight at the stop: {live:?}"
+    );
+    let store = open_daemon_state(&daemon.state_path)?;
+    let placement = store
+        .current_chain_placement_thread_id(&worker)?
+        .unwrap_or_else(|| worker.clone());
+    let commands = store.dedicated_session_commands(&placement)?;
+    eprintln!("COMMANDS AT STOP: {commands:#?}");
+    drop(store);
+
     let bind = daemon.bind.to_string();
     let uds = daemon.uds_path.to_string_lossy().into_owned();
     let started = ryeos(
