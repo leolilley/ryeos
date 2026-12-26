@@ -24,6 +24,46 @@ pub fn register_granted_key(state: &AppState, seed: u8, scopes: &[String]) -> St
     fingerprint
 }
 
+/// [`register_granted_key`], and the grant's issue is also an entry in the
+/// node's authority log, as it is on a node that issued it: the position a
+/// queued act pins is found. Returns its fingerprint.
+pub fn register_granted_key_in_log(state: &AppState, seed: u8, scopes: &[String]) -> String {
+    use ryeos_node_runtime::act_applier::{Act, Admission, Applier, FileWrite, GRANT_ISSUE_KIND};
+    use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
+    let fingerprint = register_granted_key(state, seed, scopes);
+    let path = state
+        .config
+        .authorized_keys_dir
+        .join(format!("{fingerprint}.toml"));
+    let bytes = std::fs::read(&path).expect("the grant file just written");
+    let digest = lillux::cas::sha256_hex(&bytes);
+    let relative = path
+        .strip_prefix(&state.config.app_root)
+        .expect("the grants live under the app root")
+        .to_path_buf();
+    let lock = StateLock::acquire(&default_lock_path(&state.config.app_root)).unwrap();
+    let actor = format!("pid:v1:{}", "01".repeat(32)).parse().unwrap();
+    Applier {
+        app_root: &state.config.app_root,
+        held: &lock,
+        node_key: state.identity.signing_key(),
+        retention: None,
+        now: lillux::time::unix_secs_now(),
+    }
+    .apply(
+        Admission::Gated,
+        Act {
+            kind: GRANT_ISSUE_KIND.to_owned(),
+            actor,
+            subject: None,
+            act: serde_json::json!({}),
+            writes: vec![FileWrite::put(relative, bytes, Some(digest))],
+        },
+    )
+    .unwrap();
+    fingerprint
+}
+
 /// Revoke the current grant of `fingerprint` with a node-signed tombstone
 /// naming its digest.
 pub fn revoke_grant(state: &AppState, fingerprint: &str) {

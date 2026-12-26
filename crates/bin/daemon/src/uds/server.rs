@@ -1915,20 +1915,16 @@ fn handle_read_attachment(
 /// it, to keep order) goes back to the front of the queue for the next boundary.
 fn judge_staged_inputs(
     state: &AppState,
-    chain_root_id: &str,
     thread_id: &str,
     drained: Vec<ryeos_state::objects::LiveInput>,
+    judge: &dyn Fn(&ryeos_state::objects::LiveInput) -> Result<ryeos_app::queued_acts::Judgement>,
 ) -> Result<Vec<ryeos_state::objects::LiveInput>> {
-    use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+    use ryeos_app::queued_acts::Judgement;
     let mut delivered = Vec::new();
     let mut dropped = 0usize;
     let mut rest = drained.into_iter();
     while let Some(input) = rest.next() {
-        let judged = match input.queued_chain_seq {
-            Some(seq) => deliver_queued_act(state, chain_root_id, thread_id, seq),
-            None => Err(anyhow!("a staged operator input has no queued-act record")),
-        };
-        match judged {
+        match judge(&input) {
             Ok(Judgement::Delivered) => delivered.push(input),
             Ok(Judgement::Refused(_)) => dropped += 1,
             Ok(Judgement::Unavailable(_)) => {
@@ -1962,6 +1958,35 @@ fn judge_staged_inputs(
 /// exact postcommit acknowledgement failure from a proven precommit failure;
 /// only the latter restores the drained inputs for retry.
 fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<serde_json::Value> {
+    let thread_id = params
+        .get("thread_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow!("missing thread_id on runtime.poll_input"))?
+        .to_owned();
+    let Some(detail) = state.state_store.get_thread(&thread_id)? else {
+        return Ok(json!({ "inputs": [] }));
+    };
+    // Every staged input is judged again by the one check: it is handed on
+    // only through `deliver_queued_act`.
+    handle_poll_input_judged(params, state, &|input| match input.queued_chain_seq {
+        Some(seq) => ryeos_app::queued_acts::deliver_queued_act(
+            state,
+            &detail.chain_root_id,
+            &thread_id,
+            seq,
+        ),
+        None => Err(anyhow!("a staged operator input has no queued-act record")),
+    })
+}
+
+/// The poll with its per-input judgement supplied. Production reaches it only
+/// through [`handle_poll_input`]; a test of the queue's own mechanics passes a
+/// judgement that delivers.
+fn handle_poll_input_judged(
+    params: &serde_json::Value,
+    state: &AppState,
+    judge: &dyn Fn(&ryeos_state::objects::LiveInput) -> Result<ryeos_app::queued_acts::Judgement>,
+) -> Result<serde_json::Value> {
     let thread_id = params
         .get("thread_id")
         .and_then(|v| v.as_str())
@@ -3161,7 +3186,10 @@ mod tests {
             ),
             ryeos_app::live_input_queue::EnqueueOutcome::Accepted { pending: 1 }
         ));
-        handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+        handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
 
         let mut recorded: Vec<(i64, String, String)> = state
             .state_store
@@ -3207,8 +3235,14 @@ mod tests {
             ryeos_app::live_input_queue::EnqueueOutcome::Accepted { pending: 1 }
         ));
 
-        let first = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
-        let second = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+        let first = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
+        let second = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
 
         assert_eq!(first["inputs"].as_array().unwrap().len(), 1);
         assert_eq!(
@@ -3247,7 +3281,10 @@ mod tests {
             ));
         }
 
-        let response = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+        let response = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
         let contents = response["inputs"]
             .as_array()
             .unwrap()
@@ -3292,7 +3329,10 @@ mod tests {
             })
             .unwrap();
 
-        let response = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+        let response = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
 
         assert_eq!(response, json!({"inputs": []}));
         assert!(cognition_inputs(&state, thread_id).is_empty());
@@ -3353,6 +3393,11 @@ mod tests {
 
         let (_tmp, _state_owner, state) = setup_app_state();
         let state = Arc::new(state);
+        let acting = ryeos_app::test_support_grants::register_granted_key_in_log(
+            &state,
+            0x42,
+            &["ryeos.act.thread.interrupt".to_owned()],
+        );
         let thread_id = "T-directive-missing-process";
         create_running_directive_thread(&state, thread_id);
         let request: ryeos_api::handlers::threads_input::Request = serde_json::from_value(json!({
@@ -3364,7 +3409,7 @@ mod tests {
 
         let response = ryeos_api::handlers::threads_input::handle(
             request,
-            HandlerContext::new(OWNER_KEY.to_string(), Vec::new(), true),
+            HandlerContext::new(acting, Vec::new(), true),
             state.clone(),
         )
         .await
@@ -3379,8 +3424,14 @@ mod tests {
                 .unwrap()
                 .contains("missing_pgid")
         );
-        let first = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
-        let second = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+        let first = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
+        let second = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
         assert_eq!(first["inputs"].as_array().unwrap().len(), 1);
         assert_eq!(
             first["inputs"][0]["content"].as_str(),
