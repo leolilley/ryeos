@@ -162,14 +162,6 @@ pub enum SetRule {
     SignedArgument,
 }
 
-/// What the signer's own key and grant contribute to the proof a successor
-/// carries, so boot verifies it from the document alone.
-pub struct SignerProof {
-    /// The signer's public key, tagged `<algorithm>:<base64>`.
-    pub public_key: String,
-    pub grant_position: GrantPosition,
-}
-
 /// Verify `proof` for `request` and a successor holding `registrations`,
 /// against the node's key and a way to judge the grant position. No ledger,
 /// grant file or trust record is read: a grant revoked since, a receipt
