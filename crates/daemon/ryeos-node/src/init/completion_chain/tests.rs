@@ -921,15 +921,15 @@ fn a_chain_that_does_not_hold_refuses_the_start_through_the_boot_check() {
     let pred = root(&k, &registrations(&[("core", 'a')]));
     disk.publish_root(&pred);
     let node = k.node.public_key();
-    let operator = k.operator_key();
     let app_root = disk.onboarding().to_path_buf();
     let error = verify_head_chain(
         &app_root,
         &disk.head(),
         b"not a completion link",
         &node,
-        &operator,
         &["node.policy-apply"],
+        None,
+        true,
     )
     .unwrap_err();
     let refused = ryeos_node_runtime::startup_refusal::StartupRefused::find(&error)
@@ -953,14 +953,14 @@ fn a_chain_that_cannot_be_read_does_not_refuse_the_start() {
     // Skipped where the process reads a closed directory anyway, as root does.
     if std::fs::read_dir(&directory).is_err() {
         let node = k.node.public_key();
-        let operator = k.operator_key();
         let error = verify_head_chain(
             disk.onboarding(),
             &disk.head(),
             &disk.head_bytes(),
             &node,
-            &operator,
             &["node.policy-apply"],
+            None,
+            true,
         )
         .unwrap_err();
         assert!(
