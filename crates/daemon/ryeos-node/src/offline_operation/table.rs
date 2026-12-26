@@ -1684,7 +1684,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 49);
+        assert_eq!(operations().len(), 50);
     }
 
     #[test]
