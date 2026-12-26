@@ -532,6 +532,7 @@ fn an_init_over_an_initialized_node_tops_the_grant_up_before_it_installs_a_bundl
             entropy_contribution: None,
             supplied_key: None,
             holders: Vec::new(),
+            node_name: None,
             confirm_first_holder_scope_additions: Some(confirmation),
         },
         |progress| {
@@ -628,6 +629,7 @@ fn a_bare_init_over_a_node_with_no_log_shows_the_list_and_changes_nothing_then_a
             entropy_contribution: None,
             supplied_key: None,
             holders: Vec::new(),
+            node_name: None,
             confirm_first_holder_scope_additions: Some(shown.confirmation),
         },
         |_| Ok(()),
