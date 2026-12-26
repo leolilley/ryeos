@@ -748,7 +748,7 @@ fn the_profile_matrix_pins_sign_up() {
         ("hosted-workflow", true),
         ("local-inference", false),
         ("member", true),
-        ("release-authority", true),
+        ("release-authority", false),
         ("standard", true),
         ("standard-central-auth", false),
     ];

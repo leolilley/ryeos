@@ -603,7 +603,7 @@ fn capture_and_finalize_fresh_effective_program_once(
         .unwrap_or(&projectless_authority);
     let qualification_project_context_resolver =
         super::project_source::qualification_project_context_resolver(state);
-    ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
+    ryeos_app::external_content::product_composition::admit_root_product_selections(
         state,
         current_site_id,
         engine,

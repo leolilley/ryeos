@@ -795,7 +795,7 @@ fn resolve_activation_with_policy(
                 allowance.validate()?;
                 anyhow::ensure!(allowance.activation_ref == activation_ref,
                     "qualification consumer selected a different activation");
-                let source = crate::operator_external_content::product_qualification::resolve_current_bundle_qualification_policy_in_generation(generation, &allowance.policy_ref)?;
+                let source = crate::external_content::product_qualification::resolve_current_bundle_qualification_policy_in_generation(generation, &allowance.policy_ref)?;
                 allowance.validate_policy_source(&source)?;
                 let activation_definition = ryeos_state::external_content::products::qualification::ProductQualificationBundleDefinitionIdentity {
                     canonical_ref: effective.canonical_ref.clone(),
