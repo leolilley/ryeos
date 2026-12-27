@@ -791,6 +791,30 @@ impl ProcessScopeResourceLimits {
     }
 }
 
+/// Why a planned scope could not be allocated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProcessScopeAllocateError {
+    /// The delegation holds as many scopes as its descendant budget allows;
+    /// one ending frees a slot, so a caller may wait.
+    NoCapacity(String),
+    /// Any other refusal; waiting would not change it.
+    Refused(String),
+}
+
+impl From<String> for ProcessScopeAllocateError {
+    fn from(message: String) -> Self {
+        Self::Refused(message)
+    }
+}
+
+impl std::fmt::Display for ProcessScopeAllocateError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoCapacity(message) | Self::Refused(message) => formatter.write_str(message),
+        }
+    }
+}
+
 /// How a job's scope treats memory beyond its ceiling, chosen by the caller:
 /// Lillux holds no default for either field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1840,9 +1864,21 @@ impl ProcessScopeProvider {
     /// launch journal. Never replay creation from a recovered planned record;
     /// recovery may discard an unused slot but cannot create another writer.
     pub fn allocate(&self, allocation: &ProcessScopeAllocation) -> Result<ProcessScope, String> {
+        self.allocate_classified(allocation)
+            .map_err(|error| error.to_string())
+    }
+
+    /// `allocate`, with the one refusal a caller may wait out told apart: the
+    /// delegation holds as many scopes as its descendant budget allows.
+    pub fn allocate_classified(
+        &self,
+        allocation: &ProcessScopeAllocation,
+    ) -> Result<ProcessScope, ProcessScopeAllocateError> {
         allocation.validate()?;
         if allocation.configuration != self.configuration || allocation.host_lifetime_ended()? {
-            return Err("process scope allocation provider or host lifetime changed".to_owned());
+            return Err("process scope allocation provider or host lifetime changed"
+                .to_owned()
+                .into());
         }
         match &self.backend {
             #[cfg(target_os = "linux")]
@@ -1854,9 +1890,20 @@ impl ProcessScopeProvider {
                     name,
                 } = &allocation.backend;
                 if parent.identity()? != *expected_parent {
-                    return Err("process scope allocation provider incarnation changed".to_owned());
+                    return Err("process scope allocation provider incarnation changed"
+                        .to_owned()
+                        .into());
                 }
-                let scope = parent.create(name, allocation.control_timeout)?;
+                let scope = parent
+                    .create_classified(name, allocation.control_timeout)
+                    .map_err(|error| match error {
+                        super::cgroup::CreateError::NoCapacity(message) => {
+                            ProcessScopeAllocateError::NoCapacity(message)
+                        }
+                        super::cgroup::CreateError::Other(message) => {
+                            ProcessScopeAllocateError::Refused(message)
+                        }
+                    })?;
                 let identity = scope.identity();
                 Ok(ProcessScope {
                     recovery: ProcessScopeRecovery {

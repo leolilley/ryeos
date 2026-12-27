@@ -1402,6 +1402,44 @@ fn display_rlimit(value: u64) -> String {
     }
 }
 
+/// Why a new execution leaf could not be reserved.
+#[derive(Debug)]
+pub enum CreateError {
+    /// The delegation holds as many leaves as it may: a caller can wait for
+    /// one to end.
+    NoCapacity(String),
+    /// Any other refusal; waiting would not change it.
+    Other(String),
+}
+
+impl From<String> for CreateError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl std::fmt::Display for CreateError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoCapacity(message) | Self::Other(message) => formatter.write_str(message),
+        }
+    }
+}
+
+/// True when `cgroup.stat` shows the live descendants at the limit that
+/// `cgroup.max.descendants` names; `max` is no limit. Dying descendants are
+/// read for the record but the kernel's check counts live ones.
+pub(crate) fn descendant_budget_reached(stat: &str, max_descendants: &str) -> bool {
+    let Ok(limit) = max_descendants.trim().parse::<u64>() else {
+        return false;
+    };
+    stat.lines()
+        .filter_map(|line| line.split_once(' '))
+        .find(|(name, _)| *name == "nr_descendants")
+        .and_then(|(_, value)| value.trim().parse::<u64>().ok())
+        .is_some_and(|live| live >= limit)
+}
+
 /// Administrator-side, before credential drop: raising a hard ceiling needs
 /// the privilege the controller is about to give up. Each raised value is
 /// read back; any refusal names the resource, the inherited and the target
@@ -1534,6 +1572,23 @@ impl DelegatedCgroup {
         Ok((read(c"cgroup.max.descendants")?, read(c"pids.max")?))
     }
 
+    /// Whether this delegation's live descendants have reached its
+    /// `cgroup.max.descendants`. An unreadable file or a limit of `max` is
+    /// not a budget, so it answers false.
+    fn descendant_budget_exhausted(&self) -> bool {
+        let Ok(fd) = self.directory.try_clone_descriptor() else {
+            return false;
+        };
+        let read = |name: &CStr| -> Option<String> {
+            let control = open_control(&fd, name, libc::O_RDONLY).ok()?;
+            read_control(&control).ok()
+        };
+        match (read(c"cgroup.stat"), read(c"cgroup.max.descendants")) {
+            (Some(stat), Some(max)) => descendant_budget_reached(&stat, &max),
+            _ => false,
+        }
+    }
+
     /// The delegation's own `memory.max`, where host setup installed the node
     /// envelope: None when it reads `max` (no envelope is in force here).
     pub fn memory_max(&self) -> Result<Option<u64>, String> {
@@ -1544,15 +1599,32 @@ impl DelegatedCgroup {
 
     /// Reserve a new exact execution child. Existing children are never
     /// adopted. The caller supplies its existing execution allocation name.
+    #[cfg(test)]
     pub fn create(&self, name: &str, timeout: Duration) -> Result<Arc<ProcessCgroup>, String> {
+        self.create_classified(name, timeout)
+            .map_err(|error| error.to_string())
+    }
+
+    /// `create`, with the one refusal a caller may wait out told apart: the
+    /// delegation already holds as many leaves as `cgroup.max.descendants`
+    /// allows.
+    pub fn create_classified(
+        &self,
+        name: &str,
+        timeout: Duration,
+    ) -> Result<Arc<ProcessCgroup>, CreateError> {
         let deadline = control_deadline(timeout)?;
         let name_c = child_name(name)?;
         let parent = self.directory.try_clone_descriptor().map_err(display)?;
         if unsafe { libc::mkdirat(parent.as_raw_fd(), name_c.as_ptr(), 0o700) } != 0 {
-            return Err(format!(
-                "reserve execution cgroup: {}",
-                io::Error::last_os_error()
-            ));
+            let error = io::Error::last_os_error();
+            let message = format!("reserve execution cgroup: {error}");
+            // EAGAIN is also what `cgroup.max.depth` returns, and a depth
+            // refusal never ends, so the budget itself is read.
+            if error.raw_os_error() == Some(libc::EAGAIN) && self.descendant_budget_exhausted() {
+                return Err(CreateError::NoCapacity(message));
+            }
+            return Err(CreateError::Other(message));
         }
         // A cgroupfs mkdir is the kernel operation, not a persistent directory
         // transaction; PinnedDirectory::create_child deliberately fsyncs and is
@@ -1584,10 +1656,11 @@ impl DelegatedCgroup {
                 // the kernel refuses removal if an external actor populated
                 // it. Do not kill, adopt, or remove a same-named replacement.
                 match self.remove_exact_child(&identity) {
-                    Ok(()) => Err(error),
+                    Ok(()) => Err(error.into()),
                     Err(cleanup) => Err(format!(
                         "{error}; unlaunched scope retirement failed: {cleanup}; retained allocation: {identity:?}"
-                    )),
+                    )
+                    .into()),
                 }
             }
         }
@@ -2911,6 +2984,24 @@ fn install_held_oci_node_limits(
 
 #[cfg(test)]
 pub(super) mod tests {
+    #[test]
+    fn the_descendant_budget_is_reached_only_by_live_descendants_at_a_numeric_limit() {
+        let stat = "nr_descendants 3\nnr_dying_descendants 5\n";
+        // At the limit: a leaf more would be refused.
+        assert!(super::descendant_budget_reached(stat, "3\n"));
+        assert!(super::descendant_budget_reached(stat, "2"));
+        // Below it, or no limit: the EAGAIN was not the budget (a depth
+        // refusal never ends, so it must not be classified as waitable).
+        assert!(!super::descendant_budget_reached(stat, "4"));
+        assert!(!super::descendant_budget_reached(stat, "max\n"));
+        assert!(!super::descendant_budget_reached(
+            "nr_dying_descendants 9\n",
+            "1"
+        ));
+        assert!(!super::descendant_budget_reached("", "1"));
+        assert!(!super::descendant_budget_reached("nr_descendants x\n", "1"));
+    }
+
     #[test]
     fn missing_memory_or_pids_controllers_are_a_typed_refusal_naming_each() {
         assert!(super::missing_node_controllers("cpu io memory pids").is_empty());

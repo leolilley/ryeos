@@ -22,6 +22,7 @@ pub mod bundle_state_home;
 pub mod bundle_state_transfer;
 pub mod bundle_transaction;
 pub mod callback_token;
+pub mod capacity_wait;
 pub mod cascade;
 pub mod command_hub;
 pub mod command_invocation;
