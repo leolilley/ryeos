@@ -20,7 +20,7 @@ fn with_no_package_no_built_in_command_is_refused() {
         words(&["--help"]),
         words(&["help", "start"]),
     ]);
-    assert!(built_ins.len() > 3, "the built-in list is not empty");
+    assert!(!built_ins.is_empty(), "the built-in list is not empty");
     for command in &built_ins {
         refuse_package_verb_without_install(command, &package, Some(share))
             .unwrap_or_else(|error| panic!("`ryeos {}` was refused: {error}", command.join(" ")));

@@ -225,6 +225,33 @@ pub fn require_node_seal(
 /// the operation a document records.
 pub const CAPABILITY_MISSING: &str = "apply_authority_capability_missing";
 
+/// A refusal of [`CAPABILITY_MISSING`], carrying the scope the key's grant
+/// does not hold, so a caller that could add that scope can tell it from any
+/// other refusal without reading the message.
+#[derive(Debug)]
+pub struct CapabilityMissing {
+    pub scope: String,
+    message: String,
+}
+
+#[cfg(test)]
+impl CapabilityMissing {
+    pub(crate) fn for_tests(scope: &str) -> Self {
+        Self {
+            scope: scope.to_owned(),
+            message: format!("{CAPABILITY_MISSING}: for tests"),
+        }
+    }
+}
+
+impl std::fmt::Display for CapabilityMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CapabilityMissing {}
+
 /// The key signing is not a current recorded signer of this node.
 pub const SIGNER_UNKNOWN: &str = "apply_authority_signer_unknown";
 
@@ -281,10 +308,13 @@ pub fn judge_key<'a>(
     })?;
     let scope = spec.scope();
     let missing = |why: String| {
-        anyhow!(
-            "{CAPABILITY_MISSING}: key {fingerprint} does not hold `{scope}` (operation \
-             `{operation}`) on this node: {why}"
-        )
+        anyhow::Error::new(CapabilityMissing {
+            scope: scope.clone(),
+            message: format!(
+                "{CAPABILITY_MISSING}: key {fingerprint} does not hold `{scope}` (operation \
+                 `{operation}`) on this node: {why}"
+            ),
+        })
     };
     let node = crate::offline_operation::apply::node_identity(app_root)
         .map_err(|error| anyhow!("read the node identity to judge key {fingerprint}: {error}"))?
@@ -351,54 +381,6 @@ pub(crate) fn require_active_signer(app_root: &Path, fingerprint: &str) -> Resul
              operator`",
             status.as_str()
         )),
-    }
-}
-
-/// Every key the node's signer registry records, whatever its status now:
-/// active, retired or revoked. A document is judged once, when it is made,
-/// so a later verification only asks which key signed it; a key retired by a
-/// rotation or revoked since still verifies what it signed while it held its
-/// grant.
-pub struct RegistryKeys {
-    keys: Vec<(String, PublicKey)>,
-}
-
-impl RegistryKeys {
-    /// The registry of the node at `app_root`, its records verified under
-    /// the node key.
-    pub fn load(app_root: &Path) -> Result<Self> {
-        let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
-            .context("load the node key to read the signer registry")?;
-        let records = ryeos_engine::trust::load_signer_records(
-            &ryeos_engine::trust::signers_dir(app_root),
-            &node_key,
-        )
-        .context("read the node signer registry")?;
-        let mut keys = Vec::with_capacity(records.len());
-        for record in records {
-            let key = record.verifying_key().map_err(|error| {
-                anyhow!(
-                    "signer record {} has no usable key: {error}",
-                    record.fingerprint
-                )
-            })?;
-            keys.push((record.fingerprint, key));
-        }
-        Ok(Self { keys })
-    }
-
-    /// The key recorded under `fingerprint`.
-    pub fn resolve(&self, fingerprint: &str) -> Result<PublicKey> {
-        self.keys
-            .iter()
-            .find(|(recorded, _)| recorded == fingerprint)
-            .map(|(_, key)| key.clone())
-            .with_context(|| {
-                format!(
-                    "apply_authority_signer_unknown: no key {fingerprint} is recorded in this \
-                     node's signer registry"
-                )
-            })
     }
 }
 

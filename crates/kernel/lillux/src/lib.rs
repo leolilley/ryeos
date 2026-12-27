@@ -15,6 +15,7 @@ pub mod executable_checks;
 pub mod fatal_signal;
 pub mod guest_account;
 pub mod host_floor;
+pub mod host_id_map_tools;
 pub mod host_service;
 pub mod identity;
 pub mod inherited_pipes;

@@ -160,8 +160,6 @@ impl VerifiedUpdateProof {
 pub enum SetRule {
     /// The prepared record names the `expected_bundle_set` the request signed.
     SignedArgument,
-    /// The operation names no bundle set: the prepared record names none.
-    Unnamed,
 }
 
 /// Verify `proof` for `request` and a successor holding `registrations`,
@@ -237,7 +235,6 @@ pub fn verify_proof(
             .arguments
             .get("expected_bundle_set")
             .and_then(Value::as_str),
-        SetRule::Unnamed => Some(""),
     };
     if signed_set != Some(prepared.body.expected_bundle_set.as_str()) {
         return Err(ProofRefusal::PreparedSet);
