@@ -6,3 +6,5 @@ Detector: `control_directory_superseded` from `ryeos init`
 Operator steps:
 - Stop the node. Rename `<app root>/.ai` to `<app root>/.ryeos`.
 - As the first holder, run `ryeos init`, then `ryeos init --confirm-first-holder-scope-additions <digest>` with the digest it printed, then start the node.
+
+A repeated `ryeos init`, a bare one included, no longer re-signs the node's public identity document when the one on disk already verifies against the node's key: it keeps its name and its timestamps, so a run that only lists what it would do writes no signed file.

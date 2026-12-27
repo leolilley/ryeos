@@ -261,14 +261,11 @@ fn a_confirmed_init_re_points_every_registration_and_the_node_keeps_its_key() {
     let shown = report(&init(&app_root, &home, None));
     let list = &shown["first_holder_scope_additions"];
     assert_eq!(list["applied"], false, "{shown}");
-    // Every init holds the operator lock and rewrites the node's public
-    // identity (same key, new stamp); nothing else may move on a bare run.
+    // Every init holds the operator lock, which is not node state; nothing
+    // else may move on a bare run, the signed public identity included.
     let moved_by_a_bare_init = changed_files(&before, &file_digests(&app_root))
         .into_iter()
-        .filter(|path| {
-            path != ".ryeos/state/operator.lock"
-                && path != ".ryeos/node/identity/public-identity.json"
-        })
+        .filter(|path| path != ".ryeos/state/operator.lock")
         .collect::<Vec<_>>();
     assert_eq!(
         moved_by_a_bare_init,
