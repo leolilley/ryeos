@@ -104,7 +104,7 @@ pub(super) fn seal_unverified_command_for_disabled(
     lexical: &Path,
     canonical: &Path,
     max_bytes: u64,
-) -> Result<lillux::InheritedDescriptorAuthority, EngineError> {
+) -> Result<(lillux::InheritedDescriptorAuthority, String), EngineError> {
     let (content, metadata) =
         super::read_regular_file_bytes_limited("command", canonical, max_bytes)
             .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?;
@@ -135,12 +135,14 @@ pub(super) fn seal_unverified_command_for_disabled(
             ),
         ));
     }
-    lillux::sealed_executable_memfd(c"ryeos-captured-command", &content).map_err(|error| {
-        not_captured(
-            CommandCaptureStep::Seal,
-            format!("seal command {}: {error}", canonical.display()),
-        )
-    })
+    let handle =
+        lillux::sealed_executable_memfd(c"ryeos-captured-command", &content).map_err(|error| {
+            not_captured(
+                CommandCaptureStep::Seal,
+                format!("seal command {}: {error}", canonical.display()),
+            )
+        })?;
+    Ok((handle, lillux::cas::sha256_hex(&content)))
 }
 
 #[cfg(test)]

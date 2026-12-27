@@ -131,7 +131,8 @@ fn a_captured_command_is_an_immutable_copy_of_the_bytes_read() {
     let command = dir.path().join("tool");
     executable(&command, b"#!/bin/sh\nprintf captured\n");
     let canonical = resolve_unverified_command(&command).unwrap();
-    let handle = seal_unverified_command_for_disabled(&command, &canonical, 1 << 20).unwrap();
+    let (handle, _digest) =
+        seal_unverified_command_for_disabled(&command, &canonical, 1 << 20).unwrap();
     std::fs::write(&command, b"#!/bin/sh\nprintf mutated\n").unwrap();
     assert_eq!(
         std::fs::read(handle.path()).unwrap(),

@@ -38,6 +38,7 @@ mod generation_scope;
 mod inspection;
 mod network_inputs;
 mod policy;
+mod program_record;
 mod provenance;
 mod sandbox_mount;
 mod unverified_command;
@@ -78,6 +79,7 @@ pub use policy::{
     floor_requires_outright, member_tool_enforcement_gap, nested_sandbox_from,
     valid_host_class_name,
 };
+pub use program_record::{ProgramRecord, ProgramRecordState, ProgramRecordUnavailable};
 use provenance::redacted_plan_digest;
 pub use provenance::{
     AppliedIsolationLaunch, AppliedIsolationLaunchAwaitingAttachment,
@@ -424,6 +426,11 @@ pub struct IsolationRuntime {
     /// which this one launch runs on the host. The node's shared runtime
     /// never carries it.
     host_direct: Option<Arc<IsolationHostDirectGrant>>,
+    /// The daemon's record of the programs it has launched (see
+    /// [`ProgramRecord`]). Present on every runtime a node launches under;
+    /// the explicit policy-free authoring boundary has none and checks
+    /// nothing.
+    program_record: Option<Arc<dyn ProgramRecord>>,
 }
 
 /// Kind-neutral evidence for one daemon-owned workspace lifecycle transition.
@@ -2340,6 +2347,30 @@ impl IsolationRuntime {
         self.state == IsolationRuntimeState::Enforced
     }
 
+    /// This runtime with the daemon's record of launched programs, over
+    /// which every launch of a program with no admitted content identity is
+    /// checked.
+    #[must_use]
+    pub fn with_program_record(mut self, record: Arc<dyn ProgramRecord>) -> Self {
+        self.program_record = Some(record);
+        self
+    }
+
+    /// Check the bytes of a program about to run, hashed to `digest`,
+    /// against the record, as the host class's `on_program_change` says.
+    /// A runtime with no record (the authoring boundary) checks nothing.
+    fn check_program_record(&self, program: &Path, digest: &str) -> Result<(), EngineError> {
+        match &self.program_record {
+            Some(record) => program_record::check_program(
+                record.as_ref(),
+                self.inspection.on_program_change,
+                program,
+                digest,
+            ),
+            None => Ok(()),
+        }
+    }
+
     /// The per-launch view under which one operator-granted host-authority
     /// launch runs on the host.
     ///
@@ -3544,7 +3575,8 @@ impl IsolationRuntime {
                             &canonical,
                             self.inspection.limits.verified_artifact_file_bytes,
                         ) {
-                            Ok(handle) => {
+                            Ok((handle, digest)) => {
+                                self.check_program_record(&canonical, &digest)?;
                                 let command = handle.path().to_string_lossy().into_owned();
                                 request.inherited_fds.push(handle);
                                 command_delivery = Some(IsolationCommandDelivery::SealedCopy);
@@ -6071,6 +6103,7 @@ impl IsolationRuntime {
             generation_bundle_roots: None,
             generation_registered_bundle_roots: None,
             host_direct: None,
+            program_record: None,
         })
     }
 
@@ -6607,6 +6640,7 @@ impl IsolationRuntime {
             )));
         }
         let content_hash = lillux::cas::sha256_hex(&content);
+        self.check_program_record(command, &content_hash)?;
         self.prepare_code_bytes(command, Some(command), &content_hash, &content, namespace)
     }
 
