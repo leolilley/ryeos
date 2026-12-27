@@ -7,8 +7,9 @@
 //! `userns` rule. Every program the image executes runs unconfined (`ux`), so
 //! the grant stays with the daemon image alone: a profile in unconfined mode
 //! would keep its label across an exec and hand the grant to every worker.
-//! `attach_disconnected` lets an exec from a memfd or an unlinked file match
-//! `/** ux`. The profile is named from a digest of that path, a name and
+//! `attach_disconnected` lets an exec from a memfd or an unlinked file reach
+//! the rules, where its path is just `/`: `/** ux` does not match that path,
+//! so `/ ux` carries it. The profile is named from a digest of that path, a name and
 //! nothing more: AppArmor attaches by path, so the digest pins no content.
 
 use std::collections::BTreeSet;
@@ -123,7 +124,7 @@ pub(super) const PROFILE_FLAGS: &str = "flags=(attach_disconnected)";
 
 /// What the daemon image may do. Every class is named, so a denial can only
 /// come from a class this list leaves out.
-const PROFILE_RULES: &str = "  capability,\n  network,\n  /** rwlkm,\n  mount,\n  remount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  dbus,\n  mqueue,\n  io_uring,\n  userns,\n  /** ux,\n";
+const PROFILE_RULES: &str = "  capability,\n  network,\n  /** rwlkm,\n  mount,\n  remount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  dbus,\n  mqueue,\n  io_uring,\n  userns,\n  /** ux,\n  / ux,\n";
 
 fn render(name: &str, path: &str, services: &BTreeSet<String>) -> String {
     let mut text = String::from("abi <abi/4.0>,\n");
