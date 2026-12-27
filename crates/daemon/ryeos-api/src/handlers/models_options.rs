@@ -437,20 +437,10 @@ fn target_json(target: &Target) -> Value {
     })
 }
 
-/// Whether the caller holds the execute capability on `reference`.
+/// Whether the caller may execute `reference`: its execute capability at a
+/// target the caller owns, judged by the one check.
 fn can_execute(reference: &str, ctx: &HandlerContext, state: &AppState) -> bool {
-    let Ok(canonical) = ryeos_engine::canonical_ref::CanonicalRef::parse(reference) else {
-        return false;
-    };
-    let required =
-        ryeos_runtime::authorizer::canonical_cap(&canonical.kind, &canonical.bare_id, "execute");
-    state
-        .authorizer
-        .authorize(
-            &ctx.scopes,
-            &ryeos_runtime::authorizer::AuthorizationPolicy::require(&required),
-        )
-        .is_ok()
+    ryeos_app::execute_ref::require_execute_ref(state, &ctx.grant_at_gate(), reference).is_ok()
 }
 
 fn choice_rows(

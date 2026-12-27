@@ -449,6 +449,55 @@ fn an_item_reads_its_own_model_and_never_a_rebind_it_may_not_have() {
     assert!(matches!(error, HandlerError::NotFound), "{error:?}");
 }
 
+/// A member whose gate grant holds the item and binding execute capabilities
+/// at `scope`, and the options read at scope any.
+fn member_holding_at(scope: ryeos_runtime::grant_check::Scope) -> HandlerContext {
+    use ryeos_runtime::grant_check::{CallerGrant, EntrySource, GrantEntry, Judged, Scope};
+    let entry = |capability: &str, scope: Scope| GrantEntry {
+        capability: capability.to_owned(),
+        scope,
+        resources: None,
+        conditions: Judged::Met,
+        source: EntrySource::Direct,
+    };
+    member(MEMBER).with_gate_grant(CallerGrant {
+        identity: Some(identity(MEMBER)),
+        entries: vec![
+            entry(CAP, Scope::Any),
+            entry(BINDINGS, scope.clone()),
+            entry(ITEM, scope),
+        ],
+    })
+}
+
+/// The execute capability counts only at a target the caller owns: held at
+/// the caller's own scope the item is described and its choices executable;
+/// held only at another owner's scope, the item is not described at all.
+#[test]
+fn the_execute_capability_held_only_at_another_owners_scope_does_not_describe_the_item() {
+    use ryeos_runtime::grant_check::Scope;
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let read = ask(
+        &state,
+        &member_holding_at(Scope::Own),
+        json!({"item_ref": "directive:test/item"}),
+        &Fake::new(),
+    )
+    .unwrap();
+    assert_eq!(read["target"], "item");
+    assert_eq!(choice(&read, "model-big")["enabled"], true, "{read}");
+
+    let other = identity("fp:2222222222222222222222222222222222222222222222222222222222222222");
+    let error = ask(
+        &state,
+        &member_holding_at(Scope::NamedOwners(vec![other])),
+        json!({"item_ref": "directive:test/item"}),
+        &Fake::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, HandlerError::NotFound), "{error:?}");
+}
+
 #[test]
 fn an_item_without_a_model_block_says_the_binding_supplies_it() {
     let (_tmp, _owner, state) = test_state::build_test_state();
