@@ -1177,7 +1177,7 @@ pub(crate) fn build_parser_dispatcher(
         .collect();
     let (parser_tools, _duplicates) = ParserRegistry::load_base(&search, trust_store, kinds)
         .with_context(|| "load parser tool descriptors")?;
-    let handlers = HandlerRegistry::load_base(&tagged_search, trust_store, isolation)
+    let handlers = HandlerRegistry::load_base(&tagged_search, trust_store, isolation, kinds)
         .with_context(|| "load handler descriptors")?;
     Ok(ParserDispatcher::new(parser_tools, Arc::new(handlers)))
 }

@@ -1199,10 +1199,10 @@ fn build_node_bundle_admission(
     let runtimes = RuntimeRegistry::build_from_bundles(&tagged_roots, node_trust_store, &kinds)
         .context("failed to build runtime registry")?;
     let handler_registry =
-        HandlerRegistry::load_base(&tagged_roots, node_trust_store, isolation.clone())
+        HandlerRegistry::load_base(&tagged_roots, node_trust_store, isolation.clone(), &kinds)
             .context("failed to load handler descriptors from bundle roots")?;
     let handler_registry = std::sync::Arc::new(handler_registry);
-    let protocol_registry = ProtocolRegistry::load_base(&tagged_roots, node_trust_store)
+    let protocol_registry = ProtocolRegistry::load_base(&tagged_roots, node_trust_store, &kinds)
         .context("failed to load protocol descriptors from bundle roots")?;
     let composers = ComposerRegistry::from_kinds(&kinds, &handler_registry)
         .context("failed to derive composer registry from kind schemas")?;

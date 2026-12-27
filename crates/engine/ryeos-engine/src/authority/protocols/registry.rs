@@ -41,6 +41,10 @@ pub struct ProtocolRegistry {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProtocolError {
+    #[error(
+        "the `protocol` kind schema is not registered; the protocol registry cannot find its directory"
+    )]
+    KindNotRegistered,
     #[error("protocol `{path}`: failed to read: {source}")]
     Io {
         path: PathBuf,
@@ -114,18 +118,22 @@ impl ProtocolRegistry {
     /// Load protocol descriptors from the given base roots (system
     /// bundles + optional user root). NO project overlay.
     ///
-    /// Each root is scanned for `<root>/<AI_DIR>/protocols/**/*.yaml`.
+    /// Each root is scanned for `<root>/<AI_DIR>/<protocol kind directory>/**/*.yaml`.
     /// Descriptors must be signed; the signature is verified against
     /// the trust store.
     pub fn load_base(
         roots: &[(PathBuf, TrustClass)],
         trust_store: &TrustStore,
+        kinds: &crate::kind_registry::KindRegistry,
     ) -> Result<Self, ProtocolError> {
         let mut entries: HashMap<String, VerifiedProtocol> = HashMap::new();
         let mut fingerprint_parts: Vec<String> = Vec::new();
+        let directory = kinds
+            .boot_directory("protocol")
+            .ok_or(ProtocolError::KindNotRegistered)?;
 
         for (root, root_trust) in roots {
-            let protocols_dir = root.join(AI_DIR).join("protocols");
+            let protocols_dir = root.join(AI_DIR).join(directory);
             if !protocols_dir.is_dir() {
                 continue;
             }

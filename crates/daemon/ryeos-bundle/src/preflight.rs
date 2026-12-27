@@ -731,7 +731,7 @@ fn preflight_verify_bundle_in_context_inner(
     )
     .context("preflight: load parser tools")?;
     let handler_registry =
-        HandlerRegistry::load_base(&parser_search_roots, &trust_store, isolation)
+        HandlerRegistry::load_base(&parser_search_roots, &trust_store, isolation, &kinds)
             .context("preflight: load handler descriptors")?;
     let mut parser_dispatcher = ParserDispatcher::new(parser_tools, Arc::new(handler_registry));
     if let Some(results) = parse_results {

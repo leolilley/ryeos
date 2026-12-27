@@ -1502,7 +1502,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let protocols =
-            ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged, &trust).unwrap();
+            ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged, &trust, &kinds).unwrap();
         let validators =
             ryeos_engine::effective_validators::EffectiveValidatorRegistry::from_kinds(
                 &kinds,

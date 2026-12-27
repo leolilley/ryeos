@@ -170,21 +170,25 @@ pub fn load_live_handler_registry() -> Arc<HandlerRegistry> {
         (graph_bundle_root(), TrustClass::TrustedBundle),
         (directive_bundle_root(), TrustClass::TrustedBundle),
     ];
-    let registry = HandlerRegistry::load_base_for_authoring(&tagged_roots, &trust_store)
-        .unwrap_or_else(|err| {
-            let detail = format!("{err:?}");
-            let env_value = std::env::var(SKIP_LIVE_BUNDLES_ENV).ok();
-            let thread = std::thread::current();
-            panic!(
-                "{}",
-                live_registry_failure_message(
-                    &detail,
-                    env_value.as_deref(),
-                    live_bundle_bins_present(),
-                    thread.name().unwrap_or("<unnamed test thread>"),
-                )
-            );
-        });
+    let registry = HandlerRegistry::load_base_for_authoring(
+        &tagged_roots,
+        &trust_store,
+        &load_live_kind_registry(),
+    )
+    .unwrap_or_else(|err| {
+        let detail = format!("{err:?}");
+        let env_value = std::env::var(SKIP_LIVE_BUNDLES_ENV).ok();
+        let thread = std::thread::current();
+        panic!(
+            "{}",
+            live_registry_failure_message(
+                &detail,
+                env_value.as_deref(),
+                live_bundle_bins_present(),
+                thread.name().unwrap_or("<unnamed test thread>"),
+            )
+        );
+    });
     Arc::new(registry)
 }
 

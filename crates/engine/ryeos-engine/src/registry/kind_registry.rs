@@ -2617,6 +2617,10 @@ pub struct KindRegistry {
     schema_content_hashes: HashMap<String, String>,
     schema_evidence: HashMap<String, KindSchemaEvidence>,
     fingerprint: String,
+    /// Kinds a boot registry builder has walked through
+    /// [`Self::boot_directory`]. Clones share it, so the registry the engine
+    /// keeps carries what the builders claimed.
+    boot_claimed: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 impl KindRegistry {
@@ -2627,6 +2631,7 @@ impl KindRegistry {
             schema_content_hashes: HashMap::new(),
             schema_evidence: HashMap::new(),
             fingerprint: "empty".to_owned(),
+            boot_claimed: Default::default(),
         }
     }
 
@@ -2700,7 +2705,45 @@ impl KindRegistry {
             schema_content_hashes,
             schema_evidence,
             fingerprint,
+            boot_claimed: Default::default(),
         })
+    }
+
+    /// The directory under `.ryeos/` a node registry built once at boot walks
+    /// for `kind`, read from the kind's signed schema. Asking for it is the
+    /// builder's claim on the kind: a builder cannot walk the directory
+    /// without claiming the kind, so the claim and the walk cannot drift. The
+    /// kind registry itself reads the kinds directory before any schema
+    /// exists and is the one root that claims nothing.
+    pub fn boot_directory(&self, kind: &str) -> Option<&str> {
+        let schema = self.schemas.get(kind)?;
+        self.boot_claimed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(kind.to_owned());
+        Some(schema.directory.as_str())
+    }
+
+    /// Whether items of `kind` are read by a run's own resolution and by
+    /// nothing the node builds at boot or runs inside its process: no boot
+    /// builder claimed the kind, and its signed execution contract does not
+    /// end in an in-process registry. An unknown kind is not run-resolved.
+    pub fn kind_is_run_resolved(&self, kind: &str) -> bool {
+        let Some(schema) = self.schemas.get(kind) else {
+            return false;
+        };
+        let claimed = self
+            .boot_claimed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(kind);
+        let in_process = schema.execution().is_some_and(|execution| {
+            matches!(
+                execution.terminator.as_ref(),
+                Some(TerminatorDecl::InProcess { .. })
+            )
+        });
+        !claimed && !in_process
     }
 
     /// Get the full schema for a kind.
@@ -5455,6 +5498,45 @@ formats:
 
         assert_eq!(selected, ["daemon_operation"]);
         assert!(!registry.contains("service"));
+    }
+
+    /// A kind is run-resolved when no boot builder claimed it and its signed
+    /// execution contract does not end in the node's own process.
+    #[test]
+    fn a_kind_no_builder_claims_and_that_runs_outside_the_node_is_run_resolved() {
+        let tmp = tempdir();
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+        write_tool_schema(&tmp, &sk);
+        let in_process = "\
+location:
+  directory: daemon-operations
+execution:
+  terminator:
+    kind: in_process
+    registry: services
+formats:
+  - extensions: [\".yaml\"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: \"#\"
+";
+        sign_and_write_schema(&tmp, "daemon_operation", in_process, &sk);
+        let registry = KindRegistry::load_base(std::slice::from_ref(&tmp), &ts).unwrap();
+
+        // Nothing builds `tool` at boot and it runs in a child process.
+        assert!(registry.kind_is_run_resolved("tool"));
+        // The signed terminator, not a name, keeps an in-process kind out.
+        assert!(!registry.kind_is_run_resolved("daemon_operation"));
+        // An unknown kind is not run-resolved.
+        assert!(!registry.kind_is_run_resolved("never_registered"));
+        // A boot builder walking a kind's directory claims it, and the
+        // directory it walks is the schema's.
+        assert_eq!(registry.boot_directory("tool"), Some("tools"));
+        assert!(!registry.kind_is_run_resolved("tool"));
+        // The claim is shared by clones: the engine's registry carries it.
+        assert!(!registry.clone().kind_is_run_resolved("tool"));
+        assert_eq!(registry.boot_directory("never_registered"), None);
     }
 
     #[test]
