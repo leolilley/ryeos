@@ -143,6 +143,19 @@ async fn a_push_drops_the_roots_the_receiver_lacks_and_reports_them() -> Result<
         json!(0),
         "nothing was uploaded by the strict push: {body}"
     );
+    // Each count is under its own name: a file is one blob, so the blobs the
+    // push sent are the files of its tree, and the typed objects (snapshot,
+    // tree, manifests) are counted apart.
+    let result = &body["result"];
+    assert_eq!(
+        result["blobs_uploaded"], result["tree_entries"],
+        "one uploaded blob per file: {body}"
+    );
+    assert!(
+        result["objects_uploaded"].as_u64().is_some_and(|n| n >= 1),
+        "the typed objects are counted in their own field: {body}"
+    );
+    assert_eq!(result["objects_skipped"], json!(0), "{body}");
 
     // The project's own sync_include block adds no root: what it names is
     // reported as outside the table.

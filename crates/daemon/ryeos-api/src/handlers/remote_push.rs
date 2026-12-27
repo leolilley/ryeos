@@ -339,6 +339,8 @@ pub async fn handle(
                 "tree_entries": result.tree_entries,
                 "blobs_uploaded": result.blobs_uploaded,
                 "blobs_skipped": result.blobs_skipped,
+                "objects_uploaded": result.objects_uploaded,
+                "objects_skipped": result.objects_skipped,
                 // See ai_only branch: push uploads only, it does not deploy.
                 "applied": false,
                 "note": "objects uploaded to the remote CAS and the snapshot recorded, but NOT applied to the live project worktree. `remote push` uploads only — it does not deploy.",
@@ -380,6 +382,8 @@ fn ai_only_push_json(
         "tree_entries": result.tree_entries,
         "blobs_uploaded": result.blobs_uploaded,
         "blobs_skipped": result.blobs_skipped,
+        "objects_uploaded": result.objects_uploaded,
+        "objects_skipped": result.objects_skipped,
         "left_out": result.left_out_json(),
         // `remote push` uploads CAS objects and records the snapshot; it
         // does NOT apply the snapshot to the live project. Say so, so a
@@ -408,6 +412,8 @@ mod tests {
             tree_entries: 0,
             blobs_uploaded: 0,
             blobs_skipped: 0,
+            objects_uploaded: 0,
+            objects_skipped: 0,
             left_out: vec![LeftOutPath {
                 path: ".ryeos/custom".into(),
                 reason: LeftOutReason::NotInSyncInclude,
