@@ -149,14 +149,45 @@ fn code_of(error: &anyhow::Error) -> Option<String> {
     }
 }
 
-/// Consumer admission on a stopped node (the load `ryeos bundle-set update`
-/// makes) reads the same frozen fact and refuses with the same code.
-async fn consumer_admission(frozen: bool) -> anyhow::Result<()> {
-    let mut h = start(frozen).await;
-    h.kill_daemon().await.expect("stop the node");
-    ryeos_node::bundle_set_update::load_current_consumer_publication_policy(
-        &h.state_path,
+fn publication_section(
+    publisher: &lillux::crypto::PublicKey,
+    frozen: bool,
+) -> ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy {
+    serde_json::from_value(json!({
+        "schema": 2,
+        "catalogs": [catalog_policy_entry(&CatalogAuthority {
+            namespace: NAMESPACE,
+            publisher,
+            authorized_uploaders: &[],
+            frozen,
+        })],
+    }))
+    .expect("the catalog entry parses as a policy section")
+}
+
+/// Consumer admission compiles its policy from a verified node-policy
+/// snapshot and the node's pinned signers, as the stopped-node load behind
+/// `ryeos bundle-set update` does. That load reads the node's own files,
+/// which a real-isolation node keeps under another account, so the compiled
+/// step is called with a snapshot and trust store built in this process.
+fn consumer_admission(frozen: bool) -> anyhow::Result<()> {
+    let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[0x61; 32]).public_key();
+    let operator = lillux::crypto::Ed25519SigningKey::from_seed(&[0x62; 32]).public_key();
+    let signer = |key: &lillux::crypto::PublicKey| ryeos_engine::trust::TrustedSigner {
+        fingerprint: lillux::crypto::fingerprint(key),
+        verifying_key: key.clone(),
+        label: None,
+    };
+    let trust =
+        ryeos_engine::trust::TrustStore::from_signers(vec![signer(&publisher), signer(&operator)]);
+    let snapshot = ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
+        std::sync::Arc::new(publication_section(&publisher, frozen)),
+    ]);
+    ryeos_app::bundle_publication::consumer::CurrentConsumerPublicationPolicy::from_verified_snapshot(
+        &snapshot,
+        &trust,
         NAMESPACE,
+        &lillux::crypto::fingerprint(&operator),
     )
     .map(|_| ())
 }
@@ -164,34 +195,21 @@ async fn consumer_admission(frozen: bool) -> anyhow::Result<()> {
 /// The standalone publisher derives its policy from the node's own section.
 fn standalone_publisher(frozen: bool) -> anyhow::Result<()> {
     let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[0x61; 32]).public_key();
-    let section: ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy =
-        serde_json::from_value(json!({
-            "schema": 2,
-            "catalogs": [catalog_policy_entry(&CatalogAuthority {
-                namespace: NAMESPACE,
-                publisher: &publisher,
-                authorized_uploaders: &[],
-                frozen,
-            })],
-        }))
-        .expect("the catalog entry parses as a policy section");
     ryeos_app::bundle_publication::standalone_publisher::StandalonePublisherPolicy::from_node_policy(
-        &section, NAMESPACE,
+        &publication_section(&publisher, frozen),
+        NAMESPACE,
     )
     .map(|_| ())
 }
 
 /// The consumer's pull admission and the standalone publisher are reached by
 /// no daemon route: `bundle-set update` is a stopped-node act and the
-/// publisher is its own program, so each is called as its own entry point
-/// does. The release producer's own check (`check_policy`) is reached only
+/// publisher is its own program, so each is called at its own compiled step. The release producer's own check (`check_policy`) is reached only
 /// after the release handlers' check above, so those handler answers are its
 /// nearest route test.
-#[tokio::test(flavor = "multi_thread")]
-async fn consumer_admission_refuses_a_frozen_namespace_with_its_code() {
-    let refused = consumer_admission(true)
-        .await
-        .expect_err("a frozen namespace is not admitted");
+#[test]
+fn consumer_admission_refuses_a_frozen_namespace_with_its_code() {
+    let refused = consumer_admission(true).expect_err("a frozen namespace is not admitted");
     assert_eq!(
         code_of(&refused).as_deref(),
         Some("catalog_namespace_frozen"),
@@ -212,9 +230,8 @@ fn the_standalone_publisher_refuses_a_frozen_namespace_with_its_code_and_serves_
         .unwrap_or_else(|error| panic!("a namespace that is not frozen is served: {error:#}"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn consumer_admission_serves_a_namespace_that_is_not_frozen() {
+#[test]
+fn consumer_admission_serves_a_namespace_that_is_not_frozen() {
     consumer_admission(false)
-        .await
         .unwrap_or_else(|error| panic!("a namespace that is not frozen is served: {error:#}"));
 }
