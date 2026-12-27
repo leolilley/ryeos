@@ -1,11 +1,12 @@
 //! `ryeos binaries record`: write the signed record of the `ryeosd` an
 //! install carries.
 //!
-//! An install path runs it once, after it has copied `ryeosd` into
-//! `<prefix>/bin`. The verb hashes the file it opened there and signs
-//! `<prefix>/share/ryeos/binaries.yaml` with the key that signs the install's
-//! bundles; a start later runs `ryeosd` only when the file it opens hashes to
-//! that record.
+//! The build step that signs the build's bundles runs it once, after
+//! `ryeosd` is built (the publisher's key for a release build, the dev key for
+//! a source build). The record ships with the build and install paths only
+//! copy it. The verb hashes the file it opened at `<prefix>/bin/ryeosd` and
+//! signs `<prefix>/share/ryeos/binaries.yaml`; a start later runs `ryeosd` only
+//! when the file it opens hashes to that record.
 
 use std::path::{Path, PathBuf};
 
