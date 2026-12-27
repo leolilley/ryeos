@@ -4144,7 +4144,7 @@ jobs:
           # The daemon runs under the enforce profile, and nothing it did was
           # denied.
           daemon_pid="$(timeout 5 ryeos node status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("pid") or d.get("daemon_pid") or "")')"
-          if [ -n "$daemon_pid" ]; then echo "daemon label: $(sudo -n cat /proc/$daemon_pid/attr/current)"; fi
+          if [ -n "$daemon_pid" ]; then echo "daemon label: $(sudo -n cat "/proc/${daemon_pid}/attr/current")"; fi
           denied="$(audit_lines "$mark")"
           echo "denials since setup: [$denied]"
           [ -z "$denied" ] || { echo "AppArmor denied the node something" >&2; exit 1; }
