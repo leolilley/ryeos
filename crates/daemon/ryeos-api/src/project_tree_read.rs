@@ -84,7 +84,7 @@ pub fn tree_of_snapshot(cas: &CasStore, snapshot_hash: &str) -> Result<ProjectTr
     })
 }
 
-fn file_facts(cas: &CasStore, file_hash: &str) -> Result<ProjectFile, TreeReadError> {
+pub fn file_facts(cas: &CasStore, file_hash: &str) -> Result<ProjectFile, TreeReadError> {
     let value = cas.get_object(file_hash)?.ok_or_else(|| {
         TreeReadError::Store(anyhow::anyhow!(
             "the tree names file object {file_hash}, which this node does not hold"
