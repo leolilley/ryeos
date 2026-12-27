@@ -35,6 +35,7 @@ mod live_session_route_act_e2e;
 mod node_journal_e2e;
 mod node_start_failure_e2e;
 mod node_status_exit_e2e;
+mod operator_rotation_start_e2e;
 mod outcome_events_e2e;
 mod pinned_advance_head_e2e;
 mod records_read_e2e;
