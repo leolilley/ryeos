@@ -1,7 +1,7 @@
-//! Terminal renderer for the shared RyeOs view model.
+//! Terminal renderer for the shared ryeos view model.
 //!
 //! This is intentionally a renderer only: it consumes `RyeosViewModel`
-//! and emits a terminal `TextSurface`. RyeOs state, intents, and
+//! and emits a terminal `TextSurface`. Ryeos state, intents, and
 //! effects remain in `ryeos-client-base` so terminal and web share the
 //! same product semantics.
 //!

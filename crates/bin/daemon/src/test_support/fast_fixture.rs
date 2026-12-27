@@ -716,12 +716,51 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
         &operator_first_holder_capabilities(),
     )
     .context("write the fixture operator's grant")?;
+    // The completion names the grant it is signed under, and boot looks it
+    // up in the authority log, as a real first run leaves it.
+    log_grant_as_it_stands(state_path, &operator, &node)?;
     let sealed = ryeos_node::init::seal_test_fixture_init_completion(state_path, &operator)
         .context("seal fast-fixture initialization transaction");
     if let Some(bytes) = narrowed {
         fs::write(&operator_grant, bytes).context("put back the test's operator grant")?;
+        // The file in force is logged too: boot asks about both.
+        log_grant_as_it_stands(state_path, &operator, &node)?;
     }
     sealed
+}
+
+/// Log `key`'s grant file as it stands, unless the log already holds it: what
+/// an offline grant operation does when it issues a grant to a stopped node.
+pub fn log_grant_as_it_stands(
+    state_path: &Path,
+    key: &Ed25519SigningKey,
+    node: &Ed25519SigningKey,
+) -> Result<()> {
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
+    let actor = solo_identity(&fingerprint)?;
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(state_path),
+    )?;
+    let retention = ryeos_node_runtime::authority_log::trim::Retention {
+        body_retention_secs: 90 * 86_400,
+        envelope_retention_secs: 400 * 86_400,
+        max_bytes: 1 << 30,
+    };
+    ryeos_node_runtime::act_applier::Applier {
+        app_root: state_path,
+        held: &lock,
+        node_key: node,
+        retention: Some(&retention),
+        now: lillux::time::unix_secs_now(),
+    }
+    .record_grant_as_it_stands(
+        &state_path.join(AI_DIR).join("node/auth/authorized_keys"),
+        &fingerprint,
+        &actor,
+    )
+    .map_err(|refusal| anyhow::anyhow!("{refusal}"))
+    .context("log the fixture operator's grant")?;
+    Ok(())
 }
 
 /// Give a node that has not sealed its completion the authority-log entries a
@@ -1499,6 +1538,12 @@ fn materialize_seed_node_policy_generation(
                 selected_profile.name()
             )
         })?;
+    // Init records the profile with its import roots measured against the
+    // app root, which also writes the external-content body in its recorded
+    // form; the seed holds the same form, so a later init sees no difference.
+    let profile = profile
+        .admit_import_roots(state_path)
+        .context("admit the profile's import roots against the node")?;
     let target_dir = state_path.join(AI_DIR).join("node").join("policies");
     fs::create_dir_all(&target_dir).with_context(|| format!("create {}", target_dir.display()))?;
     for (name, policy) in profile.policies() {

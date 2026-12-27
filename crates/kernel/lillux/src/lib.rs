@@ -15,6 +15,7 @@ pub mod executable_checks;
 pub mod fatal_signal;
 pub mod guest_account;
 pub mod host_floor;
+pub mod host_id_map_tools;
 pub mod host_service;
 pub mod identity;
 pub mod inherited_pipes;
@@ -41,6 +42,7 @@ pub mod platform;
 pub mod process_control;
 pub mod process_probe;
 mod procfs;
+pub mod program_pin;
 pub mod progress;
 /// Test support only: a spawn path without the fork barrier.
 #[cfg(all(target_os = "linux", any(test, feature = "test-support")))]

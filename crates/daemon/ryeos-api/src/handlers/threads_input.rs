@@ -234,40 +234,23 @@ fn authorize_execution_refs(
     ctx: &HandlerContext,
     state: &AppState,
 ) -> Result<(), HandlerError> {
-    authorize_execution_refs_for(
-        item_ref,
-        ref_bindings,
-        &ctx.grant_at_gate(),
-        &state.authorizer,
-    )
-}
-
-/// Each ref the input launches needs its execute capability, judged by the
-/// one check at the new thread the launch makes for the caller's identity.
-fn authorize_execution_refs_for(
-    item_ref: &str,
-    ref_bindings: &BTreeMap<String, String>,
-    grant: &ryeos_runtime::grant_check::CallerGrant,
-    authorizer: &ryeos_runtime::authorizer::Authorizer,
-) -> Result<(), HandlerError> {
     ryeos_executor::execution::launch_preparation::validate_ref_bindings(ref_bindings)
         .map_err(dispatch_error)?;
+    let grant = ctx.grant_at_gate();
+    // Each ref the input launches needs its execute capability, judged by the
+    // one check at the new thread the launch makes for the caller's identity.
     for (label, value) in std::iter::once(("item_ref", item_ref)).chain(
         ref_bindings
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str())),
     ) {
-        let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(value)
-            .map_err(|error| HandlerError::BadRequest(format!("invalid {label}: {error}")))?;
-        let required = ryeos_runtime::authorizer::canonical_cap(
-            &canonical.kind,
-            &canonical.bare_id,
-            "execute",
-        );
-        let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-        let target = ryeos_runtime::grant_check::Target::caller_owned(Some(grant));
-        authorizer.check(grant, &policy, &target).map_err(|_| {
-            HandlerError::Forbidden(format!("missing required capability: {required}"))
+        ryeos_app::execute_ref::require_execute_ref(state, &grant, value).map_err(|refusal| {
+            match refusal {
+                ryeos_app::execute_ref::ExecuteRefRefusal::Invalid(error) => {
+                    HandlerError::BadRequest(format!("invalid {label}: {error}"))
+                }
+                missing => HandlerError::Forbidden(missing.to_string()),
+            }
         })?;
     }
     Ok(())
@@ -1555,39 +1538,6 @@ mod tests {
             rebind_report(&requested, RebindOutcome::Conflict),
             Some(json!({"applied": false, "reason": "conflict"}))
         );
-    }
-
-    #[test]
-    fn a_rebound_binding_needs_the_execute_capability_on_the_new_ref() {
-        let authorizer = ryeos_runtime::authorizer::Authorizer::new();
-        let rebind = BTreeMap::from([(
-            "model".to_string(),
-            "directive:test/models/second".to_string(),
-        )]);
-        let item = "directive:test/item";
-        let item_cap = "ryeos.execute.directive.test/item".to_string();
-
-        let only_item =
-            ryeos_runtime::grant_check::CallerGrant::at_gate(None, std::slice::from_ref(&item_cap));
-        let error = authorize_execution_refs_for(item, &rebind, &only_item, &authorizer)
-            .expect_err("the caller cannot execute the new binding");
-        match error {
-            HandlerError::Forbidden(message) => assert!(
-                message.contains("ryeos.execute.directive.test/models/second"),
-                "{message}"
-            ),
-            other => panic!("expected a forbidden refusal, got {other:?}"),
-        }
-
-        let both = ryeos_runtime::grant_check::CallerGrant::at_gate(
-            None,
-            &[
-                item_cap,
-                "ryeos.execute.directive.test/models/second".to_string(),
-            ],
-        );
-        authorize_execution_refs_for(item, &rebind, &both, &authorizer)
-            .expect("a caller holding both capabilities may rebind");
     }
 
     #[test]

@@ -278,6 +278,11 @@ path = "tests/install_boundary_guard.rs"
 name = "bundle_release_bootstrap_e2e"
 path = "tests/bundle_release_bootstrap_e2e.rs"
 
+# needs the release-authority bundle set and a process-scope enclosure: routed by its coverage entry (bundle_set, isolation) to the process-scope job.
+[[test]]
+name = "bundle_release_frozen_e2e"
+path = "tests/bundle_release_frozen_e2e.rs"
+
 # needs the bundle-source bundle set: routed by its coverage entry (bundle_set) to the bundle-set job.
 [[test]]
 name = "bundle_source_node_e2e"
