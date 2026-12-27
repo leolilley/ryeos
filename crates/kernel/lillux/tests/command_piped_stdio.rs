@@ -487,3 +487,39 @@ fn subordinate_output_frame_does_not_renew_its_deadline_after_partial_data() {
         .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_detached_pinned_start_runs_the_held_file_with_exactly_the_given_environment() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let temp = tempfile::tempdir().unwrap();
+    let shell = temp.path().join("shell");
+    std::fs::copy("/bin/sh", &shell).unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let executable = lillux::open_pinned_regular_file_no_follow(&shell).unwrap();
+    // The path now names another program; the held file is what runs.
+    std::fs::remove_file(&shell).unwrap();
+    std::fs::copy("/bin/false", &shell).unwrap();
+    let stderr_path = temp.path().join("stderr.log");
+    let mut child = lillux::spawn_pinned_detached(lillux::DetachedPinnedRequest {
+        executable,
+        args: vec![
+            "-c".into(),
+            "echo \"a=$A b=$B home=${HOME-unset}\" >&2; echo out".into(),
+        ],
+        envs: vec![("A".into(), "1".into()), ("B".into(), "2".into())],
+        stderr: std::fs::File::create(&stderr_path).unwrap(),
+    })
+    .unwrap();
+    let status = child.wait().unwrap();
+    assert!(
+        status.success(),
+        "{status:?} {:?}",
+        std::fs::read_to_string(&stderr_path)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&stderr_path).unwrap(),
+        "a=1 b=2 home=unset\n"
+    );
+}

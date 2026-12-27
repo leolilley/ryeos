@@ -103,12 +103,18 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         return result;
     }
 
-    // A package verb with no installed package is refused here, naming where
-    // the package was looked for, before any app root or node config is read.
+    // With no installed package, a verb that neither this binary nor the
+    // selected node's verified snapshot holds is refused here, naming where
+    // the package was looked for. With a package installed nothing is read.
+    let selected_app_root =
+        crate::help_source::explicit_app_root(&cli.rest).unwrap_or_else(discover_app_root);
     crate::package_dispatch::refuse_package_verb_without_install(
         &cli.rest,
         &package,
         crate::help_source::installed_share_dir().as_deref(),
+        &selected_app_root,
+        &crate::package_dispatch::FsReads,
+        &crate::node_descriptors::load_verified_snapshot,
     )?;
     let load_package = || package.clone();
 

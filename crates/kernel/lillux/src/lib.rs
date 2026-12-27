@@ -163,10 +163,11 @@ pub use process_control::{
 };
 pub use secure_fs::{EmptyMountTargetReservation, EphemeralDescriptorFileLink};
 pub use subordinate_process::{
-    PinnedSubordinateProcessRequest, RootTerminalSubordinateFailure, SubordinateDiagnosticDrain,
-    SubordinateDiagnosticDrainEnd, SubordinateProcess, SubordinateProcessDiagnostics,
-    SubordinateProcessError, SubordinateProcessExit, SubordinateProcessInput,
-    SubordinateProcessOutput, SubordinateProcessRequest,
+    DetachedPinnedRequest, PinnedSubordinateProcessRequest, RootTerminalSubordinateFailure,
+    SubordinateDiagnosticDrain, SubordinateDiagnosticDrainEnd, SubordinateProcess,
+    SubordinateProcessDiagnostics, SubordinateProcessError, SubordinateProcessExit,
+    SubordinateProcessInput, SubordinateProcessOutput, SubordinateProcessRequest,
+    spawn_pinned_detached,
 };
 pub use tree_entry::{
     TreeEntryKind, TreeEntryObservation, create_directory_exact_mode, create_tree_symlink,

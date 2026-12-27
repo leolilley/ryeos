@@ -20,7 +20,7 @@ use serde_json::Value;
 use crate::guest_import_authorization::{GuestOwnerRuntimeProfile, ObservedGuestRuntime};
 
 pub const OWNER_NAME: &str = "ryeos-external-guest-occurrence-owner";
-const MAX_OWNER_EXECUTABLE_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_OWNER_EXECUTABLE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Finite signed deployment recipe for assembling the owner runtime from one
 /// exact bundle member. The serving node still authenticates the Config's

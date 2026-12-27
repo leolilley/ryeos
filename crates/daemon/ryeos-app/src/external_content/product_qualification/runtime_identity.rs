@@ -58,9 +58,9 @@ pub(super) fn reconstruct_current_direct_artifact_identity(
         let EffectivePrincipal::Local(principal) = &resolved.plan_context.requested_by else {
             bail!("independent product qualification rejects delegated verifier principals");
         };
-        context.validate_execution_authority(
-            &principal.fingerprint,
-            &principal.scopes,
+        super::sealed_authority::narrowed_to_sealed_authority(
+            context,
+            principal,
             &resolved.current_site_id,
             &resolved.origin_site_id,
         )?;

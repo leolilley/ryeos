@@ -166,7 +166,7 @@ fn the_index_state_is_private_and_an_unreadable_one_is_refused_not_reset() {
 
 /// The shipped core no-key role's text with the read shapes in `without`
 /// left out.
-fn role_without(without: &[&str]) -> String {
+pub(super) fn role_without(without: &[&str]) -> String {
     let shipped = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../bundles/core/.ryeos/node/roles/no-key.yaml"),
@@ -195,6 +195,7 @@ fn role_without(without: &[&str]) -> String {
 
 #[test]
 fn the_gate_reads_the_no_key_role_again_for_every_request() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_node_runtime::node_policy::sections::caller_roles::{
         CURRENT_SCHEMA, CallerRolesPolicy, UnknownKeyRoles,
     };

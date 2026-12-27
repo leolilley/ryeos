@@ -27,6 +27,31 @@ use ryeos_state::objects::{
     ExecutionProjectAuthority, PinnedProjectRealization, PinnedTerminalPublication,
 };
 
+/// The label a scheduler dispatch carries in the state-task tracker. Shutdown
+/// reads it to refuse closing the scheduler database under a live dispatch.
+pub const SCHEDULER_DISPATCH_TASK: &str = "scheduler.dispatch";
+
+/// Refuse to close the scheduler database while a scheduler dispatch still
+/// runs. The shutdown join gives up at its deadline and leaves such a task
+/// live; the close would then race it, so the stop fails here and names it.
+pub fn require_no_live_dispatch(state: &AppState) -> Result<()> {
+    require_no_live_dispatch_in(&state.state_tasks)
+}
+
+fn require_no_live_dispatch_in(tasks: &ryeos_app::app_state_tasks::AppStateTasks) -> Result<()> {
+    let live = tasks
+        .live_labels()
+        .into_iter()
+        .filter(|label| label == SCHEDULER_DISPATCH_TASK)
+        .count();
+    if live != 0 {
+        bail!(
+            "{live} {SCHEDULER_DISPATCH_TASK} task(s) outlived the shutdown join; the scheduler database is not closed under them"
+        );
+    }
+    Ok(())
+}
+
 /// A schedule that authors a `live_direct` project policy is demanding the
 /// live project: a scheduled launch has no operator to notice a private copy,
 /// so the policy is sealed with explicit live intent whatever it spelled.
@@ -315,6 +340,19 @@ impl SchedulerContext for AppSchedulerContext {
 
     fn get_admitted_capsule_hash(&self, thread_id: &str) -> Result<Option<String>> {
         self.0.state_store.admitted_launch_capsule_hash(thread_id)
+    }
+
+    fn reserve_dispatch_task(
+        &self,
+    ) -> std::result::Result<ryeos_scheduler::DispatchTask, ryeos_scheduler::DispatchClosed> {
+        let place = self
+            .0
+            .state_tasks
+            .reserve_labelled(SCHEDULER_DISPATCH_TASK)
+            .map_err(|_| ryeos_scheduler::DispatchClosed)?;
+        Ok(ryeos_scheduler::DispatchTask::new(move |dispatch| {
+            place.spawn(dispatch);
+        }))
     }
 
     fn submit_cancel(&self, thread_id: &str) -> Result<()> {
@@ -814,6 +852,19 @@ fn scheduled_launch_refusal(error: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 mod scheduled_title_tests {
     use super::*;
+
+    #[test]
+    fn a_live_dispatch_refuses_the_close_and_names_itself() {
+        let tasks = ryeos_app::app_state_tasks::AppStateTasks::default();
+        require_no_live_dispatch_in(&tasks).expect("an idle tracker allows the close");
+        let place = tasks
+            .reserve_labelled(SCHEDULER_DISPATCH_TASK)
+            .expect("an open tracker admits a dispatch");
+        let refusal = format!("{:#}", require_no_live_dispatch_in(&tasks).unwrap_err());
+        assert!(refusal.contains(SCHEDULER_DISPATCH_TASK), "{refusal}");
+        drop(place);
+        require_no_live_dispatch_in(&tasks).expect("a finished dispatch allows the close");
+    }
 
     #[test]
     fn a_fire_titles_its_thread_with_the_schedule_name() {

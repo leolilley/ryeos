@@ -20,10 +20,7 @@ fn repo_root() -> PathBuf {
 
 /// Token sequences of every verb that runs without a daemon.
 fn local_verbs() -> Vec<Vec<String>> {
-    let mut verbs: Vec<Vec<String>> = ryeos_cli::lifecycle_commands::local_command_descriptors()
-        .iter()
-        .map(|d| d.tokens.iter().map(|t| t.to_string()).collect())
-        .collect();
+    let mut verbs: Vec<Vec<String>> = Vec::new();
     let bundles = repo_root().join("bundles");
     for bundle in std::fs::read_dir(&bundles).expect("read bundles dir") {
         let dir = bundle

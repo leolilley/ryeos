@@ -390,7 +390,7 @@ async fn process_spec<Ctx: SchedulerContext>(
             .await?;
             break; // stop processing this batch, later fires reappear next tick
         }
-        dispatch_fire(
+        let outcome = dispatch_fire(
             ctx,
             &pending.fire_id,
             spec,
@@ -400,6 +400,10 @@ async fn process_spec<Ctx: SchedulerContext>(
         )
         .await
         .with_context(|| format!("admit scheduler fire {}", pending.fire_id))?;
+        if outcome == FireDispatchOutcome::ShuttingDown {
+            // Shutdown owns the rest: the timer's own stop signal ends the loop.
+            break;
+        }
     }
     Ok(())
 }
@@ -410,6 +414,9 @@ pub enum FireDispatchOutcome {
     AlreadyClaimed,
     AlreadyClassified,
     ClassifiedFailure,
+    /// Shutdown had closed the daemon's task tracker, so nothing was written
+    /// and nothing was started.
+    ShuttingDown,
 }
 
 pub async fn dispatch_fire<Ctx: SchedulerContext>(
@@ -422,6 +429,11 @@ pub async fn dispatch_fire<Ctx: SchedulerContext>(
 ) -> anyhow::Result<FireDispatchOutcome> {
     ctx.ensure_dispatch_available()?;
     types::validate_schedule_spec_record(spec)?;
+    // The place is held before the fire is written: a refusal leaves nothing
+    // durable, and shutdown waits for the place before it closes the database.
+    let Ok(dispatch_task) = ctx.reserve_dispatch_task() else {
+        return Ok(FireDispatchOutcome::ShuttingDown);
+    };
     let thread_id = types::thread_id_from_fire(fire_id);
     let mut reserved = if skip_claim {
         ctx.scheduler_db()
@@ -489,7 +501,7 @@ pub async fn dispatch_fire<Ctx: SchedulerContext>(
     let ctx = Arc::clone(ctx);
     let spec = spec.clone();
     let fire_id = fire_id.to_string();
-    tokio::spawn(async move {
+    dispatch_task.spawn(async move {
         if !ctx.wait_for_recovery_execution_release().await {
             tracing::info!(
                 fire_id = %fire_id,
@@ -727,15 +739,18 @@ async fn dispatch_recovery_fire_inner<Ctx: SchedulerContext>(
 ) -> anyhow::Result<FireDispatchOutcome> {
     ctx.ensure_dispatch_available()?;
     if matches!(intent.kind, super::reconcile::ResumeIntentKind::DispatchNew) {
-        return dispatch_fire(
-            &ctx,
+        return recovered_dispatch(
+            dispatch_fire(
+                &ctx,
+                &intent.fire_id,
+                &intent.spec,
+                intent.scheduled_at,
+                intent.trigger_reason,
+                false,
+            )
+            .await?,
             &intent.fire_id,
-            &intent.spec,
-            intent.scheduled_at,
-            intent.trigger_reason,
-            false,
-        )
-        .await;
+        );
     }
 
     // Attempt to reclaim the fire for redispatch.
@@ -765,15 +780,30 @@ async fn dispatch_recovery_fire_inner<Ctx: SchedulerContext>(
         );
     }
 
-    dispatch_fire(
-        &ctx,
+    recovered_dispatch(
+        dispatch_fire(
+            &ctx,
+            &intent.fire_id,
+            &intent.spec,
+            intent.scheduled_at,
+            intent.trigger_reason,
+            true,
+        )
+        .await?,
         &intent.fire_id,
-        &intent.spec,
-        intent.scheduled_at,
-        intent.trigger_reason,
-        true,
     )
-    .await
+}
+
+/// Startup recovery runs while the daemon's task tracker is open, so a refusal
+/// there is a fault, never a shutdown.
+fn recovered_dispatch(
+    outcome: FireDispatchOutcome,
+    fire_id: &str,
+) -> anyhow::Result<FireDispatchOutcome> {
+    if outcome == FireDispatchOutcome::ShuttingDown {
+        anyhow::bail!("recovered fire {fire_id} was refused a dispatch place during startup");
+    }
+    Ok(outcome)
 }
 
 async fn record_skip<Ctx: SchedulerContext>(
@@ -847,9 +877,27 @@ mod tests {
         refuse_launch: Mutex<Option<&'static str>>,
         /// Thread ids `dispatch_scheduled_item` was asked to launch.
         dispatched: Mutex<Vec<String>>,
+        /// The places held for detached dispatches, joined by a test the way
+        /// the daemon's shutdown joins its task tracker.
+        places: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+        places_closed: Arc<std::sync::atomic::AtomicBool>,
+        /// When true, `dispatch_scheduled_item` signals `dispatch_started`,
+        /// waits on `dispatch_release`, then fails as an unknown kind does.
+        park_then_fail: std::sync::atomic::AtomicBool,
     }
 
     impl MockContext {
+        /// Close admission to new places and wait for every held one, as the
+        /// daemon's shutdown does before it closes the database.
+        async fn close_and_join_places(&self) {
+            self.places_closed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let held = std::mem::take(&mut *self.places.lock().unwrap());
+            for place in held {
+                place.await.expect("a held dispatch place must not panic");
+            }
+        }
+
         fn new(db: Arc<crate::db::SchedulerDb>) -> Self {
             let app_root = tempfile::tempdir().unwrap();
             std::fs::create_dir_all(app_root.path().join(ryeos_engine::AI_DIR).join("state"))
@@ -871,6 +919,9 @@ mod tests {
                 refuse_authority: Mutex::new(None),
                 refuse_launch: Mutex::new(None),
                 dispatched: Mutex::new(Vec::new()),
+                places: Arc::new(Mutex::new(Vec::new())),
+                places_closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                park_then_fail: std::sync::atomic::AtomicBool::new(false),
             }
         }
     }
@@ -909,6 +960,18 @@ mod tests {
 
         fn submit_cancel(&self, _thread_id: &str) -> anyhow::Result<()> {
             Ok(())
+        }
+
+        fn reserve_dispatch_task(
+            &self,
+        ) -> std::result::Result<crate::DispatchTask, crate::DispatchClosed> {
+            if self.places_closed.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(crate::DispatchClosed);
+            }
+            let places = Arc::clone(&self.places);
+            Ok(crate::DispatchTask::new(move |dispatch| {
+                places.lock().unwrap().push(tokio::spawn(dispatch));
+            }))
         }
 
         async fn bind_scheduled_project_authority(
@@ -956,6 +1019,14 @@ mod tests {
             self.dispatched.lock().unwrap().push(thread_id.to_owned());
             if self.hang_dispatch.load(std::sync::atomic::Ordering::SeqCst) {
                 self.dispatch_started.notify_one();
+            }
+            if self
+                .park_then_fail
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                self.dispatch_started.notify_one();
+                self.dispatch_release.notified().await;
+                anyhow::bail!("schema misconfigured for kind 'directive': unsupported kind");
             }
             Ok(crate::ScheduledDispatchReceipt {
                 thread_id: thread_id.to_owned(),
@@ -1489,6 +1560,76 @@ mod tests {
 
         ctx.dispatch_release.notify_one();
         finish_detached_work(&ctx).await;
+    }
+
+    /// Shutdown joins every held dispatch place before the database closes, so
+    /// a dispatch that fails while shutdown begins settles its fire first and
+    /// the close then succeeds.
+    #[tokio::test]
+    async fn a_dispatch_in_flight_when_shutdown_begins_finishes_before_the_close() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        ctx.park_then_fail
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let spec = make_spec("shutdown-job", "skip");
+        let scheduled_at = 1000;
+        let fire_id = types::fire_id(&spec.schedule_id, scheduled_at);
+
+        let outcome = dispatch_fire(&ctx, &fire_id, &spec, scheduled_at, "normal", false)
+            .await
+            .expect("fire admission must succeed");
+        assert_eq!(outcome, FireDispatchOutcome::Enqueued);
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            ctx.dispatch_started.notified(),
+        )
+        .await
+        .expect("the dispatch must start");
+
+        let release = Arc::clone(&ctx.dispatch_release);
+        let waiter = tokio::spawn({
+            let ctx = Arc::clone(&ctx);
+            async move { ctx.close_and_join_places().await }
+        });
+        // The join waits on the parked dispatch.
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), async {
+                while !waiter.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .is_err(),
+            "the join must not finish while the dispatch is in flight"
+        );
+        release.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
+            .await
+            .expect("the join ends once the dispatch settles")
+            .unwrap();
+
+        // The fire already carries the dispatch failure, and nothing is left
+        // to hold the database: the close succeeds.
+        let fire = ctx.db.get_fire(&fire_id).unwrap().expect("fire recorded");
+        assert_eq!(fire.status, "failed");
+        assert_eq!(fire.outcome.as_deref(), Some("dispatch_failed"));
+        ctx.db.close().expect("the database closes after the join");
+    }
+
+    /// Once shutdown has closed the tracker a dispatch is refused before the
+    /// fire is written.
+    #[tokio::test]
+    async fn a_dispatch_after_the_tracker_closed_writes_nothing() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        ctx.close_and_join_places().await;
+        let spec = make_spec("late-job", "skip");
+        let fire_id = types::fire_id(&spec.schedule_id, 1000);
+        let outcome = dispatch_fire(&ctx, &fire_id, &spec, 1000, "normal", false)
+            .await
+            .expect("a refusal is an outcome");
+        assert_eq!(outcome, FireDispatchOutcome::ShuttingDown);
+        assert!(ctx.db.get_fire(&fire_id).unwrap().is_none());
     }
 
     /// Detached dispatch means a claimed fire's thread row may not exist

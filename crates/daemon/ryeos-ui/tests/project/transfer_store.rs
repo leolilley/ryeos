@@ -1111,7 +1111,7 @@ fn shared_launch_context_as(principal: Option<&str>) -> ryeos_ui::browser_sessio
     if let Some(principal) = principal {
         Arc::make_mut(&mut context.compiled_binding)
             .binding
-            .principal_id = principal.to_owned();
+            .principal = ryeos_ui::binding_principal::Principal::Named(principal.to_owned());
     }
     let config = serde_json::from_value(json!({
         "category": "ryeos/test",

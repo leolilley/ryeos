@@ -268,6 +268,12 @@ pub enum AttachmentStoreError {
     PresentationConflict,
 }
 
+impl From<crate::binding_principal::BindingHasNoPrincipal> for AttachmentStoreError {
+    fn from(_: crate::binding_principal::BindingHasNoPrincipal) -> Self {
+        Self::PrincipalMismatch
+    }
+}
+
 impl std::fmt::Display for AttachmentStoreError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
@@ -903,7 +909,7 @@ impl BrowserSessionStore {
         let session_id = uuid::Uuid::new_v4().to_string();
         let now = Instant::now();
         let timing = ctx.timing;
-        let principal_id = ctx.compiled_binding.binding.principal_id.clone();
+        let principal_id = ctx.compiled_binding.binding.named_principal()?.to_owned();
         let attachment_id = uuid::Uuid::new_v4().to_string();
         let attachment = build_attachment(
             attachment_id.clone(),
@@ -2779,7 +2785,7 @@ fn build_attachment(
     if !binding.root_is_kind(candidate.presentation.definition.expected_kind()) {
         return Err(AttachmentStoreError::AttachmentStale);
     }
-    if binding.principal_id != session_principal_id {
+    if binding.named_principal()? != session_principal_id {
         return Err(AttachmentStoreError::PrincipalMismatch);
     }
     if binding.node_policy_generation_digest != current_policy_generation_digest {
@@ -4155,8 +4161,10 @@ pub(crate) mod tests {
             binding: crate::compiled_binding::CompiledUiBinding {
                 view_sets: Default::default(),
                 contract_revision: crate::UI_BINDING_CONTRACT_REVISION.to_string(),
-                principal_id: "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
-                    .to_string(),
+                principal: crate::binding_principal::Principal::Named(
+                    "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+                        .to_string(),
+                ),
                 signer_project: ryeos_engine::contracts::LogicalProject::Absent(
                     ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered,
                 ),
@@ -4172,6 +4180,7 @@ pub(crate) mod tests {
                 },
                 views: BTreeMap::new(),
                 sources: BTreeMap::new(),
+                published_sources: Default::default(),
                 affordances: BTreeMap::new(),
                 surface_route: None,
                 attenuated: Vec::new(),
@@ -4796,7 +4805,7 @@ pub(crate) mod tests {
         let mut wrong_principal = candidate();
         Arc::make_mut(&mut wrong_principal.compiled_binding)
             .binding
-            .principal_id = "fp:foreign".into();
+            .principal = crate::binding_principal::Principal::Named("fp:foreign".into());
         assert_eq!(
             store
                 .publish_surface(
