@@ -1,4 +1,4 @@
-//! Ryeos reducer: the single dispatch over `RyeosCore`.
+//! RyeOs reducer: the single dispatch over `RyeosCore`.
 //!
 //! `RyeosCore::dispatch` is the one public entry; it fans out to the UI and
 //! intent routers here, then to the concern-cluster modules. State is genuinely
@@ -1947,11 +1947,11 @@ impl RyeosCore {
                 Some("This UI session expired or was revoked. Relaunch it to continue.")
             }
             super::event::RyeosTransportFreshness::GapResnapshotRequired => {
-                Some("Ryeos state is stale while the UI resnapshots.")
+                Some("RyeOS state is stale while the UI resnapshots.")
             }
             super::event::RyeosTransportFreshness::Connecting
             | super::event::RyeosTransportFreshness::Reconnecting => {
-                Some("Ryeos is reconnecting; wait for current state before acting.")
+                Some("RyeOS is reconnecting; wait for current state before acting.")
             }
         }
     }

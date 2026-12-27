@@ -30,7 +30,7 @@ pub fn boot_screen(failure: Option<&str>) -> El {
             p.accent,
         ),
         Some(message) => {
-            let frame = frame_column("Ryeos stopped", p.red, p.red);
+            let frame = frame_column("RyeOS stopped", p.red, p.red);
             centered(
                 frame.child(
                     text(message.to_owned())

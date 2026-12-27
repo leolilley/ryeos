@@ -1,8 +1,8 @@
-//! Shared ryeos key map.
+//! Shared RyeOs key map.
 //!
-//! This mirrors the browser ryeos key handling so renderers do not grow
+//! This mirrors the browser RyeOs key handling so renderers do not grow
 //! divergent product behavior. Platform adapters convert local key events into
-//! `RyeosKeyEvent`; this module returns semantic ryeos commands/events.
+//! `RyeosKeyEvent`; this module returns semantic RyeOs commands/events.
 
 use serde::{Deserialize, Serialize};
 

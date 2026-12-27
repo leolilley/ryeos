@@ -199,7 +199,7 @@ pub struct RyeosPresentationVm {
 
 /// Shared semantic presentation signals.
 ///
-/// Rust owns ryeos meaning: counts, modes, health, focus, and semantic motion.
+/// Rust owns RyeOS meaning: counts, modes, health, focus, and semantic motion.
 /// Renderers own pixels, easing, glyph choice, DOM/canvas/TUI implementation,
 /// and how these signals are mapped into local visual affordances.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1196,7 +1196,7 @@ pub fn build_view_model(core: &RyeosCore) -> RyeosViewModel {
     let health = health_label(core);
     let view_set = view_set_vm(core);
     let chrome = RyeosChromeVm {
-        title: "Ryeos".to_string(),
+        title: "RyeOS".to_string(),
         subtitle: subtitle(core),
         health_label: health.clone(),
         health_tone: tone_for_health(&health),
@@ -3016,7 +3016,7 @@ fn input_vm(
         .and_then(|f| f.active_label(filter_field))
         .map(|label| format!("filter by {label}…"))
         .or_else(|| input.placeholder.clone())
-        .unwrap_or_else(|| "type ryeos input…".to_string());
+        .unwrap_or_else(|| "type RyeOS input…".to_string());
 
     let has_route_target =
         input.submits_to_route() && (text.starts_with('/') || route.has_target());
@@ -5627,7 +5627,7 @@ mod tests {
     fn quiet_status_line_does_not_repeat_root_context_or_execution_counters() {
         let core = RyeosCore::default();
         let healthy = RyeosChromeVm {
-            title: "Ryeos".into(),
+            title: "RyeOS".into(),
             subtitle: String::new(),
             health_label: "healthy".into(),
             health_tone: RyeosTone::Good,

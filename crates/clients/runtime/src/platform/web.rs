@@ -129,7 +129,7 @@ pub fn send_outliving_page(path: &str, body: &str) {
             let _ = window().fetch_with_request(&request);
         }
         Err(error) => console_note(&format!(
-            "Ryeos: the seat was not given back as the page closed: {}",
+            "RyeOS: the seat was not given back as the page closed: {}",
             js_message(&error)
         )),
     }

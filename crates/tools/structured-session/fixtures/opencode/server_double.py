@@ -42,7 +42,7 @@ def session(directory):
         'slug': 'double',
         'projectID': 'double-project',
         'directory': directory,
-        'title': 'Ryeos hosted session',
+        'title': 'RyeOS hosted session',
         'version': '1.18.30',
         'time': {'created': now, 'updated': now},
     }

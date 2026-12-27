@@ -109,7 +109,7 @@ fn root_attachment() -> UiBindingAttachment {
                     "category": "ui",
                     "shared_presentation": {
                         "schema": 2,
-                        "title": "Ryeos",
+                        "title": "RyeOS",
                         "launcher": "launch",
                         "dialogs": [{"id": "launch", "title": "Launch", "view": "view:test/work"}],
                         "capabilities": {"sources": [], "affordances": []},

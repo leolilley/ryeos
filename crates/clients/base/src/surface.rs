@@ -1,4 +1,4 @@
-//! SurfaceSpec — declarative UI contract for ryeos.
+//! SurfaceSpec — declarative UI contract for the RyeOS RyeOs.
 //!
 //! A surface is a non-executable Rye item describing the dynamic-tiling
 //! tab collections (tiling recipes and nested initial layouts),
@@ -714,7 +714,7 @@ fn empty_provenance(requested_ref: &str) -> serde_json::Value {
 // Built-in default surface
 // ---------------------------------------------------------------------------
 
-/// The built-in default ryeos surface — dynamic-tiling view set.
+/// The built-in default RyeOs surface — dynamic-tiling view set.
 ///
 /// Unbound local-preview value: empty center and no product references.
 /// Authenticated presentation never uses this as an admission fallback.
@@ -724,7 +724,7 @@ pub fn builtin_default() -> SurfaceSpec {
         title: None,
         version: "1.0.0".into(),
         extends: None,
-        description: Some("Default ryeos — dynamic tiling view set".into()),
+        description: Some("Default RyeOS RyeOs — dynamic tiling view set".into()),
         launch_entry: false,
         tiling: TilingSpec::default(),
         tiles: Vec::new(),
