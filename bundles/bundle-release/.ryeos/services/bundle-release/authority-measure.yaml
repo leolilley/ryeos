@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:059856551208ce1b93ac3dc186b803a71bd9e903c553d262640b36c47fe532d1:ed25519.aJCIG+LaVknhz+2DRmlXd6QjkmSaGqDyTAe2smDuCP/a3tkyxqt6t+gjp24UxJ3Y1PitVrsG9PlQpO4N4+U+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:e286d0dd5eb4e51793200112d26c078badef066994fd0840a04557c029343670:ed25519.wsiSyMMXoxf/sxXzxzsDIOhsAoP9Wb8AQkS03yirOE16XPaEM+3Mu2YpyDhC9igyNh4EG9kI6lJkq3JoIQTRDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: authority-measure
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.authority-measure
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

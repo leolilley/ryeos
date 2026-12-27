@@ -227,7 +227,7 @@ mod tests {
             builtin: ryeos_engine::hooks::EffectiveHookLayer::empty(),
             infrastructure: ryeos_engine::hooks::EffectiveHookLayer::empty(),
             context: ryeos_engine::hooks::EffectiveHookLayer::empty(),
-            operator: ryeos_engine::hooks::EffectiveHookLayer::empty(),
+            node: ryeos_engine::hooks::EffectiveHookLayer::empty(),
             project: ryeos_engine::hooks::EffectiveHookLayer::empty(),
             sources: Vec::new(),
         };

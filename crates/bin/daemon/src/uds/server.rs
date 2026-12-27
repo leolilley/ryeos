@@ -39,11 +39,14 @@ use ryeos_runtime::callback_client::MAX_RUNTIME_REPLAY_PAGE_LIMIT;
 mod accounting;
 mod consumer_verification;
 mod dedicated_sessions;
+mod owner_label;
 mod routing;
 pub use routing::prime_own_executable_sha256;
 #[cfg(feature = "crash-qualification-test-support")]
 mod runtime_phase_cut;
 mod scoped_child;
+#[cfg(test)]
+mod shutdown_refusal_tests;
 mod transport;
 mod workload_client;
 
@@ -781,7 +784,12 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
                 .ok_or_else(|| anyhow!("provider_attempt_settle requires a callback capability"))?;
             let owner = callback_launch_owner
                 .ok_or_else(|| anyhow!("provider_attempt_settle requires a launch owner"))?;
-            accounting::handle_provider_attempt_settle(&clean_params, state, cap, owner)
+            let outcome =
+                accounting::handle_provider_attempt_settle(&clean_params, state, cap, owner);
+            if let Err(error) = &outcome {
+                accounting::log_settle_refusal(&cap.thread_id, &clean_params, error);
+            }
+            outcome
         }
         "runtime.provider_attempt_release_unissued" => {
             let cap = callback_cap.as_ref().ok_or_else(|| {
@@ -2166,16 +2174,20 @@ fn handle_runtime_author_item(
     let heads = ryeos_node_runtime::item_revision::RevisionHeads::for_writer(
         &state.config.app_root,
         &state.identity,
-    );
+    )
+    .with_keys(std::sync::Arc::new(
+        ryeos_app::project_registry::RegistryKeys::new(
+            &state.config.app_root,
+            state.identity.verifying_key().clone(),
+        ),
+    ));
     let revisions = state.event_streams.item_revisions().clone();
     let cursor = ryeos_app::item_revised::PublishedHeads::open(&state.config.app_root);
     let announce = move |change: ryeos_app::item_revised::RevisedAt| {
         // The identity the registry holds for the checkout the revision was
         // made in, which is what admitted the checkout; never the caller's key.
-        let identity = ryeos_app::live_project_path::registered_identity_for_checkout(
-            state,
-            std::path::Path::new(&change.checkout),
-        );
+        let identity =
+            ryeos_app::live_project_path::registered_identity_for_checkout(state, &change.root);
         ryeos_app::item_revised::announce(&revisions, &cursor, identity, change);
     };
     serde_json::to_value(RuntimeItemAuthorService::author(
@@ -2622,7 +2634,8 @@ mod tests {
             ),
         };
         ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-            project_path,
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test_named(&project_path)
+                .unwrap(),
             engine,
             authority,
         )
@@ -2870,6 +2883,7 @@ mod tests {
             service_descriptors: ryeos_api::handlers::ALL,
             node_config: Arc::new(ryeos_app::node_config::NodeConfigSnapshot {
                 stale_bindings: Vec::new(),
+                unadmitted_commands: Vec::new(),
                 external_execution: Vec::new(),
                 runtime_snapshot_production: Vec::new(),
                 runtime_snapshot_qualification: Vec::new(),
@@ -4405,6 +4419,7 @@ mod tests {
                     dev: 1,
                     ino: 1,
                 }),
+                confined_workspace: None,
             })
             .with_admitted_artifact_identity(artifact_identity)
             .with_admitted_execution_closure(execution_closure)
@@ -4635,6 +4650,7 @@ mod tests {
                 executor_ref: Some(sealed.executor_ref().to_string()),
                 runtime_ref: Some(sealed.runtime_ref().to_string()),
                 live_root_identity: None,
+                confined_workspace: None,
             })
             .with_admitted_artifact_identity(
                 ryeos_state::objects::AdmittedLaunchArtifactIdentity::ManagedRuntime {
@@ -6804,7 +6820,12 @@ mod tests {
             b"learner-checkpoint",
         )
         .unwrap();
-        create_running_test_thread(&state, "T-bundle-1");
+        // A bundle event belongs to the identity the run belongs to, so the
+        // thread is started by a key the node has an owner for.
+        let mut params = make_create_params("T-bundle-1", "T-bundle-1");
+        params.requested_by = Some(OWNER_KEY.to_string());
+        state.threads.create_thread_for_test(&params).unwrap();
+        state.threads.mark_running("T-bundle-1").unwrap();
         let cbt = generate_test_callback_with_context(
             &state,
             "T-bundle-1",
@@ -6853,7 +6874,7 @@ mod tests {
         );
         assert_eq!(
             rpc_ok(&append)["event"]["attribution"]["actor"],
-            "user:test",
+            OWNER_KEY,
             "actor must be the thread's recorded principal"
         );
         assert_eq!(
@@ -7912,6 +7933,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         grant.execution_presentation = serde_json::Value::Array(
             grant

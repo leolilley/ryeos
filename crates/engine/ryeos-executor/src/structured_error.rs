@@ -212,9 +212,24 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                 remediation: Some(remediation.clone()),
                 ..Self::generic(public_error.code(), public_error.to_string())
             },
-            DispatchError::SubprocessRunFailed { item_ref, step, .. } => Self {
+            DispatchError::SubprocessRunFailed {
+                item_ref,
+                step,
+                thread_id,
+                cause,
+                ..
+            } => Self {
                 item_ref: Some(item_ref.clone()),
-                details: Some(serde_json::json!({ "step": step })),
+                details: Some(match (thread_id, cause) {
+                    (Some(thread_id), Some(cause)) => {
+                        serde_json::json!({ "step": step, "thread_id": thread_id, "cause": cause })
+                    }
+                    (Some(thread_id), None) => {
+                        serde_json::json!({ "step": step, "thread_id": thread_id })
+                    }
+                    (None, Some(cause)) => serde_json::json!({ "step": step, "cause": cause }),
+                    (None, None) => serde_json::json!({ "step": step }),
+                }),
                 ..Self::generic(public_error.code(), public_error.to_string())
             },
             DispatchError::AmbiguousItemFormats {

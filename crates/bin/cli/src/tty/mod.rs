@@ -29,6 +29,7 @@ pub(crate) mod onboarding_journal;
 pub(crate) mod onboarding_spec;
 mod progress;
 mod result;
+mod snapshot_notice;
 mod theme;
 pub use capabilities::TerminalCapabilities;
 pub use diagnostic::{Diagnostic, DiagnosticLevel};
@@ -899,6 +900,7 @@ pub fn render_command_result(
     if let Some(artifacts) = result.get("artifacts").and_then(Value::as_array) {
         rows.push(("artifacts".to_string(), artifacts.len().to_string()));
     }
+    rows.extend(snapshot_notice::rows(result));
 
     let display_value = result.get("result").unwrap_or(result);
     append_value_rows(

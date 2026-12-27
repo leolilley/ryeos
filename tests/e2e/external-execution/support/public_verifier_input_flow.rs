@@ -214,9 +214,9 @@ async fn public_projectless_bundle_probe_observes_bound_runtime_input() -> Resul
     );
     let imported = crate::production_service(
         &harness,
-        "service:external-content/import",
+        "service:external-content/import-retained-product",
         json!({
-            "source":"retained_product","witness_hash":captured["witness_hash"],
+            "witness_hash":captured["witness_hash"],
             "witness_source":{"kind":"local_capture"},"maximum_bytes":32768,
         }),
     )
@@ -227,10 +227,15 @@ async fn public_projectless_bundle_probe_observes_bound_runtime_input() -> Resul
             && imported["entry_count"] == 2,
         "public import changed captured input"
     );
-    let binding = crate::production_service(&harness, "service:external-content/bind", json!({
-        "staging_id":imported["staging_id"],"request_digest":imported["request_digest"],
-        "manifest_hash":expected_manifest,"consumer_ref":TOOL,"consumer_kind":"installed_bundle",
-    })).await?;
+    let binding = crate::production_service(
+        &harness,
+        "service:external-content/bind-installed",
+        json!({
+            "staging_id":imported["staging_id"],"request_digest":imported["request_digest"],
+            "manifest_hash":expected_manifest,"consumer_ref":TOOL,
+        }),
+    )
+    .await?;
     ensure!(
         binding["manifest_hash"] == expected_manifest
             && binding["consumer_ref"] == TOOL

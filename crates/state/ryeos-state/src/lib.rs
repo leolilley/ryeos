@@ -12,6 +12,9 @@ pub const STATE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::new("st
 
 pub mod admission;
 pub mod backend_stamp;
+pub mod bundle_event_owner;
+#[cfg(test)]
+mod bundle_event_owner_tests;
 pub mod bundle_events;
 pub mod bundle_outbox;
 pub mod caller_refusal;
@@ -42,6 +45,7 @@ pub mod project_identity;
 pub mod project_materialization;
 pub mod project_observation;
 pub mod project_sync;
+pub mod project_sync_receiver;
 pub mod projection;
 pub mod provider_call_observation;
 pub mod queries;
@@ -66,9 +70,10 @@ pub(crate) fn foreign_process(process: u32) -> bool {
 pub mod verify;
 
 pub use admission::{AdmissionRequest, AdmissionResult, admit_root};
+pub use bundle_event_owner::BundleEventOwner;
 pub use bundle_events::{
     BundleEventAppendRequest, BundleEventAppendResult, BundleEventChainPage, BundleEventCursor,
-    BundleEventRecord, BundleEventScanPage,
+    BundleEventCursorOwnerMismatch, BundleEventRecord, BundleEventScanPage,
 };
 pub use bundle_outbox::{
     BundleOutboxMessage, claim_bundle_outbox_messages, enqueue_bundle_outbox_message,
@@ -162,7 +167,7 @@ pub use state_db::{
     AuthoritativeThreadEventReadPage, AuthoritativeThreadEventReadProgress,
     AuthoritativeThreadHistoryDiscardProgress, AuthoritativeThreadHistoryDiscardReport,
     AuthoritativeThreadPairReadback, AuthoritativeThreadSnapshotReadback,
-    AuthoritativeThreadSnapshotWithLastEventReadback, CommittedWrite,
+    AuthoritativeThreadSnapshotWithLastEventReadback, BundleEventHeadReset, CommittedWrite,
     ConditionalThreadEventAppendResult, ConditionalThreadEventPairAppendResult,
     CreateChainWithEventSuccessorRequest, EvidenceObligationDependency, MixedCutDependencies,
     OrderedPairThreadAppend, PendingRemoveHeadState, PendingReplayReport, PinnedStateAuthority,

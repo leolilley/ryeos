@@ -22,6 +22,10 @@ use std::path::{Path, PathBuf};
 /// The only files that may spell the old name: the module that refuses it,
 /// and this guard.
 const EXEMPT: &[&str] = &[
+    // Its end-to-end test sets up a node renamed by hand.
+    "crates/bin/daemon/tests/node_misc/renamed_node_e2e.rs",
+    // Its note tells an owner to rename the old directory by hand.
+    "release-notes/pending/X-71.md",
     "crates/engine/ryeos-engine/src/control_directory.rs",
     "crates/engine/ryeos-engine/tests/guards/control_directory_guard.rs",
 ];

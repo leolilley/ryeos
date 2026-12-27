@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:31:20Z:489f6b80448a15a9c8455278f05911991fecd6432f676a585aa1bdc12e848919:ed25519.W4ym8uyJkQyq8ay3DFLbAW0n08/8ix2S+gPYfuXriX/qKiVQ2ej4U2F4maI+oESdTkaxkuTfJndDlZCLhmpPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:59:38Z:9911f8a21ca42b078c8ec427df03f40d84d0d2c1d87ac3becc99ab4becc3829a:ed25519.vjt72dZQM1yuWmMNkqDN07hHN9JyZDAU4tVQ0c98uYa9g1dg+gfjgYkmsgdYIe3LSMzB/PMGmsCqoTlo29QAAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: opencode
 description: Run one completion-fenced opencode turn and retain its private candidate for owner review.
@@ -7,6 +7,16 @@ config:
   environment_binding: environment
   required_credential_state: active
   route_set: session
+  # The thread act each route of the set is, as the word a service
+  # item's capability clause maps to a capability.
+  route_acts:
+    credential.providers.read: none
+    session.persist: none
+    session.read: none
+    session.resume: none
+    session.start: none
+    turn.interrupt: interrupt
+    turn.start: followup
   allowed_effect_classes:
     - credential_read
     - external_effect

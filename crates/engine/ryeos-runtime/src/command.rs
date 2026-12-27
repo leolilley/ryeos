@@ -114,6 +114,52 @@ pub struct CommandHelpDef {
     pub usage: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<String>,
+    /// The flags the command takes, each with what it does, shown as the
+    /// command's options. Each flag starts with `--` and appears once.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "checked_help_options"
+    )]
+    pub options: Vec<CommandHelpOptionDef>,
+}
+
+/// One flag a command's help lists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandHelpOptionDef {
+    /// The long flag, such as `--app-root`.
+    pub flag: String,
+    pub summary: String,
+}
+
+fn checked_help_options<'de, D>(deserializer: D) -> Result<Vec<CommandHelpOptionDef>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let options = Vec::<CommandHelpOptionDef>::deserialize(deserializer)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for option in &options {
+        let name = option.flag.strip_prefix("--").unwrap_or_default();
+        if name.is_empty()
+            || name.starts_with('-')
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(serde::de::Error::custom(format!(
+                "help option flag '{}' must be `--` then a flag name",
+                option.flag
+            )));
+        }
+        if !seen.insert(option.flag.as_str()) {
+            return Err(serde::de::Error::custom(format!(
+                "help option flag '{}' is listed twice",
+                option.flag
+            )));
+        }
+    }
+    Ok(options)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -445,14 +491,55 @@ pub enum CommandProjectDefault {
     DiscoverUpwardAi,
 }
 
+/// Where the CLI resolves a local-handler item.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandResolve {
+    /// From the node's own verified registry; with no node the item is
+    /// refused as needing one.
+    #[default]
+    Node,
+    /// From the installed package's verified items, before any node config
+    /// loads, with or without a node: its handler runs with no node snapshot.
+    Package,
+}
+
+/// Whether a package-resolved item runs with or without a node: a node
+/// exists when `<app_root>/.ryeos/node` does.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeAvailability {
+    /// Needs a node; with none it is refused naming the item.
+    Node,
+    /// Runs with or without a node.
+    Any,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommandDispatch {
     Group,
     LocalHandler {
         handler: String,
+        /// Where the CLI finds this item: in the node's registry, or in the
+        /// installed package before any node config loads.
         #[serde(default)]
-        bootstrap: bool,
+        resolve: CommandResolve,
+        /// Whether the item runs with or without a node. Required for an item
+        /// that resolves from the package, and refused on one that resolves
+        /// from the node, which always has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        availability: Option<NodeAvailability>,
+        /// The handler's own settings, part of the signed item. Each handler
+        /// reads them into its own typed shape; a handler that takes none
+        /// leaves this out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settings: Option<Value>,
+        /// Token sequences that name this command only on a machine with no
+        /// node, the empty sequence included (a bare `ryeos`). A node's
+        /// registry never reads them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        no_node_tokens: Vec<Vec<String>>,
     },
     DirectExecuteItemRef {
         item_ref_arg: String,
@@ -491,6 +578,16 @@ pub enum CommandRegistryError {
     EmptyTokens { name: String },
     #[error("command '{name}' token '{token}' is invalid")]
     InvalidToken { name: String, token: String },
+    #[error(
+        "command_item_availability_missing: command '{name}' resolves from the package and declares no availability (node or any)"
+    )]
+    AvailabilityMissing { name: String },
+    #[error(
+        "command '{name}' declares availability but resolves from the node (resolve: node), which always has one"
+    )]
+    AvailabilityWithoutPackageResolve { name: String },
+    #[error("command '{name}' declares no_node_tokens but resolves from the node (resolve: node)")]
+    NoNodeTokensWithoutPackageResolve { name: String },
     #[error("command token collision for {tokens:?}: '{first}' and '{second}'")]
     DuplicateTokens {
         tokens: Vec<String>,
@@ -549,6 +646,23 @@ impl CommandRegistry {
         records: &[CommandDef],
         policy: &CommandRegistrationPolicy,
     ) -> Result<Self, CommandRegistryError> {
+        Self::build(records, policy, false)
+    }
+
+    /// The registry of a machine with no node: [`Self::from_records`] plus
+    /// each package-resolved item's `no_node_tokens`, which may be empty.
+    pub fn from_records_without_node(
+        records: &[CommandDef],
+        policy: &CommandRegistrationPolicy,
+    ) -> Result<Self, CommandRegistryError> {
+        Self::build(records, policy, true)
+    }
+
+    fn build(
+        records: &[CommandDef],
+        policy: &CommandRegistrationPolicy,
+        without_node: bool,
+    ) -> Result<Self, CommandRegistryError> {
         let mut commands = Vec::new();
         let mut by_tokens = HashMap::new();
 
@@ -572,6 +686,27 @@ impl CommandRegistry {
                     &record.name,
                 )?;
             }
+            if let CommandDispatch::LocalHandler {
+                resolve,
+                no_node_tokens,
+                ..
+            } = &record.dispatch
+                && !no_node_tokens.is_empty()
+            {
+                if *resolve != CommandResolve::Package {
+                    return Err(CommandRegistryError::NoNodeTokensWithoutPackageResolve {
+                        name: record.name.clone(),
+                    });
+                }
+                for tokens in no_node_tokens {
+                    if !tokens.is_empty() {
+                        validate_tokens(&record.name, tokens)?;
+                    }
+                    if without_node {
+                        insert_tokens(&mut by_tokens, &commands, index, tokens, &record.name)?;
+                    }
+                }
+            }
             commands.push(record.clone());
         }
 
@@ -586,7 +721,14 @@ impl CommandRegistry {
     }
 
     pub fn resolve(&self, argv: &[String]) -> Result<MatchedCommand, CommandRegistryError> {
-        for len in (1..=argv.len()).rev() {
+        // Length zero matches only an empty `no_node_tokens` sequence, which
+        // only the registry of a machine with no node holds, and only a bare
+        // invocation (see [`is_bare`]): a word names some other command,
+        // which the empty sequence never takes in.
+        for len in (0..=argv.len()).rev() {
+            if len == 0 && !is_bare(argv) {
+                continue;
+            }
             let prefix = argv[..len].to_vec();
             if let Some(index) = self.by_tokens.get(&prefix) {
                 let command = self.commands[*index].clone();
@@ -610,6 +752,23 @@ impl CommandRegistry {
     }
 }
 
+/// Whether `argv` is a bare invocation: flags only, each word being the value
+/// of the flag just before it (`--name value`). A word anywhere else, first
+/// or after a flag's value or after `--name=value`, names a command.
+fn is_bare(argv: &[String]) -> bool {
+    let mut value_may_follow = false;
+    for token in argv {
+        if token.starts_with('-') {
+            value_may_follow = token.starts_with("--") && !token.contains('=');
+        } else if value_may_follow {
+            value_may_follow = false;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
 fn validate_command(
     record: &CommandDef,
     policy: &CommandRegistrationPolicy,
@@ -626,6 +785,26 @@ fn validate_command(
             name: record.name.clone(),
             field: field.clone(),
         });
+    }
+    if let CommandDispatch::LocalHandler {
+        resolve,
+        availability,
+        ..
+    } = &record.dispatch
+    {
+        match (resolve, availability) {
+            (CommandResolve::Package, None) => {
+                return Err(CommandRegistryError::AvailabilityMissing {
+                    name: record.name.clone(),
+                });
+            }
+            (CommandResolve::Node, Some(_)) => {
+                return Err(CommandRegistryError::AvailabilityWithoutPackageResolve {
+                    name: record.name.clone(),
+                });
+            }
+            _ => {}
+        }
     }
     if let CommandDispatch::ExecuteRef { execute, .. } = &record.dispatch {
         ryeos_engine::canonical_ref::CanonicalRef::parse(execute).map_err(|e| {
@@ -735,6 +914,19 @@ fn validate_registration_caps(
     Ok(())
 }
 
+/// The capabilities `policy`'s claim rules require for the claims `record`
+/// makes, sorted and unique. A record that makes no claim needs none.
+pub fn required_registration_caps(
+    record: &CommandDef,
+    policy: &CommandRegistrationPolicy,
+) -> Vec<String> {
+    let mut caps = std::collections::BTreeSet::new();
+    for claim in derive_registration_claims(record) {
+        caps.extend(required_caps_for_claim(policy, &claim).into_iter().cloned());
+    }
+    caps.into_iter().collect()
+}
+
 pub fn derive_registration_claims(record: &CommandDef) -> Vec<CommandRegistrationClaim> {
     let mut claims = Vec::new();
     if let Some(root) = record.tokens.first() {
@@ -812,6 +1004,54 @@ fn insert_tokens(
 mod tests {
     use super::*;
 
+    fn help_with_options(options: &str) -> Result<CommandHelpDef, serde_yaml::Error> {
+        serde_yaml::from_str(&format!("usage: ryeos demo\noptions:\n{options}"))
+    }
+
+    #[test]
+    fn help_options_take_a_long_flag_once_each_and_no_other_field() {
+        let help = help_with_options(
+            "  - flag: --app-root\n    summary: Application root\n  - flag: --json\n    summary: JSON\n",
+        )
+        .unwrap();
+        assert_eq!(
+            help.options
+                .iter()
+                .map(|option| option.flag.as_str())
+                .collect::<Vec<_>>(),
+            ["--app-root", "--json"]
+        );
+        for (options, says) in [
+            (
+                "  - flag: app-root\n    summary: x\n",
+                "must be `--` then a flag name",
+            ),
+            (
+                "  - flag: -a\n    summary: x\n",
+                "must be `--` then a flag name",
+            ),
+            (
+                "  - flag: --\n    summary: x\n",
+                "must be `--` then a flag name",
+            ),
+            (
+                "  - flag: --app root\n    summary: x\n",
+                "must be `--` then a flag name",
+            ),
+            (
+                "  - flag: --json\n    summary: x\n  - flag: --json\n    summary: y\n",
+                "is listed twice",
+            ),
+            (
+                "  - flag: --json\n    summary: x\n    value: y\n",
+                "unknown field",
+            ),
+        ] {
+            let error = help_with_options(options).unwrap_err().to_string();
+            assert!(error.contains(says), "{options:?}: {error}");
+        }
+    }
+
     fn command(name: &str, tokens: &[&str]) -> CommandDef {
         CommandDef {
             name: name.into(),
@@ -832,6 +1072,80 @@ mod tests {
             },
             source_file: PathBuf::new(),
             provenance: CommandProvenance::default(),
+        }
+    }
+
+    /// The empty no-node sequence names a bare `ryeos` (no words, or flags
+    /// only); a word after it names another command and never resolves to
+    /// the bare one, so `ryeos node status` on a machine with no node is not
+    /// read as the bare command with `node status` as its arguments.
+    /// A package-resolved item says whether it needs a node; a node-resolved
+    /// one always has one and may not say.
+    #[test]
+    fn availability_is_required_on_package_items_and_refused_on_node_items() {
+        let local = |resolve, availability| {
+            let mut item = command("demo", &["demo"]);
+            item.dispatch = CommandDispatch::LocalHandler {
+                handler: "demo".into(),
+                resolve,
+                availability,
+                settings: None,
+                no_node_tokens: Vec::new(),
+            };
+            CommandRegistry::from_records(&[item], &policy())
+        };
+        assert!(matches!(
+            local(CommandResolve::Package, None),
+            Err(CommandRegistryError::AvailabilityMissing { name }) if name == "demo"
+        ));
+        assert!(matches!(
+            local(CommandResolve::Node, Some(NodeAvailability::Any)),
+            Err(CommandRegistryError::AvailabilityWithoutPackageResolve { .. })
+        ));
+        for availability in [NodeAvailability::Node, NodeAvailability::Any] {
+            local(CommandResolve::Package, Some(availability)).unwrap();
+        }
+        local(CommandResolve::Node, None).unwrap();
+        let no_node = serde_json::from_value::<CommandDispatch>(serde_json::json!({
+            "kind": "local_handler",
+            "handler": "demo",
+            "resolve": "package",
+            "availability": "no_node",
+        }));
+        assert!(no_node.is_err(), "no_node is not a value");
+    }
+
+    #[test]
+    fn the_empty_no_node_sequence_takes_a_bare_invocation_only() {
+        let mut bare = command("init", &["init"]);
+        bare.dispatch = CommandDispatch::LocalHandler {
+            handler: "init".into(),
+            resolve: CommandResolve::Package,
+            availability: Some(NodeAvailability::Any),
+            settings: None,
+            no_node_tokens: vec![Vec::new()],
+        };
+        let registry = CommandRegistry::from_records_without_node(&[bare], &policy()).unwrap();
+        let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        for words in [
+            &[][..],
+            &["--node-profile", "standard"][..],
+            &["--node-profile", "standard", "--json"][..],
+            &["--app-root=/x", "--json"][..],
+        ] {
+            let matched = registry.resolve(&argv(words)).unwrap();
+            assert_eq!(matched.command.name, "init", "{words:?}");
+            assert_eq!(matched.consumed, 0, "{words:?}");
+        }
+        assert_eq!(registry.resolve(&argv(&["init"])).unwrap().consumed, 1);
+        for words in [
+            &["node", "status"][..],
+            &["status", "--json"][..],
+            &["--app-root", "/x", "node", "status"][..],
+            &["--json", "node", "status"][..],
+            &["--app-root=/x", "node"][..],
+        ] {
+            assert!(registry.resolve(&argv(words)).is_err(), "{words:?}");
         }
     }
 

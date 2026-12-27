@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:41:08Z:a2e4d802e5baf08e315eb16be203a386e19ede07a9a55128f223c5f529f34295:ed25519.sz4USyIlwV2mKfPWREohYlUq+vRYvxnHo/y+9k8iCnJuN+X/aEsOgzs+sB96O4KI26dALo8t7x0RsJh3RUT+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:a67ab200e23391169569cf979eb029edd17e61216a9fc2e1dfd12df8189b728e:ed25519.wH0UYoAPvNUO0550AkRpt17QCXN5H9D+OFoG1R5DW/bNATfDIMuCR0/acpomIbNFyXTE3ykoSDyNf+F/NUulCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: project.snapshot-status
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: project_path
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 availability: both
 record_thread: false
 state_access: read_only_existing

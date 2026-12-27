@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-25T00:50:31Z:4fafc3a7a4bdb71ab27936dfd94c9216a1cc5589f2aab8fd6535a625441b4de2:ed25519.X1b6cLsYmkTE/1yuNlrWFvxJiqssXDlZ2NXd/s5OK/k++Gl/xr+jltKxL17xk9eA4aaHV0RT0932UlnY0+bBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, allow-restart]
+description: "Clear a node's restart inhibition after resolving why it stopped itself"
+help:
+  usage: "ryeos node allow-restart [OPTIONS]"
+  examples:
+    - "ryeos node allow-restart"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_allow_restart
+  resolve: package
+  availability: any

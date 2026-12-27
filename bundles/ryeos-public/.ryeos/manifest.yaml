@@ -1,7 +1,7 @@
-# ryeos:signed:2026-12-18T16:25:03Z:0ce82787ead0b38133f68907ae015848acd8c5b17c5fc9b7334830399d276a7b:ed25519.pIHbVFitO/H+fvZTEeruymfKOxbfGrzOt5NdLnRnQhnDzK25uVmzRy1ZB6rvy1HbgUIP3v+o3s+Lw7l5DsMPDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T21:13:07Z:b695c5dfd43b02d900ad17a4fa695fe3940e987c0df304d4dc5c0eaf4d7e0ea4:ed25519.t/B0AJlmjakgSyzV88qfbw8cwFdR0JMRWrrbhTc250wE+j56VinM/UFm1ZKgNWQSZY1Yl/C2sevjE9HsYyqlDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-public
 version: 0.5.0
-description: "The public page of a RyeOS node: keyless routes signed public, served only where the node's public_routes policy names them"
+description: "The public page of a RyeOS node: keyless routes, served only where the node's public_routes policy names them with their limits"
 provides_kinds: []
 requires_kinds: []
 uses_kinds: []

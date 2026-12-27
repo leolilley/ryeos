@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T00:50:31Z:87ca87efa61a363cab5f44939f9946bc1e4b512d1c6de36a57a9f3ef9f7b82c6:ed25519.EH/aUJKK56y38gT5qO8P9rkTQQH0sNWHvwA9HwshQg/MY+WAid26vRAOL8/dCdTt5tvi8+lBnbvj8W9gZUcwBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, authorization, export-revocations]
+description: "Write a node-signed export of every revocation the node holds; runs on a live node"
+help:
+  usage: "ryeos node authorization export-revocations [OPTIONS] --out <OUT>"
+  examples:
+    - "ryeos node authorization export-revocations"
+  options:
+    - flag: --out
+      summary: "out"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_authorization_export_revocations
+  resolve: package
+  availability: any

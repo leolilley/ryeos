@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:86e5eae3f60a6243de57a40a1d5ad9f4d633afc7a1d5edd2672b5fc80036a09f:ed25519.JmPvFOanLlnzjRwW4eygvtylARKcZnPxXRu6LrTs0Qtf2asJNCq/+SIZ9ia8/fCvaCk8XD4j20JmtFItyv0SCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:c507cf01dc4676f6d00a5c7fef09c74ba3c8fdc907f4da9ea6b07e626923c056:ed25519.1gGKmUjAd9FjsPa+tlesnp6wm6ItD2S6kfr82T1LwzXlsCqim0LkkClzt/NWh543JGjnbwtdZXa0ZL+DhQ0iDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-inspect
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.core-seed-inspect
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

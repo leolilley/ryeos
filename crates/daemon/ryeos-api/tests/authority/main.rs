@@ -1,7 +1,7 @@
 //! The `authority` family of ryeos-api integration tests: one binary, one module per former file.
 
-mod act_before_refusal;
 mod admission;
+mod admission_ceiling;
 mod admission_minter_chain;
 mod command_admission;
 mod credential_profile_owner_identity;
@@ -9,11 +9,21 @@ mod credential_profiles_list;
 mod delegation_revoke;
 mod disclosure_class;
 mod disclosure_session_class;
+mod end_grant;
 mod endorsements_list_owner;
+mod exact_grant_pass_on;
+mod exact_rule_guard;
+mod fresh_act_route;
 mod grants_list;
 mod keyless_answers;
+mod keyless_claim;
+mod keyless_service_refusal;
+mod live_acts_log;
+mod live_revoke_log;
 mod local_grant_reconciliation;
 mod local_only_services;
+mod node_name_disclosure;
+mod node_role_log;
 mod node_secret_recipients;
 mod offline_stop_scope;
 mod operator_key_standing;
@@ -26,4 +36,5 @@ mod retained_operator_owners;
 mod service_recording_authority;
 mod session_owner_identity;
 mod shipped_roles;
+mod token_claim_act;
 mod usage_window_scope;

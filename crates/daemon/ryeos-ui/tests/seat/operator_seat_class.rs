@@ -112,6 +112,33 @@ fn real_seat_scopes() -> Vec<String> {
         .to_vec()
 }
 
+/// A real seat's scopes with the act names the shipped standard profile's
+/// browser-session ceiling lists: what the operator's own seat holds through
+/// the re-signed profile.
+fn shipped_seat_scopes() -> Vec<String> {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../bundles/.ryeos/node/init/profiles/standard.yaml"),
+    )
+    .unwrap();
+    let profile: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+    let ceiling = profile
+        .get("policies")
+        .and_then(|policies| policies.get("ui_browser_sessions"))
+        .and_then(|section| section.get("session_scopes"))
+        .and_then(serde_yaml::Value::as_sequence)
+        .expect("the standard profile lists its browser-session ceiling");
+    let mut scopes = real_seat_scopes();
+    scopes.extend(
+        ceiling
+            .iter()
+            .filter_map(serde_yaml::Value::as_str)
+            .filter(|name| name.starts_with("ryeos.act."))
+            .map(str::to_owned),
+    );
+    scopes
+}
+
 fn operator_seat_field(state: &ryeos_app::state::AppState, session_id: &str) -> bool {
     ryeos_ui::state::get_ui_state(state)
         .unwrap()
@@ -361,23 +388,33 @@ async fn a_planted_vault_value_is_absent_from_the_operators_answers() {
     }
 }
 
-/// The browser's Decline reaches the resolve-approval act as the operator from
-/// the operator's own seat, and is refused at the operator check from a
-/// hosted-lane seat of the same key. For an approval that does not exist the
-/// operator is told "not found"; the act's own checks are the resolver's and
-/// are tested there.
+/// The browser's Decline reaches the resolve-approval act from the operator's
+/// own seat, a seat without the decline act is refused it at the gate, and a
+/// hosted-lane seat of the same key is judged by the same owner judgement as
+/// any seat. For a chain that does not exist every seat is told "not found";
+/// the act's own checks are the resolver's and are tested there.
 #[tokio::test]
-async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
+async fn the_decline_is_judged_at_the_gate_from_every_seat() {
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     // A real seat's scopes, not "*": no ryeos.write.project.live. The Decline
     // is a recorded service act from a projectless seat, so it runs under
     // explicit projectless authority and needs no live-project write
     // (ruling 1.254).
-    let operator = test_state::local_operator_context(&state, real_seat_scopes());
+    let operator = test_state::local_operator_context(&state, shipped_seat_scopes());
     let own =
         test_state::live_surface_presentation_as(&state, operator.clone(), ASSISTANT, None, None)
             .await
             .expect("the operator's own seat on the assistant");
+    // A seat without the decline act is refused it at the gate, naming it.
+    let without_act = test_state::live_surface_presentation_as(
+        &state,
+        test_state::local_operator_context(&state, real_seat_scopes()),
+        ASSISTANT,
+        None,
+        None,
+    )
+    .await
+    .expect("the operator's own seat without the act");
     let hosted = test_state::live_surface_presentation_as(
         &state,
         operator.clone(),
@@ -398,15 +435,28 @@ async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
         !own_answer.contains("capability_required"),
         "a projectless service act needs no live-project write: {own_answer}"
     );
-    let hosted_answer = decline(&state, &hosted).await;
-    assert!(
-        hosted_answer.contains("absent from the compiled binding")
-            || answer_code(&hosted_answer) == Some("service_refused"),
-        "a hosted-lane seat's Decline is refused: {hosted_answer}"
+    let refused = decline(&state, &without_act).await;
+    assert_eq!(
+        answer_code(&refused),
+        Some("service_cap_denied"),
+        "a seat without the decline act is refused it: {refused}"
     );
     assert!(
-        !hosted_answer.contains("capability_required"),
-        "the hosted-lane refusal is the operator check, not a live-write error: {hosted_answer}"
+        refused.contains("ryeos.act.thread.decline"),
+        "the refusal names the act: {refused}"
+    );
+    // No caller-kind check stands behind the gate: a hosted-lane seat's
+    // Decline is judged by the same owner judgement as any other seat's, so
+    // a chain it does not own answers exactly as a chain that does not exist.
+    let hosted_answer = decline(&state, &hosted).await;
+    assert_eq!(
+        answer_code(&hosted_answer),
+        Some("not_found"),
+        "a hosted-lane seat's Decline is judged at the gate: {hosted_answer}"
+    );
+    assert_eq!(
+        hosted_answer, own_answer,
+        "the hosted-lane seat learns nothing the operator's own seat is not told"
     );
 }
 

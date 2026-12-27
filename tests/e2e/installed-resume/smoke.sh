@@ -722,7 +722,7 @@ PY
 ryeos_term_info "initializing isolated node"
 # The profile and host class an installed package's post-install message
 # names: the standard profile on a host the operator runs.
-init_args=(init --non-interactive --source "$BUNDLE_SOURCE" --node-profile standard --host-class local)
+init_args=(init --non-interactive --confirm-plan --source "$BUNDLE_SOURCE" --node-profile standard --host-class local)
 # A fresh node binds to an explicit substrate identity. This isolated node runs
 # the installed binaries directly, so offer their native substrate identity;
 # `ryeos start` refuses a node whose binaries no longer match it.

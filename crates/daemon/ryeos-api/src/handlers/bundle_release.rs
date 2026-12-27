@@ -97,11 +97,15 @@ async fn resolve_release_source_generation(
     let project_name =
         ryeos_state::project_identity::ProjectDeclaration::declared_name(project_identity)?
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "project_manifest_missing: release source {} has no {}; a project's name is the `name:` of its manifest",
-                    project_identity.display(),
-                    ryeos_state::project_identity::PROJECT_DECLARATION_PATH
-                )
+                anyhow::Error::new(typed_refusal(
+                    "project_manifest_missing",
+                    422,
+                    format!(
+                        "project_manifest_missing: release source {} has no {}; a project's name is the `name:` of its manifest",
+                        project_identity.display(),
+                        ryeos_state::project_identity::PROJECT_DECLARATION_PATH
+                    ),
+                ))
             })?;
     let source = ryeos_executor::execution::project_source::ProjectSource::PushedHead {
         project: ryeos_state::project_identity::PushedProject::Named { name: project_name },
@@ -358,7 +362,7 @@ fn authority_measure_handler(
             .closure_limits()?;
         let qualification_project_context_resolver =
             super::qualification_project_context::resolver(state.as_ref());
-        let portable_measured = ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
+        let portable_measured = ryeos_app::external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
             &state,
             &context,
             &authority,
@@ -367,7 +371,7 @@ fn authority_measure_handler(
             &request.portable_qualification_attestation_hash,
             Some(qualification_project_context_resolver.as_ref()),
         )?;
-        let native_measured = ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
+        let native_measured = ryeos_app::external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
             &state,
             &context,
             &authority,
@@ -376,7 +380,7 @@ fn authority_measure_handler(
             &request.native_qualification_attestation_hash,
             Some(qualification_project_context_resolver.as_ref()),
         )?;
-        let substrate_measured = ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
+        let substrate_measured = ryeos_app::external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
             &state,
             &context,
             &authority,
@@ -385,7 +389,7 @@ fn authority_measure_handler(
             &request.substrate_qualification_attestation_hash,
             Some(qualification_project_context_resolver.as_ref()),
         )?;
-        let core_seed_measured = ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
+        let core_seed_measured = ryeos_app::external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
             &state,
             &context,
             &authority,
@@ -1122,7 +1126,7 @@ fn verified_calibration_product(
     let owner_principal = untrusted.product_coordinate.owner_principal.clone();
     let qualification_project_context_resolver =
         super::qualification_project_context::resolver(state);
-    let measured = ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
+    let measured = ryeos_app::external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
         state,
         context,
         &authority,
@@ -2613,12 +2617,12 @@ async fn run_release_graph(
 ) -> anyhow::Result<Value> {
     async {
         ryeos_app::execution_policy::authorize_standard_local_live_execution(&context.scopes)?;
-        let project_path = ryeos_app::live_project_path::admit_handler_live_path(
+        let admitted = ryeos_app::live_project_path::admit_handler_live_path(
             &state,
             &context,
             std::path::Path::new(&launch.project_path),
-        )?
-        .canonical;
+        )?;
+        let project_path = admitted.canonical().to_path_buf();
         let resolved_authority =
             ryeos_app::execution_policy::resolve_standard_local_live_authority(
                 &project_path,
@@ -2627,7 +2631,7 @@ async fn run_release_graph(
                 &state.isolation,
             )?;
         let provenance = ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-            project_path.clone(),
+            admitted,
             Arc::clone(&state.engine),
             resolved_authority.project,
         )?;
@@ -3441,6 +3445,12 @@ fn input_inspect_handler(
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
         let request: InputInspectRequest = crate::handler_error::parse_request(params)?;
+        // A frozen namespace refuses before any work on the request.
+        let policy = state.node_policy.require::<
+            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
+        >()?;
+        let catalog = policy.require_catalog(&request.catalog_namespace)?;
+        catalog.ensure_not_frozen()?;
         let root = std::path::PathBuf::from(&request.project_path);
         let (source_generation, _source_context) = resolve_release_source_generation(
             &root,
@@ -3449,11 +3459,6 @@ fn input_inspect_handler(
             &state,
         )
         .await?;
-        let policy = state.node_policy.require::<
-            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
-        >()?;
-        let catalog = policy.require_catalog(&request.catalog_namespace)?;
-        anyhow::ensure!(!catalog.frozen, "bundle publication catalog is frozen");
         let ownership = exact_release_payload_ownership(&source_generation, &state)?;
         let inspected = ryeos_app::bundle_publication::admitted_build::inspect_release_input(
             &ownership,
@@ -3532,6 +3537,12 @@ fn generation_build_handler(
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
         let request: GenerationBuildRequest = crate::handler_error::parse_request(params)?;
+        // A frozen namespace refuses before any work on the request.
+        let policy = state.node_policy.require::<
+            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
+        >()?;
+        let catalog = policy.require_catalog(&request.catalog_namespace)?;
+        catalog.ensure_not_frozen()?;
         BundleReleaseOperation::GenerationBuild(request.clone()).validate()?;
         let project = request
             .release_input
@@ -3562,11 +3573,6 @@ fn generation_build_handler(
             request.release_input["authored_manifest"] == serde_json::to_value(authored_manifest)?,
             "release manifest differs from the exact source snapshot"
         );
-        let policy = state.node_policy.require::<
-            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
-        >()?;
-        let catalog = policy.require_catalog(&request.catalog_namespace)?;
-        anyhow::ensure!(!catalog.frozen, "bundle publication catalog is frozen");
         anyhow::ensure!(
             policy.section_digest()? == request.bundle_publication_policy_section_digest
                 && catalog.trust_epoch == request.trust_epoch,
@@ -3891,6 +3897,12 @@ fn generation_qualify_handler(
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
         let request: GenerationQualifyRequest = crate::handler_error::parse_request(params)?;
+        // A frozen namespace refuses before any work on the request.
+        let policy = state.node_policy.require::<
+            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
+        >()?;
+        let catalog = policy.require_catalog(&request.catalog_namespace)?;
+        catalog.ensure_not_frozen()?;
         BundleReleaseOperation::GenerationQualify(request.clone()).validate()?;
         let project = request
             .release_input
@@ -3905,11 +3917,6 @@ fn generation_qualify_handler(
         let (source_generation, _source_context) =
             resolve_release_source_generation(Path::new(project), source_hash, &context, &state)
                 .await?;
-        let policy = state.node_policy.require::<
-            ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
-        >()?;
-        let catalog = policy.require_catalog(&request.catalog_namespace)?;
-        anyhow::ensure!(!catalog.frozen, "bundle publication catalog is frozen");
         let environment =
             calibrated_catalog_environment(catalog, &source_generation, &context, &state)?;
         let admitted_input =
@@ -4718,7 +4725,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn release_graph_callback_acts_for_the_launching_principal() {
+    async fn a_release_graph_callback_carries_its_launchers_grant_to_the_gate() {
         ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
@@ -4741,10 +4748,9 @@ mod tests {
         );
         assert!(operator_callback.verified);
         assert_eq!(operator_callback.authorized_key_class, local_client);
-        ryeos_app::operator_authority::require_admitted_operator(&state, &operator_callback)
-            .expect("an operator-launched graph's callback is the operator");
-        // The service passes the operator check and goes on to act; this
-        // composition has no release authority adapter, so it stops there.
+        // The service is admitted at the gate by the grant the callback
+        // carries and goes on to act; this composition has no release
+        // authority adapter, so it stops there.
         let proceeded = ryeos_app::state::test_support::call_service(
             &STATUS,
             json!({}),
@@ -4754,7 +4760,7 @@ mod tests {
         .await
         .expect_err("no release authority adapter in this composition");
         assert!(
-            !format!("{proceeded:#}").contains("configured local operator"),
+            !format!("{proceeded:#}").contains("missing_required_capability"),
             "{proceeded:#}"
         );
     }

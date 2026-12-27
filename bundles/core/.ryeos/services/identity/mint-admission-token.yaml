@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:748dff246a5ad0f287ee0ad6bb43a5f9bb35e104f9832141f4b2fc7cb5cf294f:ed25519.ocpRMDh/USljxm2rx/I1npkSVukkQp5WbmDvmwbibG9jM0qt3cJiMIOZGvlv9KyK6iqvPzp7Kqe+GcJCoauLCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:9cac0b8cb744d7542599d45e658311b1d2a08136080c812ef8bbef5466271dbe:ed25519.Ov6Q61YiDX/6+sX4K8/PvL18lU0TeJKvVfc87V1eZxfv4Ey0v6kjhB2IKURMvlOepQ8p27+JuDgLKznbuarACQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.mint-admission-token
 owner:
   none: true
 issues_authority: true
+requires_fresh_act: true
 availability: both
 state_access: read_only_existing
 record_thread: false

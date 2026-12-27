@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:19Z:3c861d07cb09d3c2ce6d3c3bd0cafb2a79e53b2fa132771748416396d4fdaba3:ed25519.s3W2ny+GOnKgssnI+EerNJk23hoQcPO9NYp9qSStvsVQktPhQFteizWmcyWp+9aHh+ZQDTeARB6WDmCMvhG+Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T01:44:41Z:2fde4f043d911efd79a5e854e0ea2814de10be3ff7afd832c0859c2987bd9d90:ed25519.kxkC3s9lfYr8ePNSpGdD+fqgWiPEkLu0CHJVQeh4flYprjajkKXXfaW4Qmb3zWUmkfnRPuH3IZRcPYX+Q0JhBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -101,7 +101,13 @@ if [[ -d /dev/shm ]]; then
     ephemeral="$(mktemp -d /dev/shm/ih14-ephemeral.XXXXXX)"
     note "(b) ephemeral root: $ephemeral on $(stat -f -c %T "$ephemeral")"
     rc=0
-    timeout 300 "$ryeos" init --non-interactive --app-root "$ephemeral/node" \
+    # Init resolves from an installed layout (a copy of the binary beside a
+    # `share/ryeos` package tree), so the check runs one over the bundle tree.
+    # shellcheck source=scripts/pkg/bundle-sets.sh
+    source "$repo/scripts/pkg/bundle-sets.sh"
+    ryeos_installed="$(ryeos_installed_layout "$ryeos" "$repo/bundles" "$work/installed-ryeos")" \
+        || { fail_check "(b) could not lay out an installed ryeos"; ryeos_installed=false; }
+    timeout 300 "$ryeos_installed" init --non-interactive --confirm-plan --app-root "$ephemeral/node" \
         --source "$repo/bundles" --trust-file "$repo/bundles/.ryeos/PUBLISHER_TRUST.toml" \
         --substrate-image-digest "sha256:$(sha256sum -- "$ryeos" | awk '{print $1}')" \
         --substrate-protocol 1 --node-profile member --host-class hosted \

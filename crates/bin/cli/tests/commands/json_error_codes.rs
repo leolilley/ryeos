@@ -74,89 +74,11 @@ fn home() -> tempfile::TempDir {
 }
 
 #[test]
-fn bundle_resign_reports_its_typed_refusal_code() {
-    let home = home();
-    let output = run(
-        home.path(),
-        &[
-            "bundle",
-            "resign",
-            "--source",
-            home.path().to_str().unwrap(),
-            "--signing-key",
-            home.path().join("key").to_str().unwrap(),
-            "--fingerprint",
-            "not-hex",
-            "--json",
-        ],
-    );
-    let value = error_object(&output);
-    assert_eq!(
-        value["error"]["code"],
-        "bundle_resign_registry_root_required"
-    );
-}
-
-#[test]
-fn node_upgrade_reports_its_typed_refusal_code() {
-    let home = home();
-    let app = home.path().join("app");
-    let source = home.path().join("source");
-    std::fs::create_dir(&source).unwrap();
-    let output = run(
-        home.path(),
-        &[
-            "node",
-            "upgrade",
-            "--source",
-            source.to_str().unwrap(),
-            "--app-root",
-            app.to_str().unwrap(),
-            "--json",
-        ],
-    );
-    let value = error_object(&output);
-    assert_eq!(value["error"]["code"], "upgrade_node_not_initialized");
-    assert!(
-        value["error"]["fix"]
-            .as_str()
-            .unwrap()
-            .contains("a new node needs `ryeos init`"),
-        "{value}"
-    );
-}
-
-#[test]
 fn a_registry_refusal_keeps_the_trust_codes_own_code() {
     let home = home();
     let output = run(home.path(), &["bundle", "list", "--json"]);
     let value = error_object(&output);
     assert_eq!(value["error"]["code"], "trust_node_identity_unavailable");
-}
-
-#[test]
-fn node_policy_apply_reports_its_unreadable_source_code() {
-    let home = home();
-    let app = home.path().join("app");
-    let missing = home.path().join("missing-policy.yaml");
-    let output = run(
-        home.path(),
-        &[
-            "node",
-            "policy-apply",
-            "external_content",
-            missing.to_str().unwrap(),
-            "--app-root",
-            app.to_str().unwrap(),
-            "--json",
-        ],
-    );
-    let value = error_object(&output);
-    assert_eq!(value["error"]["code"], "policy_source_unreadable");
-    assert_eq!(
-        value["error"]["fix"],
-        "check that the policy source names a readable file, then retry"
-    );
 }
 
 #[test]

@@ -19,6 +19,20 @@ use ryeos_node_runtime::remote_delegation::DelegationError;
 use ryeos_node_runtime::role::Role;
 use ryeos_state::principal_id::PrincipalId;
 
+/// The headers a signed request carries. The verifier reads them and the
+/// remote client writes them from these names; the pre-request answer for a
+/// listed page origin names the same set.
+pub const KEY_ID_HEADER: &str = "x-ryeos-key-id";
+pub const TIMESTAMP_HEADER: &str = "x-ryeos-timestamp";
+pub const NONCE_HEADER: &str = "x-ryeos-nonce";
+pub const SIGNATURE_HEADER: &str = "x-ryeos-signature";
+pub const SIGNED_REQUEST_HEADERS: [&str; 4] = [
+    KEY_ID_HEADER,
+    TIMESTAMP_HEADER,
+    NONCE_HEADER,
+    SIGNATURE_HEADER,
+];
+
 const TIMESTAMP_MAX_AGE_SECS: u64 = 300;
 
 /// Refusal of a signed request whose timestamp is earlier than this daemon's
@@ -251,7 +265,9 @@ fn load_authorized_key(
     node_identity: &NodeIdentity,
 ) -> Result<AuthorizedKey> {
     let key = load_authorized_key_unjudged(fingerprint, auth_dir, node_identity)?;
-    key.grant.ensure_unexpired(lillux::time::unix_secs_now())?;
+    // An ended grant reaches the gate, which holds it to its leaver roles.
+    key.grant
+        .ensure_unexpired_through_end(lillux::time::unix_secs_now())?;
     Ok(key)
 }
 
@@ -344,8 +360,8 @@ pub(crate) fn signed_request_digest(
             .and_then(|v| v.to_str().ok())
             .filter(|v| !v.is_empty())
     };
-    let timestamp = header("x-ryeos-timestamp")?;
-    let nonce = header("x-ryeos-nonce")?;
+    let timestamp = header(TIMESTAMP_HEADER)?;
+    let nonce = header(NONCE_HEADER)?;
     Some(request_content_hash(
         method,
         &canonical_path(uri),
@@ -468,6 +484,13 @@ fn check_request_freshness(state: &AppState, timestamp: &str) -> Result<(), Requ
     Ok(())
 }
 
+/// The refusal of a repeated request. The first copy was received and may
+/// have acted although its answer was lost, so the caller reads the result
+/// back instead of sending it again.
+const REPLAYED_REQUEST: &str = "replayed request: this request was already received; if its \
+     answer was lost, read the result back (for a grant, list the grants) instead of sending \
+     it again";
+
 /// Remember `nonce` for `fingerprint`, refusing a request that repeats one.
 fn record_request_nonce(fingerprint: &str, nonce: &str) -> Result<(), RequestAuthError> {
     let mut guard = match REPLAY_GUARD.lock() {
@@ -478,7 +501,7 @@ fn record_request_nonce(fingerprint: &str, nonce: &str) -> Result<(), RequestAut
         }
     };
     if !guard.check_and_record(fingerprint, nonce) {
-        return Err("replayed request".into());
+        return Err(REPLAYED_REQUEST.into());
     }
     Ok(())
 }
@@ -515,10 +538,10 @@ pub(crate) fn verify_self_certified_request(
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
     };
-    let key_id = header("x-ryeos-key-id");
-    let timestamp = header("x-ryeos-timestamp");
-    let nonce = header("x-ryeos-nonce");
-    let signature = header("x-ryeos-signature");
+    let key_id = header(KEY_ID_HEADER);
+    let timestamp = header(TIMESTAMP_HEADER);
+    let nonce = header(NONCE_HEADER);
+    let signature = header(SIGNATURE_HEADER);
     if key_id.is_empty() || timestamp.is_empty() || nonce.is_empty() || signature.is_empty() {
         return Err("missing auth headers".into());
     }
@@ -661,7 +684,7 @@ pub(crate) fn verify_request_arriving(
     // first holder the node admitted at genesis.
     auth_key
         .grant
-        .ensure_unexpired(lillux::time::unix_secs_now())
+        .ensure_unexpired_through_end(lillux::time::unix_secs_now())
         .map_err(RequestAuthError::Grant)?;
     let admitted_at_genesis = || {
         ryeos_node_runtime::identity::identity_of_key(
@@ -789,6 +812,20 @@ pub(crate) fn verify_request_arriving(
         identity.as_ref(),
     )
     .map_err(RequestAuthError::Grant)?;
+    let effective = ryeos_node_runtime::role_gate::content_at(
+        &auth_key.grant,
+        lillux::time::unix_secs_now(),
+        |name| Role::read_live(&state.engine, name, state.identity.fingerprint()),
+    )
+    .map_err(|refused| match refused {
+        ryeos_node_runtime::role_gate::StandingRefusal::Role(refusal) => {
+            RequestAuthError::Role(refusal)
+        }
+        ryeos_node_runtime::role_gate::StandingRefusal::Ended(error) => {
+            RequestAuthError::Grant(error)
+        }
+    })?;
+    let content = &effective;
     let roles = content
         .roles
         .iter()
@@ -864,10 +901,9 @@ fn judge_issuer_chain(
     grant: &ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant,
     mut caller_grant: ryeos_runtime::grant_check::CallerGrant,
 ) -> Result<ryeos_runtime::grant_check::CallerGrant, RequestAuthError> {
-    use ryeos_node_runtime::grant_body::IssueKind;
     use ryeos_node_runtime::issuer_chain::{IssuerRefusal, judge_grant, mark_broken};
     use ryeos_node_runtime::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
-    if grant.issued.kind != IssueKind::PassedOn {
+    if !grant.issued.kind.stands_on_issuer() {
         return Ok(caller_grant);
     }
     let node_fingerprint = state.identity.fingerprint().to_owned();
@@ -1142,7 +1178,7 @@ fn verify_delegated(
         };
         let node_fingerprint = request.key_id.strip_prefix("fp:").unwrap_or(request.key_id);
         if !guard.check_and_record(node_fingerprint, request.nonce) {
-            return Err("replayed request".into());
+            return Err(REPLAYED_REQUEST.into());
         }
     }
 
@@ -1184,6 +1220,10 @@ fn verify_delegated(
 #[cfg(test)]
 #[path = "auth_condition_tests.rs"]
 mod condition_tests;
+
+#[cfg(test)]
+#[path = "auth_end_tests.rs"]
+mod end_tests;
 
 #[cfg(test)]
 #[path = "auth_issuer_tests.rs"]
@@ -1698,6 +1738,7 @@ mod tests {
         ));
         let snapshot = ryeos_app::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: Vec::new(),
             guest_runtime_materialization: Vec::new(),
             runtime_snapshot_production: Vec::new(),

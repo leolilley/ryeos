@@ -157,6 +157,11 @@ pub enum FastFixtureProfile {
     /// default Development fixture runs `local`, whose enforced isolation
     /// refuses `sessions:trusted_process_group`.
     DevelopmentHosted,
+    /// The Standard composition initialized under its `local` host class, the
+    /// namespace sandbox with enforced filesystem isolation. The default
+    /// fixtures run `local_unconfined`, whose isolation is disabled and which
+    /// refuses a realization-member command. A test opts in to this one.
+    StandardLocal,
     /// The shipped `release-authority` composition: Core, the bundle-release
     /// bundle and the bundles its release graphs run.
     ReleaseAuthority,
@@ -171,7 +176,7 @@ impl FastFixtureProfile {
             Self::Core => "core",
             Self::CoreScheduling => "core-scheduling",
             Self::CoreKnowledge => "core-knowledge",
-            Self::Standard => "standard",
+            Self::Standard | Self::StandardLocal => "standard",
             Self::StandardCentralAuth => "standard-central-auth",
             Self::Development | Self::DevelopmentHosted => "development",
             Self::ReleaseAuthority => "release-authority",
@@ -186,6 +191,7 @@ impl FastFixtureProfile {
             Self::CoreScheduling => Ok(owned(&["core", "scheduling"])),
             Self::CoreKnowledge => Ok(owned(&["core", "knowledge"])),
             Self::Standard
+            | Self::StandardLocal
             | Self::StandardCentralAuth
             | Self::Development
             | Self::DevelopmentHosted
@@ -207,6 +213,15 @@ impl FastFixtureProfile {
                     declared.join(", ")
                 );
                 Ok("hosted")
+            }
+            Self::StandardLocal => {
+                anyhow::ensure!(
+                    declared.contains(&"local"),
+                    "profile {} declares no local host class; it declares {}",
+                    self.name(),
+                    declared.join(", ")
+                );
+                Ok("local")
             }
             _ => fixture_host_class(declared),
         }
@@ -653,12 +668,13 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
             .operator_signing_key_path(),
     )
     .context("load the fixture operator key")?;
-    ryeos_node::init::seal_test_fixture_init_completion(state_path, &operator)
-        .context("seal fast-fixture initialization transaction")?;
     // Daemon start writes no grant. The fixture plays a first
-    // initialization's grant for its operator key (every capability, and the
-    // offline operations as the direct entries a stopped node reads), unless
-    // the test already wrote one for it.
+    // initialization, which seals under the operator's first-holder grant
+    // (every capability, and the offline operations as the direct entries a
+    // stopped node reads): the completion is signed by a key judged against
+    // its grant. A test that narrowed the operator key's grant narrowed it
+    // after that initialization, so its grant is set aside for the seal and
+    // put back once the completion is written.
     let operator_grant = state_path
         .join(AI_DIR)
         .join("node/auth/authorized_keys")
@@ -666,22 +682,141 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
             "{}.toml",
             lillux::signature::compute_fingerprint(&operator.public_key())
         ));
-    if !operator_grant.exists() {
-        let node = lillux::crypto::load_signing_key(
-            &state_path
-                .join(AI_DIR)
-                .join("node/identity/private_key.pem"),
-        )
-        .context("load the fixture node key")?;
+    let narrowed = match fs::read(&operator_grant) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).context("read the fixture operator's grant"),
+    };
+    let node = lillux::crypto::load_signing_key(
+        &state_path
+            .join(AI_DIR)
+            .join("node/identity/private_key.pem"),
+    )
+    .context("load the fixture node key")?;
+    write_authorized_key_with_capabilities(
+        state_path,
+        &operator,
+        &node,
+        &operator_first_holder_capabilities(),
+    )
+    .context("write the fixture operator's grant")?;
+    // The completion names the grant it is signed under, and boot looks it
+    // up in the authority log, as a real first run leaves it.
+    log_grant_as_it_stands(state_path, &operator, &node)?;
+    let sealed = ryeos_node::init::seal_test_fixture_init_completion(state_path, &operator)
+        .context("seal fast-fixture initialization transaction");
+    if let Some(bytes) = narrowed {
+        fs::write(&operator_grant, bytes).context("put back the test's operator grant")?;
+        // The file in force is logged too: boot asks about both.
+        log_grant_as_it_stands(state_path, &operator, &node)?;
+    }
+    sealed
+}
+
+/// Log `key`'s grant file as it stands, unless the log already holds it: what
+/// an offline grant operation does when it issues a grant to a stopped node.
+pub fn log_grant_as_it_stands(
+    state_path: &Path,
+    key: &Ed25519SigningKey,
+    node: &Ed25519SigningKey,
+) -> Result<()> {
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
+    let actor = solo_identity(&fingerprint)?;
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(state_path),
+    )?;
+    let retention = ryeos_node_runtime::authority_log::trim::Retention {
+        body_retention_secs: 90 * 86_400,
+        envelope_retention_secs: 400 * 86_400,
+        max_bytes: 1 << 30,
+    };
+    ryeos_node_runtime::act_applier::Applier {
+        app_root: state_path,
+        held: &lock,
+        node_key: node,
+        retention: Some(&retention),
+        now: lillux::time::unix_secs_now(),
+    }
+    .record_grant_as_it_stands(
+        &state_path.join(AI_DIR).join("node/auth/authorized_keys"),
+        &fingerprint,
+        &actor,
+    )
+    .map_err(|refusal| anyhow::anyhow!("{refusal}"))
+    .context("log the fixture operator's grant")?;
+    Ok(())
+}
+
+/// Give a node that has not sealed its completion the authority-log entries a
+/// real first run leaves: the node's own grant and the operator's, each logged
+/// by the function `ryeos init` logs its genesis grants with. Call it before
+/// [`seal_initialized_state`]; that step then finds the operator's grant
+/// already written and leaves it alone.
+pub fn log_genesis_for_operator(state_path: &Path) -> Result<()> {
+    log_genesis_for_holders(state_path, &[])
+}
+
+/// [`log_genesis_for_operator`] with more genesis holders: each key in
+/// `others` is granted every capability the operator holds and logged beside
+/// the operator, as a second `--holder` named at first init is.
+pub fn log_genesis_for_holders(state_path: &Path, others: &[&Ed25519SigningKey]) -> Result<()> {
+    let operator = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(state_path.to_path_buf())
+            .operator_signing_key_path(),
+    )
+    .context("load the fixture operator key")?;
+    let node = lillux::crypto::load_signing_key(
+        &state_path
+            .join(AI_DIR)
+            .join("node/identity/private_key.pem"),
+    )
+    .context("load the fixture node key")?;
+    write_authorized_key_with_capabilities(
+        state_path,
+        &operator,
+        &node,
+        &operator_first_holder_capabilities(),
+    )
+    .context("write the fixture operator's grant")?;
+    write_authorized_key_with_capabilities(state_path, &node, &node, &[])
+        .context("write the fixture node's own grant")?;
+    for other in others {
         write_authorized_key_with_capabilities(
             state_path,
-            &operator,
+            other,
             &node,
             &operator_first_holder_capabilities(),
         )
-        .context("write the fixture operator's grant")?;
+        .context("write a second holder's grant")?;
     }
-    Ok(())
+    let fingerprint =
+        |key: &Ed25519SigningKey| lillux::signature::compute_fingerprint(&key.public_key());
+    let node_fp = fingerprint(&node);
+    let node_id = solo_identity(&node_fp)?;
+    let holder_fps: Vec<String> = std::iter::once(&operator)
+        .chain(others.iter().copied())
+        .map(fingerprint)
+        .collect();
+    let holder_ids = holder_fps
+        .iter()
+        .map(|fp| solo_identity(fp))
+        .collect::<Result<Vec<_>>>()?;
+    let holders: Vec<_> = holder_ids
+        .iter()
+        .zip(&holder_fps)
+        .map(|(id, fp)| (id, fp.as_str()))
+        .collect();
+    ryeos_node::init::genesis::log_fixture_genesis(
+        state_path,
+        &node,
+        (&node_id, &node_fp),
+        &holders,
+        &ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: 90 * 86_400,
+            envelope_retention_secs: 400 * 86_400,
+            max_bytes: 1 << 30,
+        },
+    )
 }
 
 /// Write a `kind: node` bundle record registering the core
@@ -703,6 +838,7 @@ pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join("core.yaml"), signed)?;
+    admit_fixture_bundle(state_path, "core", &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -845,7 +981,7 @@ pub fn register_presigned_fixture_bundle(
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join(format!("{bundle_name}.yaml")), signed)?;
-    authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
+    admit_fixture_bundle(state_path, bundle_name, &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -886,6 +1022,19 @@ pub fn register_config_fixture_bundle(
     fixture: &FastFixture,
     populate: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
+    register_fixture_bundle_with_sync_roots(state_path, bundle_name, fixture, &[], populate)
+}
+
+/// [`register_config_fixture_bundle`] whose manifest also declares each of
+/// `sync_roots` (a directory root below `.ryeos`) in its `sync_include`, so
+/// the node's composed sync table holds them.
+pub fn register_fixture_bundle_with_sync_roots(
+    state_path: &Path,
+    bundle_name: &str,
+    fixture: &FastFixture,
+    sync_roots: &[&str],
+    populate: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     anyhow::ensure!(
         !bundle_name.is_empty()
             && Path::new(bundle_name)
@@ -899,9 +1048,15 @@ pub fn register_config_fixture_bundle(
     fs::create_dir_all(bundle_root.join(AI_DIR))?;
     populate(&bundle_root)?;
 
-    let manifest_body = format!(
+    let mut manifest_body = format!(
         "name: {bundle_name}\nversion: 1.0.0\ndescription: synthetic runtime config fixture\nprovides_kinds: []\nrequires_kinds:\n  - config\nuses_kinds: []\n"
     );
+    if !sync_roots.is_empty() {
+        manifest_body.push_str("sync_include:\n");
+        for root in sync_roots {
+            manifest_body.push_str(&format!("  - root: {root}\n    shape: directory\n"));
+        }
+    }
     let manifest = lillux::signature::sign_content_at(
         &manifest_body,
         &fixture.publisher,
@@ -921,7 +1076,7 @@ pub fn register_config_fixture_bundle(
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(registration_dir.join(format!("{bundle_name}.yaml")), signed)?;
-    authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
+    admit_fixture_bundle(state_path, bundle_name, &absolute_root, &fixture.node)?;
     Ok(())
 }
 
@@ -1051,6 +1206,7 @@ pub(super) fn register_bundle_record_at(
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join(format!("{bundle_name}.yaml")), signed)?;
+    admit_fixture_bundle(state_path, bundle_name, &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -1069,6 +1225,7 @@ pub fn register_ryeos_ui_bundle(state_path: &Path, fixture: &FastFixture) -> Res
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join("ryeos-ui.yaml"), signed)?;
+    admit_fixture_bundle(state_path, "ryeos-ui", &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -1100,7 +1257,21 @@ pub fn operator_first_holder_capabilities() -> Vec<ryeos_node_runtime::grant_bod
         ),
     ]
     .into_iter()
-    .chain(ryeos_node::init::genesis::first_holder_offline_capabilities())
+    .chain(
+        ryeos_node::init::genesis::first_holder_offline_capabilities()
+            .into_iter()
+            // The fixture's requests are made over HTTP, not on the operator
+            // socket: it holds each exact-grant service by its name alone.
+            .filter(|capability| {
+                !ryeos_node::init::genesis::EXACT_LOCAL_SERVICE_CAPABILITIES
+                    .contains(&capability.name.as_str())
+            }),
+    )
+    .chain(
+        ryeos_node::init::genesis::EXACT_LOCAL_SERVICE_CAPABILITIES
+            .iter()
+            .map(|name| ryeos_node_runtime::grant_body::GrantCapability::any(*name)),
+    )
     .collect()
 }
 
@@ -1150,11 +1321,51 @@ pub fn write_authorized_key_with_scopes(
     signer_sk: &Ed25519SigningKey,
     scopes: &[&str],
 ) -> Result<()> {
-    let capabilities = scopes
+    let mut capabilities = scopes
         .iter()
         .map(|scope| ryeos_node_runtime::grant_body::GrantCapability::any(*scope))
         .collect::<Vec<_>>();
+    // A wildcard never meets an exact-grant service: a key holding `*` here
+    // is the operator, who holds each by its exact name (no condition: the
+    // fixture's requests are not made on the operator socket).
+    if scopes.contains(&"*") {
+        capabilities.extend(
+            ryeos_node::init::genesis::EXACT_LOCAL_SERVICE_CAPABILITIES
+                .iter()
+                .map(|name| ryeos_node_runtime::grant_body::GrantCapability::any(*name)),
+        );
+    }
     write_authorized_key_with_capabilities(state_path, subject_sk, signer_sk, &capabilities)
+}
+
+/// Record `key` as an operator signer in the node's signer registry, through
+/// the registry's own writer: the second act a key that signs node documents
+/// needs beside its grant. `node_sk` MUST be the node identity.
+pub fn record_operator_signer(
+    state_path: &Path,
+    key: &Ed25519SigningKey,
+    node_sk: &Ed25519SigningKey,
+) -> Result<()> {
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(state_path),
+    )?;
+    let operator = lillux::signature::compute_fingerprint(&key.public_key());
+    ryeos_node::trust_registry::apply_change(
+        state_path,
+        &lock,
+        &ryeos_node::trust_registry::Actor {
+            node_key: node_sk,
+            operator: &operator,
+            request_digest: "fast-fixture-record-signer",
+        },
+        &ryeos_node::trust_registry::Change::Pin {
+            key: key.public_key(),
+            label: "fast-fixture-signer".to_owned(),
+            role: ryeos_engine::trust::SignerRole::Operator,
+            scope: ryeos_engine::trust::SignerScope::operator_default(),
+        },
+    )?;
+    Ok(())
 }
 
 /// Like [`write_authorized_key_with_scopes`] with each capability's scope
@@ -1181,7 +1392,15 @@ pub fn write_authorized_key_with_capabilities(
         &ryeos_node_runtime::identity::GrantContent {
             identity: solo_identity(&fp)?,
             label: "fast-fixture-authorized-key".to_owned(),
-            roles: Vec::new(),
+            // A key holding the wildcard is the operator's: it names the
+            // shipped full role, which carries the delegation limit. A key
+            // that holds only a delegation capability names a role a test
+            // plants for it, so it keeps exactly the list it was given.
+            roles: if capabilities.iter().any(|capability| capability.name == "*") {
+                vec!["full".to_owned()]
+            } else {
+                Vec::new()
+            },
             capabilities: capabilities.to_vec(),
             conditions: Vec::new(),
         },
@@ -1268,6 +1487,11 @@ fn materialize_seed_node_policy_generation(
             selected_profile.name()
         )
     })?;
+    // The product's own host check, as `ryeos init` runs it before it mints a
+    // key: a host that cannot give the enforced class a user namespace fails
+    // the harness start with `init_host_check_refused`, naming the cause and
+    // the cure, not a readiness timeout. Classes that do not enforce pass.
+    ryeos_node::init::require_profile_host_check(selected_profile.name(), &profile)?;
     let isolation = profile
         .policies
         .get_mut("isolation")
@@ -1289,6 +1513,12 @@ fn materialize_seed_node_policy_generation(
                 selected_profile.name()
             )
         })?;
+    // Init records the profile with its import roots measured against the
+    // app root, which also writes the external-content body in its recorded
+    // form; the seed holds the same form, so a later init sees no difference.
+    let profile = profile
+        .admit_import_roots(state_path)
+        .context("admit the profile's import roots against the node")?;
     let target_dir = state_path.join(AI_DIR).join("node").join("policies");
     fs::create_dir_all(&target_dir).with_context(|| format!("create {}", target_dir.display()))?;
     for (name, policy) in profile.policies() {
@@ -1613,34 +1843,32 @@ fn direct_host_isolation(isolation: &mut serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-/// Grant `bundle_name` an explicit (empty) command-registration authority in
-/// the node policy. The policy generation is sealed by initialization, so a
-/// bundle a test installs later must be granted here, before the seal.
-pub fn authorize_fixture_bundle(
+/// Write the node-signed admission record for the bundle installed at
+/// `bundle_root`, as an install's act leaves it.
+pub fn admit_fixture_bundle(
     state_path: &Path,
     bundle_name: &str,
+    bundle_root: &Path,
     node: &Ed25519SigningKey,
 ) -> Result<()> {
-    let path = state_path
-        .join(AI_DIR)
-        .join("node")
-        .join("policies")
-        .join("command_registration.yaml");
-    let raw = fs::read_to_string(&path)
-        .with_context(|| format!("read test command-registration policy {}", path.display()))?;
-    let body = lillux::signature::strip_signature_lines(&raw);
-    let mut policy: serde_json::Value =
-        serde_yaml::from_str(&body).context("parse test command-registration policy")?;
-    let bundle_caps = policy
-        .get_mut("bundle_source_caps")
-        .and_then(serde_json::Value::as_object_mut)
-        .context("test command-registration policy has no bundle_source_caps mapping")?;
-    bundle_caps
-        .entry(bundle_name.to_owned())
-        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-    let body = serde_yaml::to_string(&policy).context("serialize test command policy")?;
-    let signed = lillux::signature::sign_content_at(&body, node, "#", None, FAST_FIXTURE_TIME);
-    fs::write(&path, signed).context("publish test command policy")
+    let installer = format!("pid:v1:{}", "ab".repeat(32)).parse()?;
+    let act = ryeos_node_runtime::bundle_admission::admission_act(
+        state_path,
+        node,
+        bundle_name,
+        bundle_root,
+        installer,
+        &[],
+    )?;
+    let write = &act.writes[0];
+    let target = state_path.join(&write.target);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let ryeos_node_runtime::act_applier::Change::Put(bytes) = &write.change else {
+        anyhow::bail!("an admission record is put");
+    };
+    fs::write(target, bytes).context("write the fixture admission record")
 }
 
 /// Narrow the `hosted` class floor to what a directly spawned test daemon can
@@ -1692,6 +1920,15 @@ fn hosted_host_enclosure_floor(
 /// the daemon (which never runs `ryeos start`) records a fixed placeholder;
 /// any other failure to compute the digest fails the fixture.
 fn fixture_substrate_digest() -> Result<String> {
+    // A CLI built into its own target directory (`RYEOS_TEST_CLI_BINARY`) is
+    // the one `ryeos start` runs, from an install layout that holds it beside
+    // the daemon, so that layout is what the node's binaries are.
+    if std::env::var_os("RYEOS_TEST_CLI_BINARY").is_some_and(|v| !v.is_empty()) {
+        let cli = super::ryeos_binary();
+        let bin_dir = cli.parent().context("the installed ryeos has a bin dir")?;
+        return ryeos_node::native_substrate::native_substrate_image_digest(bin_dir)
+            .context("compute the fixture's native substrate digest");
+    }
     let daemon = super::ryeosd_binary();
     let bin_dir = daemon.parent().context("ryeosd binary has a parent dir")?;
     if !bin_dir
@@ -1702,4 +1939,32 @@ fn fixture_substrate_digest() -> Result<String> {
     }
     ryeos_node::native_substrate::native_substrate_image_digest(bin_dir)
         .context("compute the fixture's native substrate digest")
+}
+
+#[cfg(test)]
+mod host_class_tests {
+    use super::FastFixtureProfile;
+
+    #[test]
+    fn selecting_local_from_a_profile_that_declares_it_gives_local() {
+        let class = FastFixtureProfile::StandardLocal
+            .host_class(["hosted", "local", "local_unconfined"])
+            .unwrap();
+        assert_eq!(class, "local");
+        // The default selection of the same profile stays unconfined.
+        let default = FastFixtureProfile::Standard
+            .host_class(["hosted", "local", "local_unconfined"])
+            .unwrap();
+        assert_eq!(default, "local_unconfined");
+    }
+
+    #[test]
+    fn a_profile_that_does_not_declare_local_is_refused_naming_the_class() {
+        let error = FastFixtureProfile::StandardLocal
+            .host_class(["hosted", "local_unconfined"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("declares no local host class"), "{error}");
+        assert!(error.contains("hosted, local_unconfined"), "{error}");
+    }
 }

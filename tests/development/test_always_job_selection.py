@@ -109,7 +109,8 @@ class Wiring(unittest.TestCase):
     def test_the_merge_gate_accepts_a_skip_only_with_the_classifier_word_false(self):
         step = self.ci["merge-gate"]["steps"][0]
         self.assertEqual(step["env"]["CLASSIFIED"].split(), [
-            "browser-policy=browser_policy", "ui-assets=ui_assets", "dockerfile-apt-retry=dockerfile_apt"])
+            "browser-policy=browser_policy", "ui-assets=ui_assets", "dockerfile-apt-retry=dockerfile_apt",
+            "init-profiles=init"])
         for job in ("browser-policy", "ui-assets"):
             self.assertNotIn(job, step["env"]["ALWAYS"].split())
         self.assertIn('[ "$result" = skipped ] && [ "$word" = false ]', step["run"])

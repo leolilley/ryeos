@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:28Z:0e618189089b99bd22006c05174fc48ca349210d21e2cacdf5d23d029081630a:ed25519.LRkp5YOHPl+DP3lCWvJibfWzN/YtrG64o8RWx59jXclsJ/5y3MFQgjOpMirTYdW2Rq/bkuGIolh1snurTj+yAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:297995a17e6be9a654d50372f7f8c213fa69ec4655992095e0616e7a23d24b99:ed25519.LTS5fj6KTqnGtUqlYv+XF+7LIHg+azRXocvy1Shy7x7vZNB9alFvuw2sIETnM/1gBy+8XluN0Bm23nsRBcq1AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle-catalog.publish
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.bundle-catalog/publish"]
 result_retention: digest_only
 schema:

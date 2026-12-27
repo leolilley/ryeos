@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-25T02:04:41Z:997c26826a83afb5da093d6da39beee2eb0584cdb115bd66aacbc23b977f20d3:ed25519.Y/8AAmRkupd/Y83xLzKy3mj8RTJlq1/A3mR42YAmAGcC9J+CQHRUT82Cxdlp1sLlqsqAVs7AD6kaJ6lh00Y4Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, authoring, rotate]
+description: "Rotate the authoring key on a stopped node: the new key keeps the old key's scope"
+help:
+  usage: "ryeos node authoring rotate [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node authoring rotate"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_authoring_rotate
+  resolve: package
+  availability: any

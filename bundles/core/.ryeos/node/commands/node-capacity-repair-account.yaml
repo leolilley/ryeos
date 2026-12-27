@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T00:50:31Z:b49182e7962f6ae1bc879ef175c3ca5419b7be8f1bef4a73839609b80118a4dd:ed25519.OHgNJM4WbzmcDIvC7+Ovix9hwk8Y7BQu0d1ggFAl4m2OXkJXpZ+A20wCNDQJo8stazsKdP+IhEYa7wLKQdv1Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, capacity, repair-account]
+description: "Re-derive a stopped node's torn native-capacity account from its sound redo anchor, under the operator key"
+help:
+  usage: "ryeos node capacity repair-account [OPTIONS] --reason <REASON>"
+  examples:
+    - "ryeos node capacity repair-account"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --reason
+      summary: "Why the operator repairs the account; recorded in the evidence log"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_capacity_repair_account
+  resolve: package
+  availability: any

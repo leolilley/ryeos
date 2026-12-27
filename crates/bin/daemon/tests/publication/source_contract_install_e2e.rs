@@ -80,7 +80,7 @@ async fn install(harness: &StandaloneHarness, src: &tempfile::TempDir) -> std::p
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_item_that_breaks_its_kinds_source_contract_is_refused_at_install() {
-    let harness = StandaloneHarness::new_initialized_authorizing(&["testbundle"])
+    let harness = StandaloneHarness::new_initialized()
         .await
         .expect("standalone harness init");
 

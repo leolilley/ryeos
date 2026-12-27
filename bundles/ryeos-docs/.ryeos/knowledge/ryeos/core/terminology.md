@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:01Z:54a882d758ae64435a2c50cccb7fc6e1fc09a0c065e5812dc3d6329def60e003:ed25519.chXtmNJEdtabqUx3mlWW/2T6Sd45PNE41MNWtwTQstBsPUc8mQdzJqpEZmPu7eEPkwLvcCsSvfu0SzBSeSl6Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:20Z:ffa8b4dc1ccf36fdfd3019da33192230fa929bc63b972f3afe282da0b9ef4537:ed25519.wMkTNSnNoC4gGZXJbRyICVgo0ECzqsQEnqaljVUHeDSHPEPlMnqDeBBYk0xjw7CDrAUhWMby8hZFgtrFAhrvDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -145,7 +145,7 @@ ryeos vault put / list / remove / rewrap
 | **Canonical ref** | `kind:path/to/item` — structured item address       |
 | **Bare ID**       | `path/to/item` without kind prefix (auto-detects)   |
 | **Bundle**        | Signed `.ryeos/` tree distributed as a unit            |
-| **Space**         | Resolution tier: project, user, or system           |
+| **Space**         | Resolution tier: project, then system (bundles)     |
 | **CAS**           | Content-addressed storage for items and events       |
 | **Thread**        | Tracked execution unit with ID, events, lifecycle   |
 | **Verb**          | CLI command name mapped to a service or tool        |

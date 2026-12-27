@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:7582269656ad1dfd894ace5974a9d4152ac49caa480c276a16e60b2c4d4208ca:ed25519.kNfDSegfBb5g4VmM+7VGWffBR2ZLQTP6GqNvnnohZ7e2HnUV6asv2OcvS2e1X9l7nHLd413uW5DY9u6iyY50DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:0b7eab0f7da528f5688432cbba18519d84d5620c591b69866ae7d79b1ac37929:ed25519.2Z/F5JuR+4lUboVqFyU5ick3xj0GVntwaPACNlaSoQZGJ11CobkATDv5WaZDh6yDuwJ25EAKpqn71HpHz7/AAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: genesis-set-compose
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.genesis-set-compose
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

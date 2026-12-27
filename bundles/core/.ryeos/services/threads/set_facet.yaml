@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:35:14Z:1f6e5e27d83a1c7bd24252b63af99d5af55ccd6bd6bde1844842c850d9ae3c69:ed25519.PX3GGx8kJmrQUj9OT5R/ogts89fKOo/YQDPsBJFh4dywc3e7OYAwi7Po4DdRmr7Ao2/HmrVhRYXLv87ZvPVfBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:e14860155abb0b35a8ca57a07ef7204d3d6babfa9b668e664ad4946c2cf02f3b:ed25519.GNTELbS6JwU9uNygNYyUbufBv3ZyFnx9ChDVLVY8Rnfkqd7EW/Shgqz+1tZFhPowxVF4q9ap233M96ayJyFQBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "set_facet"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.threads/set_facet"]
 schema:
   thread_id: string

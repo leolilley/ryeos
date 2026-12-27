@@ -602,6 +602,7 @@ async fn drive_operation(
         None if create_if_absent => state.state_store.with_state_db(|db| {
             db.create_sync_job_with_initial_progress(
                 &NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: OPERATION_TYPE.to_owned(),
                     operation: serde_json::to_value(&operation)?,
@@ -4372,6 +4373,7 @@ mod tests {
             .with_state_db(|db| {
                 db.create_sync_job_with_initial_progress(
                     &NewSyncJob {
+                        project_identity: None,
                         job_id: job_id.into(),
                         operation_type: OPERATION_TYPE.into(),
                         operation: serde_json::json!({

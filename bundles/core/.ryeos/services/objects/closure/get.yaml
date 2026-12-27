@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-20T04:48:21Z:599aa3090bdecf11a0352f5229880af77bedba216b032a8ec11a464559647141:ed25519.4b/ZhLAt1gUqL6yt2KoUm/i7v4rQzIR/cvScsXlRuKqD5CnWSfatzEvTPtBJ7Iv5ODwMKcjYDPGcA9EXL4E2Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:ff69a9f497177a65a68019b1096beb567e920affd409d4b2f81fa2719d89abaf:ed25519.eQlTaCZ2hKgIX77YSI518x+DP8Jz1q+R9f5UDbjK9ltVnDovYeqNaktS2V8Ns3so8KSyvF2TEKT7QpzS+Qn8DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: objects.closure.get
 owner:
   record_kind: thread
   of: caller
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.objects/closure/get"]
 result_retention: digest_only
 schema:

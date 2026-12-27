@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:f12d636a6947b7573c46141857d743032df0b37f208337007dc36ac78d003e8b:ed25519.Hu/w3iHOsJoPO0DNrYCCtIiEWIrAJDG0/syXFaAX8EYnQenezedhfNHLuV4Z88XMD8SKcsYSpTvov84dzakwCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:dd0f1e6d8bd92d9895229b672d736c8e88ce7d7fad0a363dcf266d70a6d88dbb:ed25519.4+mSDH8A4wHfUmecONQlod+UfPtE+f1MPTyZQsPHOlVqX/fjVjEz2Vs/FRg4B+w4WE6R/+OurMAsdPU6mIZ+Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/gc/status"]
 name: ryeos-ui/gc/status
@@ -8,6 +8,7 @@ endpoint: ui.ryeos.gc.status
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

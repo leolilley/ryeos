@@ -166,7 +166,7 @@ fn build_prospective_remove_plan(app_root: &Path, bundle_name: &str) -> Result<B
     .load_registrations()
     .context("load verified installed bundle registrations")?;
     let installed = ryeos_bundle::installed::plan_inputs_from_registrations(
-        &super::bundle_install::registered_bundles(registrations),
+        &ryeos_node::bundle_install::plan::registered_bundles(registrations),
         &node_trust_store,
     )
     .context("load verified installed bundle graph")?;

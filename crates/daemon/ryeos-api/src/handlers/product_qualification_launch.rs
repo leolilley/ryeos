@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use std::{path::PathBuf, sync::Arc};
 
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
-use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::operator_external_content::qualification_launch::{
+use ryeos_app::external_content::qualification_launch::{
     PreparedQualificationLaunch, QualificationLaunchSourceRequest,
 };
+use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_executor::execution::project_source::{ProjectSource, ProjectSourceError};
 use ryeos_executor::executor::ServiceAvailability;
@@ -31,7 +31,7 @@ use crate::routes::response_modes::execute_mode::{
 };
 
 pub type Request =
-    ryeos_app::operator_external_content::product_qualification::launch::ProductQualificationLaunchRequest;
+    ryeos_app::external_content::product_qualification::launch::ProductQualificationLaunchRequest;
 
 const REQUIRED_CAP: &str = "ryeos.execute.service.external-content/launch-product-qualification";
 const CONTENT_REQUIRED_CAP: &str =
@@ -165,8 +165,7 @@ fn require_exact_admitted_fixed_pin(
 }
 
 /// The project identity a pinned qualification may state, and the only way
-/// it is ever stated. The caller must be the node's admitted operator
-/// (checked first), and the caller's own head for the name the snapshot
+/// it is ever stated. The caller's own head for the name the snapshot
 /// declares must be exactly `head_snapshot_hash`. A path the caller names is
 /// a label only and never participates. Every refusal is typed.
 pub fn state_pinned_qualification_logical_project(
@@ -174,11 +173,6 @@ pub fn state_pinned_qualification_logical_project(
     ctx: &HandlerContext,
     head_snapshot_hash: &str,
 ) -> Result<ryeos_state::project_identity::ProjectIdentity, HandlerError> {
-    ryeos_app::operator_authority::require_admitted_operator(state, ctx).map_err(|error| {
-        HandlerError::Forbidden(format!(
-            "logical_project_requires_operator: a pinned qualification states a logical project only for the node's operator: {error:#}"
-        ))
-    })?;
     ryeos_executor::execution::project_source::current_head_logical_project(
         state,
         &ctx.fingerprint,
@@ -253,8 +247,6 @@ async fn handle_source(
     };
     req.validate()
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
-        .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
     state
         .authorizer
         .authorize(&ctx.scopes, &AuthorizationPolicy::require(required_cap))
@@ -367,6 +359,8 @@ async fn handle_source(
                 &policy,
                 &source,
                 &project,
+                // A pinned snapshot, read-only: no live root.
+                None,
                 None,
                 None,
                 &ctx.fingerprint,
@@ -547,7 +541,7 @@ async fn handle_source(
                 "content qualification cannot use product pinned finalization".into(),
             ));
         };
-        ryeos_app::operator_external_content::product_qualification::finalize_pinned_qualification_launch(
+        ryeos_app::external_content::product_qualification::finalize_pinned_qualification_launch(
             &state,
             &ctx,
             product,
@@ -588,7 +582,7 @@ async fn handle_source(
         admitted
     };
     let producer_recipe_sources =
-        ryeos_app::operator_external_content::product_qualification::
+        ryeos_app::external_content::product_qualification::
             resolve_current_bundle_producer_recipes_for_policy(
                 &state,
                 prepared.policy_source(),
@@ -805,7 +799,7 @@ pub const CONTENT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     availability: ServiceAvailability::DaemonOnly,
     handler: |params, ctx, _proof, state| {
         Box::pin(async move {
-            let req: ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest = crate::handler_error::parse_request(params)?;
+            let req: ryeos_app::external_content::content_qualification::ContentQualificationLaunchRequest = crate::handler_error::parse_request(params)?;
             handle_source(
                 QualificationLaunchSourceRequest::ActivatedContent(req),
                 ctx,
@@ -826,7 +820,7 @@ mod tests {
 
     #[test]
     fn content_launch_has_distinct_authority_and_no_product_coordinate_alias() {
-        use ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest;
+        use ryeos_app::external_content::content_qualification::ContentQualificationLaunchRequest;
         assert_ne!(DESCRIPTOR.service_ref, CONTENT_DESCRIPTOR.service_ref);
         assert_ne!(DESCRIPTOR.endpoint, CONTENT_DESCRIPTOR.endpoint);
         let coordinates = json!({
@@ -1026,23 +1020,6 @@ mod tests {
         assert_eq!(
             stated.to_string(),
             format!("{}/gate-project", solo_owner(&fixture.operator_principal))
-        );
-    }
-
-    #[test]
-    fn gate_refuses_a_non_operator_caller_even_with_a_matching_head() {
-        ryeos_engine::skip_without_live_bundles!();
-        let fixture = gate_fixture();
-        let stranger = format!("fp:{}", "b".repeat(64));
-        write_head(&fixture.state, &stranger, &fixture.name, &fixture.head);
-        let context = HandlerContext::new(stranger, Vec::new(), true);
-        let refused =
-            state_pinned_qualification_logical_project(&fixture.state, &context, &fixture.head)
-                .unwrap_err();
-        assert!(
-            matches!(&refused, HandlerError::Forbidden(message)
-                if message.starts_with("logical_project_requires_operator:")),
-            "{refused:?}"
         );
     }
 

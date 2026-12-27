@@ -304,7 +304,8 @@ const CONNECT_TIMEOUT: lillux::time::Duration = lillux::time::Duration::from_sec
 /// signed GETs). Deliberately not applied to generic `signed_post`: execution
 /// and general CAS APIs may legitimately run longer. Bounded bundle transfers
 /// use their own explicit timeout below.
-const CONTROL_PLANE_TIMEOUT: lillux::time::Duration = lillux::time::Duration::from_secs(30);
+pub(crate) const CONTROL_PLANE_TIMEOUT: lillux::time::Duration =
+    lillux::time::Duration::from_secs(30);
 
 /// Total wall-clock cap for one bundle export or bounded bundle-object batch.
 ///
@@ -312,7 +313,7 @@ const CONTROL_PLANE_TIMEOUT: lillux::time::Duration = lillux::time::Duration::fr
 /// remain uncapped here. Bundle transfer calls have independently bounded
 /// payloads, so they can also carry a finite liveness bound without changing
 /// the execution API's semantics.
-const BUNDLE_TRANSFER_REQUEST_TIMEOUT: lillux::time::Duration =
+pub(crate) const BUNDLE_TRANSFER_REQUEST_TIMEOUT: lillux::time::Duration =
     lillux::time::Duration::from_secs(5 * 60);
 
 /// The fingerprint of the caller a delegated outbound call acts for. Only a
@@ -602,6 +603,36 @@ impl RemoteClient {
         let config: IgnoreConfig = serde_json::from_value(body)
             .context("failed to parse /ingest-ignore response as IgnoreConfig")?;
         Ok(config)
+    }
+
+    /// GET /sync-table (authenticated): the remote's sync table, checked as
+    /// data from another node (schema, entry bound, every root well formed)
+    /// before it is used. `max_entries` is the entry bound the sender's own
+    /// `system/sync-table` item declares. A malformed answer is refused, never
+    /// read as empty.
+    pub async fn get_sync_table(
+        &self,
+        max_entries: usize,
+    ) -> Result<ryeos_state::project_sync::SyncInclude> {
+        let body = self.signed_get("/sync-table").await?;
+        let wire: ryeos_state::project_sync_receiver::SyncTableWire = serde_json::from_value(body)
+            .map_err(|error| {
+                tracing::warn!(error = %error, "remote sync table answer is malformed");
+                ryeos_app::handler_error::typed_refusal(
+                    "remote_sync_table_malformed",
+                    502,
+                    "the remote's sync table answer is not the expected shape",
+                )
+            })?;
+        wire.into_table(max_entries).map_err(|error| {
+            tracing::warn!(error = %format!("{error:#}"), "remote sync table answer is invalid");
+            ryeos_app::handler_error::typed_refusal(
+                "remote_sync_table_malformed",
+                502,
+                "the remote's sync table answer is not a valid table",
+            )
+            .into()
+        })
     }
 
     /// Add the owner a bound project recorded (`expected_owner`) to a request
@@ -1307,10 +1338,10 @@ impl RemoteClient {
                 .http
                 .post(&url)
                 .header("content-type", "application/json")
-                .header("x-ryeos-key-id", &headers.key_id)
-                .header("x-ryeos-timestamp", &headers.timestamp)
-                .header("x-ryeos-nonce", &headers.nonce)
-                .header("x-ryeos-signature", &headers.signature)
+                .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+                .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+                .header(crate::auth::NONCE_HEADER, &headers.nonce)
+                .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
                 .body(body_bytes);
             request = headers.apply_forwarding(request);
             let response = request
@@ -2076,10 +2107,10 @@ impl RemoteClient {
             .http
             .get(&url)
             .timeout(CONTROL_PLANE_TIMEOUT)
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature);
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature);
         request = headers.apply_forwarding(request);
         let resp = request
             .send()
@@ -2131,10 +2162,10 @@ impl RemoteClient {
             .http
             .post(&url)
             .header("content-type", "application/json")
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature)
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
             .body(body_bytes);
         request = headers.apply_forwarding(request);
         let resp = request
@@ -2159,10 +2190,10 @@ impl RemoteClient {
             .http
             .post(&url)
             .header("content-type", "application/json")
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature)
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
             .body(body_bytes);
         request = headers.apply_forwarding(request);
         let response = request
@@ -5887,7 +5918,7 @@ mod tests {
     fn test_object_closure_policy()
     -> ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
         ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
-            schema: 1,
+            schema: 2,
             max_roots: 256,
             max_objects: 32_768,
             max_blobs: 32_768,
@@ -5897,6 +5928,7 @@ mod tests {
             max_total_blob_bytes: 128 * 1024 * 1024,
             max_response_bytes: 256 * 1024 * 1024,
             max_links_per_object: 100_000,
+            restore_history_walk_limit: 10_000,
             local_verification: None,
         }
     }

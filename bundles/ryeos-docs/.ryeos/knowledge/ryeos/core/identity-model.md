@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:58Z:a9998d046e9eeda94609bdc2ecbd220d0a8a5e03b836ffb8c516022155668246:ed25519.uPObT7U5PCQ0P0utebtU6h4++PzrkzFHf4te6sQEsgRfhg+1rhlZuzr6ZLWLU+QjPtoojxVktdA6kgxMuTfvAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-24T05:52:23Z:060393fefe5f5127504c14c79dcd140b9ae44496d9e35f1ff8ae23d68ce38799:ed25519.7w2+h6pMiTvejq8NiE1Xi4qjOeP7CkRb2/mj11d9vxyR140h5AcqLi9i77PEpSK041G9hNrJx+oc4YJjiVuqBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -393,7 +393,7 @@ from the operator's machine). The session is always minted by a principal that
 holds a key; a human without a key on the node machine has no other login.
 
 What a session may do is bounded by the node's signed `ui_browser_sessions`
-policy (schema 7), never by the cookie flags alone:
+policy (schema 8), never by the cookie flags alone:
 
 - **Authority ceiling.** `session_scopes` is the most any browser session on
   this node may hold. The session's grant is the minter's scopes intersected
@@ -419,6 +419,18 @@ policy (schema 7), never by the cookie flags alone:
   `frame-ancestors 'none'` plus `X-Frame-Options: DENY` when it is empty. The
   field is required: a policy without it is refused, naming the field. The
   picture route keeps its own policy.
+- **Pages from another site.** `page_origins` lists the origins
+  (`scheme://host[:port]`, no path, no wildcard, never `null`) whose pages may
+  call this node from a browser. A listed origin's pre-request is answered
+  without running the route, and its answers carry
+  `Access-Control-Allow-Origin` with that origin; every answer carries
+  `Vary: Origin`; none carries `Access-Control-Allow-Credentials`.
+  `preflight_max_age_secs` (at most 7200) is how long a browser may keep a
+  pre-request answer, so removing an origin takes effect at browsers within
+  that time. A request from any origin other than the node's own, listed or
+  not, never takes the session cookie, and no launch is answered to it. The
+  node's own origin is the launch URL's origin: `public_origin` when set,
+  otherwise `http://` plus the bind address. Both fields are required.
 - **End.** A session ends itself with `POST /ui/api/session/end`
   (`ui.session.end`); the response clears the cookie.
 - **List and revoke.** The configured local operator lists live sessions with
@@ -430,6 +442,6 @@ policy (schema 7), never by the cookie flags alone:
 
 Sessions live in daemon memory; a restart ends them all. A node whose policy
 generation still carries `ui_browser_sessions` at schema 6 or older refuses to
-start until the section is re-issued at schema 7, which adds `frame_ancestors`
-(schema 6 added `max_art_grants`: the most picture hashes one session's grant
+start until the section is re-issued at schema 8, which adds `page_origins` and
+`preflight_max_age_secs` (schema 7 added `frame_ancestors`; schema 6 added `max_art_grants`: the most picture hashes one session's grant
 set may hold).

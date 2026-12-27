@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:09424d8a45486366c64d6186641fe00bedb368d176c1c3bf0eb0a43bf4a7dce1:ed25519.SyZGK94qsKpHTcm/8F8qUDOKT6/KQJ/6hU4ukm07ogNx4VlHeZpM/VtG3ai8Yd4+/4Fpi0AZVv6YykoZmiRHDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:69f36e819a0f7e590a0137778bcfa29a3c0b347c2a160a330b76fbce12f2c345:ed25519.BvizyGpfwe4MrZcwofdJTTDGkEx1BJrB38GTd5wd2UZ7lKvrEnJumZdx8sy4on2uvyAPedZnsbFO0J5oRaSSBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: set-compose
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.set-compose
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/set-compose"]
 schema:

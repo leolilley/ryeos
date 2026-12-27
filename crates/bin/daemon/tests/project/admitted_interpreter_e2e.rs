@@ -262,9 +262,9 @@ impl Scenario {
 
         let imported = service(
             &h,
-            "service:external-content/import",
+            "service:external-content/import-filesystem",
             json!({
-                "source": "filesystem", "root": IMPORT_ROOT, "path": TREE_NAME,
+                "root": IMPORT_ROOT, "path": TREE_NAME,
                 "shape": "tree", "storage": "content", "maximum_bytes": MAXIMUM_BYTES,
             }),
         )
@@ -307,11 +307,11 @@ impl Scenario {
             );
             let bound = service(
                 &h,
-                "service:external-content/bind",
+                "service:external-content/bind-project-product",
                 json!({
                     "staging_id": imported["staging_id"],
                     "request_digest": imported["request_digest"],
-                    "manifest_hash": manifest_hash, "consumer_kind": "project_product",
+                    "manifest_hash": manifest_hash,
                     "project_identity": project_identity,
                 }),
             )

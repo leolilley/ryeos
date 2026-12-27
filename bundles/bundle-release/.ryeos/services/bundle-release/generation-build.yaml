@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:4ac53b7e7e0d3f686db77e058f7775a3059954211738c10518b6f0d12c269d31:ed25519.ELW3z6TxAHCudkRrJ5d+7WzrQkdJGNxNSX19INt4VArE5wJMB+gqbDDUpcw25A4KjlTMevpoLtTlmIuRTIJxBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:fc7b4faa9f308eee76a44f9b14137b34c75d812c2a0ce93a438fbe784fd2772b:ed25519.cQNlmjqr6wqf9xwcAEPMwQljMYwcpreOI76P8UJvbKRxfOYQ/zarBkX8z9+uJ5dmQ/Zfkrg/WVDaLm82X9yCBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: generation-build
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.generation-build
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps:
   - ryeos.execute.config.bundle-release/execution-environment-products

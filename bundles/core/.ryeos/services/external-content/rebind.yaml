@@ -1,10 +1,12 @@
-# ryeos:signed:2026-12-18T16:24:45Z:b580dd840f35d083a82e4dd3a73078448d9eef9111821319b75d4cfee5c816cf:ed25519.isB4AJQpmJyJ0TvoyVYd/biDeSSv8AJ2kuByCMLhs5oqbFF/8OUH67zT5c7k9g/tzBS6yti9CnaNOxuygtcEBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T13:39:43Z:70d4e261a2d56fb181130cb549d1aa57cb9766eef8b383be97fb32e65917552e:ed25519.48vW4Yn/YKwHvkSsKbEkaWv+4zl2toh6XO0HMSgnE/9vZA/Q9ijVL4L4LisYcD48IKNWAjfrkzMQSmTjEipMBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.rebind
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/rebind"]
+exact_grant: true
 schema:
   prior_binding_hash: string
   project_snapshot_hash: string
@@ -13,5 +15,5 @@ schema:
   product_owner_principal: string?
   maximum_bytes: integer?
 description: "Operator-authorized renewal of a pinned-project content binding: re-stage the prior binding's exact retained manifest and bind it to the same consumer at a new project snapshot or consumer definition"
-# Requires the admitted or local configured operator; no principal is served.
+# Local only: an exact grant, held over the node's local socket; no principal is served.
 disclosure: {}

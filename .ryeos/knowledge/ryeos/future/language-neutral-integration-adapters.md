@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:14Z:d5f3ea957733a07e6814c93b437ada2077302a524231bdcfd657ffbbccece4e7:ed25519.lTrxf73ewCUVOvYlQSMyrK9v4cgoYPwqcxeba6rmopILI8i1YfMmZ1jGC2pUk6IW/q+C5C4fTqbgMubkMRiNBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:20Z:923e8d3dfb5afbed822d98778fb2b2c98c3669e68587f4349b854a55fa2c7cf0:ed25519.avKGikoxv2mpHDqfeq4F4nbcXCYhXPBQnu7wajjjkAnYilqh6ns++/0jr9czPYiXxLKhlpi0lXiol2x1TGTUBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: language-neutral-integration-adapters
@@ -57,13 +57,13 @@ the selected implementation before changing its boundary.
 
 Relevant sources:
 
-- [Python runtime contract](../../../../bundles/standard/.ryeos/knowledge/ryeos/core/runtimes/python-runtime-contract.md)
+- [Python runtime contract](../../../../bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/runtimes/python-runtime-contract.md)
   and [Python function runtime](../../../../bundles/core/.ryeos/tools/ryeos/core/runtimes/python/function.yaml).
 - [OpenCode bundle](../../../../bundles/opencode/README.md) and its
   [hosted worker](../../../../bundles/opencode/.ryeos/workers/opencode/hosted.yaml).
 - [Provider contract](../../../../crates/engine/ryeos-provider-contract/src/lib.rs)
   and [directive provider adapters](../../../../crates/runtimes/directive/src/provider_adapter/mod.rs).
-- [GNU Python verifier](../../../../bundles/standard/.ryeos/tools/ryeos/environments/qualification/gnu-python.yaml)
+- [GNU Python verifier](../../../../bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/gnu-python.yaml)
   and [handler protocol](../../../../crates/engine/ryeos-handler-protocol/src/lib.rs).
 - [External lifecycle wire and declarations](../../../../crates/engine/ryeos-external-execution-contract/src/lib.rs),
   [invocation](../../../../crates/engine/ryeos-external-execution/src/lifecycle_adapter.rs),

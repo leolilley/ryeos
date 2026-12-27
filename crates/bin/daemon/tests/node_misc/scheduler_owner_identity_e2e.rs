@@ -350,8 +350,81 @@ async fn a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node()
         NODE_SCHEDULE_ID
     );
 
+    let (status, body) = call(
+        &w,
+        &w.p1,
+        "service:scheduler/next_fires",
+        json!({"schedule_id": NODE_SCHEDULE_ID, "count": 3}),
+    )
+    .await;
+    let fires = result(
+        status,
+        &body,
+        "scheduler.next_fires of the node's schedule as P1",
+    )["next_fires"]
+        .as_array()
+        .expect("next_fires is a list")
+        .clone();
+    assert!(fires.len() <= 3, "{fires:?}");
+    assert!(
+        fires
+            .windows(2)
+            .all(|pair| pair[0].as_i64() < pair[1].as_i64()),
+        "{fires:?}"
+    );
+
+    // A count far over the item's limit is refused the owner with the typed
+    // code that names the limit. A caller at scope own is stopped by the
+    // service gate's owner lookup before the handler runs, so it gets the
+    // answer an absent schedule gets whatever the count: the limit says
+    // nothing about whether the schedule exists.
+    for id in [NODE_SCHEDULE_ID, ABSENT_ID] {
+        let (status, body) = call(
+            &w,
+            &w.p1,
+            "service:scheduler/next_fires",
+            json!({"schedule_id": id, "count": 1_000_000}),
+        )
+        .await;
+        if id == NODE_SCHEDULE_ID {
+            assert!(
+                status.is_client_error()
+                    && body.to_string().contains("next_fires_count_over_limit"),
+                "a count over the limit as P1: {status} {body:#}"
+            );
+        }
+    }
+    let (status, body) = call(
+        &w,
+        &w.r,
+        "service:scheduler/next_fires",
+        json!({"schedule_id": NODE_SCHEDULE_ID, "count": 1_000_000}),
+    )
+    .await;
+    let (absent_status, absent_body) = call(
+        &w,
+        &w.r,
+        "service:scheduler/next_fires",
+        json!({"schedule_id": ABSENT_ID, "count": 1_000_000}),
+    )
+    .await;
+    assert!(status.is_client_error(), "{body:#}");
+    assert!(
+        !body.to_string().contains("next_fires_count_over_limit"),
+        "an over-limit count tells R the limit before the owner lookup: {body:#}"
+    );
+    assert_eq!(
+        (
+            status,
+            body.to_string().replace(NODE_SCHEDULE_ID, ABSENT_ID)
+        ),
+        (absent_status, absent_body.to_string()),
+        "an over-limit count as R answers on the node's schedule as on one that does not exist"
+    );
+
     for service in [
         "service:scheduler/explain",
+        "service:scheduler/next_fires",
         "service:scheduler/show_fires",
         "service:scheduler/pause",
         "service:scheduler/resume",
@@ -436,6 +509,34 @@ async fn a_scope_own_key_registers_its_own_schedule_and_not_over_anothers() {
     assert_eq!(
         result(status, &body, "R updates its own schedule")["created"],
         false
+    );
+
+    // A scope-own caller reads the next fire times of its own schedule: the
+    // times are strictly increasing and no more than the count asked for.
+    let (status, body) = call(
+        &w,
+        &w.r,
+        "service:scheduler/next_fires",
+        json!({"schedule_id": own_id, "count": 3}),
+    )
+    .await;
+    let own_fires = result(
+        status,
+        &body,
+        "scheduler.next_fires of R's own schedule as R",
+    )["next_fires"]
+        .as_array()
+        .expect("next_fires is a list")
+        .clone();
+    assert!(
+        !own_fires.is_empty() && own_fires.len() <= 3,
+        "R reads fires of its own schedule: {own_fires:?}"
+    );
+    assert!(
+        own_fires
+            .windows(2)
+            .all(|pair| pair[0].as_i64() < pair[1].as_i64()),
+        "{own_fires:?}"
     );
 
     let (status, body) = call(

@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-25T00:50:31Z:d9368f805c407b4f0cd095996a2f4869d643666413022bbb9f139e5649e7a02d:ed25519.IJrGo+Gj3sIi0hYDMm5FwNZwjfiUW0NOtUvOATTal9Vr8qfKwUpm/33EqlvV8HN2PE4Pc6BA3Zy1Ms24pqsfDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, offline-operation, list]
+description: "Show what a node has queued, applied and refused as offline operations"
+help:
+  usage: "ryeos node offline-operation list [OPTIONS]"
+  examples:
+    - "ryeos node offline-operation list"
+  options:
+    - flag: --url
+      summary: "The node's base URL. Defaults to the local node's volume"
+    - flag: --remote
+      summary: "Read the remote of this name through this operator's own node, under the delegation stored for it. The delegation must lend `ryeos.execute.service.offline-operations/status`"
+    - flag: --signing-key
+      summary: "The key authenticating the call. Defaults to the operator key under the app root"
+    - flag: --app-root
+      summary: "App root of the local node"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_offline_operation_list
+  resolve: package
+  availability: any

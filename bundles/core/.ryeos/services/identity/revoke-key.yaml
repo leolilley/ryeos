@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:760a163121e32858b5d1e560b9e53f0bfa77d03a83308008323cda8af81f821c:ed25519.lutcWfUyM2uDklwG2pS+YEpN9p01K7XoktWreR5iWLS/1UQghXv3B4xEH288CMUHg77AM80IsUEdpr2/V+NJCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:f7f16e6c77b66dd8131fe4af253ab47645c07324d37ba990820761503d7df163:ed25519.9YbuN/B/nlCJnyk6cNGB/ZWo0QZuNrhTHbkOjMwDxFEZcoRlk/uR2K9WwPbgHwXMJLApOSKDpCRiChabOGtPBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.revoke-key
 owner:
   none: true
 issues_authority: true
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.identity/revoke-key"]
 schema:
   fingerprint: string

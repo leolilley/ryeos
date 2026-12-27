@@ -272,6 +272,10 @@ impl ResponseMode for StaticMode {
         true
     }
 
+    fn reaches_no_service(&self) -> bool {
+        true
+    }
+
     fn carries_frame_policy(&self) -> bool {
         true
     }
@@ -666,7 +670,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from("/test/r.yaml"),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         }
     }
 
@@ -700,7 +704,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from("/test/r.yaml"),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         }
     }
 

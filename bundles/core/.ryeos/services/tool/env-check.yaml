@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:50Z:b8fd6463513d4f9e2acbdb489e074078b1d458bf53e714d0258a1e92dac3d92e:ed25519.URe2DjxS9MG7LtrGB5Ka/n4+Y1XjoGRl2ypwjHgFSdGnNa0DcLj46FRjZEtgJSYnPzmxqaPEInil8j88ln8fBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:3c7779b815aefbc2015a5ad07822be375a9139c9624f74876f1c35d2a63212c7:ed25519.wRuRfwmJSQcrzwHdsjKLMidORvbKxMaJdK1FK6Pf0etYsbhNwAw3THjXRZYWE0gGA3jc27dAZXpC4TeLaWRdCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: tool.env-check
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.tool/env-check"]
 schema:

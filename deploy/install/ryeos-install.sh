@@ -226,7 +226,7 @@ mv "$staged" "$share"
 printf 'ryeos-install: installed ryeos %s: %s/bin/ryeos, %s/bin/ryeosd, bundles in %s\n' \
     "$version" "$prefix" "$prefix" "$share"
 printf 'ryeos-install: next, initialise a node:\n'
-printf '  %s/bin/ryeos init --non-interactive --source %s --node-profile standard --host-class local\n' \
+printf '  %s/bin/ryeos init --non-interactive --confirm-plan --source %s --node-profile standard --host-class local\n' \
     "$prefix" "$share"
 
 # On a bare machine the standard profile runs under a host service, and host

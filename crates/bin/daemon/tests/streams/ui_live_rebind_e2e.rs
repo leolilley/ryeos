@@ -972,7 +972,7 @@ async fn opening_an_unregistered_project_id_is_refused_by_the_lane() -> anyhow::
         &seat,
         "view:ryeos/projects/list",
         "open-project",
-        json!({"local_id": "never-registered"}),
+        json!({"project_key": "pid:v1:alice/none/00000000000000000000000000000000"}),
     );
     let admission = seat.prepared_operation(
         json!({

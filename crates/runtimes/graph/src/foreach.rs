@@ -553,6 +553,7 @@ pub async fn run_foreach_sequential(
                         step,
                         node: current_node.to_string(),
                         error: format!("expression evaluation failed in foreach action: {error}"),
+                        code: None,
                     },
                 ) {
                     limit_error = Some(format!(
@@ -657,6 +658,7 @@ pub async fn run_foreach_sequential(
                             error: format!(
                                 "foreach result exceeded rye-expr/1 aggregate bounds: {error}"
                             ),
+                            code: None,
                         },
                     )
                     .err();
@@ -754,6 +756,7 @@ pub async fn run_foreach_sequential(
                                     error: format!(
                                         "expression evaluation failed in foreach assign: {error}"
                                     ),
+                                    code: None,
                                 },
                             ) {
                                 limit_error = Some(format!(
@@ -857,6 +860,7 @@ pub async fn run_foreach_sequential(
                         step,
                         node: current_node.to_string(),
                         error: format!("foreach sequential iteration failed: {}", diagnostic),
+                        code: None,
                     },
                 ) {
                     limit_error = Some(format!(
@@ -888,6 +892,7 @@ pub async fn run_foreach_sequential(
                         step,
                         node: current_node.to_string(),
                         error: format!("foreach sequential iteration dispatch failed: {e:#}"),
+                        code: None,
                     },
                 ) {
                     limit_error = Some(format!(
@@ -1268,6 +1273,7 @@ pub async fn run_foreach_parallel(
                                 error: format!(
                                     "parallel foreach result exceeded rye-expr/1 aggregate bounds: {error}"
                                 ),
+                                code: None,
                             },
                         );
                         limit_error = Some(format!(
@@ -1377,6 +1383,7 @@ pub async fn run_foreach_parallel(
                             step,
                             node: current_node.to_string(),
                             error: diagnostic,
+                            code: None,
                         },
                     ) {
                         limit_error = Some(format!(

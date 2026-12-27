@@ -41,6 +41,7 @@ pub mod recorded_callee_findings;
 pub mod registry;
 pub mod role_source;
 pub mod roots;
+pub mod route_acts;
 pub mod route_fixed_params;
 pub mod route_raw;
 pub mod runtime;

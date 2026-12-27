@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:35:14Z:6fdf74b1ff8c0695aa4d4c224271087e627e7794f8f8d7ead0c8317b94910a6f:ed25519.LBhlacNJ/z8ABN6rCJpaJJ0UzEdaTzm7Vh17W0v2I9jqHGn6/89zd2ygzH2uBaUQs7ng66rzz1v6Voz97IQUAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:8ad1eb6a1041a6067dfd05fc68b2b7ca941bf8323beb5ac0d50f395144ee3524:ed25519.d97t31BtjD13hKUVEiqCb8ugI4q6KaucIQcLQp8BwwtZJQuUahMTYi2Inl6Zzio+1R3yr+ERwU8n+UXMEHiiAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "receipts"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
 required_caps: ["ryeos.execute.service.threads/receipts"]
 schema:

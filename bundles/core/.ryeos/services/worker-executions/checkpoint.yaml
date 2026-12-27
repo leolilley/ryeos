@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:51Z:3e573cb7b76d26a2c07813197881b1b7b8da5549d4f1f11de28005744a7ff0e0:ed25519.bUDLNpRqbCjSzLpVblyZkrvW1qsvCQWzenH620IabLLciXZqPTsdngfShdCZVio3odZ8ZL30rvx+djEXqgF2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:00Z:a32013e182f0c88ee77e7653898a7cf9c5355a9782c196d0847a9bddd35f1b58:ed25519.CRDtHbomjKpUvh7MzJ244vk15aMv1NGijHow9/+jaeRdkzbPVpF1uk+BSnCIDHdteB4jRo/bR/3mk4Vkru4jCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.checkpoint
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.worker-executions/checkpoint"]
 schema: {chain_root_id: string}
 description: Publish one quiesced portable-state checkpoint for an owner-bound worker execution.

@@ -2397,15 +2397,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn candidate_output_exact_bound_waits_for_real_eof() {
-        use std::os::fd::FromRawFd as _;
-
-        let mut descriptors = [-1; 2];
-        assert_eq!(
-            unsafe { libc::pipe2(descriptors.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK,) },
-            0
-        );
-        let output = unsafe { std::fs::File::from_raw_fd(descriptors[0]) };
-        let mut writer = unsafe { std::fs::File::from_raw_fd(descriptors[1]) };
+        let (output, mut writer) = lillux::tree_entry::test_support::nonblocking_pipe().unwrap();
         writer.write_all(b"ok").unwrap();
         let mut bounded = BoundedCandidateExecutionOutput::new(output, 2).unwrap();
         assert_eq!(

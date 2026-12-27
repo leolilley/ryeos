@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:9e5934ecf9e533019b4bdcd9e65d270ad8aa3aabe20d1fe4df28d67088c19418:ed25519.tPh7PmokWozuAJ87CiFFbOzLt8bhOTnigbvV+UprAqJFqBk+sZTcICJwUha8Oc7G1+EnX8H1+n1tTMEIlexCAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:defc820508447c39e949bd411b0e17cd3834792fb265661a9ffa67ea7c8dc3e3:ed25519.4HYLh5/FI/qgphP58tx9OnQ580cVSwuiY5e5JHesY3M+Mvtm074ggjpKdjiDjvBhHYRg/PQKXR31BNYiD9nsBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.revoke-delegation
 owner:
   none: true
 issues_authority: true
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.identity/revoke-delegation"]
 schema:
   delegator: string

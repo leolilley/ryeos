@@ -390,6 +390,11 @@ config:
   environment_binding: null
   required_credential_state: active
   route_set: session
+  route_acts:
+    session.inspect: none
+    session.resume: none
+    session.start: none
+    session.turn: followup
   allowed_effect_classes: [pure_read, session_mutation]
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE

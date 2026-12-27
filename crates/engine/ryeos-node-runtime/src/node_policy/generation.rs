@@ -214,6 +214,8 @@ pub struct NodePolicySectionSchemaStale {
     pub reset_section_needed: bool,
     pub profile: Option<String>,
     pub host_class: Option<String>,
+    /// What the section says to do after the replacement, if anything.
+    pub after_reset: Option<&'static str>,
 }
 
 impl NodePolicySectionSchemaStale {
@@ -226,6 +228,15 @@ impl NodePolicySectionSchemaStale {
         self.profile = profile;
         self.host_class = host_class;
         self
+    }
+
+    /// This refusal as a start refusal, so a node that meets it is not
+    /// restarted by its supervisor until a person runs the cure.
+    pub fn into_start_refusal(self) -> anyhow::Error {
+        anyhow::Error::new(crate::startup_refusal::StartupRefused::from_error(
+            Self::CODE,
+            self,
+        ))
     }
 
     /// The exact stopped-node command that cures this refusal.
@@ -257,6 +268,9 @@ impl std::fmt::Display for NodePolicySectionSchemaStale {
             self.required,
             self.cure_command(),
         )?;
+        if let Some(after) = self.after_reset {
+            write!(formatter, "; then {after}")?;
+        }
         if self.reset_section_needed {
             write!(
                 formatter,
@@ -271,6 +285,19 @@ impl std::fmt::Display for NodePolicySectionSchemaStale {
 }
 
 impl std::error::Error for NodePolicySectionSchemaStale {}
+
+impl NodePolicySectionSchemaStale {
+    /// The code a start refused for this reason carries.
+    pub const CODE: &'static str = "node_policy_section_schema_stale";
+
+    /// The refusal inside an error from loading a generation, whether carried
+    /// as a start refusal or bare.
+    pub fn of(error: &anyhow::Error) -> Option<&Self> {
+        crate::startup_refusal::StartupRefused::find(error)
+            .and_then(crate::startup_refusal::StartupRefused::cause::<Self>)
+            .or_else(|| error.chain().find_map(|cause| cause.downcast_ref::<Self>()))
+    }
+}
 
 /// The stopped-node command that replaces a policy generation from the
 /// release's profile, as an operator types it.
@@ -294,7 +321,89 @@ pub struct NodeInitProfile {
     /// completion; nothing reads them from the profile afterwards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offline_limits: Option<crate::offline_limits::OfflineLimits>,
+    /// The host class a first initialization takes when the deployment
+    /// names none: one class the isolation policy declares, or one for each
+    /// answer to whether the machine has a host service (see
+    /// [`HostClassRule`]). Read through [`NodeInitProfile::host_class_rule`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_class: Option<Value>,
+    /// The rules `node host setup` derives its four numbers from (see
+    /// [`super::host_setup_rules`]). Read only by host setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_setup: Option<Value>,
     pub policies: BTreeMap<String, Value>,
+}
+
+/// The host class a profile gives a first initialization: one class, or one
+/// for a machine with a host service (runit or systemd, which the sandboxed
+/// classes are supervised under) and one for a machine without.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostClassRule {
+    Always(String),
+    ByHostService {
+        with_host_service: String,
+        without_host_service: String,
+    },
+}
+
+impl HostClassRule {
+    /// Read a profile's `host_class` value.
+    pub fn read(value: &Value) -> Result<Self> {
+        if let Some(class) = value.as_str() {
+            return Ok(Self::Always(class.to_owned()));
+        }
+        let Some(map) = value.as_object() else {
+            bail!(
+                "profile_host_class_rule_unknown: host_class is neither a class name nor a \
+                 mapping by host service"
+            );
+        };
+        if let Some(key) = map
+            .keys()
+            .find(|key| !matches!(key.as_str(), "with_host_service" | "without_host_service"))
+        {
+            bail!("profile_host_class_rule_unknown: host_class names `{key}`, which is no key");
+        }
+        let class = |key: &str| -> Result<String> {
+            match map.get(key) {
+                Some(Value::String(class)) => Ok(class.clone()),
+                Some(_) => {
+                    bail!("profile_host_class_rule_unknown: host_class `{key}` is not a class name")
+                }
+                None => bail!("profile_host_class_rule_missing: host_class has no `{key}` class"),
+            }
+        };
+        Ok(Self::ByHostService {
+            with_host_service: class("with_host_service")?,
+            without_host_service: class("without_host_service")?,
+        })
+    }
+
+    /// Every class the rule can give.
+    pub fn classes(&self) -> Vec<&str> {
+        match self {
+            Self::Always(class) => vec![class],
+            Self::ByHostService {
+                with_host_service,
+                without_host_service,
+            } => vec![with_host_service, without_host_service],
+        }
+    }
+
+    /// The class for a machine that has a host service or not, and the
+    /// profile field it came from.
+    pub fn select(&self, has_host_service: bool) -> (&str, &'static str) {
+        match self {
+            Self::Always(class) => (class, "host_class"),
+            Self::ByHostService {
+                with_host_service, ..
+            } if has_host_service => (with_host_service, "host_class.with_host_service"),
+            Self::ByHostService {
+                without_host_service,
+                ..
+            } => (without_host_service, "host_class.without_host_service"),
+        }
+    }
 }
 
 /// Which installed role item each first grant names: the role the identity
@@ -319,12 +428,35 @@ impl NodeInitProfile {
             limits.validate()?;
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
-        for host_class in self.host_classes()? {
+        if let Some(rules) = &self.host_setup {
+            super::host_setup_rules::read_rules(rules)?;
+        }
+        let declared = self.host_classes()?;
+        if let Some(rule) = self.host_class_rule()? {
+            for named in rule.classes() {
+                if !declared.iter().any(|class| class == named) {
+                    bail!(
+                        "node profile names host class `{named}`, which its isolation policy \
+                         does not declare; it declares {}",
+                        declared.join(", ")
+                    );
+                }
+            }
+        }
+        for host_class in declared {
             let selected = self.for_host_class(&host_class)?;
             validate_policy_bodies(policy_table, &selected.policies, source_file)
                 .with_context(|| format!("validate node profile host class `{host_class}`"))?;
         }
         Ok(())
+    }
+
+    /// The profile's host-class rule, read; `None` when it names none.
+    pub fn host_class_rule(&self) -> Result<Option<HostClassRule>> {
+        self.host_class
+            .as_ref()
+            .map(HostClassRule::read)
+            .transpose()
     }
 
     /// Host classes this profile declares in its isolation policy.
@@ -354,6 +486,8 @@ impl NodeInitProfile {
             .get_mut(super::sections::isolation::SECTION_NAME)
             .context("node profile has no isolation policy")?;
         *body = super::sections::isolation::select_host_class(body, host_class)?;
+        // The narrowed profile names the one class it now declares.
+        selected.host_class = Some(Value::String(host_class.to_owned()));
         Ok(selected)
     }
 
@@ -1093,8 +1227,12 @@ fn load_policy_generation_from_directory(
                     .is_none_or(|sections| sections.contains(&stale.section)),
                 profile: None,
                 host_class: None,
+                after_reset: policy_table
+                    .sections()
+                    .find(|section| section.name() == stale.section)
+                    .and_then(|section| section.after_reset()),
             }
-            .into()
+            .into_start_refusal()
         },
     )
 }
@@ -1703,8 +1841,8 @@ mod tests {
             (
                 bounds.max_node_bytes,
                 bounds.max_node_stages,
-                bounds.max_key_bytes,
-                bounds.max_key_stages
+                bounds.max_owner_bytes,
+                bounds.max_owner_stages
             ),
             (2 * 1024 * 1024 * 1024, 64, 512 * 1024 * 1024, 16)
         );
@@ -1720,7 +1858,7 @@ mod tests {
         // replaced by a default.
         assert!(
             compile(&|profile| {
-                profile.policies.get_mut("bundle_staging").unwrap()["max_key_stages"] = 0.into();
+                profile.policies.get_mut("bundle_staging").unwrap()["max_owner_stages"] = 0.into();
             })
             .is_err()
         );
@@ -2295,6 +2433,43 @@ mod tests {
     }
 
     #[test]
+    fn a_generation_that_cannot_be_read_is_not_a_start_refusal() {
+        let root = tempfile::tempdir().unwrap();
+        let error = load_policy_generation(
+            root.path(),
+            &ryeos_engine::trust::TrustStore::empty(),
+            &NodePolicyTable::new(),
+        )
+        .expect_err("no generation is installed");
+        assert!(
+            crate::startup_refusal::StartupRefused::find(&error).is_none(),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn a_stale_section_refusal_shows_text_that_begins_with_its_code_through_any_context() {
+        let error = NodePolicySectionSchemaStale {
+            directory: std::path::PathBuf::from("generation"),
+            section: "section".to_owned(),
+            stored: 1,
+            required: 2,
+            reset_section_needed: false,
+            profile: None,
+            host_class: None,
+            after_reset: None,
+        }
+        .into_start_refusal()
+        .context("settle authority acts")
+        .context("start");
+        let shown = crate::startup_refusal::StartupRefused::shown(&error);
+        assert!(
+            shown.starts_with(NodePolicySectionSchemaStale::CODE),
+            "{shown}"
+        );
+    }
+
+    #[test]
     fn a_stale_section_schema_refuses_with_the_exact_cure() {
         let section = crate::node_policy::sections::ui_browser_sessions::SECTION_NAME;
         let fixture = CarryFixture::new();
@@ -2307,12 +2482,29 @@ mod tests {
         fixture.install(&installed, Some(&[section]));
         let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
             .expect_err("a schema-5 section does not load");
-        let stale = error
-            .downcast_ref::<NodePolicySectionSchemaStale>()
+        let stale = NodePolicySectionSchemaStale::of(&error)
             .expect("the refusal is typed")
             .clone();
-        assert_eq!((stale.stored, stale.required), (5, 7));
+        assert_eq!((stale.stored, stale.required), (5, 8));
         assert!(stale.reset_section_needed);
+        // The refusal is one of what the files say: the daemon stops its
+        // supervisor on it, and the text a status shows begins with its code
+        // and carries the cure.
+        let refused = crate::startup_refusal::StartupRefused::find(&error)
+            .expect("a stale section is a start refusal");
+        assert_eq!(refused.code(), NodePolicySectionSchemaStale::CODE);
+        assert!(
+            error
+                .to_string()
+                .starts_with("node_policy_section_schema_stale: "),
+            "{error:#}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("ryeos node reset policy-generation"),
+            "{error:#}"
+        );
         let filled = stale
             .clone()
             .with_installed_profile(Some("standard".to_owned()), Some("local".to_owned()));
@@ -2325,7 +2517,7 @@ mod tests {
         assert!(
             message.contains(&filled.cure_command())
                 && message.contains("schema 5")
-                && message.contains("schema 7"),
+                && message.contains("schema 8"),
             "{message}"
         );
 
@@ -2345,9 +2537,7 @@ mod tests {
         fixture.install(&installed, Some(&[]));
         let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
             .expect_err("a schema-5 section does not load");
-        let stale = error
-            .downcast_ref::<NodePolicySectionSchemaStale>()
-            .unwrap();
+        let stale = NodePolicySectionSchemaStale::of(&error).unwrap();
         assert!(!stale.reset_section_needed);
         assert!(
             stale
@@ -2356,6 +2546,90 @@ mod tests {
             "{}",
             stale.cure_command()
         );
+    }
+
+    /// A node whose generation holds `bundle_staging` at schema 1, which
+    /// bounded each requesting key, refuses to load it, naming the section,
+    /// both schemas and the cure.
+    #[test]
+    fn a_bundle_staging_section_at_schema_one_refuses_with_the_cure() {
+        let section = crate::node_policy::sections::bundle_staging::SECTION_NAME;
+        let fixture = CarryFixture::new();
+        let mut installed = fixture.profile.policies().clone();
+        installed.insert(
+            section.to_owned(),
+            serde_json::json!({
+                "schema": 1,
+                "max_node_bytes": 2147483648_u64,
+                "max_node_stages": 64,
+                "max_key_bytes": 536870912_u64,
+                "max_key_stages": 16
+            }),
+        );
+        fixture.install(&installed, Some(&[]));
+        let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
+            .expect_err("a schema-1 bundle_staging section does not load");
+        let stale = NodePolicySectionSchemaStale::of(&error)
+            .expect("the refusal is typed")
+            .clone()
+            .with_installed_profile(Some("standard".to_owned()), Some("local".to_owned()));
+        assert_eq!(stale.section, section);
+        assert_eq!((stale.stored, stale.required), (1, 2));
+        assert!(!stale.reset_section_needed);
+        let message = stale.to_string();
+        println!("{message}");
+        let tail = message
+            .split_once(" holds ")
+            .map(|(_, tail)| tail)
+            .expect("the refusal names the generation's directory first");
+        assert_eq!(
+            tail,
+            "a `bundle_staging` section at schema 1, but this release requires schema 2 and \
+             reads no earlier schema; with the daemon stopped, run `ryeos node reset \
+             policy-generation --node-profile standard --host-class local --confirm` (add \
+             --source <seed-root> unless the image seed is at /usr/share/ryeos)"
+        );
+    }
+
+    #[test]
+    fn a_stale_command_registration_names_the_init_that_admits_commands_and_no_other_section_does()
+    {
+        let fixture = CarryFixture::new();
+        let section = crate::node_policy::sections::command_registration::SECTION_NAME;
+        let mut installed = fixture.profile.policies().clone();
+        let body = installed.get_mut(section).unwrap();
+        body["schema"] = serde_json::json!(1);
+        body["bundle_source_caps"] = serde_json::json!({"core": []});
+        fixture.install(&installed, Some(&[]));
+        let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
+            .expect_err("a schema-1 section does not load");
+        let stale = NodePolicySectionSchemaStale::of(&error)
+            .expect("the refusal is typed")
+            .clone();
+        assert_eq!((stale.stored, stale.required), (1, 2));
+        let message = stale
+            .with_installed_profile(Some("standard".to_owned()), Some("local".to_owned()))
+            .to_string();
+        assert!(
+            message.contains("ryeos node reset policy-generation --node-profile standard")
+                && message.contains("then run `ryeos init`"),
+            "{message}"
+        );
+        // The replacement the printed command makes validates.
+        fixture
+            .cut(&PolicyCarryChoices::default())
+            .expect("the replacement validates");
+
+        // Another stale section is not told to run an init.
+        let other = crate::node_policy::sections::ui_browser_sessions::SECTION_NAME;
+        let mut installed = fixture.profile.policies().clone();
+        let body = installed.get_mut(other).unwrap();
+        body["schema"] = serde_json::json!(5);
+        body.as_object_mut().unwrap().remove("max_art_grants");
+        fixture.install(&installed, Some(&[]));
+        let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
+            .expect_err("a schema-5 section does not load");
+        assert!(!error.to_string().contains("ryeos init"), "{error}");
     }
 
     #[test]
@@ -2371,11 +2645,7 @@ mod tests {
         // The strict loader refuses the stale section.
         let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
             .expect_err("a schema-5 section does not load");
-        assert!(
-            error
-                .downcast_ref::<NodePolicySectionSchemaStale>()
-                .is_some()
-        );
+        assert!(NodePolicySectionSchemaStale::of(&error).is_some());
 
         // The meaning-blind read lists every section and the operator record.
         let listed = read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
@@ -2482,4 +2752,6 @@ mod tests {
         assert_eq!(cut.policies()[section], fixture.profile.policies()[section]);
         assert_eq!(cut.policies()["ingest_ignore"], operator_ingest_ignore());
     }
+
+    mod host_resources_carry;
 }

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T15:10:50Z:ebcab540f349afbf0b7ad7b1aa367b99810b186e49212840f40d7ac00864dbf9:ed25519.kmO61XNwTFKvnDGPBhEg12SCTxQuZuf2BO8S8sSuxVIVYLQjCNKuIBZ6pvs54cJ89WEjhQ9rJheJz+AAvxRVBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:80832e05870637df4e175c42a6e438a46a88c5c759225a05f90ca0f78cfb4fdf:ed25519.oIFRb03+odTfZcaZMhHALStulc7uacb6PLcOcfF38XwuD8FB1u9APEzRkAevAqPjoD+30JqAW9oSzyrdOhxeBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "graph-state"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
 required_caps: ["ryeos.execute.service.threads/graph-state"]
 schema:

@@ -203,9 +203,9 @@ impl AdmittedBindingAttachment {
                 (Some(_), None) => {
                     ryeos_client_base::ui::binding::UiBindingSubject::UnregisteredProject
                 }
-                (_, Some(local_id)) => {
+                (_, Some(project_key)) => {
                     ryeos_client_base::ui::binding::UiBindingSubject::RegisteredProject {
-                        local_id: local_id.clone(),
+                        local_id: project_key.clone(),
                     }
                 }
             },
@@ -2807,7 +2807,7 @@ fn build_attachment(
         .is_some_and(|id| {
             project_query_identity.is_none()
                 || id.is_empty()
-                || id.len() > ryeos_client_base::surface::view_sets::MAX_PROJECT_LOCAL_ID_BYTES
+                || id.len() > ryeos_client_base::surface::view_sets::MAX_PROJECT_KEY_BYTES
                 || id.trim() != id
                 || id.chars().any(char::is_control)
         })
@@ -3018,9 +3018,11 @@ pub(crate) mod tests {
                 uuid::Uuid::new_v4().to_string(),
                 2,
                 BindingAttachmentCandidate {
-                    registered_project_id: Some("x".repeat(
-                        ryeos_client_base::surface::view_sets::MAX_PROJECT_LOCAL_ID_BYTES + 1
-                    )),
+                    registered_project_id: Some(
+                        "x".repeat(
+                            ryeos_client_base::surface::view_sets::MAX_PROJECT_KEY_BYTES + 1
+                        )
+                    ),
                     compiled_binding: attachment.compiled_binding.clone(),
                     presentation: attachment.presentation.clone(),
                     project_authority: attachment.project_authority.clone(),

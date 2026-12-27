@@ -26,9 +26,10 @@ use crate::lifecycle_commands::parse_or_render_help;
     name = "ryeos node host-access grant",
     about = "Grant one exact host-authority tool host-direct execution",
     long_about = "Resolve the item in a project, compute its signer, source-closure and runtime digests, and install a host_access grant pinned to exactly those bytes through the operator-signed node.policy-apply operation. A host-direct process runs on the host, unconfined, as the daemon user: it can read the operator key, the node key and the vault. Only grant items you would run as the operator. The node must be stopped; the grant takes effect at the next start. Re-run after any edit to the item, its source closure or its runtime.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct HostAccessGrantArgs {
+pub(crate) struct HostAccessGrantArgs {
     /// Canonical item ref, for example tool:ryeos/development/guarded-cargo.
     item: String,
 
@@ -51,8 +52,9 @@ struct HostAccessGrantArgs {
     host_env: Vec<String>,
 
     /// scope_required (a cgroup scope, so cancel reaches every descendant)
-    /// or group_allowed (process group only).
-    #[arg(long, value_parser = parse_containment, default_value = "scope_required")]
+    /// or group_allowed (process group only). Without it, the grant item's
+    /// `containment` setting.
+    #[arg(long, value_parser = parse_containment)]
     containment: HostAccessContainment,
 
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
@@ -69,9 +71,10 @@ struct HostAccessGrantArgs {
     name = "ryeos node host-access revoke",
     about = "Remove one host_access grant",
     long_about = "Remove the named grant from the host_access node-policy section through the operator-signed node.policy-apply operation. The node must be stopped.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct HostAccessRevokeArgs {
+pub(crate) struct HostAccessRevokeArgs {
     /// Grant id.
     id: String,
 
@@ -89,9 +92,10 @@ struct HostAccessRevokeArgs {
     name = "ryeos node host-access list",
     about = "List the host_access grants",
     long_about = "Print every host_access grant and the node lane's host_direct value. With --project, resolve each granted item in that project and report whether the grant still matches its bytes (current) or needs a re-grant (stale).",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct HostAccessListArgs {
+pub(crate) struct HostAccessListArgs {
     /// Resolve each granted item here and compare its digests.
     #[arg(long)]
     project: Option<PathBuf>,
@@ -110,7 +114,7 @@ fn parse_origin(value: &str) -> std::result::Result<HostAccessOrigin, String> {
         .map_err(|_| format!("unknown origin `{value}`; expected direct, graph_child or schedule"))
 }
 
-fn parse_containment(value: &str) -> std::result::Result<HostAccessContainment, String> {
+pub(crate) fn parse_containment(value: &str) -> std::result::Result<HostAccessContainment, String> {
     serde_json::from_value(serde_json::Value::String(value.to_owned())).map_err(|_| {
         format!("unknown containment `{value}`; expected scope_required or group_allowed")
     })

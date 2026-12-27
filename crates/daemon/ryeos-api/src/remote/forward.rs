@@ -416,6 +416,7 @@ pub async fn execute_unary_forward(
     record_sync_job(
         state,
         &NewSyncJob {
+            project_identity: None,
             job_id: job_id.clone(),
             operation_type: "remote_execute".to_string(),
             operation: serde_json::json!({

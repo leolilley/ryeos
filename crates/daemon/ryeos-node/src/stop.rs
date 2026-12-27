@@ -9,16 +9,9 @@ use crate::{LifecycleProgressObserver, LocalLifecycleEnv};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StopOptions {
     pub force: bool,
+    /// How long to wait for the node to stop. No default: the caller names
+    /// it (the stop command item's setting, or a flag).
     pub timeout: Duration,
-}
-
-impl Default for StopOptions {
-    fn default() -> Self {
-        Self {
-            force: false,
-            timeout: Duration::from_secs(10),
-        }
-    }
 }
 
 /// The start of the error a stop gives when the node was asked to stop and
@@ -228,6 +221,9 @@ pub async fn stop_with_progress(
                     "the pinned daemon exited but another node process is visible; refusing successful stop"
                 );
             }
+            if let Some(refusal) = restart_refusal_left_by(env, target.pid())? {
+                bail!("{refusal}");
+            }
             // This is daemon-exit evidence, not worker-tree settlement. Forced
             // shutdown must leave existing scope recovery obligations intact.
             return Ok(StopReport {
@@ -330,6 +326,38 @@ async fn acknowledge_failed_start(env: &LocalLifecycleEnv) -> Result<StopReport>
         already_stopped: false,
         daemon_identity: None,
     })
+}
+
+/// What the exited daemon left behind when it stopped itself with custody it
+/// could not resolve: its restart refusal, written by that same process. A
+/// stop that ends this way did not leave a node that can be started again, so
+/// it says so, with the typed code, what the daemon names as having held it
+/// and the step that clears the record. A record written by another process
+/// is not this stop's to report.
+fn restart_refusal_left_by(env: &LocalLifecycleEnv, target_pid: u32) -> Result<Option<String>> {
+    let state_dir = ryeos_engine::roots::RuntimeRoot::new(env.config().app_root.clone()).state();
+    // A record that cannot be read is not absence: the stop says the node
+    // exited, that the record is unreadable, and where to look.
+    let record = crate::lifecycle_marker::read_restart_inhibition(&state_dir).map_err(|error| {
+        anyhow::anyhow!(
+            "the node exited but its restart record cannot be read ({error:#}); run `ryeos \
+                 node doctor` to inspect it before the next `ryeos start`"
+        )
+    })?;
+    Ok(record
+        .filter(|record| record.pid == target_pid)
+        .map(|record| {
+            format!(
+                "the node exited but left a restart refusal: {}{}; run `ryeos node doctor` to \
+                 read it, then `ryeos node allow-restart` before the next `ryeos start`",
+                record.reason,
+                record
+                    .detail
+                    .as_deref()
+                    .map(|detail| format!(" ({detail})"))
+                    .unwrap_or_default()
+            )
+        }))
 }
 
 /// True only when a status observed after the pinned daemon exited is the
@@ -600,6 +628,53 @@ mod tests {
             target.identity(),
             crate::daemon_identity::DaemonIdentity::Proven { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn a_stop_names_the_restart_refusal_its_daemon_left_and_only_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (env, state) = failed_start_env(tmp.path());
+        assert!(restart_refusal_left_by(&env, 4242).unwrap().is_none());
+        crate::lifecycle_marker::inhibit_restart(
+            &state,
+            "native_custody_unresolved",
+            Some("state tasks still live at the shutdown join: runtime.spawn_follow_child"),
+        )
+        .unwrap();
+        let recorded = crate::lifecycle_marker::read_restart_inhibition(&state)
+            .unwrap()
+            .unwrap();
+        let said = restart_refusal_left_by(&env, recorded.pid)
+            .unwrap()
+            .expect("the record of the exited daemon is reported");
+        assert!(said.contains("native_custody_unresolved"), "{said}");
+        assert!(said.contains("runtime.spawn_follow_child"), "{said}");
+        assert!(said.contains("ryeos node allow-restart"), "{said}");
+        assert!(!said.contains("STOPPED"), "{said}");
+        assert!(
+            restart_refusal_left_by(&env, recorded.pid.wrapping_add(1))
+                .unwrap()
+                .is_none(),
+            "a record another process wrote is not this stop's to report"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stop_whose_restart_record_cannot_be_read_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (env, state) = failed_start_env(tmp.path());
+        std::fs::write(
+            crate::lifecycle_marker::restart_inhibition_record(&state),
+            b"{ not json",
+        )
+        .unwrap();
+        let said = restart_refusal_left_by(&env, 4242).unwrap_err().to_string();
+        assert!(said.contains("cannot be read"), "{said}");
+        assert!(
+            said.contains("restart inhibition record is unreadable"),
+            "{said}"
+        );
+        assert!(said.contains("ryeos node doctor"), "{said}");
     }
 
     #[tokio::test]

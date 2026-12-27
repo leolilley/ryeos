@@ -401,8 +401,8 @@ mod tests {
         let caps = StagingCaps {
             max_node_bytes: 10,
             max_node_stages: 1,
-            max_key_bytes: 10,
-            max_key_stages: 1,
+            max_owner_bytes: 10,
+            max_owner_stages: 1,
         };
         let first = commit(&area, &node, "one", "aa");
         assert!(

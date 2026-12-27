@@ -234,6 +234,7 @@ async fn deliver_locked(
                 job_id: Some(job_id.clone()),
             },
             &ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: REMOTE_FOLLOW_DELIVERY_OPERATION.to_owned(),
                 operation: operation.to_value().map_err(internal)?,

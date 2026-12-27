@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-21T01:01:04Z:dc56504ca77e9a9641628cd0929df44a878b2b1c4dcef694721282d8f92ce731:ed25519.zuvwjoIb+LoPDgJ/HG5qQN5VzmFe+10m5SPQnSkSWRixIkDwB0CrCsl3ACtuWvulYjdZfCjb5yzisq0v9a4/Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T08:51:49Z:693bdda71393e7bb046c3ba5fa987b49de80121a8baa7f48478a8e6ac4747153:ed25519.Sz1/+2F77Ob6oJk/G4nQRLw3zpyBPmUmt39+tBE5ay7YMCp8pa/0jgG2+uLcJqdo4r61/BP2wqQRFNhLzwqpDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -18,7 +18,10 @@
 # directive or graph, or a wildcard reaching them) also asks that the node's
 # host class enforce a member's tool limits, unless MEMBER_ROLE_NO_HOST_LIMITS
 # is set (a proof on a local node whose point is not the tool limits). The node reads the role at each
-# check, so no restart is needed.
+# check, so no restart is needed. A start does judge the file: a role file the
+# node's authority log does not record is refused with node_space_role_not_logged
+# unless it carries a holder's edit line, so `stopped` (below) signs the file with
+# `ryeos node sign-edit` before it starts the node again.
 member_role() {
     # On a hosted node the app root belongs to the service user, so the node
     # key is read and the role written with sudo when the runner cannot.
@@ -40,7 +43,11 @@ def entry(scope):
         + ("      - fact: host_enforces_tool_limits\n" if launches(name) and not os.environ.get("MEMBER_ROLE_NO_HOST_LIMITS") else "")
         + "    pass_on: false\n"
     )
-body = "capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\n"
+# A role states the notice before a grant ends, the data period and the
+# leaver role: a member of this proof's node gets no notice, no data period
+# and no leaver role.
+body = ("capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\n"
+        "notice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n")
 text = open(node_pem).read()
 der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))
 at = der.find(bytes.fromhex("04220420"))
@@ -72,6 +79,31 @@ PY
     rm -f "$work/node.pem"
     { mkdir -p "$roles" 2>/dev/null && cp "$work/member.yaml" "$roles/member.yaml" 2>/dev/null; } \
         || { sudo -n mkdir -p "$roles" && sudo -n cp "$work/member.yaml" "$roles/member.yaml"; }
+    # The log does not record this file yet: the next start of this node needs it signed.
+    : >"$(member_role_marker)"
+}
+
+# member_role_marker: the file that says the member role of the node at
+# $app_root is not in its authority log yet. One per app root, so a node that
+# was never written to is never asked to sign a role file it does not have.
+member_role_marker() {
+    printf '%s/member-role-unlogged.%s' "$work" "$(printf '%s' "$app_root" | sha256sum | cut -c1-16)"
+}
+
+# log_member_role: on a stopped node, put the operator's edit line on the role
+# file member_role wrote, so the next start takes it as one logged act. Does
+# nothing when no member_role call since the last start is waiting.
+log_member_role() {
+    local marker
+    marker="$(member_role_marker)"
+    [[ -f "$marker" ]] || return 0
+    if timeout 120 "$ryeos" node sign-edit "$app_root/.ryeos/node/roles/member.yaml" \
+        --app-root "$app_root" --json </dev/null >"$work/sign-edit.json" 2>&1; then
+        rm -f "$marker"
+    else
+        note "FAIL sign-edit of the member role: $(tail -c 400 "$work/sign-edit.json")"
+        return 1
+    fi
 }
 
 # make_key NAME: an Ed25519 PKCS#8 key at $work/NAME.pem, mode 0600.
@@ -125,14 +157,16 @@ else:
 PY
 }
 
-# stopped NODE-STEP...: run the given commands with node 1 stopped, then
-# start it again and wait for ready.
+# stopped NODE-STEP...: run the given commands with node 1 stopped, log a
+# member role written since the last start (log_member_role), then start it
+# again and wait for ready.
 stopped() {
     local node_work
     node_work="${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}"
     "$here/../lib/node-stop.sh" --work "$node_work" >&2 || { note "FAIL the node did not stop"; return 1; }
     "$@"
     local rc=$?
+    log_member_role || return 1
     "$here/../lib/node-start.sh" --work "$node_work" >&2 || { note "FAIL the node did not start again"; return 1; }
     return "$rc"
 }

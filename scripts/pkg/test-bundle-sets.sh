@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T18:59:28Z:40f78e1d59a93ddcc13ba5ce6b566a9d5e10debd3d715b4994ef0c9991637396:ed25519.2iFS9xDDaDufYQMW4y80sGanCB9vg0vO2/czHhI+nT9lug8cCP52iz6MroQ0Y4LcjECqnK20ZOD9CeQuBhsyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T07:47:26Z:bff174ef285db449f92b4665b7276f94cb0a57c5a1b75374b374314cf99b396b:ed25519.+IrlLPfXdbfrTOz5jPh2fZjmSDmhC3E2Cy4KgoM621nn5C0OZ/P/sgTTDbmQB2TX6IFJM2uU4AbKCY4qng6eDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -354,20 +354,8 @@ for profile_name in "${node_init_profiles[@]}"; do
       | sort
   )"
   [[ "$actual_exact_bundles" == "$expected_exact_bundles" ]]
-  # Every active source bundle needs an explicit command-registration entry,
-  # including bundles that own no commands. A missing empty entry otherwise
-  # refuses fresh node initialization before any runtime admission check.
-  actual_command_source_bundles="$(
-    sed -n '/^    bundle_source_caps:/,/^  execution:/p' "$node_init_profile" \
-      | sed -nE 's/^      ([A-Za-z0-9_-]+):.*/\1/p' \
-      | sort
-  )"
-  [[ "$actual_command_source_bundles" == "$expected_exact_bundles" ]]
   if [[ "$profile_name" == release-authority ]]; then
     grep -Eq '^  - bundle-release$' "$node_init_profile"
-    grep -Eq '^      bundle-release:$' "$node_init_profile"
-    grep -Eq '^        - ryeos\.execute\.service\.bundle-release/submit$' "$node_init_profile"
-    grep -Eq '^        - ryeos\.execute\.service\.bundle-release/bootstrap$' "$node_init_profile"
   else
     assert_rejected grep -Eq '^  - bundle-release$' "$node_init_profile"
     assert_rejected grep -Fq 'ryeos.execute.service.bundle-release/' "$node_init_profile"

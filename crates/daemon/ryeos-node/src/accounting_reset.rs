@@ -684,6 +684,9 @@ pub fn doctor_finding(runtime_dir: &Path, expected: i32) -> DoctorFinding {
                 "held": record.body.held,
                 "anchor": record.body.anchor,
                 "resets_recorded": records.len(),
+                // Read as recorded: nothing at start trusts this record, and
+                // the doctor does not check who signed it.
+                "verified": false,
             }),
             None => Value::Null,
         },
@@ -1104,6 +1107,10 @@ mod tests {
         assert_eq!(after.severity, DoctorSeverity::Ok);
         assert_eq!(after.detail["ledger"]["state"], "absent");
         assert_eq!(after.detail["latest_reset"]["old_schema"], 7);
+        assert_eq!(
+            after.detail["latest_reset"]["verified"], false,
+            "the doctor reports the record as read, not as trusted"
+        );
         assert_eq!(
             after.detail["latest_reset"]["operator_fingerprint"],
             fp(&fixture.operator)

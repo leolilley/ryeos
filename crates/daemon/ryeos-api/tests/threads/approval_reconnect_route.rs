@@ -28,13 +28,13 @@ fn operator(state: &AppState) -> String {
         .principal_id()
 }
 
+/// The owner's own signed request: resolving an approval is a fresh act.
 fn context(owner: &str) -> HandlerContext {
-    HandlerContext::new_with_authority(
+    ryeos_api::test_support::signed_request_context(
         owner.to_owned(),
         vec![APPROVALS_CAP.to_owned(), RESOLVE_CAP.to_owned()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+        AuthorizedKeyPrincipalClass::LocalClient,
+        b"approval decision",
     )
 }
 

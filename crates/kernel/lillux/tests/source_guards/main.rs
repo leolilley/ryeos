@@ -9,6 +9,7 @@ mod crypto_library_types_guard;
 mod dumpable_writes_guard;
 mod hash_sites_guard;
 mod key_role_writers_guard;
+mod no_follow_open_callers_guard;
 mod no_hardcoded_root_pid_namespace;
 #[path = "../../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;

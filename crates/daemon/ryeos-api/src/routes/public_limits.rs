@@ -1,19 +1,22 @@
-//! The node's limits on the keyless public-page routes, held outside the route
-//! table and keyed by route id.
+//! The node's limits on its keyless routes, held outside the route table and
+//! keyed by route id.
 //!
-//! Each route the node's `public_routes` policy names has a rolling 24-hour
-//! byte ledger, kept in a file so a restart does not reset the day, and a
-//! concurrency limit. The limiter is built once at start from the loaded
-//! policy and never rebuilt while the node runs, so neither resets.
+//! Each keyless route the node's `public_routes` policy names has a
+//! concurrency limit and, unless the policy states no byte limit, a rolling
+//! 24-hour byte ledger, kept in a file so a restart does not reset the day.
+//! The limiter is built once at start from the loaded policy and never rebuilt
+//! while the node runs, so neither resets.
 //!
-//! A public request first takes a permit, held until its response body has
+//! A keyless request first takes a permit, held until its response body has
 //! been sent or dropped; with none free it is answered 503
-//! `public_route_busy`. Before the first byte is sent the whole body length is
+//! `public_route_concurrency_exceeded`, naming the limit. On a route with a
+//! byte limit, before the first byte is sent the whole body length is
 //! reserved against the route's day, and never refunded, a client that
 //! disconnects included; over the cap it is answered 429
 //! `public_route_quota_exhausted` with `Retry-After`. A HEAD or a 304 reserves
-//! no bytes but takes a permit. Both refusals carry only their code: no node,
-//! operator, version or principal, and no cookie.
+//! no bytes but takes a permit. A route with no byte limit charges nothing, so
+//! its body may stream. The refusals carry only their code and the limit: no
+//! node, operator, version or principal, and no cookie.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -29,7 +32,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::published::ByteLedger;
 
-pub const PUBLIC_ROUTE_BUSY: &str = "public_route_busy";
+pub const PUBLIC_ROUTE_CONCURRENCY_EXCEEDED: &str = "public_route_concurrency_exceeded";
 pub const PUBLIC_ROUTE_QUOTA_EXHAUSTED: &str = "public_route_quota_exhausted";
 /// A public route the limiter was asked about but the policy does not name.
 pub const PUBLIC_ROUTE_UNCONFIGURED: &str = "public_route_unconfigured";
@@ -43,7 +46,8 @@ const RETRY_AFTER_SECONDS: &str = "3600";
 
 struct RouteLimit {
     limits: PublicRouteLimits,
-    ledger: Mutex<ByteLedger>,
+    /// The route's day, only when it has a byte limit.
+    ledger: Option<Mutex<ByteLedger>>,
     permits: Arc<Semaphore>,
 }
 
@@ -81,8 +85,28 @@ impl PublicRouteLimiter {
         }
     }
 
-    /// Build the limiter from the node's policy, loading each named route's
-    /// ledger from `state_dir`.
+    /// A limiter naming every keyless route of `table` with no byte limit and
+    /// the route's own `concurrent_max`, for a harness that builds an API
+    /// state without a node policy.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn naming_every_keyless_route(table: &super::RouteTable) -> Self {
+        let mut policy = PublicRoutesPolicy::as_shipped();
+        for route in &table.all {
+            if route.raw_response.auth == "none" {
+                policy.routes.insert(
+                    route.id.clone(),
+                    PublicRouteLimits {
+                        daily_bytes: None,
+                        concurrent_max: route.raw_response.limits.concurrent_max.max(1),
+                    },
+                );
+            }
+        }
+        Self::build(Path::new("/nonexistent"), &policy, 0)
+    }
+
+    /// Build the limiter from the node's policy, loading the ledger of each
+    /// named route with a byte limit from `state_dir`.
     pub fn build(state_dir: &Path, policy: &PublicRoutesPolicy, now_ms: i64) -> Self {
         let routes = policy
             .routes
@@ -92,7 +116,9 @@ impl PublicRouteLimiter {
                     id.clone(),
                     RouteLimit {
                         limits: *limits,
-                        ledger: Mutex::new(ByteLedger::load(ledger_path(state_dir, id), now_ms)),
+                        ledger: limits.daily_bytes.map(|_| {
+                            Mutex::new(ByteLedger::load(ledger_path(state_dir, id), now_ms))
+                        }),
                         permits: Arc::new(Semaphore::new(limits.concurrent_max as usize)),
                     },
                 )
@@ -101,17 +127,24 @@ impl PublicRouteLimiter {
         Self { routes }
     }
 
-    /// Take a permit for a request to `route_id`, or the 503 busy refusal
-    /// when none is free. A route the policy does not name was never
+    /// Take a permit for a request to `route_id`, or the 503 refusal naming
+    /// the route's `concurrent_max` when none is free. A route the policy does not name was never
     /// compiled, so it is never asked for; if it is, that is a fault, logged
     /// and answered 500, never "busy".
     pub fn admit(&self, route_id: &str) -> Result<OwnedSemaphorePermit, Response> {
         let Some(route) = self.routes.get(route_id) else {
             return Err(unconfigured(route_id));
         };
-        Arc::clone(&route.permits)
-            .try_acquire_owned()
-            .map_err(|_| code_only(StatusCode::SERVICE_UNAVAILABLE, PUBLIC_ROUTE_BUSY))
+        Arc::clone(&route.permits).try_acquire_owned().map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(serde_json::json!({
+                    "code": PUBLIC_ROUTE_CONCURRENCY_EXCEEDED,
+                    "concurrent_max": route.limits.concurrent_max,
+                })),
+            )
+                .into_response()
+        })
     }
 
     /// Charge `response` to `route_id`'s day and return it with `permit` held
@@ -130,9 +163,14 @@ impl PublicRouteLimiter {
         let (mut parts, body) = response.into_parts();
         let carries_body = *method != Method::HEAD && parts.status != StatusCode::NOT_MODIFIED;
         let length = axum::body::HttpBody::size_hint(&body).exact();
-        if carries_body {
-            // A public route is static: its body is in memory and its length
-            // exact. Anything else is not charged blind.
+        if let (true, Some(daily_bytes), Some(ledger)) = (
+            carries_body,
+            route.limits.daily_bytes,
+            route.ledger.as_ref(),
+        ) {
+            // A route with a byte limit is charged its body's exact length
+            // before the first byte is sent. Anything else is not charged
+            // blind.
             let Some(length) = length else {
                 tracing::error!(
                     route = route_id,
@@ -140,11 +178,10 @@ impl PublicRouteLimiter {
                 );
                 return code_only(StatusCode::INTERNAL_SERVER_ERROR, PUBLIC_ROUTE_BODY_UNSIZED);
             };
-            let reserved = route
-                .ledger
+            let reserved = ledger
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .reserve(now_ms, length, route.limits.daily_bytes);
+                .reserve(now_ms, length, daily_bytes);
             match reserved {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => {
@@ -187,7 +224,7 @@ impl PublicRouteLimiter {
 mod tests {
     use super::*;
 
-    fn policy(daily_bytes: u64, concurrent_max: u32) -> PublicRoutesPolicy {
+    fn policy(daily_bytes: Option<u64>, concurrent_max: u32) -> PublicRoutesPolicy {
         let mut policy = PublicRoutesPolicy::as_shipped();
         policy.routes.insert(
             "public/front".into(),
@@ -224,7 +261,7 @@ mod tests {
     #[tokio::test]
     async fn bytes_are_reserved_before_sending_and_the_day_runs_out() {
         let dir = tempfile::tempdir().unwrap();
-        let limiter = PublicRouteLimiter::build(dir.path(), &policy(10, 4), 1_000);
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(10), 4), 1_000);
 
         let permit = limiter.admit("public/front").unwrap();
         let sent = limiter.charge("public/front", &Method::GET, page(6), permit, 1_000);
@@ -245,7 +282,7 @@ mod tests {
         assert_eq!(retry.as_deref(), Some(RETRY_AFTER_SECONDS));
 
         // A restart reads the day back from the ledger file.
-        let restarted = PublicRouteLimiter::build(dir.path(), &policy(10, 4), 1_002);
+        let restarted = PublicRouteLimiter::build(dir.path(), &policy(Some(10), 4), 1_002);
         let permit = restarted.admit("public/front").unwrap();
         let refused = restarted.charge("public/front", &Method::GET, page(6), permit, 1_002);
         assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -254,7 +291,7 @@ mod tests {
     #[tokio::test]
     async fn a_dropped_body_is_not_refunded() {
         let dir = tempfile::tempdir().unwrap();
-        let limiter = PublicRouteLimiter::build(dir.path(), &policy(10, 4), 1_000);
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(10), 4), 1_000);
         let permit = limiter.admit("public/front").unwrap();
         let sent = limiter.charge("public/front", &Method::GET, page(8), permit, 1_000);
         drop(sent);
@@ -266,13 +303,16 @@ mod tests {
     #[tokio::test]
     async fn head_and_not_modified_reserve_nothing_but_take_a_permit() {
         let dir = tempfile::tempdir().unwrap();
-        let limiter = PublicRouteLimiter::build(dir.path(), &policy(1, 1), 1_000);
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(1), 1), 1_000);
 
         let permit = limiter.admit("public/front").unwrap();
         // The only permit is held while that response is unsent.
         let (status, body, _) = code_of(limiter.admit("public/front").unwrap_err()).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body, serde_json::json!({ "code": PUBLIC_ROUTE_BUSY }));
+        assert_eq!(
+            body,
+            serde_json::json!({ "code": PUBLIC_ROUTE_CONCURRENCY_EXCEEDED, "concurrent_max": 1 })
+        );
         let head = limiter.charge("public/front", &Method::HEAD, page(100), permit, 1_000);
         assert_eq!(head.status(), StatusCode::OK);
         drop(head);
@@ -297,7 +337,7 @@ mod tests {
     #[tokio::test]
     async fn the_permit_is_held_until_the_body_is_sent() {
         let dir = tempfile::tempdir().unwrap();
-        let limiter = PublicRouteLimiter::build(dir.path(), &policy(1_000, 1), 1_000);
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(1_000), 1), 1_000);
         let permit = limiter.admit("public/front").unwrap();
         let sent = limiter.charge("public/front", &Method::GET, page(4), permit, 1_000);
         // The handler has returned, but the body is unsent: still busy.
@@ -319,7 +359,7 @@ mod tests {
 
         // Charging an unnamed route answers the same.
         let dir = tempfile::tempdir().unwrap();
-        let named = PublicRouteLimiter::build(dir.path(), &policy(10, 4), 1_000);
+        let named = PublicRouteLimiter::build(dir.path(), &policy(Some(10), 4), 1_000);
         let permit = named.admit("public/front").unwrap();
         let (status, body, _) =
             code_of(limiter.charge("public/front", &Method::GET, page(1), permit, 1_000)).await;
@@ -333,7 +373,7 @@ mod tests {
     #[tokio::test]
     async fn a_body_of_inexact_length_is_refused_as_a_fault_not_charged() {
         let dir = tempfile::tempdir().unwrap();
-        let limiter = PublicRouteLimiter::build(dir.path(), &policy(1_000, 4), 1_000);
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(1_000), 4), 1_000);
         let permit = limiter.admit("public/front").unwrap();
         let streamed = Response::new(Body::from_stream(tokio_stream::iter(vec![Ok::<
             _,
@@ -355,7 +395,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // The ledger's path is a directory, so appending to it fails.
         std::fs::create_dir_all(ledger_path(dir.path(), "public/front")).unwrap();
-        let limiter = PublicRouteLimiter::build(dir.path(), &policy(1_000, 4), 1_000);
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(1_000), 4), 1_000);
         let permit = limiter.admit("public/front").unwrap();
         let (status, body, _) =
             code_of(limiter.charge("public/front", &Method::GET, page(1), permit, 1_000)).await;
@@ -369,10 +409,46 @@ mod tests {
     #[tokio::test]
     async fn busy_means_only_that_no_permit_is_free() {
         let dir = tempfile::tempdir().unwrap();
-        let limiter = PublicRouteLimiter::build(dir.path(), &policy(1_000, 1), 1_000);
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(1_000), 1), 1_000);
         let _held = limiter.admit("public/front").unwrap();
         let (status, body, _) = code_of(limiter.admit("public/front").unwrap_err()).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body, serde_json::json!({ "code": PUBLIC_ROUTE_BUSY }));
+        assert_eq!(
+            body,
+            serde_json::json!({ "code": PUBLIC_ROUTE_CONCURRENCY_EXCEEDED, "concurrent_max": 1 })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_route_with_no_byte_limit_streams_an_unsized_body_and_charges_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(None, 2), 1_000);
+        for _ in 0..3 {
+            let permit = limiter.admit("public/front").unwrap();
+            let stream = tokio_stream::iter([Ok::<_, std::io::Error>(
+                axum::body::Bytes::from_static(b"event"),
+            )]);
+            let unsized_body = Response::new(Body::from_stream(stream));
+            let sent = limiter.charge("public/front", &Method::GET, unsized_body, permit, 1_000);
+            assert_eq!(sent.status(), StatusCode::OK);
+            assert!(sent.headers().get(header::CONTENT_LENGTH).is_none());
+            assert_eq!(drain(sent).await, b"event");
+        }
+    }
+
+    #[tokio::test]
+    async fn past_concurrent_max_a_request_is_refused_naming_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(None, 2), 1_000);
+        let first = limiter.admit("public/front").unwrap();
+        let second = limiter.admit("public/front").unwrap();
+        let (status, body, _) = code_of(limiter.admit("public/front").unwrap_err()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            body,
+            serde_json::json!({ "code": PUBLIC_ROUTE_CONCURRENCY_EXCEEDED, "concurrent_max": 2 })
+        );
+        drop((first, second));
+        assert!(limiter.admit("public/front").is_ok());
     }
 }

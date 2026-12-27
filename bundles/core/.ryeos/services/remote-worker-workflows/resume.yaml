@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T11:24:44Z:a62b071f2df0fb39abd73610a4faaf78b2d2f751d9bbd5adc8ce2c67cd874fd5:ed25519.7o/S8/kj1X6OqUljERbBBGCR/384+2pnv6FLZmZcDXM0Q+ynVE2AkYoPbrfTshb0m0r8BDq9N3nVyY589PNCDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:2c9d652cd776e8577bea57408666fb45bae14998a1919c4a016465fb40825fde:ed25519.jHwfBesqNxkbljsuorfBgJGgtNZjvHaT2HUWmHAnsz+NnI708YhlrB2a/4PlfIn92v5T3/XI0idZVWZcY9dJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote-worker-workflows.resume
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: source_work_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 record_thread: true
 result_retention: full

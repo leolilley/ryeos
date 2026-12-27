@@ -87,8 +87,8 @@ mod in_process_handlers;
 pub use in_process_handlers::*;
 mod launch_capsule;
 pub use launch_capsule::JobAttestationRecord;
-pub use launch_capsule::require_operator_rebindable;
 use launch_capsule::*;
+pub use launch_capsule::{CONTINUATION_REBIND_OLD_WORD, require_rebindable};
 mod authoritative_reads;
 pub use authoritative_reads::*;
 mod credential_profiles;
@@ -1217,7 +1217,7 @@ impl StateStore {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "state_store/qualification_transcript_publication_tests.rs"]

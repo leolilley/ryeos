@@ -42,7 +42,9 @@ async fn exchange(address: std::net::SocketAddr, request: &str, expected: &str) 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn signed_stream_route_keeps_the_upgrade_through_the_dispatcher_and_refuses_by_name() {
-    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    // A keyless route holds the no-key role, which the live bundles ship.
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _state_owner, state) = test_state::build_test_state_with_bundles();
     let raw: RawRouteSpec =
         serde_yaml::from_str(&std::fs::read_to_string(ROUTE_YAML).unwrap()).unwrap();
     assert_eq!(raw.auth, "none");
@@ -55,8 +57,12 @@ async fn signed_stream_route_keeps_the_upgrade_through_the_dispatcher_and_refuse
         .unwrap_or_else(|errors| panic!("signed stream route does not compile: {errors:?}"));
     let api_state = ApiState {
         app: Arc::new(state.clone()),
+        public_routes: Arc::new(
+            ryeos_api::routes::public_limits::PublicRouteLimiter::naming_every_keyless_route(
+                &table,
+            ),
+        ),
         route_table: Arc::new(table),
-        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
         publication: None,
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
     };

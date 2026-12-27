@@ -163,7 +163,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
     }
     let token_hash = token_hash(&req.token);
     let token_path = admission_token_path(&state.config.app_root, &token_hash);
-    let token = read_token_file(&token_path, &state.identity)?;
+    let (token, token_file_digest) = read_token_file(&token_path, &state.identity)?;
 
     // The file is found by the hash of the presented token; the stored hash
     // must agree, compared in constant time.
@@ -251,10 +251,12 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
             ),
         )
     })?;
+    // The token's role is still within the node's token ceiling now: a token
+    // minted before the ceiling narrowed or the path closed admits nothing.
+    super::grant_terms::require_token_role_within_ceiling(&state, &role)?;
     // Who passes the grant on: a request-minted token's minting key, so the
     // grant is judged at use against what that key still holds; the node
     // itself for a token minted on disk.
-    let minter = token_minter(&state, &token)?;
     let evidence = format!(
         "{}{}",
         ryeos_node_runtime::grant_body::TOKEN_EVIDENCE_PREFIX,
@@ -263,12 +265,14 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
     // A passed-on grant carries every condition of the minting key's
     // entries that cover the direct scopes, as a grant authorize-client
     // passes on does.
-    let passed_conditions = match &minter {
-        TokenMinter::Key(key) => {
-            super::grant_terms::conditions_key_passes_on(&state, key, &scopes)?
-        }
-        TokenMinter::Node => Vec::new(),
+    // The applier reads the minter again inside its lock and refuses when
+    // the conditions it passes on are not these.
+    let passed = match token.minted_key.as_deref() {
+        Some(key) => super::grant_terms::conditions_key_passes_on(&state, key, &scopes)
+            .map_err(|error| format!("{error:?}")),
+        None => Ok(Vec::new()),
     };
+    let passed_conditions = passed.clone().unwrap_or_default();
     let mut carried: Vec<ryeos_node_runtime::condition::Condition> = role
         .capabilities
         .iter()
@@ -285,13 +289,13 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         &carried,
         req.custody,
     )?;
-    let mut issued = match &minter {
-        TokenMinter::Key(key) => ryeos_node_runtime::identity::Issuance::passed_on_by_token(
+    let mut issued = match token.minted_key.as_deref() {
+        Some(key) => ryeos_node_runtime::identity::Issuance::passed_on_by_token(
             token.minted_by.clone(),
             key,
             evidence,
         ),
-        TokenMinter::Node => {
+        None => {
             ryeos_node_runtime::identity::Issuance::admission(token.minted_by.clone(), evidence)
         }
     };
@@ -309,28 +313,26 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         token.grant_lifetime_secs,
         ryeos_node_runtime::identity::AuthorizedBy::principal_request(
             &fingerprint,
-            Some(claim_digest),
+            Some(claim_digest.clone()),
         ),
         issued,
     )?;
 
-    consume_token_file(&token_path)?;
-
     // The grant is held by the identity the key acts for: a key that cannot
-    // be attributed to one is not admitted, and the token is given back.
-    let holder = match state.engine.trust_store.owner_for(&fingerprint) {
-        Ok(owner) => owner.principal,
-        Err(error) => {
-            restore_token_file(&token_path);
-            return Err(HandlerError::Internal(format!(
+    // be attributed to one is not admitted.
+    let holder = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint)
+        .map(|owner| owner.principal)
+        .map_err(|error| {
+            HandlerError::Internal(format!(
                 "the admitted key's principal cannot be determined: {}",
                 error.code()
-            )));
-        }
-    };
+            ))
+        })?;
 
     let created_at = lillux::time::iso8601_now();
-    let auth_dir = state.config.authorized_keys_dir.clone();
     let subject = match (token.class, origin_site_id) {
         (AuthorizedKeyPrincipalClass::LocalClient, _) => AuthorizedKeySubject::LocalClient,
         (AuthorizedKeyPrincipalClass::RemoteNode, Some(origin_site_id)) => {
@@ -345,15 +347,25 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
             ));
         }
     };
-    let write_result = ryeos_node_runtime::identity::create_authorized_key_toml_for_subject(
-        &auth_dir,
+    if state
+        .config
+        .authorized_keys_dir
+        .join(format!("{fingerprint}.toml"))
+        .exists()
+    {
+        return Err(HandlerError::Conflict(
+            "authorized-key fingerprint already exists; admission cannot replace or reclassify it"
+                .to_string(),
+        ));
+    }
+    let grant = ryeos_node_runtime::identity::render_new_authorized_key_toml(
         &fingerprint,
         &key_b64,
         &ryeos_node_runtime::identity::GrantContent {
             roles: vec![token.role.clone()],
             conditions: passed_conditions,
             ..ryeos_node_runtime::identity::GrantContent::direct_any(
-                holder,
+                holder.clone(),
                 label.as_str(),
                 &scopes,
             )
@@ -362,27 +374,38 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         &terms,
         state.identity.signing_key(),
         subject,
-    );
-    // The token rename above is the single-winner point and must stay first.
-    // If the grant was not written, give the token back so the claim can be
-    // retried instead of burning the one-time token.
-    if write_result.is_err() {
-        restore_token_file(&token_path);
-    }
-    write_result
-        .map_err(|e| {
-        if matches!(
-            e.downcast_ref::<ryeos_node_runtime::identity::AuthorizedKeyCreateError>(),
-            Some(ryeos_node_runtime::identity::AuthorizedKeyCreateError::AlreadyExists)
-        ) {
-            HandlerError::Conflict(
-                "authorized-key fingerprint already exists; admission cannot replace or reclassify it"
-                    .to_string(),
-            )
-        } else {
-            HandlerError::Internal(format!("{e:#}"))
-        }
-    })?;
+    )
+    .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
+    let token_file = token_path
+        .strip_prefix(&state.config.app_root)
+        .map_err(|_| {
+            HandlerError::Internal("the admission token is not under the app root".into())
+        })?
+        .to_path_buf();
+    super::admission_claim_act::apply(super::admission_claim_act::ClaimWrite {
+        minter: super::admission_claim_act::NodeMinter {
+            state: Arc::clone(&state),
+            minted_by: token.minted_by.clone(),
+            minted_key: token.minted_key.clone(),
+            scopes: scopes.clone(),
+            passed,
+        },
+        token_file,
+        token_digest: token_file_digest,
+        token_expires_at: token.expires_at_unix,
+        claim_digest,
+        claim_signature: req.signature.clone(),
+        holder,
+        fingerprint: fingerprint.clone(),
+        scopes: scopes.clone(),
+        role: token.role.clone(),
+        expires_at: match terms.expires_at {
+            ryeos_node_runtime::identity::GrantExpiry::At(at) => Some(at),
+            ryeos_node_runtime::identity::GrantExpiry::None => None,
+        },
+        grant: grant.into_bytes(),
+    })
+    .await?;
 
     let response = Response {
         admitted: true,
@@ -405,59 +428,12 @@ fn admission_token_path(app_root: &Path, token_hash: &str) -> PathBuf {
     admission_tokens_dir(app_root).join(format!("{token_hash}.toml"))
 }
 
-/// Who passes on the grant a token's claim writes.
-enum TokenMinter {
-    /// The key (`fp:<hex>`) a request minted the token with.
-    Key(String),
-    /// The node itself, for a token minted on disk with no request.
-    Node,
-}
-
-/// The token's minter. A request-minted token names its minting key, which
-/// must still act for the identity that minted it
-/// (`admission_token_minter_moved` otherwise: the grant would hold nothing).
-/// A token with no minting key is the node's own; one that names another
-/// minter was minted before tokens recorded their key and is refused
-/// (`admission_token_unbound_minter`): its minter mints it again.
-fn token_minter(state: &AppState, token: &AdmissionTokenFile) -> HandlerResult<TokenMinter> {
-    match token.minted_key.as_deref() {
-        Some(key) => {
-            let acts_for_minter = state
-                .engine
-                .trust_store
-                .owner_for(key)
-                .is_ok_and(|owner| owner.principal == token.minted_by);
-            if !acts_for_minter {
-                return Err(refusal(
-                    "admission_token_minter_moved",
-                    403,
-                    format!(
-                        "the key that minted this token no longer acts for {}; ask its owner to mint a new token",
-                        token.minted_by
-                    ),
-                ));
-            }
-            Ok(TokenMinter::Key(key.to_owned()))
-        }
-        None => {
-            let node = super::grant_terms::node_identity(state)?;
-            if token.minted_by != node {
-                return Err(refusal(
-                    "admission_token_unbound_minter",
-                    403,
-                    "this token was minted before tokens recorded the key that minted them; ask its owner to mint a new token".to_owned(),
-                ));
-            }
-            Ok(TokenMinter::Node)
-        }
-    }
-}
-
 fn read_token_file(
     path: &Path,
     node_identity: &ryeos_node_runtime::identity::NodeIdentity,
-) -> HandlerResult<AdmissionTokenFile> {
+) -> HandlerResult<(AdmissionTokenFile, String)> {
     let raw = std::fs::read_to_string(path).map_err(|_| invalid_token_refusal())?;
+    let digest = lillux::cas::sha256_hex(raw.as_bytes());
     // A record that is unreadable, of another format version, or not signed by
     // this node is refused exactly as an unknown, spent or expired token is: one
     // refusal body, so it does not say what is wrong with the token.
@@ -470,7 +446,8 @@ fn read_token_file(
     // was signed.
     let body = ryeos_node_runtime::identity::verify_node_signed_toml(&raw, node_identity)
         .map_err(|_| invalid_token_refusal())?;
-    toml::from_str(&body).map_err(|_| invalid_token_refusal())
+    let token = toml::from_str(&body).map_err(|_| invalid_token_refusal())?;
+    Ok((token, digest))
 }
 
 /// Check that the claim is the one the token admits and return the origin
@@ -640,33 +617,8 @@ fn verify_origin_cosignature(
 }
 
 /// The one refusal an unknown, spent or expired token receives.
-fn invalid_token_refusal() -> HandlerError {
+pub(super) fn invalid_token_refusal() -> HandlerError {
     HandlerError::Forbidden("invalid or already-used admission token".to_string())
-}
-
-fn consume_token_file(path: &Path) -> HandlerResult<()> {
-    let claimed = path.with_extension("claimed");
-    std::fs::rename(path, &claimed).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            invalid_token_refusal()
-        } else {
-            HandlerError::Internal(format!("failed to consume admission token: {e}"))
-        }
-    })
-}
-
-/// Undo `consume_token_file` after a failed grant write. A failed rename-back
-/// is logged with the token path; the caller still returns the write error.
-fn restore_token_file(path: &Path) {
-    let claimed = path.with_extension("claimed");
-    if let Err(error) = std::fs::rename(&claimed, path) {
-        tracing::error!(
-            token_path = %path.display(),
-            claimed_path = %claimed.display(),
-            %error,
-            "admission grant write failed and the consumed token could not be restored"
-        );
-    }
 }
 
 fn hosted_admission_token_ttl_secs(state: &AppState) -> HandlerResult<u64> {

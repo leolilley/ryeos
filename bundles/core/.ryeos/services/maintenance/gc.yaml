@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:4571c82919ef8ab81d94e01ad2e7341299e2bbb707377f866e74928f06103912:ed25519.fWzAZj7OSp+Dhj+zn2qKVKggkJIcClXUkWBXh25TL4O2CPQ67Y4ioOAtQKVWc2Qq0cvtNOTiV9mFnnSFnfS9BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:cdabfb23506f5ecf31abec4396da94f04d3ebba32a4745df75618475eb9cb02d:ed25519./JWPXVQ0IL77XI0D9okI2fU9cdZFkrpkAQzvHj7nPorGs7T+UV8M5mKrwY9SahShXUlimEQNcHr/4xJTWPX7AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: maintenance.gc
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: both
 required_caps: ["ryeos.execute.service.maintenance/gc"]
 schema:

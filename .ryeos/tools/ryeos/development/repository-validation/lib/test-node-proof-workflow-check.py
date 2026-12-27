@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:21Z:8defc4a21485c175614907c8f0cb09de60553b8bc1a88e9da1d69914472ecf82:ed25519.BcMimka+zuqoiR45MYHo5CPSdmphj067xadvIdy9qC2rPn1sbj4bjdjee6mVGubXkXyRUM4D2T0uSsWzkPEIAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:22:37Z:bf4dcdf434dda784851ab943a04e0f9b44bed7a70972547bee16a5eac2a6eb1c:ed25519.iKB66YrHOG1qFmhHo3Zm1xetfUP1PLwxmb8ZI6cdMlL0zcEq6jZQzKD1d9q49aBWsAdmlt0lNLcCKyqiq6WkCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI validation test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -46,8 +46,19 @@ class NodeProofWorkflowCheck(unittest.TestCase):
     def test_a_write_permission_at_workflow_level_is_refused(self):
         self.refused(plant("permissions:\n  contents: read", "permissions:\n  contents: write"), "workflow: permissions")
 
-    def test_a_job_level_permission_is_refused(self):
-        self.refused(plant("    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n"), "job node-proof: permissions")
+    JOB_PERMS = "    permissions:\n      contents: read\n      actions: read\n"
+
+    def test_a_job_level_write_permission_is_refused(self):
+        self.refused(plant(self.JOB_PERMS, "    permissions:\n      contents: write\n"), "job node-proof: permissions")
+
+    def test_a_job_may_read_actions_but_not_write_them(self):
+        self.assertEqual(check.faults(REAL), [])
+        self.refused(plant(self.JOB_PERMS, "    permissions:\n      contents: read\n      actions: write\n"), "job node-proof: permissions")
+        self.refused(plant(self.JOB_PERMS, "    permissions:\n      contents: read\n      actions: read\n      packages: read\n"), "job node-proof: permissions")
+
+    def test_a_second_job_holding_actions_read_is_refused(self):
+        second = REAL.rstrip("\n") + "\n  other:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      actions: read\n    steps:\n      - run: echo hi\n"
+        self.refused(second, "job other: permissions")
 
     def test_id_token_is_refused(self):
         self.refused(REAL + "# id-token: write\n", "id-token")

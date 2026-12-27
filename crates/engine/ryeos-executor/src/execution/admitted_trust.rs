@@ -473,11 +473,11 @@ mod tests {
             builtin: empty.clone(),
             infrastructure: empty.clone(),
             context: empty.clone(),
-            operator: empty.clone(),
+            node: empty.clone(),
             project: empty,
             sources: vec![HookSourceEvidence {
-                layer: HookLayer::Operator,
-                canonical_ref: "config:ryeos-runtime/hooks/operator".to_string(),
+                layer: HookLayer::Node,
+                canonical_ref: "config:ryeos-runtime/hooks/node".to_string(),
                 source_space: ItemSpace::Node,
                 trust_class: TrustClass::TrustedNode,
                 signer_fingerprint: fingerprint.clone(),
@@ -492,6 +492,6 @@ mod tests {
         let revoked_node = TrustStore::empty();
         let error = validate_hook_plan_trust(&policy(&revoked_node, &project), &plan).unwrap_err();
         assert!(error.to_string().contains("no longer node-trusted"));
-        assert!(error.to_string().contains("hooks/operator"));
+        assert!(error.to_string().contains("hooks/node"));
     }
 }

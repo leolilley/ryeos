@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:59Z:aba77d2b62b9e2b37da4c76c52a094c82de12b541b863689f54803ec23e9972c:ed25519.wAp71nxWgyvMIcgczpBNB11n84mO3BaCmMr8/hUdJHJvq/58P13zQL8E/BNk7ZOdtxZADyXmpx7YY0xCu1rwCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T09:45:17Z:0a6f27e0f325746f92974ca5f0532fb0397f15da2fc325bfa00223f2bb53587d:ed25519.CSRdfvi4gBwGcp7tSBxXh+O5fdKhLoufWAiFowz1aUxzJIHzqs2S9TerTGOCYXkgdnbFoc+0yNJurj8mrzpzCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -167,6 +167,23 @@ Return the node ingest-ignore rules. Requires a signed request.
 - **Used by:** `ryeos remote configure`, `remote push`, and
   `remote execute`
 - **Response:** ignore config, typically `{ "patterns": [...] }`
+
+### `GET /sync-table`
+
+Return the roots below `.ryeos` that a pushed project may carry to this node,
+as the node composes them from its installed bundles' signed manifests.
+Requires a signed request from a key holding
+`ryeos.execute.service.system/sync-table`.
+
+- **Source:** `service:system/sync-table`
+- **Used by:** `remote push`, before it captures, to drop the roots this node
+  would refuse
+- **Response:** `{ "schema": 1, "entries": [{ "root": ".ryeos/...", "shape": "directory" | "file" }] }`
+
+A sender treats the answer as data from another node: an unknown schema, more
+entries than its bound, or an entry that is not a well-formed root refuses the
+push `remote_sync_table_malformed`. A project's own `sync_include` block never
+adds a root.
 
 ### `POST /authorize-key`
 

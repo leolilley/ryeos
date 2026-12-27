@@ -47,19 +47,26 @@
 //! is kept, the node starts under a protected host-runtime binding inside a
 //! delegated cgroup subtree, and an unqualified host fails rather than skips.
 
+pub mod bundle_left_behind;
 pub mod bundle_release_fixture;
 pub mod callback_probe;
 pub mod catalog_policy_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
+pub mod installed_cli;
 pub mod launcher;
 pub mod live_session;
+pub mod local_worker_route;
 pub mod mock_provider;
 pub mod process_scopes;
+pub mod public_routes;
 pub mod remote_delegation;
+mod respawn_retry;
+pub mod restart_record;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod runtime_phase_cut;
+pub mod schedule_at;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -348,7 +355,28 @@ async fn wait_for_daemon_discovery(
 /// `RYEOS_TEST_CLI_BINARY` names a differently featured CLI built into its own
 /// target directory, so a qualification build never replaces the CLI beside
 /// the daemon.
+///
+/// The path returned is that CLI in an install layout whose package is the
+/// workspace's bundle tree (see [`installed_cli`]), so the commands the
+/// package carries resolve as they do on an installed node.
 pub fn ryeos_binary() -> PathBuf {
+    static INSTALLED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    INSTALLED
+        .get_or_init(|| {
+            let cli = prepared_ryeos_binary();
+            installed_cli::installed(&cli, &ryeosd_binary(), &workspace_root().join("bundles"))
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "lay out the prepared ryeos CLI {} as an install: {error}",
+                        cli.display()
+                    )
+                })
+        })
+        .clone()
+}
+
+/// The prepared CLI binary itself, where the validation queue built it.
+fn prepared_ryeos_binary() -> PathBuf {
     let candidate = match std::env::var_os("RYEOS_TEST_CLI_BINARY").filter(|v| !v.is_empty()) {
         Some(explicit) => PathBuf::from(explicit),
         None => ryeosd_binary()
@@ -717,6 +745,7 @@ enum FastBundleSelection {
     CoreScheduling,
     CoreKnowledge,
     Standard,
+    StandardLocal,
     StandardCentralAuth,
     Development,
     DevelopmentHosted,
@@ -1003,6 +1032,28 @@ impl DaemonHarness {
         .await
     }
 
+    /// Like [`start_fast_with`], but the node is initialized under its `local`
+    /// host class: enforced namespace isolation, so a realization-member
+    /// command can run. The host must be able to run the namespace sandbox;
+    /// where it cannot, the node fails to start and says why.
+    pub async fn start_fast_standard_local_with<S, F>(
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::StandardLocal,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     /// Like [`start_fast_with`], but under the authored Standard-central-auth
     /// composition: Core, Scheduling, the workflow bundles and central-auth.
     pub async fn start_fast_standard_central_auth_with<S, F>(
@@ -1276,7 +1327,7 @@ impl DaemonHarness {
             FastBundleSelection::CoreKnowledge => {
                 copy_core_to_temp_prepared(&["core", "knowledge"])?
             }
-            FastBundleSelection::Standard => {
+            FastBundleSelection::Standard | FastBundleSelection::StandardLocal => {
                 let names = fast_fixture::FastFixtureProfile::Standard.exact_bundles()?;
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 copy_core_to_temp_prepared(&names)?
@@ -1309,6 +1360,7 @@ impl DaemonHarness {
             FastBundleSelection::CoreScheduling => fast_fixture::FastFixtureProfile::CoreScheduling,
             FastBundleSelection::CoreKnowledge => fast_fixture::FastFixtureProfile::CoreKnowledge,
             FastBundleSelection::Standard => fast_fixture::FastFixtureProfile::Standard,
+            FastBundleSelection::StandardLocal => fast_fixture::FastFixtureProfile::StandardLocal,
             FastBundleSelection::StandardCentralAuth => {
                 fast_fixture::FastFixtureProfile::StandardCentralAuth
             }
@@ -1356,7 +1408,7 @@ impl DaemonHarness {
             FastBundleSelection::CoreKnowledge => {
                 fast_fixture::register_core_knowledge_composition(&state_path, &fixture)?
             }
-            FastBundleSelection::Standard => {
+            FastBundleSelection::Standard | FastBundleSelection::StandardLocal => {
                 fast_fixture::register_standard_composition(&state_path, &fixture)?
             }
             FastBundleSelection::StandardCentralAuth => {
@@ -2000,7 +2052,9 @@ impl DaemonHarness {
     /// recovery, initialization checks), so a port another process takes in
     /// that window still fails the replacement's bind. The probe closes the
     /// long gap a test leaves between stopping a daemon and respawning it, not
-    /// the daemon's start-up time.
+    /// the daemon's start-up time. `respawn_with` repeats such a start once on
+    /// `:0` when the daemon says it lost the port and the bundle-set state is
+    /// untouched (see `respawn_retry`).
     fn respawn_bind(&self) -> SocketAddr {
         match std::net::TcpListener::bind(self.bind) {
             Ok(_probe) => self.bind,
@@ -2061,6 +2115,11 @@ impl DaemonHarness {
     /// automatically at startup and picks up any orphaned threads.
     ///
     /// **No ``** is passed — state is already initialized.
+    ///
+    /// The tweak may add arguments and set or remove environment variables, and must not call
+    /// `env_clear` or change the arguments the harness gave: a start that loses its port to another
+    /// process is repeated once on `:0` with the tweak's additions replayed (see `respawn_retry`),
+    /// and a tweak that cannot be replayed exactly turns that retry off.
     pub async fn respawn_with<F: FnOnce(&mut Command)>(&mut self, tweak: F) -> anyhow::Result<()> {
         self.stop_live_daemon_before_respawn().await?;
         // A restarted node keeps the same configured endpoint while that port
@@ -2077,24 +2136,70 @@ impl DaemonHarness {
         let daemon_json = self.state_path.join("daemon.json");
         let _ = std::fs::remove_file(&daemon_json);
 
+        let bundle_state_before = respawn_retry::BundleState::of(&self.state_path);
         let mut cmd = self.respawn_command(bind)?;
+        let as_built = respawn_retry::Shape::of(&cmd);
         cmd.stdout(Stdio::null())
             .stderr(daemon_stderr_stdio(&stderr_log_path)?)
             .kill_on_drop(true);
 
         tweak(&mut cmd);
+        let tweak_added = respawn_retry::Tweak::between(&as_built, &respawn_retry::Shape::of(&cmd));
 
         let startup_deadline = daemon_startup_deadline()?;
         self.child = cmd.spawn()?;
 
-        wait_for_daemon_discovery(
+        let mut stderr_log_path = stderr_log_path;
+        if let Err(first) = wait_for_daemon_discovery(
             &mut self.child,
             &daemon_json,
             &stderr_log_path,
             "respawned daemon",
             startup_deadline,
         )
-        .await?;
+        .await
+        {
+            // Lost the port between the probe and the daemon's own bind: one more start on `:0`.
+            let log = std::fs::read_to_string(&stderr_log_path).unwrap_or_default();
+            let (Some(retry_bind), Some(tweak_added)) =
+                (respawn_retry::retry_bind(bind, &log), tweak_added)
+            else {
+                return Err(first);
+            };
+            // A start that touched the bundle set (recovery, a journal, an apply) is not repeated.
+            if !respawn_retry::BundleState::allows_retry(
+                &bundle_state_before,
+                &respawn_retry::BundleState::of(&self.state_path),
+            ) {
+                return Err(first.context(
+                    "not retried: the failed start changed or found bundle-set state, so a second start would not see what it saw",
+                ));
+            }
+            let harness_id = next_harness_id();
+            stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
+            let _ = std::fs::remove_file(&daemon_json);
+            let mut retry = self.respawn_command(retry_bind)?;
+            retry
+                .stdout(Stdio::null())
+                .stderr(daemon_stderr_stdio(&stderr_log_path)?)
+                .kill_on_drop(true);
+            tweak_added.replay(&mut retry);
+            let startup_deadline = daemon_startup_deadline()?;
+            self.child = retry.spawn()?;
+            if let Err(second) = wait_for_daemon_discovery(
+                &mut self.child,
+                &daemon_json,
+                &stderr_log_path,
+                "respawned daemon (second attempt)",
+                startup_deadline,
+            )
+            .await
+            {
+                return Err(respawn_retry::both_failed(
+                    bind, &first, retry_bind, &second,
+                ));
+            }
+        }
         self.bind = read_actual_bind(&daemon_json)?;
         Self::note_moved_endpoint(bind_before, self.bind);
 
@@ -2322,25 +2427,12 @@ impl StandaloneHarness {
     /// is started once as a daemon and stopped in order before any
     /// `run_service()` call.
     pub async fn new_initialized() -> anyhow::Result<Self> {
-        Self::new_initialized_authorizing(&[]).await
-    }
-
-    /// Like [`Self::new_initialized`], but the sealed node policy also grants
-    /// explicit command-registration authority to each named bundle. A bundle
-    /// installed later by `bundle/install` must already hold that authority:
-    /// installation refuses a prospective bundle set the node policy does not
-    /// cover, and the policy generation cannot change after initialization.
-    pub async fn new_initialized_authorizing(bundle_names: &[&str]) -> anyhow::Result<Self> {
         let (mut node, fixture) = DaemonHarness::start_fast_with_optional_identities(
             None,
             None,
             FastBundleSelection::Standard,
             |state_path, _user_space, fixture| {
-                fast_fixture::register_standard_composition(state_path, fixture)?;
-                for bundle_name in bundle_names {
-                    fast_fixture::authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
-                }
-                Ok(())
+                fast_fixture::register_standard_composition(state_path, fixture)
             },
             |_| {},
         )

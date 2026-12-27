@@ -4249,23 +4249,8 @@ fn validate_public_command_surface(
         .get("route_set")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("hosted root lost its admitted route selection"))?;
-    let selected = contract
-        .get("route_sets")
-        .and_then(|sets| sets.get(route_set))
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("admitted structured-session route set disappeared"))?;
-    if !selected.iter().any(|id| id.as_str() == Some(route_id)) {
-        bail!("structured-session route is not admitted for this execution");
-    }
-    let route = contract
-        .get("routes")
-        .and_then(Value::as_array)
-        .and_then(|routes| {
-            routes
-                .iter()
-                .find(|route| route.get("id").and_then(Value::as_str) == Some(route_id))
-        })
-        .ok_or_else(|| anyhow!("admitted structured-session route is undefined"))?;
+    let route = ryeos_engine::route_acts::select_route(contract, route_set, route_id)?
+        .ok_or_else(|| anyhow!("structured-session route is not admitted for this execution"))?;
     // Omitted audience means public in the existing signed profile contract.
     // Null/unknown values are not omitted and cannot acquire public authority.
     if route
@@ -4275,6 +4260,42 @@ fn validate_public_command_surface(
         bail!("structured-session route is not available on this command surface");
     }
     Ok(())
+}
+
+/// The word the hosted execution at `placement_thread_id` signed for the
+/// thread act its route `route_id` is: read from its admitted launch's
+/// worker-execution `route_acts`, for a route its admitted profile selects
+/// through the same route selection the command surface uses. None when the
+/// execution does not admit the route, or signed no word for it.
+pub fn admitted_route_act(
+    state: &AppState,
+    placement_thread_id: &str,
+    route_id: &str,
+) -> Result<Option<String>> {
+    // A placement with no dedicated session, or none admitted, hosts no
+    // route: it declares no word, which the clause answers as absent.
+    let Some(session) = state.state_store.dedicated_session(placement_thread_id)? else {
+        return Ok(None);
+    };
+    let Some(launch) = state
+        .state_store
+        .admitted_launch_capsule(placement_thread_id)?
+    else {
+        return Ok(None);
+    };
+    let worker_execution = admitted_worker_execution_config(&launch)?;
+    let route_set = worker_execution
+        .get("route_set")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("hosted root lost its admitted route selection"))?;
+    let profile = admitted_structured_protocol(state, &session.admitted_capsule_hash)?;
+    if ryeos_engine::route_acts::select_route(&profile.contract, route_set, route_id)?.is_none() {
+        return Ok(None);
+    }
+    let Some(acts) = worker_execution.get("route_acts") else {
+        return Ok(None);
+    };
+    Ok(ryeos_engine::route_acts::parse_route_acts(acts)?.remove(route_id))
 }
 
 fn command_observation_limit(command_kind: &str) -> Result<usize> {

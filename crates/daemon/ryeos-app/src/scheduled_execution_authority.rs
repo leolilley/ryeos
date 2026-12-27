@@ -43,6 +43,10 @@ fn load_pinned_grant(
                 ScheduledAuthorityRefusalKind::GrantExpired,
                 format!("the {what} expired at {expired_at}; renew it with `ryeos renew-key`"),
             ),
+            Some(AuthorizedKeyError::Ended { ended_at, .. }) => refused(
+                ScheduledAuthorityRefusalKind::GrantExpired,
+                format!("the {what} ended at {ended_at}; a schedule does not outlive it"),
+            ),
             Some(AuthorizedKeyError::Revoked {
                 revoked_at, reason, ..
             }) => refused(
@@ -672,6 +676,28 @@ mod tests {
                 ),
             },
             fixture.node.signing_key(),
+        )
+        .unwrap();
+        let kind = refusal_kind(fixture.check_on(&execution, SITE));
+        assert_eq!(kind, ScheduledAuthorityRefusalKind::GrantExpired);
+        assert_eq!(kind.fire_outcome(), "authority_expired");
+    }
+
+    #[test]
+    fn a_grant_past_its_recorded_end_pauses_the_schedule_with_the_expired_outcome() {
+        let fixture = Fixture::new();
+        fixture.grant(&[CAPABILITY], "2026-11-13T00:00:00Z");
+        let execution = fixture.pinned_execution();
+        ryeos_node_runtime::identity::end_authorized_key_toml(
+            &fixture.auth_dir,
+            &fixture.principal_fp,
+            Some(1_000),
+            &ryeos_node_runtime::identity::AuthorizedBy::principal_request(
+                &format!("fp:{}", "99".repeat(32)),
+                None,
+            ),
+            &fixture.node,
+            |_| Ok(()),
         )
         .unwrap();
         let kind = refusal_kind(fixture.check_on(&execution, SITE));

@@ -795,7 +795,7 @@ fn resolve_activation_with_policy(
                 allowance.validate()?;
                 anyhow::ensure!(allowance.activation_ref == activation_ref,
                     "qualification consumer selected a different activation");
-                let source = crate::operator_external_content::product_qualification::resolve_current_bundle_qualification_policy_in_generation(generation, &allowance.policy_ref)?;
+                let source = crate::external_content::product_qualification::resolve_current_bundle_qualification_policy_in_generation(generation, &allowance.policy_ref)?;
                 allowance.validate_policy_source(&source)?;
                 let activation_definition = ryeos_state::external_content::products::qualification::ProductQualificationBundleDefinitionIdentity {
                     canonical_ref: effective.canonical_ref.clone(),
@@ -1142,6 +1142,7 @@ mod tests {
             .nth(3)
             .expect("ryeos-app lives below the repository root");
         let policy_table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
+        // The qwen3-0.6b routes named here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
         for worker_profile in ["qwen3-0.6b-cpu-4096", "qwen3-0.6b-cpu-2048"] {
             let activation_path = repository
                 .join("bundles/local-inference/.ryeos/config/ryeos-runtime")

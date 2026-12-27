@@ -43,9 +43,11 @@ impl From<&ThreadProfileDecl> for ThreadKindProfile {
     fn from(tp: &ThreadProfileDecl) -> Self {
         Self {
             root_executable: tp.root_executable,
-            supports_interrupt: tp.supports_interrupt,
+            // A kind that takes its acts from each item has no kind-level
+            // interrupt or follow-up fact, whatever a default says.
+            supports_interrupt: tp.supports_interrupt && !tp.acts_from_item,
             supports_continuation: tp.supports_continuation,
-            supports_operator_followup: tp.supports_operator_followup,
+            supports_operator_followup: tp.supports_operator_followup && !tp.acts_from_item,
             acts_from_item: tp.acts_from_item,
             retirement_fence: tp.retirement_fence,
             listing: tp.listing,
@@ -319,6 +321,26 @@ mod tests {
             reg.allowed_actions("item_run", "completed", false, None)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_kind_taking_its_acts_from_the_item_carries_no_kind_level_act_fact() {
+        let decl = ThreadProfileDecl {
+            name: "worker_run".to_string(),
+            root_executable: true,
+            supports_interrupt: true,
+            supports_continuation: true,
+            // The loader's default when the key is absent.
+            supports_operator_followup: true,
+            acts_from_item: true,
+            retirement_fence: false,
+            listing: Default::default(),
+        };
+        let profile = ThreadKindProfile::from(&decl);
+        assert!(!profile.supports_interrupt);
+        assert!(!profile.supports_operator_followup);
+        assert!(profile.supports_continuation);
+        assert!(profile.acts_from_item);
     }
 
     #[test]

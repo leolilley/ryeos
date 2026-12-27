@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:bc9ff349dcf599c8409bd49a6f8c5f3f35d91db87dd4dd0351316a4c40d7c7c1:ed25519.oD3pclqdpcem24vv2qtGmhu/csK7OlHbCeLDHq+5oBd9SE0iiLhmI4lTtvP8yWYwwrnTa5djatmMOq8CEhX4AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:52050f2ccb3c97cd397cd87d2e9936840aad4a5f3bba04824880d67542a172aa:ed25519.F+JTJae0Xsfoo8OHwDR3TSJPSxl82HhIzRSlIoLt/lHr05wwe+8YlqGV3HwpZtyzsr4C1ETwwjyQAsrsdrJpCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/comparison"]
 name: ryeos-ui/field/comparison
@@ -11,6 +11,7 @@ owner:
   when_absent: refused
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

@@ -19,6 +19,58 @@ use ryeos_engine::route_raw::RawRouteSpec;
 /// manifest does not back.
 pub const ROUTE_AUTHORITY_NOT_BACKED: &str = "route_authority_not_backed";
 
+/// Stable public code of a keyless route that lends a capability the node's
+/// no-key role does not hold.
+pub const ROUTE_LENDS_BEYOND_NO_KEY_ROLE: &str = "route_lends_beyond_no_key_role";
+
+/// The first capability a keyless route lends that `no_key_holds` (what the
+/// node's no-key role holds) does not cover. A keyless route lends on behalf
+/// of a caller holding only that role, so it may lend nothing more. A keyed
+/// route lends nothing here: its caller's own grant stands behind it.
+pub fn lent_beyond_no_key_role<'a>(
+    raw: &'a RawRouteSpec,
+    no_key_holds: &[String],
+) -> Option<&'a str> {
+    if raw.auth != "none" {
+        return None;
+    }
+    raw.authority
+        .as_ref()?
+        .capabilities
+        .iter()
+        .map(String::as_str)
+        .find(|capability| {
+            !no_key_holds
+                .iter()
+                .any(|held| ryeos_runtime::authorizer::cap_matches(held, capability))
+        })
+}
+
+/// Refuse a request on a keyless lending route while the live no-key role,
+/// which the request's principal holds as read for this request, does not
+/// cover everything the route lends: a role narrowed on a running node closes
+/// the route at once, before anything is launched.
+pub(crate) fn require_lending_within_no_key_role(
+    route: &RawRouteSpec,
+    principal: &RoutePrincipal,
+) -> Result<(), RouteDispatchError> {
+    let Some(capability) = lent_beyond_no_key_role(route, &principal.scopes) else {
+        return Ok(());
+    };
+    Err(RouteDispatchError::Structured {
+        code: ROUTE_LENDS_BEYOND_NO_KEY_ROLE.to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "code": ROUTE_LENDS_BEYOND_NO_KEY_ROLE,
+            "error": format!(
+                "keyless route `{}` lends `{capability}`, which the node's no-key role does not hold",
+                route.id
+            ),
+        }),
+        thread_id: None,
+    })
+}
+
 /// Check a route's authority declaration when the route table is built.
 pub(crate) fn validate_route_authority(raw: &RawRouteSpec) -> Result<(), RouteConfigError> {
     let Some(authority) = &raw.authority else {
@@ -259,5 +311,34 @@ mod tests {
             "authority": { "capabilities": ["ryeos.execute.tool.echo"], "scopes": [] },
         }));
         assert!(parsed.is_err());
+    }
+
+    /// A keyless caller's scopes are the no-key role as read for its own
+    /// request. Narrow the role on a running node and the next request on a
+    /// route lending what it no longer holds is refused, before anything is
+    /// lent or launched.
+    #[test]
+    fn a_keyless_lending_route_is_refused_once_the_live_no_key_role_no_longer_covers_it() {
+        let lent = "ryeos.execute.tool.hooks/receive".to_owned();
+        let raw = route("none", "launch", Some(vec![lent.as_str()]));
+        let mut principal = RoutePrincipal::anonymous("route:r".into(), "none");
+        principal.scopes = vec!["ryeos.execute.tool.hooks/*".into()];
+        require_lending_within_no_key_role(&raw, &principal).expect("the role covers the route");
+
+        principal.scopes = vec!["ryeos.execute.service.health/status".into()];
+        match require_lending_within_no_key_role(&raw, &principal) {
+            Err(RouteDispatchError::Structured {
+                code, status, body, ..
+            }) => {
+                assert_eq!(code, ROUTE_LENDS_BEYOND_NO_KEY_ROLE);
+                assert_eq!(status, 403);
+                assert!(body["error"].as_str().unwrap().contains(&lent), "{body}");
+            }
+            other => panic!("expected route_lends_beyond_no_key_role, got {other:?}"),
+        }
+
+        // A keyed route lends on its caller's own grant, not the no-key role.
+        let keyed = route("hmac", "launch", Some(vec![lent.as_str()]));
+        require_lending_within_no_key_role(&keyed, &principal).expect("keyed routes pass");
     }
 }

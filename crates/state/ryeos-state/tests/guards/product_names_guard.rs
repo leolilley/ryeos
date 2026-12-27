@@ -63,24 +63,16 @@ struct Pin {
 /// Removes the Codex words from the CLI.
 const CODEX_SIGN_IN_MOVES_TO_BUNDLE: &str =
     "the Codex login composite moves out of the CLI into the codex bundle's signed sign-in graph";
+/// The binary names each package-only verb so it can refuse one when no
+/// package is installed. The list stays after the Codex login moves into the
+/// codex bundle, and no planned change removes it.
+const PACKAGE_ONLY_VERBS_STAY: &str = "nothing planned: the package-only verb list stays, so the binary can refuse a codex verb when no package is installed";
 const PINS: &[Pin] = &[
     Pin {
         path: "crates/bin/cli/src/codex_device_login.rs",
         word: "codex",
         // A failed login's fix names the command to re-run once, in LOGIN_VERB.
-        count: 10,
-        removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
-    },
-    Pin {
-        path: "crates/bin/cli/src/dispatcher.rs",
-        word: "codex",
-        count: 4,
-        removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
-    },
-    Pin {
-        path: "crates/bin/cli/src/help.rs",
-        word: "codex",
-        count: 5,
+        count: 9,
         removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
     },
     Pin {
@@ -92,14 +84,29 @@ const PINS: &[Pin] = &[
     Pin {
         path: "crates/bin/cli/src/lifecycle_commands.rs",
         word: "codex",
-        count: 5,
+        count: 3,
         removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
     },
     Pin {
-        path: "crates/bin/cli/src/tty/help_flow.rs",
+        path: "crates/bin/cli/src/lifecycle_commands/client_items.rs",
         word: "codex",
+        // The codex item's handler and the module doc naming it.
+        count: 3,
+        removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
+    },
+    Pin {
+        path: "crates/bin/cli/src/lifecycle_commands/package_items.rs",
+        word: "codex",
+        // The codex item's handler entry.
         count: 2,
         removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
+    },
+    Pin {
+        path: "crates/bin/cli/src/package_dispatch.rs",
+        word: "codex",
+        // The codex verb is refused without an installed package.
+        count: 1,
+        removed_when: PACKAGE_ONLY_VERBS_STAY,
     },
 ];
 

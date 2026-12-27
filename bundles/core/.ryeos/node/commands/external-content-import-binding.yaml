@@ -1,21 +1,14 @@
-# ryeos:signed:2026-12-18T16:24:33Z:5019f0504acd0944e97e87f4c0e66eb9beb232ecc30378ff4f567f8e84a13a16:ed25519.xF1O0SPsU/Fn2telB8Q3VWvUqD0N9TZe1f7BmXq2H4KVk0pUom5jXk1+s+jkUCB4y1sMNz2mSvZJ7DsAmBXRDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T08:21:33Z:7a2724c5b086c12215ad5ae729f296b0d8622b4107d5167b3c5208131ede6536:ed25519.KSKiEgmBw83en8OMBpNXMmhii/wZC6rhoL7sVGKYY579la3RlYoTh3gyFNF2pMl6vKlhXUfOvRAfpTJJJx30CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, import-binding]
 description: Stage an exact active binding's retained manifest for an independently authorized consumer
-defaults:
-  source: retained_binding
 forms:
   - slots:
       - field: binding_hash
       - field: maximum_bytes
-  - slots:
-      - field: binding_hash
-      - field: maximum_bytes
-      - field: binding_owner_principal
 help:
-  usage: ryeos external-content import-binding <binding-hash> <maximum-bytes> [binding-owner-principal]
+  usage: ryeos external-content import-binding <binding-hash> <maximum-bytes>
   examples:
     - ryeos external-content import-binding <exact-active-binding-hash> 16777216
-    - ryeos external-content import-binding <exact-active-binding-hash> 16777216 fp:<admitted-remote-principal-fingerprint>
 dispatch:
   kind: execute_ref
-  execute: service:external-content/import
+  execute: service:external-content/import-retained-binding

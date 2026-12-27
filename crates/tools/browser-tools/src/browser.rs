@@ -441,12 +441,7 @@ fn run_node_runner(
 #[cfg(unix)]
 fn configure_process_group(command: &mut Command) {
     unsafe {
-        command.pre_exec(|| {
-            if libc::setpgid(0, 0) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
+        command.pre_exec(lillux::process_probe::become_process_group_leader);
     }
 }
 #[cfg(not(unix))]
@@ -474,9 +469,7 @@ fn read_limited_async<R: Read + Send + 'static>(
 }
 #[cfg(unix)]
 fn kill_node_process_tree(child: &mut std::process::Child) {
-    unsafe {
-        libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
-    }
+    lillux::child_group::signal_group(child.id(), lillux::child_group::GroupSignal::Kill);
 }
 #[cfg(not(unix))]
 fn kill_node_process_tree(child: &mut std::process::Child) {
@@ -518,25 +511,11 @@ impl Drop for SessionLock {
 }
 #[cfg(unix)]
 fn flock_exclusive_nonblocking(file: &File) -> anyhow::Result<bool> {
-    use std::os::fd::AsRawFd;
-    let r = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if r == 0 {
-        return Ok(true);
-    }
-    let err = std::io::Error::last_os_error();
-    if err.raw_os_error() == Some(libc::EWOULDBLOCK) || err.raw_os_error() == Some(libc::EAGAIN) {
-        return Ok(false);
-    }
-    Err(err).context("flock session lock")
+    lillux::locks::try_lock_exclusive_nonblocking(file).context("flock session lock")
 }
 #[cfg(unix)]
 fn flock_unlock(file: &File) -> anyhow::Result<()> {
-    use std::os::fd::AsRawFd;
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) } == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error()).context("unlock session lock")
-    }
+    lillux::locks::unlock(file).context("unlock session lock")
 }
 #[cfg(not(unix))]
 fn flock_exclusive_nonblocking(_file: &File) -> anyhow::Result<bool> {

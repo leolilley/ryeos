@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:949f31122855dc8b4f2ed0b1d7300dba247e86f712c6faf9232e8bf9c3422654:ed25519.mFabx+PbyEspMe//Iun8cCziafEFahX2Hz0nn7g9Xz35qW8P2aZNcdXecgPKHgbtk52RhmJhNUbtxy2D4vGyCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:6ef21e458c993219192d5efb36c0a118531e5c23339377f7b8bc7b60a4ad3133:ed25519.jh/2A+Fvxr0z4sKBuaPpqSj3m5C0J/JHHQcfEwxB/DhtwuyLEr9IFBEpUZhnFkMD/P25PXY5giB2+tyUUG8EAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/remotes/list"]
 name: ryeos-ui/remotes/list
@@ -8,6 +8,7 @@ endpoint: ui.ryeos.remotes.list
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

@@ -446,13 +446,13 @@ fi
     fi
     RYEOS_INIT_HOST_CLASS=hosted
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081'
-    [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args --node-profile hosted-workflow --host-class hosted" ]]
+    [[ "${INIT_ARGS[*]}" == "init --non-interactive --confirm-plan --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args --node-profile hosted-workflow --host-class hosted" ]]
 
     # A present generation is preserved. Even a malformed occupant takes this
     # path so real ryeos rejects it instead of silently falling back to seed.
     mkdir -p "$policy_test_root/.ryeos/node/policies"
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null
-    [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
+    [[ "${INIT_ARGS[*]}" == "init --non-interactive --confirm-plan --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
 
     # A declared class that differs from the recorded one is warned about
     # plainly; the same class, or no record, is silent.
@@ -497,12 +497,12 @@ fi
     unset RYEOS_INIT_HOST_CLASS
     # Preserving a present generation selects nothing, so it needs no class.
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null
-    [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
+    [[ "${INIT_ARGS[*]}" == "init --non-interactive --confirm-plan --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
     RYEOS_INIT_HOST_CLASS=hosted
     rm -rf "$policy_test_root/.ryeos/node/policies"
     : > "$policy_test_root/.ryeos/node/policies"
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null
-    [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
+    [[ "${INIT_ARGS[*]}" == "init --non-interactive --confirm-plan --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
 
     # Pre-start bundle-set update: unset changes nothing, success and an
     # already-current report proceed, any failure refuses the start.

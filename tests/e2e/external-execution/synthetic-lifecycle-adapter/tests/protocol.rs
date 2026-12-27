@@ -505,7 +505,7 @@ fn install_live_engine(
         Arc::new(import_policy),
         Arc::new(
             ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
-                schema: 1,
+                schema: 2,
                 max_roots: 256,
                 max_objects: 32_768,
                 max_blobs: 32_768,
@@ -525,6 +525,7 @@ fn install_live_engine(
                     256 * 1024 * 1024
                 },
                 max_links_per_object: 100_000,
+                restore_history_walk_limit: 10_000,
                 local_verification: None,
             },
         ),
@@ -1350,7 +1351,7 @@ async fn prepare_external_worker_program_and_binding(
     }
     // Read-only identity oracle: preserve the original full selection and
     // qualification checks, but leave all binding publication to public compose.
-    ryeos_app::operator_external_content::product_composition::select_products(
+    ryeos_app::external_content::product_composition::select_products(
         state,
         &context,
         engine,
@@ -1422,9 +1423,9 @@ async fn prepare_external_worker_program_and_binding(
         .require::<ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord>()
         .unwrap().limits.max_total_bytes;
     let response = ryeos_api::handlers::external_content_products::compose(
-        ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest {
+        ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest {
             consumer_ref: "worker:test/external-candidate".into(),
-            project_context: Some(ryeos_app::operator_external_content::product_composition::ProductCompositionProjectContext {
+            project_context: Some(ryeos_app::external_content::product_composition::ProductCompositionProjectContext {
                 snapshot_hash: snapshot_hash.clone(),
             }),
             selections: vec![selection.clone()],
@@ -4865,10 +4866,10 @@ async fn run_production_tls_candidate(
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    let qualification = ryeos_app::operator_external_content::product_qualification::qualify(
+    let qualification = ryeos_app::external_content::product_qualification::qualify(
         qualification_state.clone(),
         handler_context,
-        ryeos_app::operator_external_content::product_qualification::ProductQualificationRequest {
+        ryeos_app::external_content::product_qualification::ProductQualificationRequest {
             witness_hash: runtime_witness_hash.clone(),
             witness_source: ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
             relationship_name: "auxiliary_to_verifier".into(),

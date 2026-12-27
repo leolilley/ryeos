@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-25T01:39:48Z:fca8246da25287784c3b0a80e1917df95d2c5476810ace24fc4136c435065f22:ed25519.7NrJXGaoCGHvS7yZriO+4Y0c1XF+xGm2xAuhuzNvvgpYeUVdzp0Swo8SUE1rsdYB6SYQHtwdpgkvy2qXcCjdDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, host-access, grant]
+description: "Grant one exact host-authority tool host-direct execution"
+help:
+  usage: "ryeos node host-access grant <item_ref> --project <DIR> [--id <ID>] [--origin direct|graph_child|schedule]... [--env <NAME>]... [--containment scope_required|group_allowed] [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node host-access grant"
+  options:
+    - flag: --project
+      summary: "Project the item resolves in"
+    - flag: --id
+      summary: "Grant id (policy-name grammar). Defaults to the item's bare id with `/` as `-`"
+    - flag: --origin
+      summary: "Launch origin the grant admits: direct, graph_child or schedule. Repeat for several. Defaults to direct; schedule is never implied"
+    - flag: --env
+      summary: "Name delivered from the daemon's own boot environment (not your shell). Repeat for several. Nothing else is inherited"
+    - flag: --containment
+      summary: "scope_required (a cgroup scope, so cancel reaches every descendant) or group_allowed (process group only). Without it, the grant item's `containment` setting"
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_host_access_grant
+  resolve: package
+  availability: any
+  settings:
+    containment: scope_required

@@ -43,6 +43,7 @@ fn require_exchange_principal(req: &ExchangeRequest, ctx: &HandlerContext) -> Re
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     req.validate_shape()?;
     require_occurrence_principal(&req, &ctx)?;
+    require_live_placement(&state, &req.placement_thread_id, &req.occurrence_id)?;
     let authenticated = ryeos_app::external_placement::authenticate_external_channel_bootstrap(
         &state,
         &req.placement_thread_id,
@@ -76,6 +77,16 @@ pub async fn handle_exchange(
 }
 
 fn exchange_blocking(req: &ExchangeRequest, state: &AppState) -> Result<Value> {
+    if let Err(ryeos_app::external_placement::ExternalChannelStreamRefusal::OccurrenceRefused(_)) =
+        ryeos_app::external_placement::external_channel_stream_admission(
+            state,
+            &req.placement_thread_id,
+            &req.occurrence_id,
+        )
+    {
+        return Err(occurrence_refused().into());
+    }
+    require_live_placement(state, &req.placement_thread_id, &req.occurrence_id)?;
     if ryeos_app::external_placement::external_channel_exchanges_on_stream(
         state,
         &req.placement_thread_id,
@@ -103,6 +114,63 @@ fn exchange_blocking(req: &ExchangeRequest, state: &AppState) -> Result<Value> {
         }
     };
     Ok(serde_json::to_value(response)?)
+}
+
+/// The node has no live placement for the occurrence a channel call names:
+/// it was never placed, it has ended, or the call names another occurrence
+/// than the one placed. One code and one answer for all three, so the answer
+/// tells a caller nothing about which occurrences exist.
+pub const NO_LIVE_PLACEMENT: &str = "external_channel_no_live_placement";
+
+/// The one sentence that goes with it: it names no occurrence and no phase.
+pub const NO_LIVE_PLACEMENT_SENTENCE: &str =
+    "the node holds no live placement for the occurrence the call names";
+
+fn no_live_placement() -> ryeos_app::handler_error::HandlerError {
+    ryeos_app::handler_error::HandlerError::Structured {
+        code: NO_LIVE_PLACEMENT.to_owned(),
+        status: 404,
+        body: serde_json::json!({
+            "code": NO_LIVE_PLACEMENT,
+            "error": NO_LIVE_PLACEMENT_SENTENCE,
+        }),
+    }
+}
+
+/// What the node holds for a placement: its phase and the occurrence bound to
+/// it, if any.
+type PlacementFacts<'a> = Option<(
+    ryeos_app::runtime_db::external_execution::ExternalAllocationPhase,
+    Option<&'a str>,
+)>;
+
+/// Whether a call naming `occurrence_id` reaches a live placement: one that is
+/// bound, to exactly that occurrence. Never placed, not yet bound, ended in
+/// any way, or bound to another occurrence all answer the same.
+fn placement_is_live(facts: PlacementFacts<'_>, occurrence_id: &str) -> bool {
+    use ryeos_app::runtime_db::external_execution::ExternalAllocationPhase::Bound;
+    matches!(facts, Some((Bound, Some(bound))) if bound == occurrence_id)
+}
+
+/// Refuse a call for an occurrence the node holds no bound placement for. A
+/// missing record is a content answer, not a server fault; a store that
+/// cannot be read stays one.
+fn require_live_placement(state: &AppState, placement: &str, occurrence_id: &str) -> Result<()> {
+    let allocation = state.state_store.external_allocation(placement)?;
+    let facts = allocation.as_ref().map(|allocation| {
+        (
+            allocation.phase,
+            allocation
+                .occurrence
+                .as_ref()
+                .map(|occurrence| occurrence.occurrence_id.as_str()),
+        )
+    });
+    if placement_is_live(facts, occurrence_id) {
+        Ok(())
+    } else {
+        Err(no_live_placement().into())
+    }
 }
 
 /// The occurrence's lease was durably refused: the exchange never serves it
@@ -216,6 +284,46 @@ pub const EXCHANGE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_bound_placement_for_exactly_that_occurrence_is_live() {
+        use ryeos_app::runtime_db::external_execution::ExternalAllocationPhase as Phase;
+        let phases = [
+            Phase::Reserved,
+            Phase::ContactPending,
+            Phase::Bound,
+            Phase::Quarantined,
+            Phase::NoContact,
+            Phase::ContactedNoOccurrence,
+            Phase::Terminated,
+        ];
+        for phase in phases {
+            for bound in [None, Some("occurrence-one"), Some("occurrence-two")] {
+                let live = placement_is_live(Some((phase, bound)), "occurrence-one");
+                assert_eq!(
+                    live,
+                    phase == Phase::Bound && bound == Some("occurrence-one"),
+                    "{phase:?} bound to {bound:?}"
+                );
+            }
+        }
+        assert!(!placement_is_live(None, "occurrence-one"), "never placed");
+    }
+
+    #[test]
+    fn a_missing_placement_is_one_typed_refusal_that_names_nothing() {
+        let refusal = no_live_placement();
+        let ryeos_app::handler_error::HandlerError::Structured { code, status, body } = refusal
+        else {
+            panic!("not a typed refusal");
+        };
+        assert_eq!(code, NO_LIVE_PLACEMENT);
+        assert_eq!(status, 404);
+        assert_eq!(
+            body,
+            serde_json::json!({ "code": NO_LIVE_PLACEMENT, "error": NO_LIVE_PLACEMENT_SENTENCE })
+        );
+    }
 
     #[test]
     fn a_stream_selected_exchange_is_refused_by_its_own_name() {

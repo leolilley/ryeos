@@ -19,8 +19,6 @@ use serde_json::{Value, json};
 
 use crate::error::CliError;
 
-pub(crate) const TOKENS: [&str; 3] = ["external-content", "product", "publish"];
-
 /// Thread states after which a thread does not change.
 const TERMINAL: &[&str] = &[
     "completed",
@@ -31,18 +29,15 @@ const TERMINAL: &[&str] = &[
     "continued",
 ];
 
-pub(crate) fn matches(rest: &[String]) -> bool {
-    rest.len() >= TOKENS.len() && rest.iter().zip(TOKENS).all(|(token, want)| token == want)
-}
-
 #[derive(Parser, Debug)]
 #[command(
     name = "ryeos external-content product publish",
     about = "Produce a named product and ship it: activate, execute the producer, wait for it, \
              capture the product, admit the witness, and push it to a remote when asked.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct Args {
+pub(crate) struct Args {
     /// The producer to execute, for example `graph:acme/product-producer`.
     producer_ref: String,
 
@@ -73,8 +68,8 @@ struct Args {
     current_head: bool,
 
     /// Give up waiting for the activation or the producer after this many
-    /// seconds.
-    #[arg(long, default_value_t = 3600)]
+    /// seconds. Without it, the publish item's `timeout_secs` setting.
+    #[arg(long)]
     timeout_secs: u64,
 
     /// Emit the final result as JSON.
@@ -693,18 +688,5 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("ended failed"), "{error}");
-    }
-
-    #[test]
-    fn the_tokens_select_only_the_composite() {
-        let rest = |tokens: &[&str]| tokens.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
-        assert!(matches(&rest(&[
-            "external-content",
-            "product",
-            "publish",
-            "graph:x",
-            "runtime"
-        ])));
-        assert!(!matches(&rest(&["external-content", "product", "T-1"])));
     }
 }

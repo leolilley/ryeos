@@ -13,49 +13,138 @@ use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
-pub type Request = ryeos_app::operator_external_content::BindRequest;
+use ryeos_app::external_content::{BindConsumerKind, BindRequest};
+use serde::Deserialize;
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    req.validate_consumer_request()?;
-    // A project-product binding names a project identity and a retained
-    // manifest; no consumer item, snapshot or path is prepared.
-    if req.consumer_kind == ryeos_app::operator_external_content::BindConsumerKind::ProjectProduct {
-        return Ok(serde_json::to_value(
-            ryeos_app::operator_external_content::bind_project_product(state, ctx, req).await?,
-        )?);
+/// Bind a staged manifest to one installed bundle's item.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstalledRequest {
+    staging_id: String,
+    request_digest: String,
+    manifest_hash: String,
+    consumer_ref: String,
+}
+
+/// Bind a staged manifest to one project identity.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectProductRequest {
+    staging_id: String,
+    request_digest: String,
+    manifest_hash: String,
+    project_identity: String,
+}
+
+/// Bind a staged manifest to a consumer whose products are selected.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectedRequest {
+    staging_id: String,
+    request_digest: String,
+    manifest_hash: String,
+    consumer_ref: String,
+    consumer_kind: BindConsumerKind,
+    #[serde(default)]
+    project_snapshot_hash: Option<String>,
+    #[serde(default)]
+    project_path: Option<PathBuf>,
+    product_selections: Vec<ryeos_state::external_content::products::composition::ProductSelection>,
+    product_owner_principal: String,
+}
+
+fn request(
+    staging_id: String,
+    request_digest: String,
+    manifest_hash: String,
+    consumer_kind: BindConsumerKind,
+) -> BindRequest {
+    BindRequest {
+        staging_id,
+        request_digest,
+        manifest_hash,
+        consumer_ref: None,
+        consumer_kind,
+        project_identity: None,
+        project_snapshot_hash: None,
+        project_path: None,
+        product_selections: None,
+        product_owner_principal: None,
     }
-    if req.product_selections.is_none()
-        && req.consumer_kind
-            == ryeos_app::operator_external_content::BindConsumerKind::InstalledBundle
-    {
-        return Ok(serde_json::to_value(
-            ryeos_app::operator_external_content::bind(state, ctx, req).await?,
-        )?);
-    }
-    // Validation leaves only selected consumers here: a pinned project is
-    // always a selected consumer.
-    let consumer_ref = req
-        .consumer_ref
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("selected binding requires a consumer_ref"))?;
+}
+
+pub async fn handle_installed(
+    req: InstalledRequest,
+    ctx: HandlerContext,
+    state: Arc<AppState>,
+) -> Result<Value> {
+    let mut bind = request(
+        req.staging_id,
+        req.request_digest,
+        req.manifest_hash,
+        BindConsumerKind::InstalledBundle,
+    );
+    bind.consumer_ref = Some(req.consumer_ref);
+    bind.validate_consumer_request()?;
+    Ok(serde_json::to_value(
+        ryeos_app::external_content::bind(state, ctx, bind).await?,
+    )?)
+}
+
+pub async fn handle_project_product(
+    req: ProjectProductRequest,
+    ctx: HandlerContext,
+    state: Arc<AppState>,
+) -> Result<Value> {
+    let mut bind = request(
+        req.staging_id,
+        req.request_digest,
+        req.manifest_hash,
+        BindConsumerKind::ProjectProduct,
+    );
+    bind.project_identity = Some(req.project_identity);
+    bind.validate_consumer_request()?;
+    Ok(serde_json::to_value(
+        ryeos_app::external_content::bind_project_product(state, ctx, bind).await?,
+    )?)
+}
+
+pub async fn handle_selected(
+    req: SelectedRequest,
+    ctx: HandlerContext,
+    state: Arc<AppState>,
+) -> Result<Value> {
+    let mut bind = request(
+        req.staging_id,
+        req.request_digest,
+        req.manifest_hash,
+        req.consumer_kind,
+    );
+    bind.consumer_ref = Some(req.consumer_ref.clone());
+    bind.project_snapshot_hash = req.project_snapshot_hash;
+    bind.project_path = req.project_path;
+    bind.product_selections = Some(req.product_selections);
+    bind.product_owner_principal = Some(req.product_owner_principal);
+    bind.validate_consumer_request()?;
     let prepared = prepare_consumer(
         &state,
         &ctx,
         ConsumerPreparation {
-            consumer_ref,
-            consumer_kind: req.consumer_kind,
-            project_snapshot_hash: req.project_snapshot_hash.clone(),
-            project_path: req.project_path.clone(),
-            product_selections: req.product_selections.clone(),
-            product_owner_principal: req.product_owner_principal.clone(),
+            consumer_ref: req.consumer_ref,
+            consumer_kind: bind.consumer_kind,
+            project_snapshot_hash: bind.project_snapshot_hash.clone(),
+            project_path: bind.project_path.clone(),
+            product_selections: bind.product_selections.clone(),
+            product_owner_principal: bind.product_owner_principal.clone(),
             checkout_label: "external-content-bind",
         },
     )
     .await?;
-    let response = ryeos_app::operator_external_content::bind_selected_literal_resolution(
+    let response = ryeos_app::external_content::bind_selected_literal_resolution(
         state,
         ctx,
-        req,
+        ryeos_app::external_content::binding_capability::SELECTED,
+        bind,
         prepared.resolution(),
     )
     .await?;
@@ -66,7 +155,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
 /// prepare. Callers validate the coordinate first.
 pub(crate) struct ConsumerPreparation {
     pub consumer_ref: String,
-    pub consumer_kind: ryeos_app::operator_external_content::BindConsumerKind,
+    pub consumer_kind: ryeos_app::external_content::BindConsumerKind,
     pub project_snapshot_hash: Option<String>,
     pub project_path: Option<PathBuf>,
     pub product_selections:
@@ -84,7 +173,6 @@ pub(crate) async fn prepare_consumer(
     ctx: &HandlerContext,
     preparation: ConsumerPreparation,
 ) -> Result<PreparedExternalProductConsumer> {
-    ryeos_app::operator_authority::require_local_configured_operator(state, ctx)?;
     let product_owner_context = match preparation.product_owner_principal.as_deref() {
         Some(principal) => Some(
             ryeos_app::operator_authority::admitted_operator_authority_for_principal(
@@ -107,7 +195,7 @@ pub(crate) async fn prepare_consumer(
     );
     tokio::task::spawn_blocking(move || {
         let mut prepared = match preparation.consumer_kind {
-            ryeos_app::operator_external_content::BindConsumerKind::InstalledBundle => {
+            ryeos_app::external_content::BindConsumerKind::InstalledBundle => {
                 ryeos_executor::execution::project_source::prepare_installed_bundle_external_consumer(
                     &preparation_state,
                     &preparation.consumer_ref,
@@ -115,7 +203,7 @@ pub(crate) async fn prepare_consumer(
                     preparation_context.scopes.clone(),
                 )?
             }
-            ryeos_app::operator_external_content::BindConsumerKind::PinnedProject => {
+            ryeos_app::external_content::BindConsumerKind::PinnedProject => {
                 ryeos_executor::execution::project_source::prepare_pinned_project_external_consumer(
                     &preparation_state,
                     &preparation.consumer_ref,
@@ -143,7 +231,7 @@ pub(crate) async fn prepare_consumer(
                     &checkout_id,
                 )?
             }
-            ryeos_app::operator_external_content::BindConsumerKind::ProjectProduct => {
+            ryeos_app::external_content::BindConsumerKind::ProjectProduct => {
                 return Err(anyhow::Error::new(typed_refusal(
                     "consumer_preparation_not_applicable",
                     400,
@@ -173,14 +261,38 @@ pub(crate) async fn prepare_consumer(
     .map_err(|error| anyhow::anyhow!("external-content consumer preparation panicked: {error}"))?
 }
 
-pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
-    service_ref: "service:external-content/bind",
-    endpoint: "external-content.bind",
+pub const INSTALLED: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:external-content/bind-installed",
+    endpoint: "external-content.bind-installed",
     availability: ServiceAvailability::DaemonOnly,
     handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await
+            handle_installed(req, ctx, state).await
+        })
+    },
+};
+
+pub const PROJECT_PRODUCT: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:external-content/bind-project-product",
+    endpoint: "external-content.bind-project-product",
+    availability: ServiceAvailability::DaemonOnly,
+    handler: |params, ctx, _proof, state| {
+        Box::pin(async move {
+            let req = crate::handler_error::parse_request(params)?;
+            handle_project_product(req, ctx, state).await
+        })
+    },
+};
+
+pub const SELECTED: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:external-content/bind-selected",
+    endpoint: "external-content.bind-selected",
+    availability: ServiceAvailability::DaemonOnly,
+    handler: |params, ctx, _proof, state| {
+        Box::pin(async move {
+            let req = crate::handler_error::parse_request(params)?;
+            handle_selected(req, ctx, state).await
         })
     },
 };

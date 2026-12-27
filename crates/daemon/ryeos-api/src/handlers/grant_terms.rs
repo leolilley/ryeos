@@ -64,41 +64,26 @@ pub(crate) fn require_caller_holds(
     context: &HandlerContext,
     names: &[String],
 ) -> Result<Vec<ryeos_node_runtime::condition::Condition>, HandlerError> {
-    use ryeos_node_runtime::issuer_chain::{Holding, conditions_passed_on, issuer_holds};
     let (issuer, held) = caller_live_holdings(state, context)?;
-    let mut carried = Vec::new();
-    for name in names {
-        for condition in conditions_passed_on(&held, name) {
-            if !carried.contains(&condition) {
-                carried.push(condition);
-            }
-        }
+    ryeos_node_runtime::issuer_chain::pass_on_bound(&issuer, &held, names)
+        .map_err(|name| issuer_not_holding(&issuer, &name))
+}
+
+/// The refusal of a grant passing `name` on that `issuer` does not hold now
+/// at scope any, or may not pass on.
+pub(crate) fn issuer_not_holding(issuer: &PrincipalId, name: &str) -> HandlerError {
+    HandlerError::Structured {
+        code: "issuer_not_holding".to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "error": format!(
+                "{name} cannot be passed on: {issuer} does not hold it now at scope any, \
+                 or may not pass it on"
+            ),
+            "error_code": "issuer_not_holding",
+            "capability": name,
+        }),
     }
-    for name in names {
-        let passed = Holding {
-            capability: name.clone(),
-            scope: ryeos_runtime::grant_check::Scope::Any,
-            resources: None,
-            conditions: carried.clone(),
-            pass_on: true,
-            max_hops: None,
-        };
-        if !issuer_holds(&issuer, &held, &passed) {
-            return Err(HandlerError::Structured {
-                code: "issuer_not_holding".to_owned(),
-                status: 403,
-                body: serde_json::json!({
-                    "error": format!(
-                        "{name} cannot be passed on: {issuer} does not hold it now at scope any, \
-                         or may not pass it on"
-                    ),
-                    "error_code": "issuer_not_holding",
-                    "capability": name,
-                }),
-            });
-        }
-    }
-    Ok(carried)
 }
 
 /// What the caller holds now, across its live grants, each passed-on
@@ -114,7 +99,7 @@ fn caller_live_holdings(
 
 /// [`caller_live_holdings`] of the key `key` (bare hex or `fp:<hex>`), with
 /// no request: the identity it acts for and that identity's live holdings.
-fn key_live_holdings(
+pub(crate) fn key_live_holdings(
     state: &AppState,
     key: &str,
 ) -> Result<(PrincipalId, Vec<ryeos_node_runtime::issuer_chain::Holding>), HandlerError> {
@@ -335,6 +320,8 @@ pub(crate) fn renewal_refusal(error: &AuthorizedKeyRenewError) -> HandlerError {
         AuthorizedKeyRenewError::NotGranterOrOperator { .. }
         | AuthorizedKeyRenewError::ScopesNoLongerCovered { .. } => 403,
         AuthorizedKeyRenewError::NeverExpires => 400,
+        AuthorizedKeyRenewError::PastEnd { .. } => 409,
+        AuthorizedKeyRenewError::ExpiryRequired => 400,
     };
     HandlerError::Structured {
         code: error.code().to_owned(),
@@ -394,3 +381,73 @@ pub(crate) fn expiry_text(expiry: GrantExpiry) -> String {
 #[cfg(test)]
 #[path = "grant_terms_tests.rs"]
 mod tests;
+
+/// A token's role, judged against the node's live `caller_roles` ceiling at
+/// mint and again at claim: with `unknown_key.token` `null` no token admits a
+/// key (`admission_token_path_closed`), and a role holding any entry the
+/// ceiling role does not, compared whole, is refused
+/// `admission_token_role_beyond_ceiling`, naming both roles and the entry.
+pub(crate) fn require_token_role_within_ceiling(
+    state: &AppState,
+    role: &ryeos_node_runtime::role::Role,
+) -> Result<(), HandlerError> {
+    use ryeos_node_runtime::role_gate::{
+        ADMISSION_TOKEN_PATH_CLOSED, ADMISSION_TOKEN_ROLE_BEYOND_CEILING, entry_beyond_ceiling,
+    };
+    let refused = |code: &str, error: String, extra: serde_json::Value| {
+        let mut body = serde_json::json!({ "error": error, "error_code": code });
+        if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
+            body.extend(extra.clone());
+        }
+        HandlerError::Structured {
+            code: code.to_owned(),
+            status: 403,
+            body,
+        }
+    };
+    let policy = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()
+        .map_err(|error| HandlerError::Internal(format!("the caller_roles policy: {error:#}")))?;
+    let Some(ceiling) = policy.unknown_key.token.as_deref() else {
+        return Err(refused(
+            ADMISSION_TOKEN_PATH_CLOSED,
+            "this node admits no key by token: its caller_roles policy names no role under \
+             unknown_key.token"
+                .to_owned(),
+            serde_json::json!({}),
+        ));
+    };
+    if ceiling == role.name {
+        return Ok(());
+    }
+    let ceiling_role = ryeos_node_runtime::role::Role::read_live(
+        &state.engine,
+        ceiling,
+        state.identity.fingerprint(),
+    )
+    .map_err(|refusal| {
+        HandlerError::Internal(format!(
+            "{}: node caller_roles policy `unknown_key.token` names role `{ceiling}`, which this \
+             node cannot read: {refusal}",
+            ryeos_node_runtime::role_gate::CALLER_ROLE_UNKNOWN
+        ))
+    })?;
+    match entry_beyond_ceiling(&ceiling_role, role) {
+        None => Ok(()),
+        Some(entry) => Err(refused(
+            ADMISSION_TOKEN_ROLE_BEYOND_CEILING,
+            format!(
+                "role `{}` holds `{}` beyond the token ceiling role `{ceiling}` (its scope, \
+                 resources, conditions or leave to pass it on): a token gives no more than \
+                 caller_roles.unknown_key.token",
+                role.name, entry.name
+            ),
+            serde_json::json!({
+                "role": role.name,
+                "ceiling": ceiling,
+                "capability": entry.name,
+            }),
+        )),
+    }
+}

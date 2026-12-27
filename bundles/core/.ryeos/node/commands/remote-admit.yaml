@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T09:15:55Z:97571c8b962c552a7cdf536f788415acc6e960593fb47f87a5560b4cfb4addd2:ed25519.ZyRBOk2/vrpqE3GW7ul/W1XpnAWjKGzoxOIGZVD66CjqCyknm2nbiN4mTUGdElxMC6yCrcRMDn2aL4GEBUJMAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:3a07abf564a2f1d3405ef22110efa489ecd3139e6cd83a3a6ac6c1acf62be440:ed25519.HrgrNy9URLadF1KFIayOE7kw5YiLN0m0SXPSvPHUB2GakzrW4oS/8jFO0DyhKmvW7mEPXycQzzGSvECjM1VdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - remote
 - admit
@@ -14,4 +14,4 @@ parameter_binding:
 dispatch:
   kind: local_handler
   handler: remote_admit
-  bootstrap: false
+  resolve: node

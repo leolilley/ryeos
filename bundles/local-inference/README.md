@@ -108,6 +108,8 @@ publisher-authored acquisition and persistent-session baseline needed by the
 two exact fixture profiles. Activate either profile with the same generic
 operation:
 
+The Qwen3-0.6B CPU routes below are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
+
 ```text
 ryeos external-content activate config:ryeos-runtime/qwen3-0.6b-cpu-4096-activation online
 ryeos external-content activate config:ryeos-runtime/qwen3-0.6b-cpu-2048-activation online

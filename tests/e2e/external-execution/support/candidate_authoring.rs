@@ -680,6 +680,11 @@ config:
   environment_binding: null
   required_credential_state: active
   route_set: session
+  route_acts:
+    session.read: none
+    session.resume: none
+    session.start: none
+    turn.start: followup
   allowed_effect_classes: [credential_read, external_effect, pure_read, session_mutation]
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
@@ -708,7 +713,13 @@ requires:
       - ryeos.runtime.dedicated_session.terminate
 "#;
     let execution = if real_codex && scripted_model_origin.is_none() {
+        // The handshake profile replaces the route set with its one
+        // inspection route, so the route words follow it.
         execution
+            .replace(
+                "  route_acts:\n    session.read: none\n    session.resume: none\n    session.start: none\n    turn.start: followup\n",
+                "  route_acts:\n    environment.inspect: none\n",
+            )
             .replace("    kind: bounded_turn\n    session_start_route: session.start\n    turn_start_route: turn.start\n    max_uncontacted_attempts: 1", "    kind: session")
             .replace("candidate_disposition: retained_for_review", "candidate_disposition: owner_decision")
     } else {

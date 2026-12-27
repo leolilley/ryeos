@@ -94,7 +94,7 @@ cmp <(block "$root/.ryeos/tools/ryeos/development/release-manifest/lib/release-m
 [[ "$(stat -c %a "$tmp/prefix/bin/ryeos")" == 755 && "$(stat -c %a "$tmp/prefix/bin/ryeosd")" == 755 ]]
 [[ -f "$tmp/prefix/share/ryeos/.ryeos/node/marker.yaml" ]]
 [[ "$(stat -c %a "$tmp/prefix/share/ryeos/.ryeos/node/marker.yaml")" == 644 ]]
-grep -Fq "init --non-interactive --source $tmp/prefix/share/ryeos --node-profile standard" "$tmp/out.log"
+grep -Fq "init --non-interactive --confirm-plan --source $tmp/prefix/share/ryeos --node-profile standard" "$tmp/out.log"
 # A prefix under a temporary directory is not a root-owned tree: the closing
 # message says host setup will refuse it and names the root-owned route.
 grep -Fq "$tmp/prefix/bin is not a root-owned tree" "$tmp/out.log"

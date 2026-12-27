@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T00:50:32Z:575ea6ce951f90580367a755e8b2c604958f914362887467b688bb1b4b542909:ed25519.iK3NPhWFkUUmzsHKEQZzjzNtF1EqvPsMLQQI6TigWrv9Bpj9psSc6ZeWhYafQQs8l+ZMVFCIwV9ZdeFRuDpWBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, reset, bundle-events]
+description: "Retire bundle-event chains written before they were keyed by owner"
+help:
+  usage: "ryeos node reset bundle-events [--dry-run | --confirm] [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node reset bundle-events"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --dry-run
+      summary: "Count the heads without retiring them"
+    - flag: --confirm
+      summary: "Required acknowledgement that the older bundle-event chains are discarded"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_reset_bundle_events
+  resolve: package
+  availability: any

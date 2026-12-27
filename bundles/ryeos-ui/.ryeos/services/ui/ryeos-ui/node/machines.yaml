@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:d0b2b9acb9a7c328e35522a6bda1d7d6891e97cee019f15ff5a566fd2fbbe84f:ed25519.sVo7uU+x1KRT1zVbu3Fq0JtASArFzzT0dxHZ+Yg50QmlXz1TTw917XLUOCL/Yq9NWCHLZofwP12NVHKFW5I8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:e0bac8295a7bbe594f6fe39417ede874f42189406cc820b69040120a89ded87e:ed25519.qNma0PmfbwbbQQjPyku4KCAKTeAM++nkUdProYVFC4IKB9IJEbwC2pkA6dAku/H3GV/w7BC+OYGWee9N6jGqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/node/machines
 version: "1.0.0"
@@ -10,6 +10,7 @@ endpoint: ui.ryeos.node.machines
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

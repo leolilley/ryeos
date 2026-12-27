@@ -35,8 +35,10 @@ mod inspection;
 mod network_inputs;
 mod policy;
 mod provenance;
+mod sandbox_mount;
 
 use authority::IsolationReadOnlyMountScope;
+use sandbox_mount::{WRITABLE_MOUNT_LAYER, sandbox_mount};
 
 pub use authority::{
     BUNDLE_STATE_ISOLATION_DESTINATION, IsolationAdmittedCommand, IsolationBundleStateHome,
@@ -4995,10 +4997,8 @@ impl IsolationRuntime {
             };
 
             let mut system_readable_mounts = Vec::new();
-            if context.filesystem_authority_ceiling
-                == IsolationFilesystemAuthorityCeiling::NodePolicy
             {
-                for path in ["/usr", "/bin", "/lib", "/lib64"] {
+                for path in system_runtime_mount_roots(context.filesystem_authority_ceiling) {
                     let destination = PathBuf::from(path);
                     if destination.exists() {
                         let source =
@@ -5060,7 +5060,7 @@ impl IsolationRuntime {
                     &mount.destination,
                     IsolationMountAccess::Writable,
                     IsolationAuthorityPurpose::WritableMount,
-                    10,
+                    WRITABLE_MOUNT_LAYER,
                 )?;
             }
             if project_workspace.is_none() {
@@ -7345,8 +7345,23 @@ fn interpreter_not_admitted(command: &Path, canonical_command: &Path) -> EngineE
     }
 }
 
+const NODE_POLICY_SYSTEM_RUNTIME_ROOTS: [&str; 4] = ["/usr", "/bin", "/lib", "/lib64"];
+
+/// The host directories every enclosure under node policy binds read-only so
+/// that dynamically linked programs can run. A captured ceiling binds none of
+/// them. The spawn path and the admission check both read this one function.
+pub fn system_runtime_mount_roots(
+    ceiling: IsolationFilesystemAuthorityCeiling,
+) -> &'static [&'static str] {
+    match ceiling {
+        IsolationFilesystemAuthorityCeiling::NodePolicy => &NODE_POLICY_SYSTEM_RUNTIME_ROOTS,
+        IsolationFilesystemAuthorityCeiling::CapturedExecution
+        | IsolationFilesystemAuthorityCeiling::CapturedInputs => &[],
+    }
+}
+
 fn is_on_system_runtime_surface(path: &Path) -> bool {
-    ["/usr", "/bin", "/lib", "/lib64"]
+    system_runtime_mount_roots(IsolationFilesystemAuthorityCeiling::NodePolicy)
         .iter()
         .filter_map(|root| lillux::canonicalize_existing_path(Path::new(root)).ok())
         .any(|root| path.starts_with(root))
@@ -7763,7 +7778,7 @@ pub fn project_mount_for_probe(
         cwd_destination: destination,
         canonical_cwd: &canonical_project,
     };
-    let (source_handle, destination, access) = if writable {
+    let (source_handle, destination, access, layer) = if writable {
         let mount = resolve_writable_mount(
             "{project}",
             &WritableMountResolution {
@@ -7778,7 +7793,8 @@ pub fn project_mount_for_probe(
         (
             mount.source_handle,
             mount.destination,
-            lillux::LinuxSandboxMountAccess::Writable,
+            IsolationMountAccess::Writable,
+            WRITABLE_MOUNT_LAYER,
         )
     } else {
         let mut mounts = resolve_readable_mounts(
@@ -7802,7 +7818,9 @@ pub fn project_mount_for_probe(
         (
             mount.source_handle,
             mount.destination,
-            lillux::LinuxSandboxMountAccess::ReadOnly,
+            IsolationMountAccess::ReadOnly,
+            // The layer the resolver gave this mount, as apply reads it.
+            mount.layer,
         )
     };
     let source_fd = source_handle
@@ -7811,12 +7829,7 @@ pub fn project_mount_for_probe(
     // The handle owns the descriptor the mount names: the caller keeps it
     // alive until the sandbox has been prepared.
     Ok((
-        lillux::LinuxSandboxMount {
-            source_fd,
-            destination,
-            access,
-            layer: 20,
-        },
+        sandbox_mount(source_fd, destination, access, layer),
         source_handle,
     ))
 }
@@ -8364,15 +8377,12 @@ fn expected_mount_preparation_commitments(
             let source_fd = *by_id.get(&mount.source).ok_or_else(|| {
                 refused("compiled mount source has no admitted descriptor".into())
             })?;
-            Ok(lillux::LinuxSandboxMount {
+            Ok(sandbox_mount(
                 source_fd,
-                destination: PathBuf::from(mount.destination.as_str()),
-                access: match mount.access {
-                    IsolationMountAccess::ReadOnly => lillux::LinuxSandboxMountAccess::ReadOnly,
-                    IsolationMountAccess::Writable => lillux::LinuxSandboxMountAccess::Writable,
-                },
-                layer: mount.layer,
-            })
+                PathBuf::from(mount.destination.as_str()),
+                mount.access,
+                mount.layer,
+            ))
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
     let descendants = plan

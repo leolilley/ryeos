@@ -1318,6 +1318,13 @@ impl ExactProcessIdentity {
         &self,
         error: &str,
     ) -> Result<bool, ProcessEndError> {
+        self.classify_end_with(|| self.observe_procfs(), error)
+    }
+
+    /// One reading of everything the classifier decides from. Only a zombie
+    /// leader needs its thread list.
+    #[cfg(target_os = "linux")]
+    fn observe_procfs(&self) -> EndObservation {
         let boot = linux::read_boot_id().ok();
         let observer = linux::read_self_pid_namespace().ok();
         let thread_group = linux::thread_group_of(self.target_pid);
@@ -1328,19 +1335,96 @@ impl ExactProcessIdentity {
                 process_group: stat.process_group,
                 state: stat.state,
             });
-        // Only a zombie leader needs its thread list.
         let tasks = stat
             .filter(|stat| stat.state == 'Z')
             .map(|_| linux::task_ids_of(self.target_pid));
-        classify_after_capture_error(
-            self,
-            boot.as_deref(),
-            observer.as_deref(),
+        EndObservation {
+            boot,
+            observer,
             thread_group,
             stat,
             tasks,
+        }
+    }
+
+    /// [`Self::classify_end_after_capture_error`] over a source of
+    /// observations, so a test can make the process change between two
+    /// readings on purpose instead of by timing.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn classify_end_with(
+        &self,
+        mut observe: impl FnMut() -> EndObservation,
+        error: &str,
+    ) -> Result<bool, ProcessEndError> {
+        let first = observe();
+        // The zombie's thread directory was gone: the process may have been
+        // reaped between the stat reading and the listing. That is not itself
+        // proof of an end, so read everything again and judge the fresh
+        // reading by the same rules; a listing that is gone again, or any
+        // other unreadable one, still refuses.
+        let reaped_meanwhile = matches!(
+            (&first.stat, &first.tasks),
+            (Some(stat), Some(Err(listing))) if stat.state == 'Z' && listing.not_found
+        );
+        let decided = self.classify_observation(first, error);
+        if !reaped_meanwhile {
+            return decided;
+        }
+        self.classify_observation(observe(), error)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn classify_observation(
+        &self,
+        seen: EndObservation,
+        error: &str,
+    ) -> Result<bool, ProcessEndError> {
+        classify_after_capture_error(
+            self,
+            seen.boot.as_deref(),
+            seen.observer.as_deref(),
+            seen.thread_group,
+            seen.stat,
+            seen.tasks,
             error,
         )
+    }
+}
+
+/// What one reading of procfs said about a recorded process.
+#[cfg(target_os = "linux")]
+pub(crate) struct EndObservation {
+    pub(crate) boot: Option<String>,
+    pub(crate) observer: Option<String>,
+    pub(crate) thread_group: Option<Result<u32, String>>,
+    pub(crate) stat: Option<ObservedStat>,
+    pub(crate) tasks: Option<Result<Vec<u32>, TaskListError>>,
+}
+
+/// Why a thread listing could not be read. `not_found` is the kernel's own
+/// answer that the directory is gone (the process was reaped), carried as a
+/// kind so no decision reads the text.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskListError {
+    pub(crate) not_found: bool,
+    pub(crate) reason: String,
+}
+
+#[cfg(target_os = "linux")]
+impl From<String> for TaskListError {
+    fn from(reason: String) -> Self {
+        Self {
+            not_found: false,
+            reason,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl From<&str> for TaskListError {
+    fn from(reason: &str) -> Self {
+        Self::from(reason.to_owned())
     }
 }
 
@@ -1427,7 +1511,7 @@ pub(crate) fn classify_after_capture_error(
     observer_namespace: Option<&str>,
     thread_group: Option<Result<u32, String>>,
     stat: Option<ObservedStat>,
-    tasks: Option<Result<Vec<u32>, String>>,
+    tasks: Option<Result<Vec<u32>, TaskListError>>,
     capture_error: &str,
 ) -> Result<bool, ProcessEndError> {
     if let Some(decided) = end_gate(recorded, current_boot, observer_namespace) {
@@ -1457,7 +1541,7 @@ pub(crate) fn classify_after_capture_error(
                         "cannot classify exact process incarnation: zombie leader still has running threads: {capture_error}"
                     )));
                 }
-                Some(Err(reason)) => {
+                Some(Err(TaskListError { reason, .. })) => {
                     return Err(ProcessEndError::Unclassified(format!(
                         "cannot classify exact process incarnation: task listing unreadable ({reason}): {capture_error}"
                     )));
@@ -1999,17 +2083,26 @@ mod linux {
     }
 
     /// Thread ids listed under `/proc/<pid>/task`; any error is an error.
-    pub(super) fn task_ids_of(pid: u32) -> Result<Vec<u32>, String> {
+    pub(super) fn task_ids_of(pid: u32) -> Result<Vec<u32>, super::TaskListError> {
         let mut ids = Vec::new();
-        for entry in std::fs::read_dir(format!("/proc/{pid}/task"))
-            .map_err(|error| format!("read /proc/{pid}/task: {error}"))?
-        {
-            let entry = entry.map_err(|error| format!("read /proc/{pid}/task entry: {error}"))?;
+        let listing = std::fs::read_dir(format!("/proc/{pid}/task")).map_err(|error| {
+            super::TaskListError {
+                not_found: error.kind() == std::io::ErrorKind::NotFound
+                    || error.raw_os_error() == Some(libc::ESRCH),
+                reason: format!("read /proc/{pid}/task: {error}"),
+            }
+        })?;
+        for entry in listing {
+            let entry = entry.map_err(|error| {
+                super::TaskListError::from(format!("read /proc/{pid}/task entry: {error}"))
+            })?;
             let name = entry.file_name();
             let id = name
                 .to_str()
                 .and_then(|name| name.parse::<u32>().ok())
-                .ok_or_else(|| format!("/proc/{pid}/task has a non-numeric entry"))?;
+                .ok_or_else(|| {
+                    super::TaskListError::from(format!("/proc/{pid}/task has a non-numeric entry"))
+                })?;
             ids.push(id);
         }
         Ok(ids)
@@ -2463,7 +2556,7 @@ mod tests {
             observer: Option<&str>,
             thread_group: Option<Result<u32, String>>,
             stat: Option<ObservedStat>,
-            tasks: Option<Result<Vec<u32>, String>>,
+            tasks: Option<Result<Vec<u32>, TaskListError>>,
         ) -> Result<bool, ProcessEndError> {
             classify_after_capture_error(
                 &recorded(),
@@ -2686,6 +2779,98 @@ mod tests {
                 Some(Ok(vec![7, 9])),
             ));
             assert!(reason.contains("running threads"), "{reason}");
+        }
+
+        fn reading(
+            thread_group: Option<Result<u32, String>>,
+            stat: Option<ObservedStat>,
+            tasks: Option<Result<Vec<u32>, TaskListError>>,
+        ) -> EndObservation {
+            EndObservation {
+                boot: Some("boot-a".into()),
+                observer: Some(NS.into()),
+                thread_group,
+                stat,
+                tasks,
+            }
+        }
+
+        fn gone_listing() -> Option<Result<Vec<u32>, TaskListError>> {
+            Some(Err(TaskListError {
+                not_found: true,
+                reason: "read /proc/7/task: No such file or directory (os error 2)".into(),
+            }))
+        }
+
+        fn classify_readings(
+            readings: Vec<EndObservation>,
+        ) -> (Result<bool, ProcessEndError>, usize) {
+            let mut left = readings.into_iter();
+            let mut taken = 0;
+            let result = recorded().classify_end_with(
+                || {
+                    taken += 1;
+                    left.next().expect("more readings than the rule allows")
+                },
+                EPERM,
+            );
+            (result, taken)
+        }
+
+        /// X-126. A zombie target reaped between the stat reading and the
+        /// task listing: the first reading sees `Z` and a vanished task
+        /// directory, the next sees nothing at all. It is an ended process,
+        /// not an unclassifiable one (the adapter's exit 126).
+        #[test]
+        fn a_zombie_reaped_between_readings_is_ended() {
+            let (result, taken) = classify_readings(vec![
+                reading(Some(Ok(7)), stat(100, 7, 'Z'), gone_listing()),
+                reading(None, None, None),
+            ]);
+            assert_eq!(result, Ok(true), "{result:?}");
+            assert_eq!(taken, 2);
+        }
+
+        #[test]
+        fn a_new_occupant_after_the_reap_is_an_ended_process() {
+            let (result, _) = classify_readings(vec![
+                reading(Some(Ok(7)), stat(100, 7, 'Z'), gone_listing()),
+                reading(Some(Ok(7)), stat(555, 7, 'S'), None),
+            ]);
+            assert_eq!(result, Ok(true), "{result:?}");
+        }
+
+        #[test]
+        fn a_zombie_that_still_matches_with_other_threads_refuses() {
+            let (result, _) = classify_readings(vec![
+                reading(Some(Ok(7)), stat(100, 7, 'Z'), gone_listing()),
+                reading(Some(Ok(7)), stat(100, 7, 'Z'), Some(Ok(vec![7, 9]))),
+            ]);
+            let reason = unclassified(result);
+            assert!(reason.contains("running threads"), "{reason}");
+        }
+
+        #[test]
+        fn a_listing_gone_on_both_readings_refuses() {
+            let (result, taken) = classify_readings(vec![
+                reading(Some(Ok(7)), stat(100, 7, 'Z'), gone_listing()),
+                reading(Some(Ok(7)), stat(100, 7, 'Z'), gone_listing()),
+            ]);
+            let reason = unclassified(result);
+            assert!(reason.contains("task listing unreadable"), "{reason}");
+            assert_eq!(taken, 2, "one re-read, never a loop");
+        }
+
+        #[test]
+        fn a_listing_unreadable_for_another_reason_refuses_without_a_re_read() {
+            let (result, taken) = classify_readings(vec![reading(
+                Some(Ok(7)),
+                stat(100, 7, 'Z'),
+                Some(Err("Permission denied".into())),
+            )]);
+            let reason = unclassified(result);
+            assert!(reason.contains("task listing unreadable"), "{reason}");
+            assert_eq!(taken, 1);
         }
 
         #[test]

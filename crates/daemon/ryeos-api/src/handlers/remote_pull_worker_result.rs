@@ -347,6 +347,7 @@ async fn execute_operation(
             ]);
             match state.state_store.with_state_db(|db| {
                 db.create_sync_job(&NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: OPERATION_TYPE.to_owned(),
                     operation: operation.to_value()?,

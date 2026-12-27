@@ -43,7 +43,6 @@ use ryeos_app::thread_lifecycle::{
 };
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::contracts::{EffectivePrincipal, ExecutionHints, Principal, ProjectContext};
-use ryeos_runtime::authorizer::{AuthorizationPolicy, canonical_cap};
 
 /// Bound on A→B→C→… follow recursion, enforced ONLY here at admission by walking
 /// the server-side follow-waiter lineage (never a caller-supplied depth). Distinct
@@ -215,46 +214,26 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         let child_ref = CanonicalRef::parse(&child.item_ref)
             .with_context(|| format!("follow: invalid child item_ref '{}'", child.item_ref))?;
 
-        // Parent execute authority over the child (wildcard-aware), checked FIRST so
-        // an unauthorized follow is refused before any runtime resolution. The
-        // follow-child launch policy re-checks this too, but fail fast here so a
-        // parent that could never dispatch the child never suspends behind it.
-        let child_execute_cap = canonical_cap(&child_ref.kind, &child_ref.bare_id, "execute");
-        let policy = AuthorizationPolicy::require_all(&[&child_execute_cap]);
-        if state
-            .authorizer
-            .check_thread(
-                &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
-                &policy,
-            )
-            .is_err()
-        {
-            bail!(
-                "follow admission denied: parent lacks execute authority '{child_execute_cap}' over \
-             child '{}'",
-                child.item_ref
-            );
-        }
-
-        for (binding_name, binding_ref) in &child.ref_bindings {
-            let canonical = CanonicalRef::parse(binding_ref).with_context(|| {
-                format!("follow: invalid ref binding '{binding_name}' value '{binding_ref}'")
-            })?;
-            let required = canonical_cap(&canonical.kind, &canonical.bare_id, "execute");
-            let policy = AuthorizationPolicy::require_all(&[&required]);
-            if state
-                .authorizer
-                .check_thread(
-                    &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
-                    &policy,
-                )
-                .is_err()
-            {
-                bail!(
-                    "follow admission denied: parent lacks execute authority '{required}' over \
-                     ref binding '{binding_name}'"
-                );
-            }
+        // Parent execute authority over the child and over each executable ref binding,
+        // checked FIRST so an unauthorized follow is refused before any runtime
+        // resolution. It is the check an inline callback runs, so both refuse
+        // with the same typed code. The child's launch runs this same check
+        // again, but fail fast here so a parent that could never dispatch the
+        // child never suspends behind it.
+        let kinds = &cap.provenance.request_engine().kinds;
+        super::runtime_dispatch::enforce_callback_caps(
+            &child.item_ref,
+            &cap.effective_caps,
+            &state.authorizer,
+            kinds,
+        )?;
+        for binding_ref in child.ref_bindings.values() {
+            super::runtime_dispatch::enforce_binding_caps(
+                binding_ref,
+                &cap.effective_caps,
+                &state.authorizer,
+                kinds,
+            )?;
         }
         canonical_children.push(child_ref);
     }
@@ -1005,9 +984,17 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
     let mut launch_receivers = Vec::new();
     for launch_child_id in admitted {
         let launch_state = state.clone();
-        let prepared = prepared_by_child
-            .remove(&launch_child_id)
-            .ok_or_else(|| anyhow::anyhow!("follow: admitted unknown child {launch_child_id}"))?;
+        let Some(prepared) = prepared_by_child.remove(&launch_child_id) else {
+            // The parent's successor is durable: this member is settled failed,
+            // never the callback's error.
+            settle_member_failed(
+                state,
+                &launch_child_id,
+                "follow_member_unprepared",
+                "the follow's member had no prepared launch",
+            );
+            continue;
+        };
         // The cohort's membership and admission are already durable. A child
         // the shutting-down daemon cannot launch goes back to the queue, so
         // the next global admission offers it again: an admitted member has
@@ -1033,12 +1020,28 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
             continue;
         };
         let (launch_handoff, launch_ready) = crate::execution::launch::LaunchHandoff::channel();
-        launch_receivers.push((launch_child_id.clone(), launch_ready));
+        // Sent when the launch task has returned, after a refused launch has
+        // settled its child, so the callback reads the child's row only then.
+        let (launch_settled, launch_settled_rx) = tokio::sync::oneshot::channel::<()>();
+        launch_receivers.push((launch_child_id.clone(), launch_ready, launch_settled_rx));
         // Spawned through the state-task tracker so shutdown joins it. The
         // launch future is built on this worker's stack before the task takes
         // it; its claim-and-run state machine is boxed so that build costs a
         // pointer here rather than the whole follow-child launch.
         reservation.spawn(async move {
+            // Feature-only qualification boundary: a selected stop parks this
+            // admitted launch until shutdown's join begins, then it ends
+            // without launching and drops what it owned.
+            #[cfg(feature = "crash-qualification-test-support")]
+            if ryeos_app::app_state_tasks::phase_hold::reach(
+                ryeos_app::app_state_tasks::phase_hold::FOLLOW_CHILD_LAUNCH_PHASE,
+                &launch_state.state_tasks,
+            )
+            .await
+            .is_err()
+            {
+                return;
+            }
             if let Err(e) = Box::pin(crate::execution::launch::launch_prepared_follow_child(
                 launch_state,
                 &launch_child_id,
@@ -1053,23 +1056,67 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
                     "follow child detached launch failed",
                 );
             }
+            let _ = launch_settled.send(());
         });
     }
-    for (expected_child_id, receiver) in launch_receivers {
-        let handed_off = receiver
-            .await
-            .context("follow: child launch task closed before spawn handoff")?
-            .map_err(|failure| {
-                anyhow::anyhow!(
-                    "follow: child launch rejected before handoff ({}): {}",
-                    failure.code,
-                    failure.message
-                )
-            })?;
+    for (expected_child_id, receiver, settled) in launch_receivers {
+        // The parent's successor and the cohort are already durable, so no
+        // member's launch outcome is the callback's error: a member whose
+        // launch failed is settled failed and the waiting parent resumes with
+        // its failure through the successor.
+        let handoff = receiver.await;
+        let handed_off = match handoff {
+            Ok(Ok(handed_off)) => handed_off,
+            Ok(Err(failure)) => {
+                let _ = settled.await;
+                // A launch the daemon left `created` for recovery (a node
+                // report it could not read just now) is re-driven by the
+                // follow reconciler, which the cohort is waiting for. Any
+                // other refusal is final for the member.
+                let retryable = failure
+                    .body
+                    .get("retryable")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if !child_is_settled(state, &expected_child_id) && !retryable {
+                    settle_member_failed(
+                        state,
+                        &expected_child_id,
+                        &failure.code,
+                        &failure.message,
+                    );
+                }
+                tracing::info!(
+                    child_thread_id = %expected_child_id,
+                    code = %failure.code,
+                    "follow child launch refused; the member failed and the parent resumes with its failure",
+                );
+                continue;
+            }
+            Err(_) => {
+                let _ = settled.await;
+                if !child_is_settled(state, &expected_child_id) {
+                    settle_member_failed(
+                        state,
+                        &expected_child_id,
+                        "follow_launch_task_closed",
+                        "the member's launch task ended before it handed off",
+                    );
+                }
+                continue;
+            }
+        };
         if handed_off != expected_child_id {
-            bail!(
-                "follow: child launch handed off unexpected thread {handed_off} \
-                 (expected {expected_child_id})"
+            tracing::error!(
+                child_thread_id = %expected_child_id,
+                handed_off = %handed_off,
+                "follow child launch handed off an unexpected thread; the member is settled failed",
+            );
+            settle_member_failed(
+                state,
+                &expected_child_id,
+                "follow_member_handoff_mismatch",
+                "the member's launch handed off a different thread",
             );
         }
     }
@@ -1102,6 +1149,63 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         "parent_successor_thread_id": parent_successor_thread_id,
         "idempotent": re_drive,
     }))
+}
+
+/// Whether `child_id`'s row is terminal. A row that cannot be read counts as
+/// not settled, so the caller settles it.
+fn child_is_settled(state: &AppState, child_id: &str) -> bool {
+    matches!(
+        state.threads.get_thread(child_id),
+        Ok(Some(thread))
+            if ryeos_state::objects::ThreadStatus::from_str_lossy(&thread.status)
+                .is_some_and(|status| status.is_terminal())
+    )
+}
+
+/// Settle a follow member failed with a platform failure carrying `code`,
+/// and wake the parent waiting on it. The member is claimed first, so a
+/// recovery launch cannot start it afterwards; a member another launcher
+/// holds is that launcher's to settle. A failure here is logged and never
+/// returned: the callback has no error to give once the successor exists.
+fn settle_member_failed(state: &AppState, child_id: &str, code: &str, message: &str) {
+    use crate::execution::launch_claim::{ThreadLaunchClaim, ThreadLaunchClaimOutcome};
+    let failure = serde_json::to_value(ryeos_runtime::RuntimeFailure::platform(
+        child_id,
+        code,
+        "launch_refused",
+        message,
+        false,
+    ))
+    .expect("runtime failure serializes");
+    match ThreadLaunchClaim::acquire(state, child_id) {
+        Ok(ThreadLaunchClaimOutcome::Claimed(claim)) => match claim.canonical_owner() {
+            Ok(owner) => {
+                if let Err(error) = crate::execution::launch::finalize_failed_and_kick_follow(
+                    state, child_id, child_id, &owner, failure,
+                ) {
+                    tracing::error!(
+                        child_thread_id = %child_id,
+                        error = %format!("{error:#}"),
+                        "follow member could not be settled failed",
+                    );
+                }
+            }
+            Err(error) => tracing::error!(
+                child_thread_id = %child_id,
+                error = %format!("{error:#}"),
+                "follow member's launch owner could not be read",
+            ),
+        },
+        Ok(ThreadLaunchClaimOutcome::AlreadyClaimed) => tracing::info!(
+            child_thread_id = %child_id,
+            "follow member is held by another launcher, which settles it",
+        ),
+        Err(error) => tracing::error!(
+            child_thread_id = %child_id,
+            error = %format!("{error:#}"),
+            "follow member's launch claim failed",
+        ),
+    }
 }
 
 /// The parent context follow children are launched with and persisted under:
@@ -1326,7 +1430,8 @@ async fn prepare_follow_children(
                 ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
             )
             .then(|| cap.provenance.original_project_path().to_path_buf());
-            let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
+            let live_root_identity =
+                ResumeContext::live_root_identity_for_child(&project_authority, &cap.provenance)?;
             let mut meta = RuntimeLaunchMetadata::admitted(format!(
                 "sha256:{}",
                 state.node_policy.generation_digest()
@@ -1370,6 +1475,10 @@ async fn prepare_follow_children(
                 executor_ref: Some(child_execution.executor_ref.clone()),
                 runtime_ref: Some(runtime_ref),
                 live_root_identity,
+                confined_workspace: cap
+                    .provenance
+                    .confined_workspace()
+                    .map(std::path::Path::to_path_buf),
             });
             if let Some(sealed) = finalized_sealed {
                 meta.set_sealed_root_request(sealed);

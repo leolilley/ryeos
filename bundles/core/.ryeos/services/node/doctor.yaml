@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-21T00:10:24Z:4fdf900f397238780587762ceaa0f34f5d6d67f7084cba7198abe0cf2e3f1073:ed25519.v7c8Ij/fihZRJM6EhaqP3XdHpFAV0AeBxZdzYVsrImmQ9/7cq2QPRHQMYifAyw6jILvQCr17/fnVbx6aOd5AAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:75101efd0a7e1add1dbf10ae9e6f557082c7dda6d2c962eada7896015494369d:ed25519.cNVpStGPAutjM3vKSDQA/E/c7O290hzzZnXxQY/xiwyluSw56nFKK48b6bnMudl26tfKPL5YrF6mdORttH85CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.doctor
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: local
 local_execute: tool:ryeos/core/node/doctor
 required_caps: ["ryeos.execute.service.node/doctor"]

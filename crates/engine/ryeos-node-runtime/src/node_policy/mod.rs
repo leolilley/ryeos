@@ -13,6 +13,7 @@ use anyhow::{Context as _, bail};
 use serde_json::Value;
 
 pub mod generation;
+pub mod host_setup_rules;
 pub mod sections;
 
 /// Exact source identity supplied to a registered policy compiler.
@@ -56,6 +57,13 @@ pub trait NodePolicySection: Send + Sync {
         body: &Value,
     ) -> anyhow::Result<Arc<dyn ErasedNodePolicy>>;
 
+    /// What an owner does after replacing the generation when this section
+    /// was the stale one, if the replacement alone leaves work undone. Shown
+    /// in the stale-schema refusal after the replacement command.
+    fn after_reset(&self) -> Option<&'static str> {
+        None
+    }
+
     /// The typed value a generation that carries no body for this section
     /// compiles to. `None` (the default) makes the section mandatory: a
     /// generation without it is refused. A section that returns a value here
@@ -95,6 +103,7 @@ impl NodePolicyTable {
             Box::new(sections::authorization::NodeAuthorizationPolicySection),
             Box::new(sections::bundle_publication::BundlePublicationPolicySection),
             Box::new(sections::bundle_staging::BundleStagingPolicySection),
+            Box::new(sections::caller_roles::CallerRolesPolicySection),
             Box::new(sections::candidate_integration::CandidateIntegrationPolicySection),
             Box::new(sections::client_address::ClientAddressPolicySection),
             Box::new(sections::command_registration::CommandRegistrationPolicySection),
@@ -102,6 +111,7 @@ impl NodePolicyTable {
             Box::new(sections::execution::NodeExecutionPolicySection),
             Box::new(sections::external_content::ExternalContentImportPolicySection),
             Box::new(sections::host_access::NodeHostAccessPolicySection),
+            Box::new(sections::host_resources::HostResourcesPolicySection),
             Box::new(sections::hosted::HostedNodePolicySection),
             Box::new(sections::ingest_ignore::IngestIgnorePolicySection),
             Box::new(sections::isolation::IsolationPolicySection),
@@ -345,8 +355,8 @@ pub fn shipped_bundle_staging_record() -> Arc<dyn ErasedNodePolicy> {
         schema: sections::bundle_staging::CURRENT_SCHEMA,
         max_node_bytes: 2 * 1024 * 1024 * 1024,
         max_node_stages: 64,
-        max_key_bytes: 512 * 1024 * 1024,
-        max_key_stages: 16,
+        max_owner_bytes: 512 * 1024 * 1024,
+        max_owner_stages: 16,
     })
 }
 
@@ -368,6 +378,35 @@ pub fn shipped_thread_attachments_record() -> Arc<dyn ErasedNodePolicy> {
 /// lifetimes. Exact test snapshots include it wherever a grant is issued.
 pub fn default_authorization_record() -> Arc<dyn ErasedNodePolicy> {
     Arc::new(sections::authorization::NodeAuthorizationPolicy::standard())
+}
+
+/// The `caller_roles` record a node without the UI ships: a caller with no key
+/// holds the core `no-key` role, and no unknown key is given one. Exact test
+/// snapshots include it wherever a keyless request is dispatched.
+pub fn shipped_caller_roles_record() -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::caller_roles::CallerRolesPolicy {
+        schema: sections::caller_roles::CURRENT_SCHEMA,
+        no_key: "no-key".to_owned(),
+        unknown_key: sections::caller_roles::UnknownKeyRoles {
+            token: None,
+            listed: None,
+            open: None,
+        },
+    })
+}
+
+/// [`shipped_caller_roles_record`] on a node that admits keys by token, with
+/// `ceiling` the most a token's role may hold.
+pub fn caller_roles_record_with_token_ceiling(ceiling: &str) -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::caller_roles::CallerRolesPolicy {
+        schema: sections::caller_roles::CURRENT_SCHEMA,
+        no_key: "no-key".to_owned(),
+        unknown_key: sections::caller_roles::UnknownKeyRoles {
+            token: Some(ceiling.to_owned()),
+            listed: None,
+            open: None,
+        },
+    })
 }
 
 /// A `client_address` policy record that trusts no proxy: the socket peer is

@@ -1,6 +1,6 @@
 use super::line;
 
-const BODY: &str = "capabilities: []\nexpiry_required: true\n";
+const BODY: &str = "capabilities: []\nexpiry_required: true\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
 
 #[test]
 fn a_signed_edit_line_splits_back_and_verifies_under_its_key() {

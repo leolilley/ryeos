@@ -2882,7 +2882,7 @@ fn load_verified_dispatch_effect_record(
                 );
             }
         }
-        ryeos_app::operator_external_content::product_build::verify_current(
+        ryeos_app::external_content::product_build::verify_current(
             state,
             &guard,
             &retained,
@@ -3075,14 +3075,14 @@ fn publish_dispatch_effect_record(
     // this operation introduces no additional cache/head or unguarded gap.
     let (answer, observed_response_digest) =
         if capsule.project_authority.workspace_outputs().is_some() {
-            let accepted = ryeos_app::operator_external_content::product_build::accept_terminal(
+            let accepted = ryeos_app::external_content::product_build::accept_terminal(
                 state,
                 &capsule,
                 produced_by_thread,
                 &publication_guard,
             )?;
             let result = accepted.to_value()?;
-            ryeos_app::operator_external_content::product_build::verify_current(
+            ryeos_app::external_content::product_build::verify_current(
                 state,
                 &publication_guard,
                 &result,
@@ -3343,7 +3343,7 @@ fn promoted_scoped_producer_commands(
     let mut requires_ingress_handoff = false;
     for scenario_id in purpose.policy_source.policy.producer_scenarios.keys() {
         let selected =
-            ryeos_app::operator_external_content::product_qualification::resolve_current_bundle_producer_recipe_for_purpose(
+            ryeos_app::external_content::product_qualification::resolve_current_bundle_producer_recipe_for_purpose(
                 state,
                 &purpose.execution_view()?,
                 scenario_id,
@@ -3391,7 +3391,7 @@ fn promoted_scoped_producer_commands(
                     supervisor: bind(supervisor)?,
                     launcher: bind(launcher)?,
                     probe_source: Arc::new(
-                        ryeos_app::operator_external_content::product_qualification::capture_root_mechanism_probe_source(
+                        ryeos_app::external_content::product_qualification::capture_root_mechanism_probe_source(
                             state, key, &purpose.execution_view()?, scenario_id, &selected,
                         )?,
                     ),
@@ -4329,6 +4329,69 @@ mod engine_error_diagnostics_tests {
         ]
         .concat();
         assert!(!source.contains(bare_static.as_str()));
+    }
+
+    /// A tool that failed for its own reason, or whose snapshot write is not
+    /// running, is left as it was: a genuine failure stays a failure and is
+    /// never reported as a snapshot in progress.
+    #[test]
+    fn a_failure_is_never_marked_as_a_snapshot_in_progress() {
+        let failed = |code: &str| -> ExecutionCompletion {
+            serde_json::from_value(serde_json::json!({
+                "status": "failed",
+                "outcome_code": code,
+                "error": {"code": "snapshot_write_failed"},
+            }))
+            .expect("a failed completion")
+        };
+        for running in [true, false] {
+            let mut completion = failed("exit:1");
+            record_snapshot_in_progress(&mut completion, running);
+            assert_eq!(
+                completion.error,
+                Some(serde_json::json!({"code": "snapshot_write_failed"})),
+                "a failed tool was marked (write running: {running})"
+            );
+        }
+        let mut stopped = failed("timeout");
+        record_snapshot_in_progress(&mut stopped, false);
+        assert!(
+            stopped
+                .error
+                .as_ref()
+                .unwrap()
+                .get("snapshot_in_progress")
+                .is_none()
+        );
+        record_snapshot_in_progress(&mut stopped, true);
+        let error = stopped.error.as_ref().unwrap();
+        assert_eq!(
+            error["snapshot_in_progress"]["code"],
+            "snapshot_in_progress"
+        );
+        assert_eq!(error["code"], "snapshot_write_failed");
+    }
+
+    /// A store that stored nothing, or failed, is a fault that names the thread
+    /// and the step; a stored or already-held reason is not.
+    #[test]
+    fn a_reason_the_store_did_not_keep_is_a_fault_naming_the_thread_and_step() {
+        use ryeos_app::runtime_db::FailureRecord;
+        for kept in [FailureRecord::Written, FailureRecord::AlreadyHeld] {
+            assert!(failure_record_fault("T-1", "spawn", &Ok(kept)).is_none());
+        }
+        let nothing = failure_record_fault("T-1", "spawn", &Ok(FailureRecord::NothingWritten))
+            .expect("nothing written is a fault");
+        assert!(
+            nothing.contains("T-1") && nothing.contains("spawn"),
+            "{nothing}"
+        );
+        let failed = failure_record_fault("T-2", "admit", &Err(anyhow::anyhow!("disk full")))
+            .expect("a store error is a fault");
+        assert!(
+            failed.contains("T-2") && failed.contains("admit") && failed.contains("disk full"),
+            "{failed}"
+        );
     }
 }
 
@@ -5748,6 +5811,9 @@ pub(crate) fn prepare_process_inputs(
     if let Some(budget) = budget.as_ref() {
         budget.emit_metrics(thread_id)?;
     }
+    if let Some(external) = external.as_ref() {
+        external.emit_binding_metrics(thread_id);
+    }
     // Private copied inputs have their own scratch authority. Only an exact
     // unchanged immutable input may carry the retained materialization proof.
     // A candidate integration's prepared view (its generation plus the exact
@@ -5897,7 +5963,8 @@ fn admitted_root_launch_metadata(
         ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
     )
     .then(|| params.provenance.original_project_path().to_path_buf());
-    let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
+    let live_root_identity =
+        ResumeContext::live_root_identity_for(&project_authority, &params.provenance)?;
     let resume = ResumeContext {
         kind: params.resolved.kind.clone(),
         item_ref: params.resolved.item_ref.clone(),
@@ -5930,6 +5997,10 @@ fn admitted_root_launch_metadata(
         executor_ref: Some(params.resolved.executor_ref.clone()),
         runtime_ref: Some(runtime_ref),
         live_root_identity,
+        confined_workspace: params
+            .provenance
+            .confined_workspace()
+            .map(Path::to_path_buf),
     };
     let concrete_project_root = admitted_direct_project_root(params)?;
     let admitted_project_root = prepared_plan.bind_logical_project_root(concrete_project_root)?;
@@ -6169,7 +6240,7 @@ pub(crate) fn finalize_direct_effective_program(
     )?;
     let qualification_project_context_resolver =
         super::project_source::qualification_project_context_resolver(state);
-    ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
+    ryeos_app::external_content::product_composition::admit_root_product_selections(
         state,
         &resolved.current_site_id,
         engine,
@@ -6604,6 +6675,20 @@ pub async fn run_and_wait(
     guard.track_launch_owner(wait_launch_owner.clone());
 
     verify_fresh_root_admission(&params).context("revalidate exact admitted waiting root")?;
+    #[cfg(feature = "test-support")]
+    if let Some(text) = super::fault_injection::take(super::fault_injection::Site::PreThread) {
+        return Err(anyhow::anyhow!(text).context(RunStep("admit")));
+    }
+    #[cfg(feature = "test-support")]
+    if let Some(text) = super::fault_injection::take(super::fault_injection::Site::Scope) {
+        return Err(anyhow::Error::new(
+            ryeos_app::execution_resources::JobMemoryLimitUnavailable {
+                limit_bytes: 1,
+                reason: text,
+            },
+        )
+        .context(RunStep("spawn")));
+    }
     // Prepare only the project facts selected at admission. Live authority
     // remains direct; pinned authority binds its admitted CAS generation.
     let PreparedCasContext {
@@ -9809,31 +9894,54 @@ fn record_anyhow_diagnostics(state: &AppState, thread_id: &str, step: &str, erro
 
 /// Record the operator-side reason for an `engine_error` launch failure,
 /// before the thread is finalized. A failed write is logged and never fails
-/// the failure path it describes.
+/// the failure path it describes; the answer says whether the reason is now
+/// held, so a caller points at diagnostics only when it is.
 pub(crate) fn record_engine_error_diagnostics(
     state: &AppState,
     thread_id: &str,
     step: &str,
     error: &(dyn std::error::Error + 'static),
-) {
-    record_failure_reason(state, thread_id, step, engine_error_reason(error));
+) -> ryeos_app::runtime_db::FailureRecord {
+    record_failure_reason(state, thread_id, step, engine_error_reason(error))
 }
 
 /// Store an already-redacted operator-side reason for `step`. A failed write
 /// is logged and never fails the failure path it describes.
-fn record_failure_reason(state: &AppState, thread_id: &str, step: &str, reason: String) {
+fn record_failure_reason(
+    state: &AppState,
+    thread_id: &str,
+    step: &str,
+    reason: String,
+) -> ryeos_app::runtime_db::FailureRecord {
     // The stored document is bounded again at its own constructor, so the
     // trailing marker of an over-long reason is cut with it.
     let diagnostics = ryeos_app::runtime_db::ThreadFailureDiagnostics::new(step, &reason);
-    if let Err(write_error) = state
+    let outcome = state
         .state_store
-        .record_thread_failure_diagnostics(thread_id, &diagnostics)
-    {
-        tracing::warn!(
-            thread_id = %thread_id,
-            error = %write_error,
-            "could not record engine_error failure diagnostics"
-        );
+        .record_thread_failure_diagnostics(thread_id, &diagnostics);
+    if let Some(fault) = failure_record_fault(thread_id, step, &outcome) {
+        tracing::warn!(thread_id = %thread_id, step = %step, "{fault}");
+    }
+    outcome.unwrap_or(ryeos_app::runtime_db::FailureRecord::NothingWritten)
+}
+
+/// The fault to log when recording a failure reason did not store it: a store
+/// error, or a store that accepted the call and wrote nothing. A reason that
+/// was written, or that the thread already held, is not a fault.
+fn failure_record_fault(
+    thread_id: &str,
+    step: &str,
+    outcome: &anyhow::Result<ryeos_app::runtime_db::FailureRecord>,
+) -> Option<String> {
+    use ryeos_app::runtime_db::FailureRecord;
+    match outcome {
+        Ok(FailureRecord::Written | FailureRecord::AlreadyHeld) => None,
+        Ok(FailureRecord::NothingWritten) => Some(format!(
+            "the failure reason of thread {thread_id} at step {step} was not stored: the store wrote nothing"
+        )),
+        Err(error) => Some(format!(
+            "could not record the failure reason of thread {thread_id} at step {step}: {error:#}"
+        )),
     }
 }
 
@@ -10444,18 +10552,65 @@ pub fn readmit_resumed_live_project(
 ) -> Result<ResumeRootIdentity, ResumeProjectNotAdmitted> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
-            let admitted = admit_resumed_live_directory(state, &resume.requested_by, project_root)?;
-            let stored = resume.live_root_identity.as_ref().ok_or_else(|| {
-                ResumeProjectNotAdmitted("the run recorded no live root identity".to_owned())
-            })?;
-            let current = lillux::DirectoryIdentity::of(&admitted.directory).map_err(|error| {
-                ResumeProjectNotAdmitted(format!(
-                    "the re-admitted project directory cannot be identified: {error:#}"
-                ))
-            })?;
-            check_resumed_live_root_identity(stored, &current)
+            readmit_resumed_live_admission(state, resume, project_root)
+                .map(|(_, identity)| identity)
         }
         _ => Ok(ResumeRootIdentity::NotApplicable),
+    }
+}
+
+/// The re-admission of a resumed live root, with the admission itself: the
+/// resumed run is built on the directory this admission opened, not on a
+/// second open of the path.
+fn readmit_resumed_live_admission(
+    state: &AppState,
+    resume: &ResumeContext,
+    project_root: &Path,
+) -> Result<
+    (
+        ryeos_app::live_project_path::AdmittedLiveProject,
+        ResumeRootIdentity,
+    ),
+    ResumeProjectNotAdmitted,
+> {
+    let admitted = readmit_live_admission(
+        state,
+        &resume.requested_by,
+        resume.confined_workspace.as_deref(),
+        project_root,
+    )?;
+    let stored = resume.live_root_identity.as_ref().ok_or_else(|| {
+        ResumeProjectNotAdmitted("the run recorded no live root identity".to_owned())
+    })?;
+    let current = lillux::DirectoryIdentity::of(admitted.directory()).map_err(|error| {
+        ResumeProjectNotAdmitted(format!(
+            "the re-admitted project directory cannot be identified: {error:#}"
+        ))
+    })?;
+    let identity = check_resumed_live_root_identity(stored, &current)?;
+    Ok((admitted, identity))
+}
+
+/// Admit a resumed live root the way its launch was admitted. A launch a
+/// fixed route confined to a workspace is admitted again by the same confined
+/// walk against that workspace, and never by a registration: no registration
+/// of the caller ever admitted it. The walk goes below the workspace recorded
+/// at launch, not below whatever the route declares now, so re-signing a
+/// route with a narrower workspace does not narrow runs already launched.
+/// Any other launch goes through the registration admission for the key that
+/// requested it.
+pub fn readmit_live_admission(
+    state: &AppState,
+    requested_by: &ryeos_engine::contracts::EffectivePrincipal,
+    confined_workspace: Option<&Path>,
+    project_root: &Path,
+) -> Result<ryeos_app::live_project_path::AdmittedLiveProject, ResumeProjectNotAdmitted> {
+    match confined_workspace {
+        Some(workspace) => {
+            ryeos_app::live_project_path::admit_confined_live_workspace(workspace, project_root)
+                .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
+        }
+        None => admit_resumed_live_directory(state, requested_by, project_root),
     }
 }
 
@@ -10501,14 +10656,8 @@ fn execution_provenance_from_resume_context(
 ) -> Result<(ExecutionProvenance, ProjectContext)> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
-            readmit_resumed_live_project(state, resume)?;
-            let canonical = std::fs::canonicalize(project_root).map_err(|error| {
-                anyhow::anyhow!(
-                    "resume: live project authority {} is unavailable for {}: {error}",
-                    project_root.display(),
-                    resume.item_ref
-                )
-            })?;
+            let (admitted, _) = readmit_resumed_live_admission(state, resume, project_root)?;
+            let canonical = admitted.canonical().to_path_buf();
             if canonical != project_root || !canonical.is_dir() {
                 anyhow::bail!(
                     "resume: live project authority changed identity: expected {}, resolved {}",
@@ -10517,7 +10666,7 @@ fn execution_provenance_from_resume_context(
                 );
             }
             let provenance = ExecutionProvenance::root_live_fs(
-                canonical.clone(),
+                admitted,
                 Arc::clone(&state.engine),
                 resume.project_authority.clone(),
             )?
@@ -11670,7 +11819,7 @@ async fn run_existing_recovered_thread(
     })?;
     let retained_resolution = retained_admission.resolution_output();
     let mut selection_resolution = retained_resolution.clone();
-    ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
+    ryeos_app::external_content::product_composition::admit_root_product_selections(
         &state,
         &params.resolved.current_site_id,
         &engine,
@@ -12468,9 +12617,12 @@ mod tests {
             ryeos_engine::execution_contract::LiveIntent::Default,
         )
         .unwrap();
-        let provenance =
-            ExecutionProvenance::root_live_fs(path.clone(), state.engine.clone(), authority)
-                .unwrap();
+        let provenance = ExecutionProvenance::root_live_fs(
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(&path.clone()).unwrap(),
+            state.engine.clone(),
+            authority,
+        )
+        .unwrap();
         let mut resume = resume_record(ProjectContext::LocalPath { path }, None);
         // A context that sealed no input rebuilds exactly the root it was given.
         let unchanged = reattach_resumed_workspace_input(provenance.clone(), &resume).unwrap();
@@ -12497,9 +12649,12 @@ mod tests {
             ryeos_engine::execution_contract::LiveIntent::Default,
         )
         .unwrap();
-        let provenance =
-            ExecutionProvenance::root_live_fs(path.clone(), state.engine.clone(), authority)
-                .unwrap();
+        let provenance = ExecutionProvenance::root_live_fs(
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(&path.clone()).unwrap(),
+            state.engine.clone(),
+            authority,
+        )
+        .unwrap();
         let callback = state.callback_tokens.generate(
             "T-mint-control",
             path,
@@ -12577,9 +12732,12 @@ mod tests {
             ryeos_engine::execution_contract::LiveIntent::Default,
         )
         .unwrap();
-        let provenance =
-            ExecutionProvenance::root_live_fs(path.clone(), state.engine.clone(), authority)
-                .unwrap();
+        let provenance = ExecutionProvenance::root_live_fs(
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(&path.clone()).unwrap(),
+            state.engine.clone(),
+            authority,
+        )
+        .unwrap();
         let callback = state.callback_tokens.generate(
             "T-first-mint",
             path,
@@ -13180,6 +13338,7 @@ mod tests {
             executor_ref: None,
             runtime_ref: None,
             live_root_identity,
+            confined_workspace: None,
         }
     }
 

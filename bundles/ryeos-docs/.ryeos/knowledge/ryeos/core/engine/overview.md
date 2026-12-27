@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:57Z:e160792e048844496a4ea32e12dd0e6d7d357041b1f3577a3fa445077ef31b2e:ed25519.cp/JaH8PWpMatbLo6CtwUn6AAKvMC+8ka2Fn4l/oIDalE5+U+Uzl55KMeVcrti4vqUrePOTQEEFkxnUjQOJrBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:20Z:884b1c7610a24e5775660eeab84ea1c69fe075045a46cabd94835e86e82fe0d6:ed25519.re7nfcvuaysyxoZCGyOeLFwxjdS7dtBc8zMO0+rQtgh++4tbSOmQHHEd3E2UTaabJgkYIYR8bCjrukVh/plWBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/engine
 tags: [engine, architecture, parse, compose, execute]
@@ -14,7 +14,7 @@ Invariant: the engine turns a canonical ref into a verified, composed item and a
 ## Pipeline
 
 1. Parse the canonical ref (`kind:path/to/item`) and load the kind schema.
-2. Resolve the item across project, user, then installed bundle spaces.
+2. Resolve the item in the project space, then in the installed bundles.
 3. Select the parser declared by the kind's `formats` entry for the file extension.
 4. Parse metadata/body into the kind's composed-value contract.
 5. Compose with the kind's handler (`identity`, `extends-chain`, or a domain composer).
@@ -23,7 +23,7 @@ Invariant: the engine turns a canonical ref into a verified, composed item and a
 8. For executable tool/runtime plans, apply the immutable node isolation snapshot
    before the Lillux spawn boundary.
 
-Core owns the generic machine: config, handler, parser, protocol, runtime, service, node, tool, worker, and worker_execution kinds. Standard contributes workflow kinds and runtimes such as directive, graph, and knowledge.
+Core owns the generic machine: config, handler, parser, protocol, runtime, service, node, tool, worker, and worker_execution kinds. The `directive`, `graph` and `knowledge` bundles each contribute their own workflow kind and runtime.
 
 ## Extension points
 

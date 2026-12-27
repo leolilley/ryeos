@@ -666,6 +666,17 @@ pub enum EngineError {
 }
 
 impl EngineError {
+    /// The trust refusal this error carries, behind any number of shared
+    /// (cached) layers. A caller that needs a signer refusal's code, status
+    /// or standing reaches it here and nowhere else.
+    pub fn trust_refusal(&self) -> Option<&crate::trust::TrustError> {
+        match self {
+            Self::Trust(trust) => Some(trust),
+            Self::Shared(error) => error.trust_refusal(),
+            _ => None,
+        }
+    }
+
     /// Whether this failure, or the engine failure it shares or wraps, is the
     /// transient process-creation refusal.
     pub fn is_process_creation_busy(&self) -> bool {
@@ -701,3 +712,7 @@ impl ParseErrKind {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "error_tests.rs"]
+mod tests;

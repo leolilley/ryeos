@@ -76,6 +76,14 @@ pub enum ExecutionProvenance {
     /// Top-level run with live-filesystem authority.
     RootLiveProject {
         request_engine: Arc<Engine>,
+        /// The directory the live-root admission opened and checked. The run's
+        /// recorded root identity is read from it, never from a second open of
+        /// the path.
+        admitted_directory: Arc<lillux::PinnedDirectory>,
+        /// The workspace a fixed route confined this launch to, when the
+        /// launch was admitted through the confined walk rather than a
+        /// registration. Resume admits the same way against it.
+        confined_workspace: Option<PathBuf>,
         /// Directory used for resolution and execution.
         project_path: PathBuf,
         /// Canonical live project that supplied the execution.
@@ -136,6 +144,12 @@ pub enum ExecutionProvenance {
     /// It owns no snapshot lineage.
     ChildLiveProject {
         request_engine: Arc<Engine>,
+        /// The parent's admitted directory, shared: the child borrows the
+        /// parent's workspace and holds the very directory its admission
+        /// opened.
+        admitted_directory: Arc<lillux::PinnedDirectory>,
+        /// The parent's confined workspace, inherited.
+        confined_workspace: Option<PathBuf>,
         project_path: PathBuf,
         original_project_path: PathBuf,
         workspace_lifeline: Option<Arc<TempDirGuard>>,
@@ -301,12 +315,15 @@ impl ExecutionProvenance {
         }
     }
 
-    /// Construct Root provenance for a live filesystem execution.
+    /// Construct Root provenance for a live filesystem execution from the
+    /// admission of its project path. The admission's directory travels with
+    /// the provenance, so a launch cannot be built on a path nothing admitted.
     pub fn root_live_fs(
-        project_path: PathBuf,
+        admitted: crate::live_project_path::AdmittedLiveProject,
         request_engine: Arc<Engine>,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     ) -> anyhow::Result<Self> {
+        let (project_path, directory) = admitted.into_parts();
         project_authority.validate()?;
         if !matches!(
             project_authority,
@@ -321,6 +338,8 @@ impl ExecutionProvenance {
         }
         let provenance = Self::RootLiveProject {
             request_engine,
+            admitted_directory: Arc::new(directory),
+            confined_workspace: None,
             original_project_path: project_path.clone(),
             project_path,
             workspace_lifeline: None,
@@ -330,6 +349,50 @@ impl ExecutionProvenance {
             __seal: ProvenanceSeal(()),
         };
         Ok(provenance)
+    }
+
+    /// The identity of the directory a live-root launch was admitted on, read
+    /// from the held open directory with the boot it was read in. Nothing for
+    /// any provenance that is not a live root. A callback child reports its
+    /// parent's directory, which it shares.
+    pub fn admitted_live_root_identity(&self) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
+        match self {
+            Self::RootLiveProject {
+                admitted_directory, ..
+            }
+            | Self::ChildLiveProject {
+                admitted_directory, ..
+            } => Ok(Some(lillux::DirectoryIdentity::of(admitted_directory)?)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Record that this launch was admitted through the confined walk
+    /// below `workspace`, so a resume admits it the same way. Only a root
+    /// live launch can be confined.
+    pub fn with_confined_workspace(mut self, workspace: PathBuf) -> anyhow::Result<Self> {
+        match &mut self {
+            Self::RootLiveProject {
+                confined_workspace, ..
+            } => {
+                *confined_workspace = Some(workspace);
+                Ok(self)
+            }
+            _ => anyhow::bail!("only a root live launch can be confined to a workspace"),
+        }
+    }
+
+    /// The workspace a fixed route confined this launch to, if any.
+    pub fn confined_workspace(&self) -> Option<&Path> {
+        match self {
+            Self::RootLiveProject {
+                confined_workspace, ..
+            }
+            | Self::ChildLiveProject {
+                confined_workspace, ..
+            } => confined_workspace.as_deref(),
+            _ => None,
+        }
     }
 
     pub fn root_projectless(
@@ -866,6 +929,8 @@ impl ExecutionProvenance {
             },
             Self::RootLiveProject {
                 request_engine,
+                admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -875,6 +940,8 @@ impl ExecutionProvenance {
                 __seal,
             } => Self::RootLiveProject {
                 request_engine,
+                admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -885,6 +952,8 @@ impl ExecutionProvenance {
             },
             Self::ChildLiveProject {
                 request_engine,
+                admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -894,6 +963,8 @@ impl ExecutionProvenance {
                 __seal,
             } => Self::ChildLiveProject {
                 request_engine,
+                admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -1276,6 +1347,8 @@ impl ExecutionProvenance {
             },
             Self::RootLiveProject {
                 request_engine,
+                admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -1286,6 +1359,8 @@ impl ExecutionProvenance {
             }
             | Self::ChildLiveProject {
                 request_engine,
+                admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -1295,6 +1370,8 @@ impl ExecutionProvenance {
                 ..
             } => Self::ChildLiveProject {
                 request_engine: request_engine.clone(),
+                admitted_directory: admitted_directory.clone(),
+                confined_workspace: confined_workspace.clone(),
                 project_path: project_path.clone(),
                 original_project_path: original_project_path.clone(),
                 workspace_lifeline: workspace_lifeline.clone(),
@@ -1863,7 +1940,92 @@ mod tests {
         let path = PathBuf::from(path);
         let authority =
             crate::execution_policy::synthetic_test_live_project_authority(path.as_path());
-        ExecutionProvenance::root_live_fs(path, request_engine, authority).unwrap()
+        ExecutionProvenance::root_live_fs(
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&path).unwrap(),
+            request_engine,
+            authority,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_live_launch_records_the_directory_its_admission_opened_not_what_the_path_names_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let admitted =
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&root).unwrap();
+        let admitted_identity = lillux::DirectoryIdentity::of(admitted.directory()).unwrap();
+        // The directory is replaced between admission and the launch's build.
+        std::fs::rename(&root, dir.path().join("moved")).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let replacement = lillux::PinnedDirectory::open(&root).unwrap().unwrap();
+        let replacement_identity = lillux::DirectoryIdentity::of(&replacement).unwrap();
+        assert_ne!(admitted_identity, replacement_identity);
+        let authority =
+            crate::execution_policy::synthetic_test_live_project_authority(admitted.canonical());
+        let provenance = ExecutionProvenance::root_live_fs(admitted, engine(), authority).unwrap();
+        // The recorded identity is the admitted directory's, and nothing was
+        // opened in the replacement.
+        assert_eq!(
+            provenance.admitted_live_root_identity().unwrap(),
+            Some(admitted_identity)
+        );
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_confined_workspace_is_recorded_on_a_root_live_launch_and_inherited_by_its_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let admitted = crate::live_project_path::AdmittedLiveProject::for_test(&root).unwrap();
+        let authority =
+            crate::execution_policy::synthetic_test_live_project_authority(admitted.canonical());
+        let parent = ExecutionProvenance::root_live_fs(admitted, engine(), authority).unwrap();
+        assert_eq!(parent.confined_workspace(), None);
+        let confined = parent
+            .with_confined_workspace(dir.path().to_path_buf())
+            .unwrap();
+        assert_eq!(confined.confined_workspace(), Some(dir.path()));
+        let child = confined.clone_for_borrowed_child();
+        assert_eq!(child.confined_workspace(), Some(dir.path()));
+        // Only a root live launch can be confined.
+        assert!(
+            child
+                .with_confined_workspace(dir.path().to_path_buf())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_spawned_child_shares_the_admitted_directory_and_is_refused_when_it_was_replaced() {
+        use crate::launch_metadata::ResumeContext;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let admitted = crate::live_project_path::AdmittedLiveProject::for_test(&root).unwrap();
+        let admitted_identity = lillux::DirectoryIdentity::of(admitted.directory()).unwrap();
+        let authority =
+            crate::execution_policy::synthetic_test_live_project_authority(admitted.canonical());
+        let parent =
+            ExecutionProvenance::root_live_fs(admitted, engine(), authority.clone()).unwrap();
+        let child = parent.clone_for_borrowed_child();
+        // Untouched: the child records the parent's admitted directory.
+        assert_eq!(
+            ResumeContext::live_root_identity_for_child(&authority, &child).unwrap(),
+            Some(admitted_identity)
+        );
+        // Replaced between the parent's launch and the child's: refused, and
+        // nothing is written in the replacement.
+        std::fs::rename(&root, dir.path().join("moved")).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let error = ResumeContext::live_root_identity_for_child(&authority, &child).unwrap_err();
+        assert!(
+            error.to_string().contains("live_root_replaced"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     }
 
     fn pinned(
@@ -2296,6 +2458,12 @@ mod tests {
         let lifeline = Arc::new(TempDirGuard::new(materialized.path().to_path_buf()));
         let provenance = ExecutionProvenance::ChildLiveProject {
             request_engine: engine(),
+            admitted_directory: Arc::new(
+                lillux::PinnedDirectory::open(durable.path())
+                    .unwrap()
+                    .unwrap(),
+            ),
+            confined_workspace: None,
             project_path: materialized.path().to_path_buf(),
             original_project_path: durable.path().to_path_buf(),
             workspace_lifeline: Some(lifeline),

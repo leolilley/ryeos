@@ -101,6 +101,7 @@ pub async fn import_admitted_root_with_job(
         .unwrap_or_else(|| client.base_url().to_string());
     state.state_store.with_state_db(|db| {
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: job_id.clone(),
             operation_type: "remote_import_admitted_root".to_string(),
             operation: serde_json::json!({

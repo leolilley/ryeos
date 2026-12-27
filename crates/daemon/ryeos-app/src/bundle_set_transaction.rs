@@ -107,6 +107,14 @@ pub struct ActiveBundleSelection {
 impl ActiveBundleSelection {
     pub const SCHEMA: u32 = 2;
 
+    /// The digest of this record's content, which the node's sealed
+    /// completion pins: the selection it names, the installed set and the
+    /// catalog high-water, whatever the file's formatting.
+    pub fn digest(&self) -> anyhow::Result<String> {
+        let canonical = lillux::canonical_json(&serde_json::to_value(self)?)?;
+        Ok(lillux::sha256_hex(canonical.as_bytes()))
+    }
+
     fn validate(&self) -> anyhow::Result<()> {
         if self.schema != Self::SCHEMA {
             bail!("unsupported active bundle-selection schema");
@@ -358,8 +366,9 @@ pub fn store_journal(app_root: &Path, journal: &BundleSetJournal) -> anyhow::Res
 
 /// Where a caller stages the candidate trees and registrations it passes to
 /// [`apply_stopped_bundle_set`] for transaction `transaction_id`. The
-/// transaction copies them into its own root and consumes them, and
-/// [`consume_journal`] removes whatever is left of this directory.
+/// transaction copies them into its own root and leaves them in place, so a
+/// restore can apply again from the same record; they stay until
+/// [`consume_journal`] removes this directory.
 pub fn prepared_sources_root(app_root: &Path, transaction_id: &str) -> PathBuf {
     app_root
         .join(ryeos_engine::AI_DIR)
@@ -368,8 +377,15 @@ pub fn prepared_sources_root(app_root: &Path, transaction_id: &str) -> PathBuf {
 }
 
 pub fn consume_journal(app_root: &Path) -> anyhow::Result<()> {
+    consume_journal_with(app_root, true)
+}
+
+/// Close the journal. `remove_prepared_sources` false leaves the caller's
+/// prepared sources where they are, for an update that applies again from the
+/// same record after its own restore.
+fn consume_journal_with(app_root: &Path, remove_prepared_sources: bool) -> anyhow::Result<()> {
     let journal = load_journal(app_root)?;
-    if let Some(journal) = &journal {
+    if remove_prepared_sources && let Some(journal) = &journal {
         // Recovery never reads the caller's prepared sources: materialisation
         // copies them into the transaction root, and restoring old ignores
         // them. So they go before the journal, the only record naming them; a
@@ -581,6 +597,11 @@ pub struct StoppedBundleSetApplyRequest {
 /// pinned operator public trust.
 pub trait StoppedBundleSetApplyAuthority {
     fn admit_complete_set(&self, journal: &BundleSetJournal) -> anyhow::Result<()>;
+    /// Make `bytes`, the new completion this apply was prepared with, the
+    /// node's head. A successor completion, one that names a predecessor, is
+    /// published through the node's completion chain; only a root completion
+    /// may be written plainly.
+    fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()>;
     fn stage_active_selection(&self, journal: &BundleSetJournal) -> anyhow::Result<()>;
     fn verify_new_completion(
         &self,
@@ -628,7 +649,10 @@ pub fn apply_stopped_bundle_set(
 
     journal.advance(BundleSetPhase::CompletionPublicationStarted)?;
     store_journal(app_root, &journal)?;
-    write_completion(app_root, &journal.new_completion_bytes_base64)?;
+    authority.publish_completion(
+        app_root,
+        &base64::engine::general_purpose::STANDARD.decode(&journal.new_completion_bytes_base64)?,
+    )?;
     authority.verify_new_completion(app_root, &journal)?;
     authority.commit_active_selection(&journal)?;
     journal.advance(BundleSetPhase::Complete)?;
@@ -1019,8 +1043,9 @@ fn materialize_new_candidates(
             action.new_registration_staging_path.as_deref().unwrap(),
         )?;
         // The caller's sources live outside the transaction root, so they are
-        // copied in through a sibling and consumed only once the transaction
-        // holds its own verified generation.
+        // copied in through a sibling. They stay where they are until
+        // `consume_journal` closes the transaction, so a restore can apply
+        // again from the same prepared record.
         stage_exact_tree(
             &tree_source,
             &tree_target,
@@ -1032,8 +1057,6 @@ fn materialize_new_candidates(
             &registration_target,
             action.new_registration_digest.as_deref().unwrap(),
         )?;
-        remove_tree_if_present(&tree_source)?;
-        remove_file_if_present(&registration_source)?;
     }
     Ok(())
 }
@@ -1202,6 +1225,13 @@ pub fn authorize_restore_old(journal: &BundleSetJournal) -> anyhow::Result<()> {
 /// Exact filesystem owner used by startup recovery. Implementations consume
 /// only the journal action manifest; they must verify every materialized tree
 /// and registration digest before making it visible.
+/// Publishes the completion a bundle-set transaction rolls forward to. The
+/// node's chain owner is the one implementation: a successor is published
+/// through the chain, never written plainly.
+pub trait CompletionPublisher: Sync {
+    fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()>;
+}
+
 pub trait BundleSetRecoveryExecutor {
     fn restore_exact_old(&self, journal: &BundleSetJournal) -> anyhow::Result<()>;
     fn complete_exact_new(&self, journal: &BundleSetJournal) -> anyhow::Result<()>;
@@ -1218,25 +1248,29 @@ pub trait BundleSetRecoveryExecutor {
 /// Exact-new completion is already fenced by the byte hash of the signed whole-
 /// init completion; ordinary bootstrap verification immediately revalidates its
 /// registrations and policy generation after this journal is consumed.
-#[derive(Debug, Clone)]
-pub struct BootstrapBundleSetRecoveryExecutor {
+#[derive(Clone)]
+pub struct BootstrapBundleSetRecoveryExecutor<'a> {
     app_root: PathBuf,
+    publisher: &'a dyn CompletionPublisher,
 }
 
-impl BootstrapBundleSetRecoveryExecutor {
-    pub fn new(app_root: &Path) -> Self {
+impl<'a> BootstrapBundleSetRecoveryExecutor<'a> {
+    pub fn new(app_root: &Path, publisher: &'a dyn CompletionPublisher) -> Self {
         Self {
             app_root: app_root.to_owned(),
+            publisher,
         }
     }
 }
 
-impl BundleSetRecoveryExecutor for BootstrapBundleSetRecoveryExecutor {
+impl BundleSetRecoveryExecutor for BootstrapBundleSetRecoveryExecutor<'_> {
     fn restore_exact_old(&self, journal: &BundleSetJournal) -> anyhow::Result<()> {
         for action in journal.actions.iter().rev() {
             restore_old_action(&self.app_root, action, &journal.transaction_id)?;
         }
         ActiveBundleSelectionStore::new(&self.app_root).restore_old(journal)?;
+        // The old head is already in its chain, or is a root: it is put back
+        // as it was, and a successor link beyond it is set aside at boot.
         write_completion(&self.app_root, &journal.old_completion_bytes_base64)?;
         Ok(())
     }
@@ -1245,7 +1279,11 @@ impl BundleSetRecoveryExecutor for BootstrapBundleSetRecoveryExecutor {
         for action in &journal.actions {
             complete_new_action(&self.app_root, action, &journal.transaction_id)?;
         }
-        write_completion(&self.app_root, &journal.new_completion_bytes_base64)?;
+        self.publisher.publish_completion(
+            &self.app_root,
+            &base64::engine::general_purpose::STANDARD
+                .decode(&journal.new_completion_bytes_base64)?,
+        )?;
         ActiveBundleSelectionStore::new(&self.app_root).commit_new(journal)?;
         Ok(())
     }
@@ -1637,6 +1675,15 @@ pub fn recover_for_bootstrap(
     registry_lock: &BundleRegistryMutationLock,
     executor: &dyn BundleSetRecoveryExecutor,
 ) -> anyhow::Result<Option<RecoveryDecision>> {
+    recover_with(app_root, registry_lock, executor, true)
+}
+
+fn recover_with(
+    app_root: &Path,
+    registry_lock: &BundleRegistryMutationLock,
+    executor: &dyn BundleSetRecoveryExecutor,
+    remove_prepared_sources: bool,
+) -> anyhow::Result<Option<RecoveryDecision>> {
     registry_lock.ensure_protects_app_root(app_root)?;
     let Some(journal) = load_journal(app_root)? else {
         return Ok(None);
@@ -1647,7 +1694,7 @@ pub fn recover_for_bootstrap(
         RecoveryDecision::RestoreExactOld => {
             authorize_restore_old(&journal)?;
             executor.restore_exact_old(&journal)?;
-            consume_journal(app_root)?;
+            consume_journal_with(app_root, remove_prepared_sources)?;
         }
         RecoveryDecision::CompleteExactNew => executor.complete_exact_new(&journal)?,
         RecoveryDecision::RefuseOperatorRepair => {
@@ -1655,6 +1702,54 @@ pub fn recover_for_bootstrap(
         }
     }
     Ok(Some(decision))
+}
+
+/// What recovering one named transaction did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OwnRecovery {
+    /// No journal, or one that belongs to another transaction: left alone.
+    NothingOfThisTransaction,
+    /// The journal was past the completion write; the new set was completed.
+    /// The start consumes the journal itself once the new completion verifies.
+    CompletedNew,
+    /// The journal was before the completion write; the old set is back and
+    /// they are kept for the update's own re-apply, and `consume_journal` takes them.
+    RestoredOld,
+}
+
+/// Settle the open journal when, and only when, it is the transaction whose
+/// new completion has digest `new_completion_hash`. A signed offline update
+/// is applied before the start's own recovery runs, so it settles its own
+/// interrupted journal first; another transaction's journal, and one that
+/// needs operator repair, are left for the start to judge.
+pub fn recover_own_transaction(
+    app_root: &Path,
+    new_completion_hash: &str,
+    publisher: &dyn CompletionPublisher,
+) -> anyhow::Result<OwnRecovery> {
+    let Some(journal) = load_journal(app_root)? else {
+        return Ok(OwnRecovery::NothingOfThisTransaction);
+    };
+    if journal.new_completion_hash != new_completion_hash {
+        return Ok(OwnRecovery::NothingOfThisTransaction);
+    }
+    let lock = BundleRegistryMutationLock::acquire(app_root)?;
+    Ok(
+        // The update applies again from its own record after a restore, so the
+        // prepared sources stay until its clean-up removes them.
+        match recover_with(
+            app_root,
+            &lock,
+            &BootstrapBundleSetRecoveryExecutor::new(app_root, publisher),
+            false,
+        )? {
+            Some(RecoveryDecision::CompleteExactNew) => OwnRecovery::CompletedNew,
+            Some(RecoveryDecision::RestoreExactOld) => OwnRecovery::RestoredOld,
+            Some(RecoveryDecision::RefuseOperatorRepair) | None => {
+                OwnRecovery::NothingOfThisTransaction
+            }
+        },
+    )
 }
 
 fn require_hash(label: &str, value: &str) -> anyhow::Result<()> {
@@ -1678,6 +1773,16 @@ where
 
 #[cfg(test)]
 mod tests {
+    /// Fixture completions here are opaque bytes, so they are written as they are.
+    struct PlainPublisher;
+
+    impl CompletionPublisher for PlainPublisher {
+        fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+            lillux::atomic_write_private(&init_completion_path(app_root), bytes)?;
+            Ok(())
+        }
+    }
+
     use super::*;
 
     fn hash(byte: char) -> String {
@@ -2320,6 +2425,10 @@ mod tests {
             self.store.stage(journal)
         }
 
+        fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+            PlainPublisher.publish_completion(app_root, bytes)
+        }
+
         fn verify_new_completion(
             &self,
             _app_root: &Path,
@@ -2479,9 +2588,12 @@ mod tests {
                 );
             }
 
-            let recovered =
-                recover_for_bootstrap(app, &lock, &BootstrapBundleSetRecoveryExecutor::new(app))
-                    .unwrap();
+            let recovered = recover_for_bootstrap(
+                app,
+                &lock,
+                &BootstrapBundleSetRecoveryExecutor::new(app, &PlainPublisher),
+            )
+            .unwrap();
             assert_eq!(
                 recovered,
                 Some(decision),
@@ -2506,6 +2618,93 @@ mod tests {
     }
 
     #[test]
+    fn an_update_settles_its_own_interrupted_journal_on_either_side_of_the_completion_write() {
+        // Killed after the completion was written: the new set is completed
+        // and the journal is left for the start to consume once the new
+        // completion verifies.
+        let set = stopped_set();
+        let app = set.root.path();
+        {
+            let lock = BundleRegistryMutationLock::acquire(app).unwrap();
+            apply(&set, &lock, Some("verify"));
+        }
+        assert_eq!(
+            recover_own_transaction(app, &set.request.new_completion_hash, &PlainPublisher)
+                .unwrap(),
+            OwnRecovery::CompletedNew
+        );
+        assert_new_generation(&set);
+        assert!(load_journal(app).unwrap().is_some());
+        consume_journal(app).unwrap();
+        assert_transaction_consumed(&set);
+
+        // Killed before the completion write and before the sources were
+        // copied in: the old set is back, the journal is closed, and the
+        // prepared sources are still there for the update to apply again.
+        let set = stopped_set();
+        let app = set.root.path();
+        let (journal, _sources) = prepare_journal_layout(app, set.request.clone()).unwrap();
+        store_journal(app, &journal).unwrap();
+        assert_eq!(
+            recover_own_transaction(app, &set.request.new_completion_hash, &PlainPublisher)
+                .unwrap(),
+            OwnRecovery::RestoredOld
+        );
+        assert_old_generation(&set);
+        assert!(load_journal(app).unwrap().is_none());
+        assert!(set.sources.iter().all(|source| source.exists()));
+        // The same sources then apply the update in the same start.
+        {
+            let lock = BundleRegistryMutationLock::acquire(app).unwrap();
+            apply(&set, &lock, None);
+        }
+        assert_new_generation(&set);
+        assert_transaction_consumed(&set);
+
+        // Killed after the sources were copied in: they are kept, so the same
+        // record applies again from them.
+        let set = stopped_set();
+        let app = set.root.path();
+        {
+            let lock = BundleRegistryMutationLock::acquire(app).unwrap();
+            apply(&set, &lock, Some("stage"));
+        }
+        assert_eq!(
+            recover_own_transaction(app, &set.request.new_completion_hash, &PlainPublisher)
+                .unwrap(),
+            OwnRecovery::RestoredOld
+        );
+        assert_old_generation(&set);
+        assert!(load_journal(app).unwrap().is_none());
+        assert!(set.sources.iter().all(|source| source.exists()));
+        {
+            let lock = BundleRegistryMutationLock::acquire(app).unwrap();
+            apply(&set, &lock, None);
+        }
+        assert_new_generation(&set);
+        assert_transaction_consumed(&set);
+
+        // Another transaction's journal is never touched, and with none
+        // open there is nothing to do.
+        let set = stopped_set();
+        let app = set.root.path();
+        assert_eq!(
+            recover_own_transaction(app, &set.request.new_completion_hash, &PlainPublisher)
+                .unwrap(),
+            OwnRecovery::NothingOfThisTransaction
+        );
+        {
+            let lock = BundleRegistryMutationLock::acquire(app).unwrap();
+            apply(&set, &lock, Some("stage"));
+        }
+        assert_eq!(
+            recover_own_transaction(app, &"0".repeat(64), &PlainPublisher).unwrap(),
+            OwnRecovery::NothingOfThisTransaction
+        );
+        assert!(load_journal(app).unwrap().is_some());
+    }
+
+    #[test]
     fn recovery_before_materialisation_removes_the_unconsumed_prepared_sources() {
         // A crash right after the journal is first stored: nothing is copied
         // into the transaction root and every prepared source is still there.
@@ -2516,9 +2715,12 @@ mod tests {
         store_journal(app, &journal).unwrap();
         assert!(set.sources.iter().all(|source| source.exists()));
 
-        let recovered =
-            recover_for_bootstrap(app, &lock, &BootstrapBundleSetRecoveryExecutor::new(app))
-                .unwrap();
+        let recovered = recover_for_bootstrap(
+            app,
+            &lock,
+            &BootstrapBundleSetRecoveryExecutor::new(app, &PlainPublisher),
+        )
+        .unwrap();
         assert_eq!(recovered, Some(RecoveryDecision::RestoreExactOld));
         assert_old_generation(&set);
         assert_transaction_consumed(&set);
@@ -2538,9 +2740,12 @@ mod tests {
         assert!(prepared_sources_root(app, &journal.transaction_id).is_dir());
         std::fs::remove_dir_all(prepared_sources_root(app, &journal.transaction_id)).unwrap();
 
-        let recovered =
-            recover_for_bootstrap(app, &lock, &BootstrapBundleSetRecoveryExecutor::new(app))
-                .unwrap();
+        let recovered = recover_for_bootstrap(
+            app,
+            &lock,
+            &BootstrapBundleSetRecoveryExecutor::new(app, &PlainPublisher),
+        )
+        .unwrap();
         assert_eq!(recovered, Some(RecoveryDecision::CompleteExactNew));
         consume_journal(app).unwrap();
         assert_new_generation(&set);

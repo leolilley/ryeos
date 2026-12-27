@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:48Z:e6d7a62b64b67d757ca5baf56f1726d5f7d70a11f94b7132c0d1371e9e461ed0:ed25519.9VgCgzKeTD/P+wYYqXmcVKbslpoa7UUmADLXOPZjk4xvpKFXN4hokqEWgVp1q2fFvbQ4DsGqTkMtkHb/QqjuAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:b6c70ed599609a004e86fbe0ac054458e8906a07d768f1236a112e749a24b35e:ed25519.GvL2/b1/j9tOKCGFFAAljEY1PGISKrYMg/2zh81qltAJydbSCjUN1HMlypkRu3IdihWrlzbz5wmTuZZVDPUHBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.list
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/list"]
 schema: {}
 description: "List configured remote nodes"

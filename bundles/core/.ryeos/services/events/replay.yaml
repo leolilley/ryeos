@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T17:46:20Z:3ed7fc3862f96a9a7229014ad0553e246c487b0dbffd07ce926db45cac4f68ea:ed25519.b14/1r3FmQrsrEobTezHeh32m9GmVQhrL8/V97sCo2BWgwJ+CdwEAFXkr9laZwRg7pT2QEjE+vzJ3SHtQihuAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:53Z:9792b8f35283ee5d28cb1324e7a9614e14d05a5f93ca36ab154de2b524fd8358:ed25519.i1H8MzDn+Xk2QNs8S88GVhtpucVuonuw8D3ZwcX3Ncmjbo5qGd6eJrLdGSvWTJgZnX++zba7nJy1OwBYOSQYCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "events"
 name: "replay"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
 required_caps: ["ryeos.execute.service.events/replay"]
 schema:

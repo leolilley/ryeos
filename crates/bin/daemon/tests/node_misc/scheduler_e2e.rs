@@ -90,31 +90,18 @@ fn unwrap_result(status: reqwest::StatusCode, body: &Value, ctx: &str) -> Value 
         .unwrap_or_else(|| panic!("{ctx}: response had no `result` field; body={body}"))
 }
 
-/// Register an `at` schedule whose time is read from the clock at the moment
-/// of registration. A loaded runner can spend longer than `margin_ms` between
-/// reading the clock and the daemon judging the time, and the daemon then
-/// refuses it as `schedule_timestamp_past`; that refusal is the one case
-/// retried, with a fresh time, up to four times.
+/// Register an `at` schedule through the shared helper that retries a clock
+/// race (`test_support::schedule_at`).
 async fn register_at(
     h: &DaemonHarness,
     margin_ms: i64,
-    mut params: Value,
+    params: Value,
 ) -> (reqwest::StatusCode, Value) {
-    let mut attempt = 0;
-    loop {
-        attempt += 1;
-        params["expression"] = Value::String(
-            ryeos_effect_contract::rfc3339::format_unix_millis(
-                lillux::time::timestamp_millis() + margin_ms,
-            )
-            .unwrap(),
-        );
-        let (status, body) = exec(h, "service:scheduler/register", params.clone()).await;
-        if attempt < 4 && body.to_string().contains("schedule_timestamp_past") {
-            continue;
-        }
-        return (status, body);
-    }
+    common::schedule_at::register_at(margin_ms, params, |params| async move {
+        Ok(exec(h, "service:scheduler/register", params).await)
+    })
+    .await
+    .expect("post service:scheduler/register")
 }
 
 // ── Register + List ────────────────────────────────────────────────────

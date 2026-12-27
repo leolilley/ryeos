@@ -1550,10 +1550,10 @@ fn deliver_to_inbox(
             limits: ryeos_node::offline_operation::limits::read(hosted_state)?
                 .context("the hosted node records offline limits")?,
             lifetime_minutes: None,
-            remote: Some(ryeos_node::offline_operation::sign::RemoteSigner {
+            grant: ryeos_node::offline_operation::sign::SignerGrant {
                 grant_digest: lillux::sha256_hex(&grant),
-                origin_site_id: site_of(&common::fast_fixture::node_signing_key()),
-            }),
+                origin_site_id: Some(site_of(&common::fast_fixture::node_signing_key())),
+            },
         },
         &operator,
     )?;

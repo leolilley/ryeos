@@ -42,19 +42,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
+pub(crate) use ryeos_bundle::signer_standing::{
+    StandingRefusal, check_publisher_pinned, check_signer_standing, publisher_admitted,
+    publisher_fingerprint,
+};
 use ryeos_bundle::update::{
     LaneCoordinate, UpdateVerdict, judge_update, refuse_stranding_dependents,
 };
 use ryeos_engine::trust::{
     IndexEntry, IndexLane, MAX_INDEX_BYTES, MAX_PUBLICATION_MANIFEST_BYTES, NODE_DOMAIN,
-    PublicationManifest, PublicationRefusal, ServedIndex, ServedPublication, TrustStore,
-    compute_fingerprint, is_publication_id,
+    PublicationManifest, PublicationRefusal, ServedPublication, TrustStore, compute_fingerprint,
+    is_publication_id,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use super::lane_update::{self, Held};
 use super::remote_bundle_install::{
     BlobMismatch, BlobSource, BundleExportEntry, BundleExportResponse, StageOrigin,
     precheck_install, stage_entries, validate_export_response,
@@ -63,6 +66,8 @@ use crate::handler_context::HandlerContext;
 use crate::handler_error::{HandlerError, HandlerResult};
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
+use ryeos_node::bundle_install::lane_update;
+use ryeos_node_runtime::node_config_source::BundleRecord;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -141,34 +146,11 @@ pub enum PullRefusal {
     },
     #[error("publication_blob_mismatch: {0}")]
     BlobMismatch(String),
-    #[error(
-        "publication_publisher_unpinned: the bundle is signed by publisher fp:{fingerprint}, \
-         which this node does not trust. The pull never adds trust. Obtain the publisher's \
-         PUBLISHER_TRUST.toml from a source you trust, check it names fp:{fingerprint}, stop the \
-         node and run `ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher`, then pull \
-         again"
-    )]
-    PublisherUnpinned { fingerprint: String },
-    #[error(
-        "trust_signer_retired: the bundle is signed by publisher fp:{fingerprint}, which this \
-         node has retired. A retired signer still verifies what this node already holds but \
-         admits nothing new. Ask the publisher for a publication signed by its active key, or \
-         pin that key with `ryeos trust pin --role publisher`"
-    )]
-    PublisherRetired { fingerprint: String },
-    #[error(
-        "publication_publisher_revoked: the bundle is signed by publisher fp:{fingerprint}, \
-         which this node revoked. A revoked key verifies nothing, so nothing it signed is \
-         pulled. Nothing was staged"
-    )]
-    PublisherRevoked { fingerprint: String },
-    /// A signer in the publication has no standing for what it signed. The
-    /// code is the standing refusal's own; `what` names the signed statement.
-    #[error("{refusal} (signed {what}). Nothing was staged")]
-    SignerStanding {
-        refusal: ryeos_engine::trust::SignerStandingRefusal,
-        what: String,
-    },
+    /// A signer has no standing now. The code is the shared
+    /// `publisher_standing_refused`; the failed check's own code is in the
+    /// text.
+    #[error("{0}. Nothing was staged")]
+    Standing(StandingRefusal),
 }
 
 impl PullRefusal {
@@ -189,10 +171,7 @@ impl PullRefusal {
             Self::ManifestMismatch(_) => "publication_manifest_mismatch",
             Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BlobMismatch(_) => "publication_blob_mismatch",
-            Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
-            Self::PublisherRetired { .. } => "trust_signer_retired",
-            Self::PublisherRevoked { .. } => "publication_publisher_revoked",
-            Self::SignerStanding { refusal, .. } => refusal.code(),
+            Self::Standing(refusal) => refusal.code(),
         }
     }
 
@@ -522,7 +501,9 @@ pub(crate) fn verify_publication_at(
             "the manifest exceeds its size bound".into(),
         ));
     }
-    if lillux::sha256_hex(canonical.as_bytes()) != record.root.manifest_hash {
+    if record.root.bundle_export_manifest_hash()
+        != Some(lillux::sha256_hex(canonical.as_bytes()).as_str())
+    {
         return Err(PullRefusal::ManifestMismatch(
             "the manifest does not hash to the record's manifest_hash".into(),
         ));
@@ -569,17 +550,6 @@ pub(crate) fn verify_publication_at(
         ));
     }
     Ok(VerifiedPublication { served, manifest })
-}
-
-/// Step 4: the manifest's publisher is a signer this node already trusts and
-/// has not retired. Scope and the rest of admission are left to the install's
-/// own preflight.
-/// The publisher's fingerprint as 64 hex digits, without any `fp:` prefix.
-pub(crate) fn publisher_fingerprint(manifest: &PublicationManifest) -> &str {
-    manifest
-        .publisher_fingerprint
-        .strip_prefix("fp:")
-        .unwrap_or(&manifest.publisher_fingerprint)
 }
 
 /// What this node's `publication_lane` policy admits for `bundle_name`.
@@ -777,13 +747,7 @@ fn refuse_unadmitted_manifest_signer(
         .ok_or_else(|| {
             PullRefusal::Malformed("the bundle manifest has no signature header".into())
         })?;
-    if publisher_admitted(trust, &header.signer_fingerprint) {
-        Ok(())
-    } else {
-        Err(PullRefusal::PublisherUnpinned {
-            fingerprint: header.signer_fingerprint,
-        })
-    }
+    check_publisher_pinned(trust, &header.signer_fingerprint).map_err(PullRefusal::Standing)
 }
 
 /// What this node's kind registry has for `kind`: unknown, or known with the
@@ -883,7 +847,7 @@ enum PullUpdate {
 /// same before any blob is fetched. A native or absent name is refused; the
 /// update rules' own refusals keep their codes.
 fn judge_update_held(
-    held: Held,
+    registration: Option<BundleRecord>,
     name: &str,
     target: &LaneCoordinate,
     dependents: &[(
@@ -892,15 +856,15 @@ fn judge_update_held(
     )],
     update: Update,
 ) -> HandlerResult<PullUpdate> {
-    let installed = match held {
-        Held::Absent => {
+    let installed = match registration {
+        None => {
             return Err(ryeos_app::handler_error::typed_refusal(
                 "bundle_not_installed",
                 409,
                 format!("`{name}` is not installed on this node, so there is nothing to update"),
             ));
         }
-        Held::Native => {
+        Some(BundleRecord { lane: None, .. }) => {
             return Err(ryeos_app::handler_error::typed_refusal(
                 "bundle_name_held_by_native_lane",
                 409,
@@ -910,7 +874,9 @@ fn judge_update_held(
                 ),
             ));
         }
-        Held::Laned(marker) => marker,
+        Some(BundleRecord {
+            lane: Some(marker), ..
+        }) => marker,
     };
     let refused = |refusal: ryeos_bundle::update::UpdateRefusal| {
         ryeos_app::handler_error::typed_refusal(refusal.code(), 409, refusal.to_string())
@@ -952,9 +918,9 @@ fn judge_update_on_node(
     let trust = &state.engine.node_trust_store;
     let app_root = &state.config.app_root;
     refuse_core_name(name)?;
-    let held = lane_update::held_registration(app_root, trust, name).map_err(classify)?;
+    let registration = lane_update::registration_of(app_root, trust, name).map_err(classify)?;
     let dependents = lane_update::installed_dependents(app_root, trust, name).map_err(classify)?;
-    judge_update_held(held, name, target, &dependents, update)
+    judge_update_held(registration, name, target, &dependents, update)
 }
 
 /// Refuse an update whose version, read from the target's own manifest, would
@@ -1072,84 +1038,6 @@ fn precheck_pull_name(
         ));
     }
     Ok(())
-}
-
-/// Whether this node would admit a bundle manifest `fingerprint` signed as a
-/// new registration: a signer the node trusts for bundle manifests, and not a
-/// retired one, whose key verifies only what the node already held. The plan,
-/// the pull and an update's apply all ask this, so none of them picks a
-/// bundle that a new registration then refuses.
-pub(crate) fn publisher_admitted(trust: &TrustStore, fingerprint: &str) -> bool {
-    !trust.is_retired(fingerprint) && trust.admits_bundle_signer(fingerprint, "bundle_manifest")
-}
-
-/// The publisher's key is one this node pins and has not revoked. A key the
-/// registry revoked is refused first, as revoked: its record is kept but it
-/// is no longer a signer, so the unpinned refusal (which names a pin command)
-/// would send the operator the wrong way.
-pub(crate) fn check_publisher_pinned(
-    trust: &TrustStore,
-    manifest: &PublicationManifest,
-) -> Result<(), PullRefusal> {
-    let fingerprint = publisher_fingerprint(manifest);
-    if trust
-        .signer(fingerprint)
-        .is_some_and(|record| record.status == ryeos_engine::trust::SignerStatus::Revoked)
-    {
-        return Err(PullRefusal::PublisherRevoked {
-            fingerprint: fingerprint.to_owned(),
-        });
-    }
-    // A pull is a new registration: a retired publisher verifies what the
-    // node already holds, but nothing it signs is admitted afresh.
-    if trust.is_retired(fingerprint) {
-        return Err(PullRefusal::PublisherRetired {
-            fingerprint: fingerprint.to_owned(),
-        });
-    }
-    if publisher_admitted(trust, fingerprint) {
-        Ok(())
-    } else {
-        Err(PullRefusal::PublisherUnpinned {
-            fingerprint: fingerprint.to_owned(),
-        })
-    }
-}
-
-/// The publisher may stand behind the bundle manifest's exact content: not
-/// revoked, and not revoked in a pinned principal record without a vouch for
-/// this digest.
-pub(crate) fn check_manifest_standing(
-    trust: &TrustStore,
-    manifest: &PublicationManifest,
-) -> Result<(), PullRefusal> {
-    trust
-        .signer_standing(
-            publisher_fingerprint(manifest),
-            &manifest.bundle_manifest_digest,
-        )
-        .map_err(|refusal| PullRefusal::SignerStanding {
-            refusal,
-            what: "the bundle manifest".to_owned(),
-        })
-}
-
-/// Every signer in a verified tree may stand behind what it signed: the
-/// bundle manifest and each item are judged by their own content hash, so a
-/// vouch for one covers no other.
-pub(crate) fn check_tree_standing(
-    tree: &std::path::Path,
-    trust: &TrustStore,
-) -> Result<(), PullRefusal> {
-    ryeos_bundle::signer_standing::audit_tree_signers(tree, trust).map_err(|refusal| {
-        PullRefusal::SignerStanding {
-            what: format!(
-                "{} with content hash {}",
-                refusal.path, refusal.content_hash
-            ),
-            refusal: refusal.refusal,
-        }
-    })
 }
 
 /// The manifest as the export shape the shared limits and materialisation
@@ -1722,12 +1610,9 @@ struct RegistryResolved {
 
 /// An index entry as the planner reads it.
 fn plan_entry(entry: &IndexEntry) -> ryeos_bundle::dependency_plan::PlanEntry {
-    use ryeos_bundle::dependency_plan::{PlanEntry, PlanLane};
+    use ryeos_bundle::dependency_plan::PlanEntry;
     PlanEntry {
-        lane: match entry.lane {
-            IndexLane::Publication => PlanLane::Publication,
-            IndexLane::Native => PlanLane::Native,
-        },
+        lane: entry.lane,
         name: entry.name.clone(),
         version: entry.version.clone(),
         record_hash: entry.record_hash.clone(),
@@ -1755,38 +1640,13 @@ async fn resolve_through_registry(
         )));
     }
     let app_root = &state.config.app_root;
-    let pin =
-        crate::registry_pin::load_registry_pin(app_root, registry).map_err(registry_refusal)?;
-    let origin = parse_origin(&pin.url, allow_internal)
-        .map_err(refuse)?
-        .origin()
-        .ascii_serialization();
-
-    // The pinned fingerprint decides which key the index must verify under.
-    let (key_doc, node_key) = fetch_node_key(http, &origin, &pin.node_fingerprint)
-        .await
-        .map_err(refuse)?;
-    let index_url = format!("{origin}/published/index");
-    let bytes = http
-        .get_bounded(&index_url, MAX_INDEX_BYTES)
-        .await
-        .map_err(refuse)?
-        .ok_or_else(|| {
-            refuse(PullRefusal::FetchFailed(format!(
-                "GET {index_url} answered more than {MAX_INDEX_BYTES} bytes"
-            )))
-        })?;
-    let index: ServedIndex = serde_json::from_slice(&bytes).map_err(|error| {
-        index_refusal(ryeos_engine::trust::IndexRefusal::Malformed(format!(
-            "the index does not parse: {error}"
-        )))
-    })?;
-    // Staleness comes only from the index's own signed times, never from an
-    // HTTP header.
-    index
-        .verify(&node_key, lillux::time::unix_secs_now())
-        .map_err(index_refusal)?;
-    let digest = index.body.entries_digest().map_err(index_refusal)?;
+    let index_fetch::VerifiedIndex {
+        pin,
+        origin,
+        key_doc,
+        index,
+        digest,
+    } = index_fetch::fetch_verified_index(http, state, registry, allow_internal).await?;
     crate::registry_pin::admit_index(app_root, registry, index.body.sequence, &digest)
         .map_err(registry_refusal)?;
 
@@ -1897,12 +1757,11 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    // The URL is fetched by the node, so the service is the operator's alone,
-    // judged before anything is fetched; `operator_caller` then also refuses a
-    // forwarded request, which a publication pull never accepts.
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
-        .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
-    super::publication::operator_caller(&ctx, &state)?;
+    // The gate judged the capability, and `pull.internal` for
+    // `allow_internal: true`, before anything is fetched. A pull admits only
+    // a publisher the node already trusts, never adds trust, and installs
+    // nothing, so any holder may pull.
+    refuse_forwarded(&ctx)?;
     let refuse = PullRefusal::into_handler_error;
 
     match req.form().map_err(refuse)? {
@@ -2082,12 +1941,16 @@ async fn pull_publication(
         check_entry_against_publication(&indexed.entry, &verified).map_err(refuse)?;
     }
     let bundle_name = verified.manifest.bundle_name.clone();
-    super::bundle_install::validate_name(&bundle_name)
+    ryeos_node::bundle_install::validate_name(&bundle_name)
         .map_err(|error| refuse(PullRefusal::Malformed(format!("{error:#}"))))?;
 
     // 4. Trust is the node's own: refuse before any blob moves.
-    check_publisher_pinned(&state.engine.node_trust_store, &verified.manifest).map_err(refuse)?;
-    check_manifest_standing(&state.engine.node_trust_store, &verified.manifest).map_err(refuse)?;
+    check_signer_standing(
+        &state.engine.node_trust_store,
+        Some(&verified.manifest),
+        None,
+    )
+    .map_err(|refusal| refuse(PullRefusal::Standing(refusal)))?;
     let response = export_response(&verified.manifest);
     validate_export_response(&response, &bundle_name)
         .map_err(|error| refuse(PullRefusal::BlobMismatch(format!("{error:#}"))))?;
@@ -2223,7 +2086,12 @@ async fn pull_publication(
                 origin: format!("publication:{}", target.id),
                 publication_record_hash: Some(pins.expect.clone()),
                 pinned_node: Some(pins.node.clone()),
-                manifest_hash: Some(verified.served.record.root.manifest_hash.clone()),
+                manifest_hash: verified
+                    .served
+                    .record
+                    .root
+                    .bundle_export_manifest_hash()
+                    .map(str::to_owned),
                 index_sequence: indexed.as_ref().map(|indexed| indexed.sequence),
             },
             evidence,
@@ -2284,5 +2152,31 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     },
 };
 
+mod index_fetch;
+pub(crate) mod registry_index;
+#[cfg(test)]
+mod registry_index_tests;
+
 #[cfg(test)]
 mod tests;
+
+/// A forwarded or delegated request is refused before anything is fetched.
+/// It is a caller-kind branch: it stays here until the request's forwarded
+/// or delegated fact becomes a condition on the pull capability.
+fn refuse_forwarded(ctx: &HandlerContext) -> HandlerResult<()> {
+    ctx.require_verified()?;
+    if ctx.authenticated_origin_site_id.is_some() || ctx.delegated_via.is_some() {
+        return Err(HandlerError::Structured {
+            code: PULL_FORWARDED_REFUSED.to_owned(),
+            status: 403,
+            body: json!({
+                "code": PULL_FORWARDED_REFUSED,
+                "error": "a bundle is pulled only by a request made on this node, not by a forwarded or delegated one",
+            }),
+        });
+    }
+    Ok(())
+}
+
+/// The code of a forwarded or delegated pull's refusal.
+pub const PULL_FORWARDED_REFUSED: &str = "pull_forwarded_refused";

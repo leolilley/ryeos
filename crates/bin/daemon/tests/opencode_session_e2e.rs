@@ -77,9 +77,8 @@ const ENVIRONMENT_NAMED_FIELDS: &[&str] = &[
     "configuration.process_environment",
 ];
 
-/// The one delivered secret the fixture environment adds: the shipped
-/// environment declares the delivered-secret credential contract but names no
-/// secret, so a node can only start the session once an environment names one.
+/// The one delivered secret the fixture environment delivers in place of the
+/// shipped environment's: the fixture's credential activation names this one.
 const SECRET_NAME: &str = "OPENCODE_DOUBLE_TOKEN";
 
 /// The double's one session id.
@@ -123,8 +122,16 @@ fn fixture_environment_body() -> Result<String> {
     document["worker_ref"] = Yaml::from(WORKER_REF);
     document["external_content"] = Yaml::Sequence(Vec::new());
     document["configuration"]["executable_search"] = Yaml::Sequence(Vec::new());
-    document["configuration"]["process_environment"][SECRET_NAME] =
-        serde_yaml::from_str(&format!("{{kind: delivered_secret, name: {SECRET_NAME}}}"))?;
+    let variables = document["configuration"]["process_environment"]
+        .as_mapping_mut()
+        .ok_or_else(|| anyhow::anyhow!("shipped process environment is not a mapping"))?;
+    // The fixture's credential activation delivers one secret, so the secrets
+    // the shipped environment names give way to it.
+    variables.retain(|_, value| value["kind"].as_str() != Some("delivered_secret"));
+    variables.insert(
+        Yaml::from(SECRET_NAME),
+        serde_yaml::from_str(&format!("{{kind: delivered_secret, name: {SECRET_NAME}}}"))?,
+    );
     Ok(serde_yaml::to_string(&document)?)
 }
 
@@ -646,6 +653,17 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
         [&first_turn, &second_turn],
     );
 
+    // The depth the shipped item declares, and what the daemon counted when
+    // the session settled, from the events read back above.
+    let declared_depth = shipped_document(SHIPPED_WORKER)?["recording_depths"][0]["depth"]
+        .as_str()
+        .context("the shipped worker declares no recording depth")?
+        .to_owned();
+    let typed_read_back = events
+        .iter()
+        .filter(|(_, kind, _)| ryeos_app::recording_observation::is_typed_effect(kind))
+        .count() as u64;
+
     daemon.kill_daemon().await?;
     let store = open_daemon_state(&daemon.state_path)?;
     let session = store
@@ -684,6 +702,23 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
             ),
         ]
     );
+    let settled = store
+        .get_thread(&chain_root_id)?
+        .context("the session's thread is gone")?;
+    let recorded = settled
+        .recording_depth
+        .context("the settled session recorded no depth")?;
+    assert_eq!(recorded.declared, declared_depth, "{recorded:?}");
+    assert_eq!(recorded.declared, "structured");
+    // A structured depth is only honest if typed actions were counted: the
+    // three commands (start and two turns) each leave committed, contacting
+    // and settled, and the daemon counted at least what the chain read back.
+    assert!(
+        recorded.observed.typed_events >= typed_read_back && typed_read_back >= 9,
+        "declared structured but observed {:?}; read back {typed_read_back} typed events",
+        recorded.observed
+    );
+    assert!(recorded.observed.typed_events <= recorded.observed.stored_events);
     Ok(())
 }
 
@@ -846,10 +881,14 @@ fn fixtures_differ_from_the_shipped_items_only_in_named_fields() -> Result<()> {
         Yaml::from("worker:opencode-session-double/hosted")
     );
     assert_eq!(environment["external_content"], Yaml::Sequence(Vec::new()));
-    // The environment keeps every shipped process variable and adds only the
-    // one delivered secret.
+    // The environment keeps every shipped process variable that is not a
+    // delivered secret and delivers only the one secret its activation names.
     let mut shipped_variables =
         shipped_document(SHIPPED_ENVIRONMENT)?["configuration"]["process_environment"].clone();
+    shipped_variables
+        .as_mapping_mut()
+        .expect("shipped process environment is a mapping")
+        .retain(|_, value| value["kind"].as_str() != Some("delivered_secret"));
     shipped_variables[SECRET_NAME] =
         serde_yaml::from_str(&format!("{{kind: delivered_secret, name: {SECRET_NAME}}}"))?;
     assert_eq!(

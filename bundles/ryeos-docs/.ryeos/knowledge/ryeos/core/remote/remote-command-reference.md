@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:00Z:f34b77d181fe335eec9bf166d88daa5761e9eaf5a93c05022ac3ad5aedb6f93b:ed25519.kMhDh0ME8bKnM8cV01A00WdvitPe4lKxtg1eIEBbhCb3Bz34NwBNuIOlwePjJudLWlufKcUYMVvfmfHp6eOAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-25T15:48:36Z:e3ca267a2d215307cd63700bfceb9996fb3cc985897db99bbeb487ffafad9beb:ed25519.EQQwwaY3oW4gYb0sQEEX6NcXWcSxFDbAkwqPH2v3Nf+n+x2QucPqIGBme8rN9zhmdn3ZJyBQFy72lt8WdztDCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -52,7 +52,7 @@ call made by the node itself is signed by the node key alone.
 | `ryeos remote doctor` | `ryeos.execute.service.remote/doctor` | signed auth probe; project status if `--project` is supplied, both only after the complete configured identity matches | `GET /health`, `GET /public-key`, then `GET /threads?limit=1` and optionally `POST /project/status` only on an exact identity match |
 | `ryeos remote authorize` | `ryeos.execute.service.remote/admin` | `ryeos.execute.service.identity/authorize-key` | `POST /authorize-key` |
 | `ryeos remote revoke` | `ryeos.execute.service.remote/admin` | `ryeos.execute.service.identity/revoke-key` | `POST /revoke-key` |
-| `ryeos remote push` / `service:remote/push` | `ryeos.execute.service.remote/push` | `ryeos.execute.service.objects/has`, `ryeos.execute.service.objects/put`, `ryeos.execute.service.system/push-head` | `GET /ingest-ignore`, `POST /objects/has`, `POST /objects/put`, `POST /push-head` |
+| `ryeos remote push` / `service:remote/push` | `ryeos.execute.service.remote/push` | `ryeos.execute.service.objects/has`, `ryeos.execute.service.objects/put`, `ryeos.execute.service.system/push-head`, `ryeos.execute.service.system/sync-table` | `GET /ingest-ignore`, `GET /sync-table`, `POST /objects/has`, `POST /objects/put`, `POST /push-head` |
 | `ryeos remote reconcile-project-head` | `ryeos.execute.service.remote/reconcile-project-head` | the delegating operator: push scopes; peer node: `ryeos.execute.service.objects/closure/get` | `POST /objects/put`, `POST /objects/closure/get`, `POST /objects/has`, `POST /push-head` |
 | `ryeos remote pull` | `ryeos.execute.service.remote/pull` | `ryeos.execute.service.objects/get` (reads are scoped to the `root` the command names; `objects/get-any` is operator-only and never granted to a peer) | `POST /objects/has`, `POST /objects/get` |
 | `ryeos remote execute` | `ryeos.execute.service.remote/admin` | push scopes + `ryeos.execute.service.objects/get` + caps required by the executed item | `GET /ingest-ignore`, `POST /objects/has`, `POST /objects/put`, `POST /push-head`, `POST /execute`, `POST /objects/get` |
@@ -93,6 +93,14 @@ Notes:
 - `remote.admin` is a **local** umbrella capability for high-impact
   remote orchestration commands. It is not automatically sent to the
   target daemon and does not replace remote authorized-key scopes.
+- `remote push` reads the remote's sync table first and sends only the roots of
+  this node's table the remote also has. Each root it drops is reported in the
+  result's `left_out` as `receiver_lacks_root` (the remote has no such root) or
+  `receiver_root_shape_differs` (it has the root as a file or directory the other
+  way). The optional `strict` argument (`true`) refuses the push instead, with
+  `remote_sync_root_missing` naming the roots, before anything is uploaded. A
+  remote that is outside its own table refuses a root at `push-head` with
+  `project_root_not_in_sync_table`.
 - `outbound_principal` on `service:remote/push` and `service:remote/run` is
   `delegated` (the caller under its signed delegation, the default) or `node`
   (the source node key alone, the default when the caller is the node itself).
@@ -248,10 +256,10 @@ publication`) and the time it was issued, signs it with the node key it
 holds, and returns it: the signed document is the `yaml` field of the reply,
 and `descriptor_id` is its content hash (`sha256:<hex>` of the signed text). The descriptor's `vault_fingerprint` is written tagged (`sha256:<hex>`), and the live `/public-key` answer writes the same tagged form: there is one form on the wire, and a peer that answers a bare fingerprint does not match a pin.
 With `--issue` the daemon also keeps the document as the one `GET
-/published/node` serves to anyone without a key. The route is off unless the
-node's signed `public_routes` policy names `published/node` (off, it answers as
-a path that is not a route), and answers `node_descriptor_not_issued` until a
-descriptor is issued. That route only reads the stored document; it never
+/published/node` serves to anyone without a key. The route serves only where
+the node's no-key role holds `ryeos.read.published.node` (the shipped no-key
+role does not; without it the route answers `missing_required_capability`, naming it),
+and answers `node_descriptor_not_issued` until a descriptor is issued. That route only reads the stored document; it never
 signs. A descriptor grants nothing: a reader still verifies every signature
 itself, and `serves` and `protocol_versions` are advice.
 

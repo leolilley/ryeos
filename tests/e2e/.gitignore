@@ -140,6 +140,7 @@ __pycache__/
 !browser-smoke/smoke.sh
 !browser-smoke/smoke.mjs
 !browser-smoke/frame-check.mjs
+!browser-smoke/page-origin-check.mjs
 !development-toolchain-stage0/Cargo.toml
 !development-toolchain-stage0/README.md
 !development-toolchain-stage0/probe.sh
