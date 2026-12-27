@@ -8,7 +8,7 @@ run; the separate installed Cargo evidence is in `../development-cargo/`.
 
 This tiny, dependency-free Rust workspace exercises a build script, generated
 source, a procedural macro, native C compilation/archive/linkage, a Rust test
-and a child executable. Its C file is test input, not a RyeOS/compiler adapter.
+and a child executable. Its C file is test input, not a ryeos/compiler adapter.
 
 After full artifact verification/materialization, run the exact publisher with
 network disabled, the platform read-only at `/ryeos/realizations/platform`, and
