@@ -179,7 +179,8 @@ async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result
     .with_context(|| format!("{item_ref} timed out"))??;
     ensure!(
         status.is_success(),
-        "{item_ref} failed: {status}: {response}"
+        "{item_ref} failed: {status}: {response}\nnode log tail:\n{}",
+        h.stderr_tail(40)
     );
     response
         .get("result")
@@ -678,6 +679,49 @@ async fn no_project_identity_refused_typed() -> Result<()> {
     scenario
         .require_refused(&scenario.head1, IDENTITY_ABSENT, "a superseded snapshot")
         .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_live_write_finds_no_binding() -> Result<()> {
+    // A launch of the live checkout (a pinned capture of the files on disk,
+    // with no pushed snapshot) states no project identity the node
+    // established, so the project's binding is never found for it: the
+    // identity is the one admission set, never the caller's.
+    let scenario = Scenario::start(None).await?;
+    // The live checkout carries the Tool the pushed heads carry.
+    let tool_dir = std::path::Path::new(&scenario.live_path).join(".ryeos/tools/test");
+    std::fs::create_dir_all(&tool_dir)?;
+    std::fs::copy(
+        scenario
+            .source
+            .path()
+            .join(".ryeos/tools/test/product-reader.py"),
+        tool_dir.join("product-reader.py"),
+    )?;
+    let mut policy = ExecutionPolicy::local_pinned_capture(ExecutionResponse::Wait);
+    policy.environment = ExecutionEnvironmentPolicy::None;
+    policy.validate()?;
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(120),
+        scenario.h.post_json(
+            "/execute",
+            json!({
+                "item_ref": TOOL_REF, "project_path": scenario.live_path, "ref_bindings": {},
+                "parameters": {}, "execution_policy": policy,
+            }),
+        ),
+    )
+    .await
+    .context("live launch timed out")??;
+    ensure!(
+        !(status.is_success() && completed(&body)),
+        "a live launch must not run on the project binding: {status}: {body}"
+    );
+    ensure!(
+        refusal_code(&body).as_deref() == Some(IDENTITY_ABSENT),
+        "a live launch finds no project identity: {status}: {body}"
+    );
     Ok(())
 }
 
