@@ -30,13 +30,11 @@ fn caller(state: &AppState) -> Ed25519SigningKey {
         .clone()
 }
 
-/// A granter that is not the caller and still holds what it passes on: the
-/// node's operator.
-fn someone_else(state: &AppState) -> String {
-    let operator =
-        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-            .expect("the fixture's operator key");
-    format!("fp:{}", operator.fingerprint())
+/// A granter that is not the caller and names no key of this node: a grant it
+/// signed for stands on its own (it was admitted), so nothing about the
+/// granter is judged beyond its name.
+fn someone_else(_state: &AppState) -> String {
+    format!("fp:{}", "a".repeat(64))
 }
 
 fn caller_principal(state: &AppState) -> String {
@@ -108,7 +106,11 @@ fn plant(state: &AppState, seed: u8, granted_by: &str) -> String {
         &GrantTerms {
             expires_at: GrantExpiry::At(4_000_000_000),
             authorized_by: AuthorizedBy::principal_request(granted_by, None),
-            issued: Issuance::for_tests(granted_by),
+            issued: if granted_by == someone_else(state) {
+                Issuance::admission(ryeos_node_runtime::grant_body::test_identity(), "fixture")
+            } else {
+                Issuance::for_tests(granted_by)
+            },
         },
         state.identity.signing_key(),
     )
