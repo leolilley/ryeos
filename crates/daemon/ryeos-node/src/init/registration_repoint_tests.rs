@@ -186,3 +186,20 @@ fn a_registration_changed_since_the_completion_pinned_it_refuses() {
     // A node with no completion has nothing to compare with.
     assert_eq!(node.plan(&[], None).unwrap().len(), 1);
 }
+
+#[test]
+fn a_registration_that_is_not_utf_8_refuses_by_name() {
+    let node = Node::new();
+    node.install("later");
+    node.register("later", &node.old("later"), &node.key);
+    std::fs::write(
+        node.root.join(".ryeos/node/bundles/binary.yaml"),
+        [0xff, 0xfe, 0x00, 0x80],
+    )
+    .unwrap();
+    let before = node.registrations();
+    let refused = format!("{:#}", node.plan(&[], None).unwrap_err());
+    assert!(refused.contains("'binary'"), "{refused}");
+    assert!(refused.contains("not valid UTF-8"), "{refused}");
+    assert_eq!(node.registrations(), before);
+}

@@ -64,8 +64,13 @@ pub(super) fn plan(
         }
         let bytes = lillux::read_regular_file_bounded_no_follow(&file, MAX_REGISTRATION_BYTES)
             .with_context(|| format!("read the registration of bundle '{name}'"))?;
+        // Init cannot tell whether a registration it cannot read names the old
+        // directory, so it refuses it by name.
         let Ok(text) = std::str::from_utf8(&bytes) else {
-            continue;
+            bail!(
+                "the registration of bundle '{name}' is not valid UTF-8, so init cannot tell whether it names the old directory; remove {} and install the bundle again",
+                file.display()
+            );
         };
         let body = verified_body(text, node_public, node_fingerprint);
         let Some(path) = body
