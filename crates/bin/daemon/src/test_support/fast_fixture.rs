@@ -168,10 +168,16 @@ pub enum FastFixtureProfile {
     /// The shipped `bundle-source` composition: Core and the bundle-source
     /// bundle.
     BundleSource,
+    /// Any shipped profile, named by its file stem, initialized under the
+    /// named host class it declares. Its bundles are its own `exact_bundles`.
+    Authored {
+        name: &'static str,
+        host_class: &'static str,
+    },
 }
 
 impl FastFixtureProfile {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Core => "core",
             Self::CoreScheduling => "core-scheduling",
@@ -181,6 +187,7 @@ impl FastFixtureProfile {
             Self::Development | Self::DevelopmentHosted => "development",
             Self::ReleaseAuthority => "release-authority",
             Self::BundleSource => "bundle-source",
+            Self::Authored { name, .. } => name,
         }
     }
 
@@ -196,7 +203,8 @@ impl FastFixtureProfile {
             | Self::Development
             | Self::DevelopmentHosted
             | Self::ReleaseAuthority
-            | Self::BundleSource => authored_exact_bundles(self.name()),
+            | Self::BundleSource
+            | Self::Authored { .. } => authored_exact_bundles(self.name()),
         }
     }
 
@@ -222,6 +230,14 @@ impl FastFixtureProfile {
                     declared.join(", ")
                 );
                 Ok("local")
+            }
+            Self::Authored { name, host_class } => {
+                anyhow::ensure!(
+                    declared.contains(&host_class),
+                    "profile {name} declares no {host_class} host class; it declares {}",
+                    declared.join(", ")
+                );
+                Ok(host_class)
             }
             _ => fixture_host_class(declared),
         }
@@ -1110,6 +1126,15 @@ pub fn register_bundle_source_composition(state_path: &Path, fixture: &FastFixtu
         fixture,
         &authored_exact_bundles("bundle-source")?,
     )
+}
+
+/// Register every bundle selected by the named authored profile.
+pub fn register_authored_composition(
+    state_path: &Path,
+    fixture: &FastFixture,
+    profile: &str,
+) -> Result<()> {
+    register_composition(state_path, fixture, &authored_exact_bundles(profile)?)
 }
 
 fn register_composition(
