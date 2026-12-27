@@ -4022,7 +4022,7 @@ jobs:
           sudo -n chown nobody:nogroup /var/log/lillux-host-service
           stat -c '%n %U:%G %a' /var/log/lillux-host-service
 
-      # Ubuntu 24.04 and 26.04 runners restrict unprivileged user namespaces
+      # Ubuntu 24.04 and 26.04 restrict unprivileged user namespaces
       # (kernel.apparmor_restrict_unprivileged_userns=1). A throwaway image at a
       # root-owned path installs its own profile through the writer host setup
       # uses, then shows, as the unprivileged runner user: before the profile a
@@ -4035,9 +4035,14 @@ jobs:
         run: |
           set -euo pipefail
           echo "kernel: $(uname -r)"
-          restricted="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)"
-          echo "kernel.apparmor_restrict_unprivileged_userns: $restricted"
-          [ "$restricted" = 1 ] || { echo "this runner does not restrict user namespaces: nothing to prove" >&2; exit 1; }
+          # The runner preparation switched the restriction off for the rest of
+          # the job; this step puts the stock value back and restores the
+          # prepared one when it ends.
+          before="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)"
+          echo "kernel.apparmor_restrict_unprivileged_userns after runner preparation: $before"
+          [ "$before" != absent ] || { echo "this kernel has no AppArmor user namespace restriction: nothing to prove" >&2; exit 1; }
+          trap 'sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns="$before"' EXIT
+          sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
           [ -e /sys/kernel/security/apparmor/features/namespaces/userns_create ] || { echo "AppArmor does not mediate user namespace creation here" >&2; exit 1; }
           cargo build -p lillux --example userns_profile_smoke
           for name in userns-smoke userns-twin; do
