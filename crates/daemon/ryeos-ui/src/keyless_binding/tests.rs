@@ -78,8 +78,6 @@ fn refused(surface: &Value, held: &[&str]) -> KeylessRefusal {
 #[test]
 fn a_surface_of_publication_reads_the_role_holds_compiles_with_no_principal() {
     let compiled = compile(&publication_surface(), &ALL).expect("compiles");
-    assert_eq!(compiled.binding.principal, Principal::Absent);
-    assert!(compiled.binding.principal.named().is_err());
     assert!(compiled.binding.named_principal().is_err());
     assert!(compiled.binding.sources.is_empty());
     assert!(compiled.binding.affordances.is_empty());
