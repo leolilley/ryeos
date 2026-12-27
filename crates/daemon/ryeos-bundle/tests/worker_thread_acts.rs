@@ -147,12 +147,13 @@ fn a_decline_that_takes_a_reason_states_its_limit_and_one_that_takes_none_states
     for item in [
         with_decline(json!({"reason": "next_prompt", "max_chars": 280})),
         with_decline(json!({"reason": "in_reply", "max_chars": 1})),
+        with_decline(json!({"reason": "in_reply", "max_chars": 100000})),
         with_decline(json!({"reason": "none"})),
     ] {
         assert_eq!(refusal_paths(&contract, &item), Vec::<String>::new());
     }
-    // The limit is bounded either side.
-    for limit in [0, 4097] {
+    // The limit is at least one character.
+    for limit in [0, -3] {
         let item = with_decline(json!({"reason": "next_prompt", "max_chars": limit}));
         assert!(
             !refusal_paths(&contract, &item).is_empty(),

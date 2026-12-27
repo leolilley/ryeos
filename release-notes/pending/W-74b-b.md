@@ -5,4 +5,4 @@ A worker item's `decline` block may now state `max_chars`, and an item whose dec
 Detector: a worker item whose `decline` block names `in_reply` or `next_prompt` without `max_chars`, or `none` with it, is refused when the bundle loads.
 
 Operator steps:
-- Check that any worker item of your own with a `decline` that takes a reason states `max_chars` (1 to 4096), then re-sign it.
+- Check that any worker item of your own with a `decline` that takes a reason states `max_chars` (at least 1), then re-sign it.

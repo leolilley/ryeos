@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-27T19:59:40Z:b2b880ace186a56af69151f3f5acf2dea52083ab8a5bd5d48b56826698f40d77:ed25519.jHc2yXjtWEraUJaDw3Yz1qS0ZNRXFYlo8Hsz583Xpx1v6gHMBmswvTwCTza4GdN0+CJ0woX9H7IlCEQD81GiDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T21:24:36Z:f2324544591fae081d2d60497c65c1702d6bd3e2236c4686984fc2a4e9a5c58f:ed25519.OnUiQMv2pH87B8UBziK76DMq6swQmadxZp2N9mMM9Nv/0PIQzzR6b4yCwLNoO44j9ExHylS4I3a2Y4CefpxoCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/worker_execution"
 inventory_policy:
   admission:
@@ -106,7 +106,10 @@ composed_value_contract:
                     rules:
                       - { kind: required_when, field: max_chars, sibling: reason, values: [in_reply, next_prompt] }
                       - { kind: forbidden_when, field: max_chars, sibling: reason, values: [none] }
-                      - { kind: integer_range, field: max_chars, minimum: 1, maximum: 4096 }
+                      # At least one character; no upper bound is imposed here:
+                      # the limit is the item's own signed number (the range's
+                      # top is the widest whole number the contract can state).
+                      - { kind: integer_range, field: max_chars, minimum: 1, maximum: 9223372036854775807 }
     requires: {type: single, prim: mapping}
   optional:
     description: {type: single, prim: string}

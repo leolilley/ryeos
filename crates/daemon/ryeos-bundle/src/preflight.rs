@@ -3401,10 +3401,10 @@ optional: {}
     }
 
     #[test]
-    fn a_decline_limit_is_admitted_inside_its_range_and_refused_outside_it() {
+    fn a_decline_limit_is_admitted_from_one_character_up_and_refused_below() {
         admit_with_decline(serde_json::json!({"reason": "next_prompt", "max_chars": 200}))
             .expect("a stated limit loads");
-        for bad in [0, 4097] {
+        for bad in [0, -1] {
             let err =
                 admit_with_decline(serde_json::json!({"reason": "next_prompt", "max_chars": bad}))
                     .expect_err("a limit outside its range is refused");

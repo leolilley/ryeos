@@ -171,6 +171,58 @@ async fn a_decision_naming_another_option_set_is_refused_typed_through_the_route
     assert_eq!(stored_state(&seed, &approval.approval_id), "pending");
 }
 
+/// What the chain holds of the kinds a decision writes.
+fn decision_events(seed: &Seeded) -> usize {
+    let wanted = [
+        "hosted_approval.decision_reserved".to_owned(),
+        ryeos_state::event_types::ACT_QUEUED.to_owned(),
+    ];
+    seed.state
+        .state_store
+        .replay_events_of_types(seed.root, None, None, 50, 1 << 20, Some(&wanted))
+        .unwrap()
+        .events
+        .len()
+}
+
+#[tokio::test]
+async fn a_reason_the_thread_cannot_take_is_refused_typed_through_the_route_and_writes_nothing() {
+    let seed = seeded("T-approval-reason-refused");
+    let approval = create_pending_approval(&seed.state, seed.root, &seed.pending, "request-one");
+    let before = decision_events(&seed);
+    // The seeded thread sealed no decline block: it takes no reason. (The
+    // same refusal point, with a block that takes one, is the limit: a longer
+    // reason is refused there and never cut.)
+    let mut params = resolve_params(&seed, &approval);
+    params["reason"] = json!("use the other file");
+    let error = call(
+        &seed.state,
+        &seed.owner,
+        "worker-executions.resolve-approval",
+        params,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal(&error), ("decline_reason_not_taken", 409));
+    assert_eq!(stored_state(&seed, &approval.approval_id), "pending");
+    assert_eq!(decision_events(&seed), before);
+    // A reason on an accept is refused the same way.
+    let mut params = resolve_params(&seed, &approval);
+    params["accept"] = json!(true);
+    params["reason"] = json!("fine");
+    let error = call(
+        &seed.state,
+        &seed.owner,
+        "worker-executions.resolve-approval",
+        params,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal(&error), ("decline_reason_on_accept", 409));
+    assert_eq!(stored_state(&seed, &approval.approval_id), "pending");
+    assert_eq!(decision_events(&seed), before);
+}
+
 #[tokio::test]
 async fn a_second_decision_on_a_decided_approval_is_refused_typed_and_reaches_no_worker() {
     let seed = seeded("T-approval-decided-once");
