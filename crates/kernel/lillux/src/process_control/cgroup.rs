@@ -1873,6 +1873,7 @@ impl DelegatedCgroup {
             }
             return Err(format!("retire exact empty cgroup: {}", error));
         }
+        super::leaf_freed::notify();
         Ok(())
     }
 }

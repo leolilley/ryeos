@@ -22,6 +22,8 @@ pub const CONTROLLER_MEMLOCK_CEILING_BYTES: u64 = 256 * 1024 * 1024;
 /// still bounds it, and no host-wide maximum is raised.
 pub const CONTROLLER_NOFILE_SOFT_CEILING: u64 = 65_536;
 mod host_capability;
+mod leaf_freed;
+pub use leaf_freed::subscribe_leaf_freed;
 
 /// Whether a numeric process group still has members.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
