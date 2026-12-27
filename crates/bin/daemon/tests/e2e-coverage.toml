@@ -384,6 +384,9 @@ paths = ["tests/e2e/external-execution/support/signed_bundle.rs"]
 [tests.fleet_operator_key_e2e]
 authority = true
 
+[tests.operator_rotation_start_e2e]
+authority = true
+
 [tests.renamed_node_e2e]
 
 [tests.first_holder_rename_top_up_e2e]
