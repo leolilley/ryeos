@@ -21,6 +21,11 @@ use crate::exec::{
 use crate::secure_fs::{PinnedDirectory, PinnedRegularFile};
 use crate::time::MonotonicDeadline;
 
+mod pinned;
+
+pub use pinned::{DetachedPinnedRequest, spawn_pinned_detached};
+use pinned::pinned_command;
+
 pub struct SubordinateProcessRequest {
     pub cmd: String,
     pub argv0: Option<String>,
@@ -264,18 +269,8 @@ impl SubordinateProcess {
     /// the child before exec. The enclosing ryeos authority must still own
     /// descendants and settlement; this method owns only the direct child.
     pub fn spawn_pinned(mut request: PinnedSubordinateProcessRequest) -> Result<Self, String> {
-        request
-            .executable
-            .require_executable()
-            .map_err(|error| format!("{error:#}"))?;
-        let executable = request
-            .executable
-            .into_inherited_descriptor_path()
-            .map_err(|error| format!("{error:#}"))?;
-        let mut command = Command::new(executable.path());
-        request.inherited_fds.push(executable);
-        // The scrub hook precedes the descriptor-selected cwd hook.
-        let custody = prepare_subordinate_fork_custody(&mut command, &request.inherited_fds)?;
+        let (mut command, custody) =
+            pinned_command(request.executable, &mut request.inherited_fds)?;
         request
             .cwd
             .configure_command_cwd(&mut command)
