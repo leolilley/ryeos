@@ -85,7 +85,7 @@ fn session_for(state: &AppState, key: &str) -> (BrowserSession, Arc<AdmittedBind
     );
     Arc::make_mut(&mut launch.compiled_binding)
         .binding
-        .principal_id = key.to_string();
+        .principal = ryeos_ui::binding_principal::Principal::Named((key.to_string()).to_string());
     let (session_id, token) = test_state::mint_launch(state, launch);
     let ui = get_ui_state(state).expect("UI state");
     assert_eq!(

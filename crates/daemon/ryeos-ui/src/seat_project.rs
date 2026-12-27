@@ -60,7 +60,7 @@ pub(crate) fn resolve_for_binding(
             checkout: PathBuf::from(root),
         },
     };
-    let resolved = resolve_seat_project(state, &binding.principal_id, &subject)?;
+    let resolved = resolve_seat_project(state, binding.named_principal()?, &subject)?;
     Ok(to_wire(&resolved))
 }
 

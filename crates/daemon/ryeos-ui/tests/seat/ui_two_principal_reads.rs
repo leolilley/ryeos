@@ -131,7 +131,8 @@ pub(crate) fn seat_on(
     );
     Arc::make_mut(&mut launch.compiled_binding)
         .binding
-        .principal_id = principal.to_string();
+        .principal =
+        ryeos_ui::binding_principal::Principal::Named((principal.to_string()).to_string());
     launch.project_authority = Some(Arc::new(
         lillux::PinnedDirectory::open(&root)
             .expect("open seat checkout")
@@ -310,7 +311,12 @@ async fn call_core_read(
 ) -> anyhow::Result<serde_json::Value> {
     let reader = ryeos_ui::seat_auth::seat_thread_reader(&attachment)?;
     let ctx = HandlerContext::new(
-        attachment.compiled_binding.binding.principal_id.clone(),
+        attachment
+            .compiled_binding
+            .binding
+            .named_principal()
+            .unwrap()
+            .to_owned(),
         vec!["ui.read".into()],
         true,
     )
