@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-26T10:06:53Z:55ba554e57bae6375673d1cc72d9329c93d3564ed28cde7b79f67bed7266a40a:ed25519.xEnoc656uZxVYqFbgHLUD3+L1ee6oRD5RNi1q6AmKC8JJogewBxgpTj0FLj1dNt1u6bRtN7aFxRomMvM04XZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T01:52:51Z:37d753f72baf8badb0d92195049569bd5cc86315f6a04af5ee58aad878cb48ac:ed25519.fdX2a60SiiGUJU4hMETkQOVgCsQmxjkJs/XaMUPqFR5hlgM19guemsjTvYyDrwuN1EcwymPTGs3ehCLFLvAYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.registry-index
 owner:
@@ -22,7 +22,7 @@ capability_by_value:
 schema:
   registry: string?
   allow_internal: boolean?
-description: "Read what the pinned registry's signed index lists against what this node has installed, and what a pull of each entry would do now. The index is fetched and verified as a pull does, and checked against the highest index this node has seen, with the pull's refusals for one older than or forked from it; the read never advances that mark, stages nothing and fetches no publication. Each entry names the bundle, version, publisher, lane and record hash, what this node holds under the name (none, this record, another version, or a native install), and what a pull would do: fetch these bundles (with the requirements installed bundles already meet), already current, update from one version to another, or refuse with a typed code. A registry that does not answer is registry_not_reached, never an empty list; an index of more than 512 entries is refused."
+description: "Read what the pinned registry's signed index lists against what this node has installed, and what a pull of each entry would do now. The index is fetched and verified as a pull does, and checked against the highest index this node has seen, with the pull's refusals for one older than or forked from it; the read never advances that mark, stages nothing and fetches no publication. Each entry names the bundle, version, publisher, lane and record hash, what this node holds under the name (none, this record, another version, or a native install), and what a pull would do: fetch these bundles (with the requirements installed bundles already meet), already current, update from one version to another, or refuse with a typed code. A registry that does not answer, or whose index is over the fetch's size bound, is registry_not_reached, never an empty list. The item sets no count of its own: an ordinary caller receives every entry up to the disclosure ceiling, and an answer over max_result_bytes is refused as read_result_too_large."
 disclosure:
   principal:
     - "/registry"
@@ -48,5 +48,5 @@ disclosure:
     - "/entries/*/pull_would/met_by_installed/*/name"
     - "/entries/*/pull_would/met_by_installed/*/requires"
     - "/entries/*/pull_would/met_by_installed/*/installed_version"
-  max_items: 512
+  max_items: 16384
   max_result_bytes: 4194304
