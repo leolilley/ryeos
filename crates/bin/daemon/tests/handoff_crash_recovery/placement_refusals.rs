@@ -47,6 +47,16 @@ async fn restart_target_with_node_scopes(
     handoff.target.kill_daemon().await?;
     wait_for_state_lock_release(&handoff.target.state_path).await?;
     let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
+    // The writer refuses a fingerprint that already has a grant: take the
+    // source node's current grant away, then write the one this step wants.
+    let grant = handoff
+        .target
+        .state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node/auth/authorized_keys")
+        .join(format!("{}.toml", handoff.source_fixture.node_fp()));
+    std::fs::remove_file(&grant)
+        .with_context(|| format!("remove the source node's grant {}", grant.display()))?;
     authorize_remote_node(
         &handoff.target.state_path,
         &handoff.target_fixture,
