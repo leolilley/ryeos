@@ -11,15 +11,11 @@ fn words(tokens: &[&str]) -> Vec<String> {
 fn with_no_package_no_built_in_command_is_refused() {
     let package = PackageCommands::builtin_only();
     let share = std::path::Path::new("/nonexistent/share/ryeos");
-    let mut built_ins: Vec<Vec<String>> = crate::lifecycle_commands::local_command_descriptors()
-        .iter()
-        .map(|command| words(command.tokens))
-        .collect();
-    built_ins.extend([
+    let built_ins: Vec<Vec<String>> = vec![
         words(&["help"]),
         words(&["--help"]),
         words(&["help", "start"]),
-    ]);
+    ];
     assert!(!built_ins.is_empty(), "the built-in list is not empty");
     for command in &built_ins {
         refuse_package_verb_without_install(command, &package, Some(share))

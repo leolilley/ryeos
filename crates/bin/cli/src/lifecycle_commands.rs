@@ -99,19 +99,6 @@ pub(crate) struct ReportedLocalFailure(pub(crate) String);
 #[error("{0}")]
 struct LifecycleUsage(String);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LocalCommandDescriptor {
-    pub tokens: &'static [&'static str],
-    pub summary: &'static str,
-    pub category: &'static str,
-}
-
-const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[];
-
-pub fn local_command_descriptors() -> &'static [LocalCommandDescriptor] {
-    LOCAL_COMMANDS
-}
-
 #[derive(Parser, Debug)]
 #[command(
     name = "ryeos node host retire",
