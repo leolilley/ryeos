@@ -30,8 +30,10 @@ fn caller(state: &AppState) -> Ed25519SigningKey {
         .clone()
 }
 
-/// A fingerprint that names no key of this node.
-fn someone_else() -> String {
+/// A granter that is not the caller and names no key of this node: a grant it
+/// signed for stands on its own (it was admitted), so nothing about the
+/// granter is judged beyond its name.
+fn someone_else(_state: &AppState) -> String {
     format!("fp:{}", "a".repeat(64))
 }
 
@@ -109,7 +111,11 @@ fn plant(state: &AppState, seed: u8, granted_by: &str) -> String {
         &GrantTerms {
             expires_at: GrantExpiry::At(4_000_000_000),
             authorized_by: AuthorizedBy::principal_request(granted_by, None),
-            issued: Issuance::for_tests(granted_by),
+            issued: if granted_by == someone_else(state) {
+                Issuance::admission(ryeos_node_runtime::grant_body::test_identity(), "fixture")
+            } else {
+                Issuance::for_tests(granted_by)
+            },
         },
         state.identity.signing_key(),
     )
@@ -158,7 +164,7 @@ async fn a_holder_of_the_revoke_capability_revokes_a_grant_it_did_not_issue_and_
  {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = node();
-    let stranger = plant(&state, 90, &someone_else());
+    let stranger = plant(&state, 90, &someone_else(&state));
 
     hold(&state, &[HELD]);
     let refused = revoke(&state, &stranger, call(&state, "revoke-key", b"no", &["*"]))
@@ -194,7 +200,7 @@ async fn a_granter_revokes_its_own_grant_without_the_capability() {
 async fn renewing_needs_the_capability_or_being_the_granter_and_covering_what_the_grant_carries() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = node();
-    let stranger = plant(&state, 92, &someone_else());
+    let stranger = plant(&state, 92, &someone_else(&state));
 
     // Not the granter, no capability: refused naming it.
     hold(&state, &[HELD]);
