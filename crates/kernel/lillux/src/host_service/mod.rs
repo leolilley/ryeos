@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ControllerAccount, PinnedDirectory};
 
+pub mod apparmor;
 mod installation;
 mod resources;
 mod runit;

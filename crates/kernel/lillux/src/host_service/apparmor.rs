@@ -1,0 +1,120 @@
+//! The AppArmor profile that lets the node daemon image create user
+//! namespaces on a host that restricts them
+//! (`kernel.apparmor_restrict_unprivileged_userns=1`).
+//!
+//! The grant is exactly the `userns` rule, attached by path to the one pinned
+//! daemon image, under `flags=(unconfined)` so nothing else about the process
+//! changes. The profile is named from a digest of that path, a name and
+//! nothing more: AppArmor attaches by path, so the digest pins no content.
+
+use std::path::Path;
+
+use crate::Sha256Digest;
+
+/// Characters that would widen the attachment, end the path early or change
+/// how AppArmor reads it. A path holding any of them is refused rather than
+/// escaped.
+const REFUSED_CHARACTERS: &str = "*?[]{}^\"`\\,;#@";
+
+/// Why a daemon path cannot be written into a profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UsernsProfileRefusal {
+    /// The path is not valid UTF-8.
+    NotText,
+    /// The path is not absolute.
+    NotAbsolute,
+    /// The path holds a glob or special character, white space or a control
+    /// or non-ASCII character.
+    SpecialCharacter(char),
+}
+
+impl std::fmt::Display for UsernsProfileRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotText => write!(f, "the daemon path is not valid UTF-8"),
+            Self::NotAbsolute => write!(f, "the daemon path is not absolute"),
+            Self::SpecialCharacter(character) => write!(
+                f,
+                "the daemon path holds {character:?}, which AppArmor reads as more than a file name"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UsernsProfileRefusal {}
+
+/// The profile for one daemon image path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsernsProfile {
+    name: String,
+    text: String,
+}
+
+impl UsernsProfile {
+    /// The profile that grants user namespace creation to `daemon` alone.
+    pub fn for_daemon(daemon: &Path) -> Result<Self, UsernsProfileRefusal> {
+        let path = daemon.to_str().ok_or(UsernsProfileRefusal::NotText)?;
+        if !path.starts_with('/') {
+            return Err(UsernsProfileRefusal::NotAbsolute);
+        }
+        if let Some(refused) = path
+            .chars()
+            .find(|c| !c.is_ascii_graphic() || REFUSED_CHARACTERS.contains(*c))
+        {
+            return Err(UsernsProfileRefusal::SpecialCharacter(refused));
+        }
+        let path_digest = Sha256Digest::of(path.as_bytes()).to_bare_hex();
+        let name = format!("ryeos-userns-{}", &path_digest[..16]);
+        let text = format!(
+            "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile {name} {path} flags=(unconfined) {{\n  userns,\n}}\n"
+        );
+        Ok(Self { name, text })
+    }
+
+    /// The profile's name, which is also its file name under
+    /// `/etc/apparmor.d`. It is a digest of the path, not of the file.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The exact profile text.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// What the host's user namespace policy leaves the daemon able to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UsernsVerdict {
+    /// The probe created a user namespace: AppArmor does not stand in the way,
+    /// or is not there.
+    Permitted,
+    /// The restriction is on, the probe failed, and the daemon's profile is
+    /// not loaded.
+    RestrictedNoProfile,
+    /// The restriction is on, the probe failed, and the daemon's profile is
+    /// loaded: it does not apply to this process.
+    RestrictedProfileDoesNotApply,
+    /// The probe failed with the restriction off: another cause, kept as the
+    /// probe's own refusal.
+    ProbeFailed(crate::userns_probe::UsernsRefusal),
+}
+
+/// The verdict for one probe result, given whether the daemon's profile is
+/// loaded on this host.
+pub fn userns_verdict(
+    probe: Result<(), crate::userns_probe::UsernsRefusal>,
+    profile_loaded: bool,
+) -> UsernsVerdict {
+    match probe {
+        Ok(()) => UsernsVerdict::Permitted,
+        Err(refusal) if refusal.apparmor_restricted && profile_loaded => {
+            UsernsVerdict::RestrictedProfileDoesNotApply
+        }
+        Err(refusal) if refusal.apparmor_restricted => UsernsVerdict::RestrictedNoProfile,
+        Err(refusal) => UsernsVerdict::ProbeFailed(refusal),
+    }
+}
+
+#[cfg(test)]
+mod tests;
