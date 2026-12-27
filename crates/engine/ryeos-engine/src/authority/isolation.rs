@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::canonical_ref::CanonicalRef;
-use crate::error::{CommandCaptureStep, EngineError, ExecutableNotPinnedReason};
+use crate::error::{EngineError, ExecutableNotPinnedReason};
 use crate::trust::TrustStore;
 use ryeos_isolation_protocol::{
     AdapterLaunchLifecycle, AdapterLaunchRequest, AdapterWorkspaceRequest,
@@ -3367,12 +3367,21 @@ impl IsolationRuntime {
             // resolves first, and either runs from its resolved system-surface
             // file or from a sealed copy of the bytes it named.
             let unverified_command = match verified_command_authority {
-                None if Path::new(&request.cmd).is_absolute() => {
+                None => {
                     let lexical = PathBuf::from(&request.cmd);
+                    // A bare name would be found through PATH at spawn,
+                    // with nothing checked. Enforced isolation refuses it
+                    // the same way.
+                    if !lexical.is_absolute() {
+                        return Err(refused(format!(
+                            "command path must be absolute: {}",
+                            lexical.display()
+                        )));
+                    }
                     let canonical = resolve_unverified_command(&lexical)?;
                     Some((lexical, canonical))
                 }
-                _ => None,
+                Some(_) => None,
             };
             let mut unverified_command_sealed = false;
             if !context.verified_code.is_empty() || context.verified_command.is_some() {
@@ -3537,45 +3546,20 @@ impl IsolationRuntime {
                             ))
                         })?
                         .to_owned(),
-                    UnverifiedCommandClass::NodeOrBundle | UnverifiedCommandClass::Captured => {
-                        match seal_unverified_command_for_disabled(
+                    UnverifiedCommandClass::NodeOrBundle => {
+                        refuse_unverified_node_code(true, &canonical)?;
+                        unreachable!("node or bundle code without an identity was refused")
+                    }
+                    UnverifiedCommandClass::Captured => {
+                        let handle = seal_unverified_command_for_disabled(
                             &lexical,
                             &canonical,
                             self.inspection.limits.verified_artifact_file_bytes,
-                        ) {
-                            Ok(handle) => {
-                                let command = handle.path().to_string_lossy().into_owned();
-                                request.inherited_fds.push(handle);
-                                command_delivery = Some(IsolationCommandDelivery::SealedCopy);
-                                command
-                            }
-                            // A file that cannot be read, or is larger than the
-                            // per-file ceiling, still runs as it does today, but
-                            // from the file its path resolved to, never by the
-                            // requested spelling.
-                            Err(EngineError::CommandNotCaptured {
-                                step: CommandCaptureStep::Read,
-                                detail,
-                            }) => {
-                                tracing::warn!(
-                                    command = %lexical.display(),
-                                    resolved = %canonical.display(),
-                                    step = CommandCaptureStep::Read.code(),
-                                    reason = %detail,
-                                    "command could not be captured; running its resolved file"
-                                );
-                                canonical
-                                    .to_str()
-                                    .ok_or_else(|| {
-                                        refused(format!(
-                                            "command {} resolves to a path that is not valid UTF-8",
-                                            lexical.display()
-                                        ))
-                                    })?
-                                    .to_owned()
-                            }
-                            Err(error) => return Err(error),
-                        }
+                        )?;
+                        let command = handle.path().to_string_lossy().into_owned();
+                        request.inherited_fds.push(handle);
+                        command_delivery = Some(IsolationCommandDelivery::SealedCopy);
+                        command
                     }
                 };
                 if command != request.cmd {

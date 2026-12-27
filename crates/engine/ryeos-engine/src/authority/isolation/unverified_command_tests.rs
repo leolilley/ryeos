@@ -267,27 +267,31 @@ fn disabled_runs_an_unverified_command_from_a_sealed_copy() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn disabled_still_runs_unverified_bundle_code_from_a_sealed_copy() {
+fn disabled_refuses_unverified_node_and_bundle_code() {
     let app_root = tempfile::tempdir().unwrap();
     let runtime = disabled_runtime(app_root.path());
     let project = tempfile::tempdir().unwrap();
     let bundle = tempfile::tempdir().unwrap();
     let bundle_roots = [std::fs::canonicalize(bundle.path()).unwrap()];
-    let command = bundle_roots[0].join("tool");
-    executable(&command, b"#!/bin/sh\nprintf bundle\n");
-    let applied = runtime
-        .apply_with_provenance(
-            request(&command.to_string_lossy(), project.path()),
-            context(project.path(), &bundle_roots),
-        )
-        .unwrap();
-    assert_eq!(
-        applied.provenance.command_delivery,
-        Some(IsolationCommandDelivery::SealedCopy)
-    );
-    let result = lillux::run(applied.request);
-    assert!(result.success, "stderr: {}", result.stderr);
-    assert_eq!(result.stdout, "bundle");
+    let bundle_command = bundle_roots[0].join("tool");
+    executable(&bundle_command, b"#!/bin/sh\nprintf bundle\n");
+    let node_command = std::fs::canonicalize(app_root.path()).unwrap().join("tool");
+    executable(&node_command, b"#!/bin/sh\nprintf node\n");
+    for command in [&bundle_command, &node_command] {
+        let error = runtime
+            .apply_with_provenance(
+                request(&command.to_string_lossy(), project.path()),
+                context(project.path(), &bundle_roots),
+            )
+            .err()
+            .expect("node or bundle code with no verified identity must not launch");
+        match error {
+            EngineError::ExecutableNotPinned { reason, .. } => {
+                assert_eq!(reason.code(), "executable_not_pinned_no_verified_identity")
+            }
+            other => panic!("expected the typed no-identity refusal, got {other}"),
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -307,51 +311,43 @@ fn disabled_refuses_a_missing_command_with_a_typed_step() {
     assert_eq!(step_of(&error), CommandCaptureStep::Resolve);
 }
 
-/// A bare command name is left to the spawn exactly as before; enforced
-/// isolation refuses one at `command path must be absolute`.
+/// A bare command name is refused as enforced isolation refuses it, rather
+/// than left to a PATH lookup at spawn.
 #[cfg(target_os = "linux")]
 #[test]
-fn disabled_leaves_a_bare_command_name_unchanged() {
+fn disabled_refuses_a_bare_command_name() {
     let app_root = tempfile::tempdir().unwrap();
     let runtime = disabled_runtime(app_root.path());
     let project = tempfile::tempdir().unwrap();
-    let applied = runtime
+    let error = runtime
         .apply_with_provenance(request("sh", project.path()), context(project.path(), &[]))
-        .unwrap();
-    assert_eq!(applied.request.cmd, "sh");
-    assert_eq!(applied.request.argv0, None);
-    assert_eq!(applied.provenance.command_delivery, None);
+        .err()
+        .expect("a bare command name must not launch");
+    assert!(
+        error.to_string().contains("command path must be absolute"),
+        "{error}"
+    );
 }
 
-/// A command over the per-file ceiling still runs, as it does today, from the
-/// file its path resolved to rather than by the requested spelling.
+/// A command over the per-file ceiling is refused at the read step, as
+/// enforced isolation refuses it.
 #[cfg(target_os = "linux")]
 #[test]
-fn disabled_runs_an_uncapturable_command_from_its_resolved_file() {
+fn disabled_refuses_a_command_over_the_file_ceiling() {
     let app_root = tempfile::tempdir().unwrap();
     let mut policy = IsolationPolicy::disabled_for_authoring();
     policy.limits.verified_artifact_file_bytes = 8;
     write_policy(app_root.path(), &policy);
     let runtime = IsolationRuntime::load(app_root.path()).unwrap();
     let project = tempfile::tempdir().unwrap();
-    let real = project.path().join("real-tool");
-    executable(&real, b"#!/bin/sh\nprintf large\n");
-    let link = project.path().join("tool");
-    std::os::unix::fs::symlink(&real, &link).unwrap();
-    let lexical = link.to_string_lossy().into_owned();
-    let applied = runtime
+    let command = project.path().join("tool");
+    executable(&command, b"#!/bin/sh\nprintf large\n");
+    let error = runtime
         .apply_with_provenance(
-            request(&lexical, project.path()),
+            request(&command.to_string_lossy(), project.path()),
             context(project.path(), &[]),
         )
-        .unwrap();
-    assert_eq!(
-        Path::new(&applied.request.cmd),
-        std::fs::canonicalize(&real).unwrap()
-    );
-    assert_eq!(applied.request.argv0.as_deref(), Some(lexical.as_str()));
-    assert_eq!(applied.provenance.command_delivery, None);
-    let result = lillux::run(applied.request);
-    assert!(result.success, "stderr: {}", result.stderr);
-    assert_eq!(result.stdout, "large");
+        .err()
+        .expect("a command over the ceiling must not launch");
+    assert_eq!(step_of(&error), CommandCaptureStep::Read);
 }

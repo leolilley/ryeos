@@ -1562,6 +1562,15 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
                     binding: None,
                 })
             }
+            // An executable the node did not verify, refused before any
+            // process was created, keeps its own code.
+            refusal @ EngineError::ExecutableNotPinned { reason, .. } => {
+                Some(DispatchError::LaunchPolicyForbidden {
+                    code: reason.code().to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                })
+            }
             // A command with no admitted identity that did not resolve, or
             // whose file was refused while it was captured. A sealing failure
             // is the node's own and stays a run failure with its cause code.
@@ -2015,6 +2024,17 @@ mod runner_error_tests {
             }
         }
         assert!(typed_interpreter_refusal(&not_captured(CommandCaptureStep::Seal)).is_none());
+        let not_pinned = anyhow::Error::new(EngineError::ExecutableNotPinned {
+            reason: ryeos_engine::error::ExecutableNotPinnedReason::NoVerifiedIdentity,
+            detail: "node or bundle executable /opt/tool".to_owned(),
+        })
+        .context("spawn item");
+        match typed_interpreter_refusal(&not_pinned) {
+            Some(DispatchError::LaunchPolicyForbidden { code, .. }) => {
+                assert_eq!(code, "executable_not_pinned_no_verified_identity");
+            }
+            other => panic!("expected a typed forbidden refusal, got {other:?}"),
+        }
     }
 
     #[test]
