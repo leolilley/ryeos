@@ -23,6 +23,10 @@ use ryeos_isolation_protocol::{
     IsolationTargetSealedPayload, IsolationWorkspaceDescendantMount, MAX_AUTHORITIES,
     WorkspaceLifecycleOperation,
 };
+use unverified_command::{
+    UnverifiedCommandClass, UnverifiedCommandPlace, classify_unverified_command,
+    resolve_unverified_command, seal_unverified_command_for_disabled,
+};
 
 /// Modes a realization-member command may have on disk: a content tree's
 /// executable, or the large-object store's shared read-only executable.
@@ -35,6 +39,7 @@ mod inspection;
 mod network_inputs;
 mod policy;
 mod provenance;
+mod unverified_command;
 
 use authority::IsolationReadOnlyMountScope;
 
@@ -3356,6 +3361,18 @@ impl IsolationRuntime {
             // policy, with any lower caller limit preserved.
             let mut request = request;
             let mut command_delivery = None;
+            // A command with no admitted authority never runs by its path: it
+            // resolves first, and either runs from its resolved system-surface
+            // file or from a sealed copy of the bytes it named.
+            let unverified_command = match verified_command_authority {
+                None if Path::new(&request.cmd).is_absolute() => {
+                    let lexical = PathBuf::from(&request.cmd);
+                    let canonical = resolve_unverified_command(&lexical)?;
+                    Some((lexical, canonical))
+                }
+                _ => None,
+            };
+            let mut unverified_command_sealed = false;
             if !context.verified_code.is_empty() || context.verified_command.is_some() {
                 let lexical_command = verified_command_authority
                     .map(|authority| {
@@ -3415,7 +3432,17 @@ impl IsolationRuntime {
                 for identity in verified {
                     let command_authority = verified_command_authority
                         .filter(|authority| authority.identity() == identity);
-                    let is_command = command_authority.is_some();
+                    // A command spelled as verified code runs from that code's
+                    // sealed copy.
+                    let is_unverified_command =
+                        unverified_command
+                            .as_ref()
+                            .is_some_and(|(lexical, canonical)| {
+                                *lexical == identity.source_path
+                                    || lillux::canonicalize_existing_path(&identity.source_path)
+                                        .is_ok_and(|source| source == *canonical)
+                            });
+                    let is_command = command_authority.is_some() || is_unverified_command;
                     let descriptor_bound = matches!(
                         command_authority,
                         Some(IsolationCommandAuthorityRef::DescriptorBound(_))
@@ -3456,9 +3483,10 @@ impl IsolationRuntime {
                         &canonical_source,
                         &identity.content_hash,
                     )?;
-                    if is_command {
+                    if is_command && sealed_command.is_none() {
                         sealed_command = Some(destination.to_string_lossy().into_owned());
                         command_delivery = Some(delivery);
+                        unverified_command_sealed = is_unverified_command;
                     }
                     request.inherited_fds.push(handle);
                 }
@@ -3470,6 +3498,58 @@ impl IsolationRuntime {
                         )
                     })?;
                     request.argv0 = Some(lexical_command.to_string_lossy().into_owned());
+                } else if unverified_command_sealed {
+                    let sealed = sealed_command.ok_or_else(|| {
+                        refused(
+                            "verified command was not sealed for disabled isolation".to_string(),
+                        )
+                    })?;
+                    let lexical = std::mem::replace(&mut request.cmd, sealed);
+                    request.argv0.get_or_insert(lexical);
+                }
+            }
+            if let Some((lexical, canonical)) = unverified_command
+                && !unverified_command_sealed
+            {
+                let canonical_project = (context.project_authority
+                    == IsolationProjectAuthority::RuntimeWorkspace)
+                    .then(|| canonicalize_context_mount("project", context.project_path))
+                    .transpose()?;
+                let class = classify_unverified_command(&UnverifiedCommandPlace {
+                    lexical: &lexical,
+                    canonical: &canonical,
+                    app_root: self.app_root.as_deref(),
+                    app_root_destination: self.app_root_destination.as_deref(),
+                    runtime_workspace_project: canonical_project
+                        .as_deref()
+                        .map(|canonical_project| (context.project_path, canonical_project)),
+                    bundle_roots: context.bundle_roots,
+                });
+                let command = match class {
+                    UnverifiedCommandClass::SystemSurface => canonical
+                        .to_str()
+                        .ok_or_else(|| {
+                            refused(format!(
+                                "command {} resolves to a path that is not valid UTF-8",
+                                lexical.display()
+                            ))
+                        })?
+                        .to_owned(),
+                    UnverifiedCommandClass::NodeOrBundle | UnverifiedCommandClass::Captured => {
+                        let handle = seal_unverified_command_for_disabled(
+                            &lexical,
+                            &canonical,
+                            self.inspection.limits.verified_artifact_file_bytes,
+                        )?;
+                        let command = handle.path().to_string_lossy().into_owned();
+                        request.inherited_fds.push(handle);
+                        command_delivery = Some(IsolationCommandDelivery::SealedCopy);
+                        command
+                    }
+                };
+                if command != request.cmd {
+                    let lexical = std::mem::replace(&mut request.cmd, command);
+                    request.argv0.get_or_insert(lexical);
                 }
             }
             for channel in context.target_channels {
@@ -4268,28 +4348,23 @@ impl IsolationRuntime {
                     admitted.source_path.display()
                 )));
             }
-            let on_system_surface = is_lexically_on_system_runtime_surface(&lexical_command)
-                && is_on_system_runtime_surface(&canonical_command);
-            if on_system_surface {
+            let class = classify_unverified_command(&UnverifiedCommandPlace {
+                lexical: &lexical_command,
+                canonical: &canonical_command,
+                app_root: self.app_root.as_deref(),
+                app_root_destination: self.app_root_destination.as_deref(),
+                runtime_workspace_project: (context.project_authority
+                    == IsolationProjectAuthority::RuntimeWorkspace)
+                    .then_some((project_destination.as_path(), canonical_project.as_path())),
+                bundle_roots: context.bundle_roots,
+            });
+            if class == UnverifiedCommandClass::SystemSurface {
                 canonical_command.clone()
             } else {
-                let is_runtime_workspace_project_code = context.project_authority
-                    == IsolationProjectAuthority::RuntimeWorkspace
-                    && lexical_command.starts_with(&project_destination);
-                let is_node_code = self.app_root.as_deref().is_some_and(|root| {
-                    canonical_command.starts_with(root)
-                        && !(is_runtime_workspace_project_code
-                            && canonical_command.starts_with(&canonical_project))
-                }) || self.app_root_destination.as_deref().is_some_and(|root| {
-                    lexical_command.starts_with(root) && !is_runtime_workspace_project_code
-                });
-                let is_bundle_code = context.bundle_roots.iter().any(|root| {
-                    lexical_command.starts_with(root)
-                        || lillux::canonicalize_existing_path(root)
-                            .ok()
-                            .is_some_and(|root| canonical_command.starts_with(root))
-                });
-                refuse_unverified_node_code(is_node_code || is_bundle_code, &canonical_command)?;
+                refuse_unverified_node_code(
+                    class == UnverifiedCommandClass::NodeOrBundle,
+                    &canonical_command,
+                )?;
                 // Operator/project executables such as a virtual-environment
                 // interpreter are not signed bundle material. Capture the
                 // exact opened bytes now and execute only the immutable copy.
@@ -9032,7 +9107,7 @@ mod tests {
         // a qualified native publisher or a protected App acceptance fixture.
     }
 
-    fn write_policy(app_root: &Path, policy: &IsolationPolicy) {
+    pub(super) fn write_policy(app_root: &Path, policy: &IsolationPolicy) {
         let policy_path = app_root
             .join(crate::AI_DIR)
             .join(TEST_ISOLATION_POLICY_RELATIVE_PATH);
