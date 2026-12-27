@@ -109,9 +109,14 @@ pub async fn handle(
         }
     }
 
-    let terms: GrantTerms = super::grant_terms::issuance_terms(
+    let limit = super::grant_terms::caller_issue_limit(
         &state,
-        existing.principal_class,
+        &ctx.fingerprint,
+        "ryeos.execute.service.identity/renew-key",
+        &ryeos_node_runtime::grant_body::GrantScope::Any,
+    )?;
+    let terms: GrantTerms = super::grant_terms::issuance_terms(
+        &limit,
         req.lifetime_secs,
         super::grant_terms::caller_authorized_by(&ctx),
         existing.issued.clone(),

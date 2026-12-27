@@ -169,9 +169,23 @@ pub async fn handle(
     if let Some(custody) = custody {
         issued = issued.with_receiver_custody(custody);
     }
-    let terms = super::grant_terms::issuance_terms(
+    // A key added to the caller's own identity needs the capability at scope
+    // own; any other identity needs it at scope any.
+    let needed = if super::grant_terms::identity_of(&state, &fingerprint)?
+        == super::grant_terms::identity_of(&state, &ctx.fingerprint)?
+    {
+        ryeos_node_runtime::grant_body::GrantScope::Own
+    } else {
+        ryeos_node_runtime::grant_body::GrantScope::Any
+    };
+    let limit = super::grant_terms::caller_issue_limit(
         &state,
-        ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient,
+        &ctx.fingerprint,
+        "ryeos.execute.service.identity/authorize-key",
+        &needed,
+    )?;
+    let terms = super::grant_terms::issuance_terms(
+        &limit,
         req.lifetime_secs,
         super::grant_terms::caller_authorized_by(&ctx),
         issued,

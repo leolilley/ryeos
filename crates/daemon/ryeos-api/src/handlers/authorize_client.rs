@@ -46,11 +46,16 @@ pub async fn handle(
     if let Some(custody) = custody {
         issued = issued.with_receiver_custody(custody);
     }
-    let policy = super::grant_terms::authorization_policy(&state)?;
+    let limit = super::grant_terms::caller_issue_limit(
+        &state,
+        &context.fingerprint,
+        "ryeos.execute.service.identity/authorize-client",
+        &ryeos_node_runtime::grant_body::GrantScope::Any,
+    )?;
     let terms = ryeos_core_tools::actions::authorize::authorize_client_terms(
         &params,
         lifetime_secs,
-        &policy,
+        &limit,
         super::grant_terms::caller_authorized_by(&context),
         issued,
     )

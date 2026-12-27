@@ -131,14 +131,13 @@ impl GrantTerms {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GrantLifetimeError {
     #[error(
-        "a {} grant may live at most {maximum_secs} seconds under this node's authorization \
-         policy; {requested_secs} seconds were requested. Request a shorter lifetime",
-        class.as_str()
+        "a grant issued by a holder of role `{role}` may live at most {maximum_secs} seconds; \
+         {requested_secs} seconds were requested. Request a shorter lifetime"
     )]
-    ExceedsPolicy {
-        class: AuthorizedKeyPrincipalClass,
+    ExceedsRoleLimit {
         requested_secs: u64,
         maximum_secs: u64,
+        role: String,
     },
     #[error("a grant lifetime must be at least one second")]
     Zero,
@@ -148,7 +147,7 @@ impl GrantLifetimeError {
     /// Stable machine-readable code of the refusal.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::ExceedsPolicy { .. } => "grant_lifetime_exceeds_policy",
+            Self::ExceedsRoleLimit { .. } => "grant_lifetime_exceeds_policy",
             Self::Zero => "grant_lifetime_invalid",
         }
     }
