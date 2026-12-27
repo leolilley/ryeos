@@ -47,10 +47,19 @@ async fn a_rotated_operator_keys_grant_is_in_the_log_and_the_node_starts() {
         .operator_signing_key_path();
     let old = lillux::crypto::load_signing_key(&key_path).expect("the operator's key");
     let old_fingerprint = lillux::signature::compute_fingerprint(&old.public_key());
+    // The client's key is a copy held off the node: a key inside a node's own
+    // state is refused as a client key.
+    let client_key = daemon.user_space.path().join("operator-client-key.pem");
+    std::fs::copy(&key_path, &client_key).expect("copy the operator key off the node");
+    std::fs::set_permissions(
+        &client_key,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .expect("restrict the copy");
     let rotated = ryeos_as(
         &daemon.state_path,
         daemon.user_space.path(),
-        &key_path,
+        &client_key,
         &[
             "node",
             "operator",
