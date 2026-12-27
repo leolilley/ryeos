@@ -858,6 +858,12 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
             bail!("service launch image differs from the restoring installation generation");
         }
         let arguments = node_daemon_arguments(&service.binding)?;
+        // The daemon starts with exactly the environment the unit lists:
+        // the recorded service path and nothing else.
+        let environment: Vec<(String, String)> =
+            crate::service_path::launch_environment(&service.binding.service_path)
+                .into_iter()
+                .collect();
         service
             .binding
             .runtime
@@ -869,7 +875,7 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
                 &executable,
                 &arguments,
                 &service.app_root,
-                &[],
+                &environment,
             )
             .map_err(anyhow::Error::msg)
     })();
