@@ -3364,6 +3364,54 @@ optional: {}
         .expect("an item that declares its acts loads");
     }
 
+    /// Admit the shipped codex item with its `decline` block replaced.
+    fn admit_with_decline(decline: serde_json::Value) -> Result<(), String> {
+        let (contract, mut item) = worker_execution_contract_and_item();
+        item["config"]["thread_acts"]["decline"] = decline;
+        let layout = BundleLayout::new("test-bundle");
+        add_real_preflight_fixture(&layout, IDENTITY_COMPOSER, &contract, item);
+        preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_decline_that_takes_a_reason_must_state_its_limit() {
+        for reason in ["next_prompt", "in_reply"] {
+            let err = admit_with_decline(serde_json::json!({"reason": reason}))
+                .expect_err("an item that takes a reason and states no limit is refused");
+            assert!(err.contains("missing_required_field"), "{reason}: {err}");
+            assert!(err.contains("max_chars"), "{reason}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_decline_that_takes_no_reason_may_not_carry_a_limit() {
+        let err = admit_with_decline(serde_json::json!({"reason": "none", "max_chars": 100}))
+            .expect_err("a limit on an item that takes no reason is refused");
+        assert!(err.contains("forbidden_field"), "{err}");
+        assert!(err.contains("max_chars"), "{err}");
+        admit_with_decline(serde_json::json!({"reason": "none"}))
+            .expect("an item that takes no reason and states no limit loads");
+    }
+
+    #[test]
+    fn a_decline_limit_is_admitted_inside_its_range_and_refused_outside_it() {
+        admit_with_decline(serde_json::json!({"reason": "next_prompt", "max_chars": 200}))
+            .expect("a stated limit loads");
+        for bad in [0, 4097] {
+            let err =
+                admit_with_decline(serde_json::json!({"reason": "next_prompt", "max_chars": bad}))
+                    .expect_err("a limit outside its range is refused");
+            assert!(err.contains("out_of_range"), "{bad}: {err}");
+        }
+    }
+
     #[test]
     fn preflight_returns_the_typed_refusal_for_an_oversized_item_file() {
         let layout = BundleLayout::new("test-bundle");
