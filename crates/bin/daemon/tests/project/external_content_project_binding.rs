@@ -688,6 +688,16 @@ async fn no_live_write_finds_no_binding() -> Result<()> {
     // established, so the project's binding is never found for it: the
     // identity is the one admission set, never the caller's.
     let scenario = Scenario::start(None).await?;
+    // The live checkout carries the Tool the pushed heads carry.
+    let tool_dir = std::path::Path::new(&scenario.live_path).join(".ryeos/tools/test");
+    std::fs::create_dir_all(&tool_dir)?;
+    std::fs::copy(
+        scenario
+            .source
+            .path()
+            .join(".ryeos/tools/test/product-reader.py"),
+        tool_dir.join("product-reader.py"),
+    )?;
     let mut policy = ExecutionPolicy::local_pinned_capture(ExecutionResponse::Wait);
     policy.environment = ExecutionEnvironmentPolicy::None;
     policy.validate()?;
