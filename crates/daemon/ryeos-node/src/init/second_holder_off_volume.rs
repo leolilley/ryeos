@@ -28,8 +28,9 @@ pub(super) fn run(
     let root = ryeos_engine::roots::RuntimeRoot::new(opts.app_root.clone());
     let node_key = super::load_node_signing_key(&opts.app_root)
         .context("load the node key to sign the top-up's log entry")?;
-    let first_holder_scope_additions =
-        first_holder_top_up::run(&opts.app_root, held, &node_key, holder_key, confirm)?;
+    // Everything the report needs is read before the top-up writes, so a
+    // failed read refuses the run with nothing changed, never after a grant
+    // and the log already moved.
     let operator =
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&opts.app_root)?;
     let authoring_key_path = root.authoring_signing_key_path();
@@ -44,6 +45,9 @@ pub(super) fn run(
             .join("public_key.pem"),
     )
     .context("read the node's vault public key")?;
+    let substrate_identity = super::load_substrate_identity_record(&opts.app_root)?;
+    let first_holder_scope_additions =
+        first_holder_top_up::run(&opts.app_root, held, &node_key, holder_key, confirm)?;
     Ok(InitReport {
         app_root: opts.app_root.clone(),
         user_key_fingerprint: operator.fingerprint().to_owned(),
@@ -55,7 +59,7 @@ pub(super) fn run(
         bundles_installed: Vec::new(),
         node_profile: opts.node_profile.clone(),
         host_class: opts.host_class.clone(),
-        substrate_identity: super::load_substrate_identity_record(&opts.app_root)?,
+        substrate_identity,
         substrate_image_replacement: None,
         offline_limits_replacement: None,
         capacity_amendment: None,
