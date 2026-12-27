@@ -16,6 +16,7 @@ mod doctor_external_bindings;
 mod doctor_external_status;
 mod doctor_graph_replay;
 mod doctor_hook_layer;
+mod doctor_host_id_map_tools;
 mod doctor_idle_outbound;
 mod doctor_public_routes;
 mod doctor_record_keys;
@@ -62,7 +63,6 @@ pub mod package_dispatch;
 pub mod presenter;
 mod product_publish;
 pub mod project_resolve;
-mod reissue_registrations_command;
 pub mod release_manifest;
 mod runtime_snapshot_run;
 #[cfg(feature = "model-provider-setup")]

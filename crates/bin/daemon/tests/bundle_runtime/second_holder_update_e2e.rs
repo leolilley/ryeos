@@ -111,6 +111,14 @@ async fn update(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_holder_of_the_replace_grant_runs_an_update_to_its_end_and_the_node_boots() {
+    // The second holder: a key the node was not initialized with, granted the
+    // replace scope and nothing else.
+    let second_dir = tempfile::tempdir().expect("temporary second holder");
+    let key_path = second_dir.path().join("second-key.pem");
+    let second = ryeos_node_runtime::identity::NodeIdentity::create(&key_path)
+        .expect("create the second holder's key");
+    let second_fingerprint =
+        ryeos_engine::trust::compute_fingerprint(&second.signing_key().public_key());
     let (mut b, fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
         common::fast_fixture::log_genesis_for_operator(state_path)
     })
@@ -121,15 +129,6 @@ async fn a_second_holder_of_the_replace_grant_runs_an_update_to_its_end_and_the_
     let initial = ryeos_node::init::verify_init_completion(&app_root)
         .expect("the completion verifies")
         .expect("a completion exists");
-
-    // The second holder: a key the node was not initialized with, granted the
-    // replace scope and nothing else.
-    let second_dir = tempfile::tempdir().expect("temporary second holder");
-    let key_path = second_dir.path().join("second-key.pem");
-    let second = ryeos_node_runtime::identity::NodeIdentity::create(&key_path)
-        .expect("create the second holder's key");
-    let second_fingerprint =
-        ryeos_engine::trust::compute_fingerprint(&second.signing_key().public_key());
     assert_ne!(second_fingerprint, initial.operator_fingerprint);
     let scope = ryeos_node::offline_operation::table::lookup("node.bundle.replace")
         .expect("the replace operation")
@@ -141,6 +140,10 @@ async fn a_second_holder_of_the_replace_grant_runs_an_update_to_its_end_and_the_
         &[scope.as_str()],
     )
     .expect("grant the second key the replace scope");
+    // The grant is issued by the grant act, so the authority log holds it: the
+    // update the second holder signs names where the log records their grant.
+    common::fast_fixture::log_grant_as_it_stands(&app_root, second.signing_key(), &fixture.node)
+        .expect("log the second key's grant through the grant act");
     // The grant says what the key may do; the signer registry says whose
     // signatures the node trusts. A key that signs the node's documents needs
     // both.

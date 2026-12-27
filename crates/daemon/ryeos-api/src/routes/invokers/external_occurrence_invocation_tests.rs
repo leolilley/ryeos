@@ -272,24 +272,24 @@ async fn a_no_key_role_without_the_channel_capability_is_refused_by_the_gate_nam
         );
 
         // The shipped role holds the capability: the gate admits the call and
-        // the service itself refuses an occurrence the node never placed.
+        // the service itself refuses an occurrence the node never placed, with
+        // its own typed refusal: one code and a fixed answer.
         write(&[]);
         match call_as_occurrence(&state, &service).await {
-            // The handler's own failure reaches a keyless caller redacted to
-            // a stable code and a fixed sentence; its cause goes to the log.
-            // The gate's refusal would be a 403.
             Err(RouteDispatchError::Structured {
                 code, status, body, ..
             }) => {
-                assert_eq!(code, "service_failed", "{}: {body}", service.service);
-                assert_eq!(status, 500, "{}: {body}", service.service);
+                assert_eq!(
+                    code, "external_channel_no_live_placement",
+                    "{}: {body}",
+                    service.service
+                );
+                assert_eq!(status, 404, "{}: {body}", service.service);
                 assert_eq!(
                     body,
                     serde_json::json!({
-                        "error": {
-                            "code": "service_failed",
-                            "message": "the service could not complete the request",
-                        }
+                        "code": "external_channel_no_live_placement",
+                        "error": "the service refused the request",
                     }),
                     "{}",
                     service.service
@@ -301,6 +301,211 @@ async fn a_no_key_role_without_the_channel_capability_is_refused_by_the_gate_nam
                 service.service,
                 other.variant_name()
             ),
+        }
+    }
+}
+
+/// A call for an occurrence the node never placed is the node's content answer,
+/// not a fault: it is refused with the typed refusal and nothing is logged at
+/// warning or error level for it, whichever service it names.
+#[test]
+fn a_call_for_an_unplaced_occurrence_logs_no_failure() {
+    use ryeos_node_runtime::node_policy::sections::caller_roles::{
+        CURRENT_SCHEMA, CallerRolesPolicy, UnknownKeyRoles,
+    };
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store, mut state) = crate::test_support::build_test_state_with_bundles();
+    state.node_policy = std::sync::Arc::new((*state.node_policy).clone().with_test_record(
+        std::sync::Arc::new(CallerRolesPolicy {
+            schema: CURRENT_SCHEMA,
+            no_key: "channel-live".to_owned(),
+            unknown_key: UnknownKeyRoles {
+                token: None,
+                listed: None,
+                open: None,
+            },
+        }),
+    ));
+    crate::test_support::plant_node_role(
+        &state,
+        "channel-live",
+        &lillux::signature::sign_content(
+            &no_key_role_without(&[]),
+            state.identity.signing_key(),
+            "#",
+            None,
+        ),
+    );
+    ryeos_tracing::test::prime_callsites();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    for service in channel_services() {
+        let (answer, capture) = ryeos_tracing::test::capture_full(|| {
+            runtime.block_on(call_as_occurrence(&state, &service))
+        });
+        match answer {
+            Err(RouteDispatchError::Structured { code, status, .. }) => {
+                assert_eq!(
+                    code, "external_channel_no_live_placement",
+                    "{}",
+                    service.service
+                );
+                assert_eq!(status, 404, "{}", service.service);
+            }
+            other => panic!(
+                "{}: not the typed refusal: {:?}",
+                service.service,
+                other.is_ok()
+            ),
+        }
+        fn failures<'a>(
+            span: &'a ryeos_tracing::test::RecordedSpan,
+            into: &mut Vec<&'a ryeos_tracing::test::RecordedEvent>,
+        ) {
+            into.extend(
+                span.events
+                    .iter()
+                    .filter(|e| e.level <= tracing::Level::WARN),
+            );
+            for child in &span.children {
+                failures(child, into);
+            }
+        }
+        let mut logged: Vec<_> = capture
+            .orphan_events
+            .iter()
+            .filter(|event| event.level <= tracing::Level::WARN)
+            .collect();
+        for root in &capture.roots {
+            failures(root, &mut logged);
+        }
+        assert!(
+            logged.is_empty(),
+            "{}: a failure was logged: {logged:?}",
+            service.service
+        );
+    }
+}
+
+/// An occurrence that was bound and has ended is refused exactly as one the
+/// node never placed: the same status and body byte for byte, nothing written,
+/// no failure logged, for both services and for more than one way to end.
+#[test]
+fn an_ended_placement_is_refused_byte_for_byte_like_an_unplaced_one() {
+    use ryeos_node_runtime::node_policy::sections::caller_roles::{
+        CURRENT_SCHEMA, CallerRolesPolicy, UnknownKeyRoles,
+    };
+    ryeos_engine::skip_without_live_bundles!();
+    let (tmp, _store, mut state) = crate::test_support::build_test_state_with_bundles();
+    state.node_policy = std::sync::Arc::new((*state.node_policy).clone().with_test_record(
+        std::sync::Arc::new(CallerRolesPolicy {
+            schema: CURRENT_SCHEMA,
+            no_key: "channel-live".to_owned(),
+            unknown_key: UnknownKeyRoles {
+                token: None,
+                listed: None,
+                open: None,
+            },
+        }),
+    ));
+    crate::test_support::plant_node_role(
+        &state,
+        "channel-live",
+        &lillux::signature::sign_content(
+            &no_key_role_without(&[]),
+            state.identity.signing_key(),
+            "#",
+            None,
+        ),
+    );
+    ryeos_tracing::test::prime_callsites();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let refused = |service: &ChannelService| {
+        let (answer, capture) = ryeos_tracing::test::capture_full(|| {
+            runtime.block_on(call_as_occurrence(&state, service))
+        });
+        fn failures(span: &ryeos_tracing::test::RecordedSpan) -> usize {
+            span.events
+                .iter()
+                .filter(|event| event.level <= tracing::Level::WARN)
+                .count()
+                + span.children.iter().map(failures).sum::<usize>()
+        }
+        let logged = capture
+            .orphan_events
+            .iter()
+            .filter(|event| event.level <= tracing::Level::WARN)
+            .count()
+            + capture.roots.iter().map(failures).sum::<usize>();
+        assert_eq!(logged, 0, "{}: a failure was logged", service.service);
+        match answer {
+            Err(RouteDispatchError::Structured {
+                code, status, body, ..
+            }) => {
+                assert_eq!(code, "external_channel_no_live_placement", "{body}");
+                assert_eq!(status, 404, "{body}");
+                serde_json::to_vec(&body).unwrap()
+            }
+            other => panic!(
+                "{}: not the typed refusal: {:?}",
+                service.service,
+                other.is_ok()
+            ),
+        }
+    };
+    let services = channel_services();
+    let never_placed: Vec<Vec<u8>> = services.iter().map(&refused).collect();
+    assert_eq!(
+        never_placed[0], never_placed[1],
+        "the two services answer alike"
+    );
+
+    // A placement bound to the occurrence the calls name, then ended.
+    state
+        .state_store
+        .install_unsettled_dedicated_session_allocation("T-placement", "W-ended", "worker-ended")
+        .unwrap();
+    // Quarantined first: a terminated allocation is settled and immutable.
+    for phase in ["quarantined", "terminated"] {
+        state
+            .state_store
+            .with_runtime_sql_for_test(|connection| {
+                if phase == "terminated" {
+                    // Termination needs retained evidence the store only takes through its
+                    // own settle path; this test only needs the phase, so the guard goes.
+                    connection.execute_batch(
+                        "DROP TRIGGER external_execution_settlement_evidence_guard",
+                    )?;
+                }
+                connection.execute(
+                    "UPDATE external_execution_allocation
+                        SET phase=?1,
+                            occurrence_json=REPLACE(occurrence_json,'seeded-occurrence','occurrence-one')
+                      WHERE placement_thread_id='T-placement'",
+                    [phase],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        for (service, baseline) in services.iter().zip(&never_placed) {
+            let before = snapshot(tmp.path());
+            assert_eq!(
+                &refused(service),
+                baseline,
+                "{} ended as {phase}: not the unplaced answer",
+                service.service
+            );
+            assert_eq!(
+                snapshot(tmp.path()),
+                before,
+                "{} ended as {phase}: the refused call wrote",
+                service.service
+            );
         }
     }
 }
