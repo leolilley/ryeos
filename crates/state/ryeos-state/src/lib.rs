@@ -10,6 +10,11 @@
 /// Owner token carried by the secure temporaries this crate publishes.
 pub const STATE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::new("state");
 
+/// The control directory every space keeps its items, state and node files
+/// under: `base_path / AI_DIR / ...`. Defined once here, beneath the engine,
+/// the runtime and the vault, so each names it without a heavier dependency.
+pub const AI_DIR: &str = ".ryeos";
+
 pub mod admission;
 pub mod backend_stamp;
 pub mod bundle_event_owner;

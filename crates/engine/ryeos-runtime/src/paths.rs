@@ -1,1 +1,1 @@
-pub const AI_DIR: &str = ".ryeos";
+pub use ryeos_state::AI_DIR;
