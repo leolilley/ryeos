@@ -46,6 +46,9 @@ struct Inner {
     queue: CapacityQueue,
     mail: HashMap<u64, Mail>,
     stopped: bool,
+    /// Bumped each time a leaf is freed, so a launch can tell that one was
+    /// freed between its attempt and its joining the queue.
+    freed_epoch: u64,
 }
 
 pub struct CapacityGate {
@@ -111,6 +114,7 @@ impl CapacityGate {
     /// A leaf was freed: the head of the queue may retry.
     pub fn capacity_freed(&self) {
         let mut inner = self.lock();
+        inner.freed_epoch += 1;
         let effects = inner.queue.step(Event::CapacityFreed);
         self.deliver(&mut inner, &effects);
     }
@@ -161,8 +165,10 @@ impl CapacityGate {
         mut try_allocate: impl FnMut() -> CapacityAttempt<T, E>,
         release: impl FnOnce(T),
     ) -> Result<T, CapacityGateError<E>> {
+        let seen_epoch;
         {
             let inner = self.lock();
+            seen_epoch = inner.freed_epoch;
             if inner.stopped {
                 return Err(CapacityGateError::Refused(CapacityRefusal::Interrupted));
             }
@@ -180,10 +186,12 @@ impl CapacityGate {
         if inner.stopped {
             return Err(CapacityGateError::Refused(CapacityRefusal::Interrupted));
         }
+        let freed_since_attempt = inner.freed_epoch != seen_epoch;
         let effects = inner.queue.step(Event::NoCapacity {
             now_ms: self.now_ms(),
             wait,
             max_waiters,
+            freed_since_attempt,
         });
         self.deliver(&mut inner, &effects);
         let mut ticket = None;

@@ -230,3 +230,30 @@ fn a_scope_a_retry_allocated_for_a_launch_stopped_meanwhile_is_released() {
     ));
     assert_eq!(released.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn a_leaf_freed_between_the_first_full_answer_and_joining_the_queue_is_not_lost() {
+    let gate = Arc::new(CapacityGate::detached());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let result = {
+        let (gate_inner, calls) = (Arc::clone(&gate), Arc::clone(&calls));
+        gate.acquire(
+            CapacityWait::Forever,
+            2,
+            move || {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    // The first attempt finds the delegation full; a leaf is
+                    // freed before the launch joins the queue.
+                    gate_inner.capacity_freed();
+                    CapacityAttempt::Full
+                } else {
+                    CapacityAttempt::Got::<_, String>(3)
+                }
+            },
+            |_| {},
+        )
+    };
+    assert_eq!(result.unwrap(), 3);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(gate.waiters().is_empty());
+}

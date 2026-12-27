@@ -5,6 +5,7 @@ fn arrive(queue: &mut CapacityQueue, now_ms: u64, wait: CapacityWait) -> Vec<Eff
         now_ms,
         wait,
         max_waiters: 2,
+        freed_since_attempt: false,
     })
 }
 
@@ -315,4 +316,45 @@ fn an_abandoned_wait_leaves_the_queue_and_the_next_waiter_gets_its_turn() {
     assert_eq!(queue.step(Event::Abandon { ticket: 0 }), [retry(1, 0)]);
     assert_eq!(queue.waiters().len(), 1);
     assert!(queue.step(Event::Abandon { ticket: 0 }).is_empty());
+}
+
+#[test]
+fn a_leaf_freed_after_the_first_attempt_began_gives_the_arrival_a_retry_at_once() {
+    let mut queue = CapacityQueue::new();
+    let effects = queue.step(Event::NoCapacity {
+        now_ms: 0,
+        wait: CapacityWait::Forever,
+        max_waiters: 2,
+        freed_since_attempt: true,
+    });
+    assert_eq!(
+        effects,
+        [
+            Effect::Waiting {
+                ticket: 0,
+                since_ms: 0
+            },
+            retry(0, 0)
+        ]
+    );
+    // A launch that saw no free leaf just waits.
+    let calm = arrive(&mut queue, 1, CapacityWait::Forever);
+    assert!(!calm.iter().any(|e| matches!(e, Effect::Retry { .. })));
+}
+
+#[test]
+fn a_site_that_cannot_wait_is_refused_with_its_own_message_under_the_same_code() {
+    let mut queue = CapacityQueue::new();
+    assert_eq!(
+        arrive(&mut queue, 0, CapacityWait::NotHere),
+        [refuse(0, CapacityRefusal::NoWaitHere)]
+    );
+    assert_eq!(
+        CapacityRefusal::NoWaitHere.code(),
+        CapacityRefusal::WaitEnded.code()
+    );
+    let message = CapacityRefusal::NoWaitHere.message();
+    assert!(message.contains("starts without waiting"), "{message}");
+    assert!(!message.contains("capacity_wait_seconds"), "{message}");
+    assert!(queue.waiters().is_empty());
 }

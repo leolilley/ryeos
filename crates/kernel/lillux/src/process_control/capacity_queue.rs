@@ -19,6 +19,9 @@
 pub enum CapacityWait {
     /// Refuse at once (`capacity_wait_seconds: 0`).
     Never,
+    /// Refuse at once because this launch's site cannot hold a thread while
+    /// it waits, whatever the policy says.
+    NotHere,
     /// Wait this many milliseconds, then refuse.
     Millis(u64),
     /// Wait without end (`capacity_wait_seconds: null`).
@@ -44,12 +47,15 @@ pub enum CapacityRefusal {
     Interrupted,
     /// As many launches already wait as `capacity_waiters_max` allows.
     QueueFull,
+    /// The launch's site starts without waiting for capacity, whatever the
+    /// policy says (it is not shown to run off the async runtime).
+    NoWaitHere,
 }
 
 impl CapacityRefusal {
     pub fn code(self) -> &'static str {
         match self {
-            Self::WaitEnded => "launch_capacity_wait_ended",
+            Self::WaitEnded | Self::NoWaitHere => "launch_capacity_wait_ended",
             Self::Interrupted => "launch_capacity_wait_interrupted",
             Self::QueueFull => "launch_capacity_queue_full",
         }
@@ -60,6 +66,10 @@ impl CapacityRefusal {
         match self {
             Self::WaitEnded => format!(
                 "{}: no capacity for the launch within process_scopes.capacity_wait_seconds",
+                self.code()
+            ),
+            Self::NoWaitHere => format!(
+                "{}: no capacity for the launch, and this launch starts without waiting for capacity",
                 self.code()
             ),
             Self::Interrupted => format!(
@@ -104,6 +114,9 @@ pub enum Event {
         wait: CapacityWait,
         /// The most launches that may wait at once.
         max_waiters: u64,
+        /// A leaf was freed after the attempt that found no capacity began:
+        /// it may be free now, so the launch retries at once.
+        freed_since_attempt: bool,
     },
     /// A leaf was freed (a job's scope ended): the head may retry.
     CapacityFreed,
@@ -165,7 +178,8 @@ impl CapacityQueue {
                 now_ms,
                 wait,
                 max_waiters,
-            } => self.arrive(now_ms, wait, max_waiters),
+                freed_since_attempt,
+            } => self.arrive(now_ms, wait, max_waiters, freed_since_attempt),
             Event::CapacityFreed => self.retry_head(),
             Event::Attempted {
                 ticket,
@@ -237,11 +251,17 @@ impl CapacityQueue {
         }
     }
 
-    fn arrive(&mut self, now_ms: u64, wait: CapacityWait, max_waiters: u64) -> Vec<Effect> {
+    fn arrive(
+        &mut self,
+        now_ms: u64,
+        wait: CapacityWait,
+        max_waiters: u64,
+        freed_since_attempt: bool,
+    ) -> Vec<Effect> {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         // A zero wait never queues, so it never counts against the bound.
-        if wait != CapacityWait::Never
+        if !matches!(wait, CapacityWait::Never | CapacityWait::NotHere)
             && u64::try_from(self.waiters.len()).unwrap_or(u64::MAX) >= max_waiters
         {
             return vec![Effect::Refuse {
@@ -254,6 +274,12 @@ impl CapacityQueue {
                 return vec![Effect::Refuse {
                     ticket,
                     refusal: CapacityRefusal::WaitEnded,
+                }];
+            }
+            CapacityWait::NotHere => {
+                return vec![Effect::Refuse {
+                    ticket,
+                    refusal: CapacityRefusal::NoWaitHere,
                 }];
             }
             CapacityWait::Millis(millis) => Some(now_ms.saturating_add(millis)),
@@ -272,6 +298,9 @@ impl CapacityQueue {
         }];
         if let Some(due_ms) = until_ms {
             effects.push(Effect::WakeAt { ticket, due_ms });
+        }
+        if freed_since_attempt {
+            effects.extend(self.retry_head());
         }
         effects
     }

@@ -393,7 +393,7 @@ pub fn allocate_scope(
         CapacityWaitSite::Blocking => {
             lillux::CapacityWait::from_policy_seconds(policy.capacity_wait_seconds)
         }
-        CapacityWaitSite::Immediate => lillux::CapacityWait::Never,
+        CapacityWaitSite::Immediate => lillux::CapacityWait::NotHere,
     };
     let timeout = state.isolation.process_scope_control_timeout()?;
     capacity_gate()
