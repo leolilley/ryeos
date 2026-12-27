@@ -69,7 +69,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "crates/daemon/ryeos-api/src/handlers/admission_claim.rs",
         "handle",
-        "create_authorized_key_toml_for_subject",
+        "render_new_authorized_key_toml",
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/remote_configure.rs",

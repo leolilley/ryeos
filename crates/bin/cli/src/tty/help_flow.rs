@@ -165,18 +165,14 @@ pub(crate) async fn run(
     let mut node_status = match (app_root, &help.source) {
         (Some(_), _) => "checking".to_string(),
         (None, crate::help_source::HelpSource::Installed(_)) => "no node selected".to_string(),
-        (None, crate::help_source::HelpSource::BuiltinOnly) => {
-            "no node selected; built-in commands only".to_string()
-        }
+        (None, _) => "no node selected; built-in commands only".to_string(),
     };
     let mut verification_status = match (app_root, &help.source) {
         (Some(_), _) => "verifying commands".to_string(),
         (None, crate::help_source::HelpSource::Installed(_)) => {
             "verified installed commands".to_string()
         }
-        (None, crate::help_source::HelpSource::BuiltinOnly) => {
-            crate::help_source::NO_INSTALL_NOTE.to_string()
-        }
+        (None, source) => source.note().unwrap_or_default(),
     };
     let mut snapshot = None;
     let mut view = View::Index;
