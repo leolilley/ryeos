@@ -215,16 +215,9 @@ fn drop_line(held: &Held, service: &str, loader: &dyn ProfileLoader) -> Result<(
     }
 }
 
-/// Make the profile for `daemon` carry `service`'s line, loaded, and take the
-/// service's line out of any profile for another daemon path (an upgrade that
-/// moved the image). Does nothing when the text is already right.
-fn install_locked(
-    directory: &Path,
-    loader: &dyn ProfileLoader,
-    service: &str,
-    daemon: &Path,
-) -> Result<bool> {
-    validate_service(service)?;
+/// The profile for `daemon`, once the path is known to be one the kernel
+/// matches as written.
+fn profile_for(daemon: &Path) -> Result<UsernsProfile> {
     let canonical = std::fs::canonicalize(daemon)
         .with_context(|| format!("daemon image {} is not readable", daemon.display()))?;
     if canonical != daemon {
@@ -235,8 +228,19 @@ fn install_locked(
         ))
         .into());
     }
-    let profile = UsernsProfile::for_daemon(daemon)
-        .map_err(|refusal| ProfilePolicyRefusal::DaemonPath(refusal.to_string()))?;
+    Ok(UsernsProfile::for_daemon(daemon)
+        .map_err(|refusal| ProfilePolicyRefusal::DaemonPath(refusal.to_string()))?)
+}
+
+/// Add `service`'s line to the profile for `daemon`, loaded; nothing else
+/// changes. Returns whether the line was new.
+fn add_locked(
+    directory: &Path,
+    loader: &dyn ProfileLoader,
+    service: &str,
+    daemon: &Path,
+) -> Result<bool> {
+    let profile = profile_for(daemon)?;
     let held = scan(directory)?;
     let file = directory.join(profile.name());
     let mut services = held
@@ -244,20 +248,46 @@ fn install_locked(
         .find(|h| h.file == file)
         .map(|h| h.services.clone())
         .unwrap_or_default();
-    let had_line_elsewhere = held
-        .iter()
-        .any(|h| h.file != file && h.services.contains(service));
     let added = services.insert(service.to_owned());
     if added {
         publish(&file, &profile.render_for(&services), loader)?;
     }
-    for other in held
+    Ok(added)
+}
+
+/// Take `service`'s line out of every profile except the one for `daemon`: the
+/// old path's, once an upgrade has moved the image.
+fn settle_locked(
+    directory: &Path,
+    loader: &dyn ProfileLoader,
+    service: &str,
+    daemon: &Path,
+) -> Result<()> {
+    let keep = directory.join(profile_for(daemon)?.name());
+    for other in scan(directory)?
         .iter()
-        .filter(|h| h.file != file && h.services.contains(service))
+        .filter(|h| h.file != keep && h.services.contains(service))
     {
         drop_line(other, service, loader)?;
     }
-    Ok(added && !had_line_elsewhere)
+    Ok(())
+}
+
+/// Take `service`'s line out of the profile for `daemon` alone.
+fn withdraw_locked(
+    directory: &Path,
+    loader: &dyn ProfileLoader,
+    service: &str,
+    daemon: &Path,
+) -> Result<()> {
+    let own = directory.join(profile_for(daemon)?.name());
+    for held in scan(directory)?
+        .iter()
+        .filter(|h| h.file == own && h.services.contains(service))
+    {
+        drop_line(held, service, loader)?;
+    }
+    Ok(())
 }
 
 /// Take `service`'s line out of every profile that holds it, unloading and
@@ -283,17 +313,16 @@ fn locked<T>(directory: &Path, operation: impl FnOnce() -> Result<T>) -> Result<
 /// Make the profile for `daemon` carry `service`'s line, loaded, and take the
 /// service's line out of any profile for another daemon path (an upgrade that
 /// moved the image). Does nothing when the text is already right.
-/// Returns whether the service had no line anywhere before this call, which
-/// is the only case a rollback may undo.
 pub fn install_userns_profile(
     directory: &Path,
     loader: &dyn ProfileLoader,
     service: &str,
     daemon: &Path,
-) -> Result<bool> {
+) -> Result<()> {
     validate_service(service)?;
     locked(directory, || {
-        install_locked(directory, loader, service, daemon)
+        add_locked(directory, loader, service, daemon)?;
+        settle_locked(directory, loader, service, daemon)
     })
 }
 
@@ -312,12 +341,12 @@ pub fn remove_userns_profile(
     locked(directory, || remove_locked(directory, loader, service))
 }
 
-/// Install the profile, then run `provision`; when it fails and this call is
-/// what gave the service its line, the line is taken out again (with the same
-/// last-line rule) and the first error is returned, so the grant never outlives
-/// a service that was never set up. A service that already held a line, here or
-/// under an older image path, keeps what it had: setting up a working node
-/// again must not cost it its grant.
+/// Add the service's line, then run `provision`. When it succeeds the line
+/// under an older image path goes (an upgrade that moved the image); when it
+/// fails the line this call added is taken out again and the first error is
+/// returned. Either way the service ends holding what it held before, or the
+/// new line only if provision worked: a node that is set up again, or whose
+/// upgrade fails, keeps its grant on the image it still runs.
 pub fn with_userns_profile(
     directory: &Path,
     loader: &dyn ProfileLoader,
@@ -325,10 +354,19 @@ pub fn with_userns_profile(
     daemon: &Path,
     provision: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    let fresh = install_userns_profile(directory, loader, service, daemon)?;
-    provision().inspect_err(|_| {
-        if fresh {
-            let _ = remove_userns_profile(directory, loader, service);
+    validate_service(service)?;
+    let added = locked(directory, || add_locked(directory, loader, service, daemon))?;
+    match provision() {
+        Ok(()) => locked(directory, || {
+            settle_locked(directory, loader, service, daemon)
+        }),
+        Err(error) => {
+            if added {
+                let _ = locked(directory, || {
+                    withdraw_locked(directory, loader, service, daemon)
+                });
+            }
+            Err(error)
         }
-    })
+    }
 }
