@@ -236,6 +236,7 @@ jobs:
       browser_policy: ${{ steps.classify.outputs.browser_policy || 'ERROR' }}
       ui_assets: ${{ steps.classify.outputs.ui_assets || 'ERROR' }}
       dockerfile_apt: ${{ steps.classify.outputs.dockerfile_apt || 'ERROR' }}
+      socket_authority: ${{ steps.classify.outputs.socket_authority || 'ERROR' }}
     steps:
       # The checkout takes 40 s (median of 62 gates on 25 Dec, slowest 73 s) and once hung
       # for the job's whole 10 minutes (run 51848719809), which ended the gate. Each try is
@@ -284,7 +285,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt|socket_authority)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -2558,15 +2559,17 @@ jobs:
 
   # The ignored tests that need only local loopback and Unix-socket authority (a stock runner has it, a tool
   # sandbox may not) ran nowhere. This runs them with `--ignored` on a stock runner and fails unless exactly the
-  # counted tests pass: `expect_ignored N cargo test ...` fails on any other count, zero included. The counts
+  # counted tests pass: `expect_ignored N cargo test ...` fails on any other count, zero included. A merge gate
+  # runs it unless the classifier proves the branch changes only Rust files of crates outside its three crates
+  # and what they depend on (so also when it touches this file or the table). The counts
   # of its commands are what tests/development/ignored-tests.tsv sums for this job.
   socket-authority-ignored:
     name: Ignored socket-authority tests
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || inputs.run_tests) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.socket_authority != 'false')) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -4552,7 +4555,7 @@ jobs:
           # Jobs the classifier may leave out of a gate (select_always_jobs): `job=output`. One of
           # these is a success, or it is skipped AND the classifier said `false`; a skip with any
           # other classifier word, and any other result, fails the gate.
-          CLASSIFIED: browser-policy=browser_policy ui-assets=ui_assets dockerfile-apt-retry=dockerfile_apt init-profiles=init
+          CLASSIFIED: browser-policy=browser_policy ui-assets=ui_assets dockerfile-apt-retry=dockerfile_apt init-profiles=init socket-authority-ignored=socket_authority
           CLASSIFY_OUTPUTS: ${{ toJSON(needs.classify.outputs) }}
         run: |
           printf '%s\n' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
