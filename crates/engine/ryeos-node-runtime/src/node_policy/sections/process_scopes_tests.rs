@@ -57,6 +57,7 @@ fn a_policy_missing_any_field_refuses_to_load() {
         "oom_group_kill",
         "swap_bytes",
         "capacity_wait_seconds",
+        "capacity_waiters_max",
     ] {
         let mut body = shipped();
         body.as_object_mut().unwrap().remove(field);
