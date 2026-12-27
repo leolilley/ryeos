@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-27T02:16:13Z:6d17065f57e4ba4e76268396e6afcb2060fced86347fba4d3796b3477e2fb198:ed25519.ByjC3c1JCJKd6hVgYvXabNnBbMLhnWddTs0eOU+CO4AX/8pzJxgkvcD0Hy0sSceuEZ/Texk52EliPXCHw3UEDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:19:06Z:e7113cae202a5046c28b34dd840d998e4c836264918ec03af9ba1ba80c75478e:ed25519.RTi/lS/cRr2VVjGmERI4E/HuXwvFMfNxhdDOeUUnjRI/0I/96o7hKxViGYdeCppBDVSllzagzy95RFhSdiZzBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -123,7 +123,7 @@ grant_lifetime_secs = 86400       # optional; bounded by the token role's lifeti
 ```
 
 The minted grant takes the token's class and origin site, the claim's scopes,
-and an expiry bounded by the node's signed authorization policy. Its
+and an expiry bounded by the token role's `lifetime_secs`. Its
 `authorized_by` is the claimant and the digest of its signed claim, and its
 `[issued]` table is of kind `admission` with `evidence` naming the token. Tokens are a stored format with no reader for
 older versions: a token of any other version is refused with

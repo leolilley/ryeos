@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-25T15:48:36Z:e3ca267a2d215307cd63700bfceb9996fb3cc985897db99bbeb487ffafad9beb:ed25519.EQQwwaY3oW4gYb0sQEEX6NcXWcSxFDbAkwqPH2v3Nf+n+x2QucPqIGBme8rN9zhmdn3ZJyBQFy72lt8WdztDCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:19:06Z:3676f6be2f65bc401a86211e90583c46e4bd264f4c800ed2014805cb7ab6092f:ed25519.DQgpxJldddYNoxcEeYBM+xW9194upO27pPk2RYc0QcuPnmZuiVyDj6qxfkfWC68cEXN6XxVMRdcUztpJVhPnBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -329,8 +329,8 @@ another node operator authority here, register it with
 
 A `remote_principal` token also needs `--origin-site-id "site:<home>"`; no
 other class accepts one. `--grant-lifetime-secs` optionally shortens the
-admitted grant; the node's authorization policy still bounds it by the class
-maximum when the token is claimed. The `remote_principal` co-signer must be
+admitted grant; the token role's `lifetime_secs` still bounds it when the
+token is claimed. The `remote_principal` co-signer must be
 admitted on this node as a `remote_node` of that site holding the
 `ryeos.attest.request.forwarded-operator` scope.
 
