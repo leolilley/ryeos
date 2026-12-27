@@ -39,7 +39,7 @@ pub struct Request {
     pub path: Option<String>,
 }
 
-pub(super) fn refusal_for(error: TreeReadError) -> HandlerError {
+pub(crate) fn refusal_for(error: TreeReadError) -> HandlerError {
     match error {
         TreeReadError::InvalidPath(why) => typed_refusal("tree_path_invalid", 400, why),
         TreeReadError::NoSuchDirectory(path) => typed_refusal(
@@ -56,7 +56,7 @@ pub(super) fn refusal_for(error: TreeReadError) -> HandlerError {
     }
 }
 
-pub(super) fn head_absent() -> HandlerError {
+pub(crate) fn head_absent() -> HandlerError {
     typed_refusal(
         "project_head_absent",
         404,

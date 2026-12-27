@@ -336,7 +336,14 @@ async fn acknowledge_failed_start(env: &LocalLifecycleEnv) -> Result<StopReport>
 /// is not this stop's to report.
 fn restart_refusal_left_by(env: &LocalLifecycleEnv, target_pid: u32) -> Result<Option<String>> {
     let state_dir = ryeos_engine::roots::RuntimeRoot::new(env.config().app_root.clone()).state();
-    let record = crate::lifecycle_marker::read_restart_inhibition(&state_dir)?;
+    // A record that cannot be read is not absence: the stop says the node
+    // exited, that the record is unreadable, and where to look.
+    let record = crate::lifecycle_marker::read_restart_inhibition(&state_dir).map_err(|error| {
+        anyhow::anyhow!(
+            "the node exited but its restart record cannot be read ({error:#}); run `ryeos \
+                 node doctor` to inspect it before the next `ryeos start`"
+        )
+    })?;
     Ok(record
         .filter(|record| record.pid == target_pid)
         .map(|record| {
@@ -650,6 +657,24 @@ mod tests {
                 .is_none(),
             "a record another process wrote is not this stop's to report"
         );
+    }
+
+    #[tokio::test]
+    async fn a_stop_whose_restart_record_cannot_be_read_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (env, state) = failed_start_env(tmp.path());
+        std::fs::write(
+            crate::lifecycle_marker::restart_inhibition_record(&state),
+            b"{ not json",
+        )
+        .unwrap();
+        let said = restart_refusal_left_by(&env, 4242).unwrap_err().to_string();
+        assert!(said.contains("cannot be read"), "{said}");
+        assert!(
+            said.contains("restart inhibition record is unreadable"),
+            "{said}"
+        );
+        assert!(said.contains("ryeos node doctor"), "{said}");
     }
 
     #[tokio::test]
