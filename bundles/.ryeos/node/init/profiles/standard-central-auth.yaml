@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-25T03:57:15Z:2e8ecfafcf3b0547877bc3904a2087a50fe495899d13c555632b4d20ddb83744:ed25519.RELmE+/Ci6iAW9ErZPukqcPi/zo1gcZT8p1i90DhTcLOtIkAZxTho2Sn1z495cODxhj7EAhtBl5HqeMyEDOMAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T17:03:11Z:3d7fc47971272e581a3ba4cc047cb262313997833d8b373a9f08d2aa89281aac:ed25519.IAP8wI9Jkg9WRBWxPl7XGT+Z83S778mQrQdyK0S4JVc3DGoeiX4VNR9HIv6bxvBZLX/6e5OF5wZh1qKUzhp7CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -380,7 +380,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 12
+      version: 13
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -408,6 +408,9 @@ policies:
             implementation: linux-lillux
           proc_filesystem: pid_namespace
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: refuse
         local_unconfined:
           # The explicit opt-out from the sandbox: a host the operator runs
           # where jobs execute as the daemon user with no isolation backend.
@@ -425,6 +428,9 @@ policies:
           backend: null
           proc_filesystem: empty
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: refuse
       # Inits trusted to exit when their only child exits. When the node's
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves

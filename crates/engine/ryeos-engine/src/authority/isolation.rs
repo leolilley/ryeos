@@ -73,9 +73,10 @@ pub use policy::{
     IsolationEnvironmentPolicy, IsolationFilesystemPolicy, IsolationHostClass, IsolationHostDirect,
     IsolationLimitsPolicy, IsolationLiveProjectPolicy, IsolationMode, IsolationNetworkMode,
     IsolationNetworkPolicy, IsolationNetworkRuntimeFile, IsolationPolicy, IsolationPolicyDocument,
-    IsolationProcessScopePolicy, IsolationSharedFilesystemPolicy, MAX_HOST_CLASSES,
-    MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR, floor_requires_outright,
-    member_tool_enforcement_gap, nested_sandbox_from, valid_host_class_name,
+    IsolationProcessScopePolicy, IsolationProgramChange, IsolationSharedFilesystemPolicy,
+    MAX_HOST_CLASSES, MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR,
+    floor_requires_outright, member_tool_enforcement_gap, nested_sandbox_from,
+    valid_host_class_name,
 };
 use provenance::redacted_plan_digest;
 pub use provenance::{
@@ -6028,6 +6029,7 @@ impl IsolationRuntime {
                 enclosure_inits: policy.enclosure_inits,
                 host_lifetime_bound: policy.host_lifetime_bound,
                 host_direct: policy.host_direct,
+                on_program_change: policy.on_program_change,
                 process_scope_capabilities,
                 process_scope_resource_limits,
                 job_memory_ceiling,
