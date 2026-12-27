@@ -3116,8 +3116,8 @@ class ProductionSpawns(unittest.TestCase):
             "the web client opens the operator's browser; the crate takes no fork-sensitive lock",
         ("crates/host-adapters/lillux-oci-hook/src/docker_runtime.rs", "Err(std::process::Command::new(runtime)"):
             "exec of the installed runtime in place, no fork",
-        ("crates/host-adapters/modal-guest-launcher/src/main.rs", "let status = std::process::Command::new(program)"):
-            "the guest launcher runs its owner as a child; the crate takes no fork-sensitive lock",
+        ("crates/host-adapters/modal-guest-launcher/src/main.rs", 'let mut child = std::process::Command::new(format!("/proc/self/fd/{descriptor}"))'):
+            "the guest launcher runs its sealed owner as a child with inherited output; the crate takes no fork-sensitive lock",
         ("crates/tools/browser-tools/src/browser.rs", "let mut command = Command::new(node_path);"):
             "the node runner: the action's session flock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (std OpenOptions)",
         ("crates/tools/session-exec/src/main.rs", "let error = std::process::Command::new(&target).args(arguments).exec();"):
