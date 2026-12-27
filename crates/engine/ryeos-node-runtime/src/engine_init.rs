@@ -1213,6 +1213,9 @@ fn build_node_bundle_admission(
         bundle_roots,
     )
     .context("failed to bind effective validators from kind schemas")?;
+    // Every registry the node builds at boot has walked its directory: the
+    // claims are complete, and an own-space install may now read them.
+    kinds.seal_boot_claims();
 
     validate_terminator_refs(&kinds, &protocol_registry)
         .context("terminator→protocol ref validation failed")?;

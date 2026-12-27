@@ -18,6 +18,10 @@ use ryeos_engine::kind_registry::KindRegistry;
 /// The refusal code for an item an own-space install may not carry.
 pub const OWN_BUNDLE_ITEM_NOT_RUN_RESOLVED: &str = "own_bundle_item_not_run_resolved";
 
+/// The refusal code when the kind registry's boot claims are not sealed: a
+/// registry no node build finished cannot say which kinds a run resolves.
+pub const OWN_BUNDLE_CLAIMS_UNSEALED: &str = "own_bundle_claims_unsealed";
+
 /// The kind a refusal names for an item under the node's own space.
 const NODE_SPACE_KIND: &str = "node";
 
@@ -53,6 +57,17 @@ fn item_files(directory: &Path, excluded: &[String], found: &mut Vec<PathBuf>) -
 /// bundle, naming the first such item and its kind. `candidate` is the
 /// bundle's root; `kinds` is the registry the node's boot builders walked.
 pub fn refuse_items_a_run_does_not_resolve(candidate: &Path, kinds: &KindRegistry) -> Result<()> {
+    if !kinds.boot_claims_sealed() {
+        return Err(ryeos_app::handler_error::HandlerError::Structured {
+            code: OWN_BUNDLE_CLAIMS_UNSEALED.to_owned(),
+            status: 500,
+            body: serde_json::json!({
+                "code": OWN_BUNDLE_CLAIMS_UNSEALED,
+                "error": "the kind registry in use has not finished the node's boot build, so it cannot say which kinds a run resolves; nothing is installed",
+            }),
+        }
+        .into());
+    }
     let ai_root = candidate.join(ryeos_engine::AI_DIR);
     let mut offending: Vec<(PathBuf, String)> = Vec::new();
     for kind in kinds.kinds() {
