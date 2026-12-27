@@ -62,6 +62,16 @@ fn owner_path(product: &Product) -> std::path::PathBuf {
     product._parent.path().join("runtime/bin").join(OWNER_NAME)
 }
 
+/// Replace the installed owner's bytes as an attacker with the account's own
+/// rights would: make it writable first, then overwrite it.
+fn plant(product: &Product, bytes: &[u8]) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let path = owner_path(product);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+}
+
 fn digest(owner: &lillux::InheritedDescriptorAuthority) -> String {
     let observation = owner.regular_file_observation().unwrap();
     owner
@@ -87,7 +97,7 @@ fn the_measured_owner_starts_from_its_descriptor_and_no_path() {
 fn an_owner_swapped_after_observation_is_refused_and_nothing_is_built() {
     let product = product();
     let observed = ObservedGuestRuntime::observe(&product.root).unwrap();
-    std::fs::write(owner_path(&product), b"planted-owner").unwrap();
+    plant(&product, b"planted-owner");
     let error = owner_request(&observed, &product.root, &product.manifest_hash, "a", 5.0)
         .map(|_| ())
         .unwrap_err();
@@ -111,7 +121,7 @@ fn a_swap_planted_after_the_seal_still_runs_the_measured_bytes() {
     let observed = ObservedGuestRuntime::observe(&product.root).unwrap();
     let (owner, request) =
         owner_request(&observed, &product.root, &product.manifest_hash, "a", 5.0).unwrap();
-    std::fs::write(owner_path(&product), b"planted-owner").unwrap();
+    plant(&product, b"planted-owner");
     owner
         .require_bound_as_subprocess_executable(&request, 3)
         .unwrap();
