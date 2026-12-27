@@ -287,3 +287,6 @@ async fn a_node_whose_command_registration_is_at_the_old_schema_is_cured_by_the_
     h.respawn_with(|_| {}).await?;
     Ok(())
 }
+
+// Probe: a gate runs this file to see whether its two refusal tests still reach
+// their refusal on a node whose authority log records the policy files.
