@@ -75,3 +75,26 @@ fn an_absent_request_is_the_limit_and_zero_and_over_limit_requests_are_refused()
     assert_eq!(over.code(), "grant_lifetime_exceeds_policy");
     assert!(over.to_string().contains("role `r`"), "{over}");
 }
+
+#[test]
+fn a_stopped_node_grant_states_its_lifetime_and_never_outlives_its_signer() {
+    assert_eq!(
+        expiry_stated(None, GrantExpiry::None, 1_000).unwrap_err(),
+        StatedLifetimeError::Required
+    );
+    assert_eq!(
+        expiry_stated(Some(0), GrantExpiry::None, 1_000).unwrap_err(),
+        StatedLifetimeError::Zero
+    );
+    // An endless signer grant leaves the stated lifetime the only bound.
+    assert_eq!(
+        expiry_stated(Some(60), GrantExpiry::None, 1_000).unwrap(),
+        GrantExpiry::At(1_060)
+    );
+    assert_eq!(
+        expiry_stated(Some(60), GrantExpiry::At(1_060), 1_000).unwrap(),
+        GrantExpiry::At(1_060)
+    );
+    let beyond = expiry_stated(Some(61), GrantExpiry::At(1_060), 1_000).unwrap_err();
+    assert_eq!(beyond.code(), "offline_grant_lifetime_beyond_signer");
+}

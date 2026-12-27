@@ -5,11 +5,11 @@
 
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
+use ryeos_node_runtime::grant_body::GrantScope;
 use ryeos_node_runtime::identity::{
     AuthorizedBy, AuthorizedKeyRenewError, AuthorizedKeyRevokeError, GrantExpiry,
     GrantLifetimeError, GrantTerms, Issuance, PrincipalId,
 };
-use ryeos_node_runtime::grant_body::GrantScope;
 use ryeos_node_runtime::issued_grant_lifetime::{
     IssuedGrantLimit, expiry_within, issued_grant_limit,
 };
@@ -420,6 +420,36 @@ pub(crate) fn caller_issue_limit(
             "capability": missing.capability,
         }),
     })
+}
+
+/// The longest grant that can be made under `role`: the role's own lifetime.
+/// A role with no lapse gives no bound, and a grant made through a token or
+/// a self-enrolment needs an end, so it is refused, typed.
+pub(crate) fn role_lifetime_limit(
+    role: &ryeos_node_runtime::role::Role,
+) -> Result<IssuedGrantLimit, HandlerError> {
+    match role.lifetime {
+        Some(ryeos_node_runtime::role::RoleLifetime::Secs(secs)) => Ok(IssuedGrantLimit {
+            secs,
+            role: role.name.clone(),
+        }),
+        Some(ryeos_node_runtime::role::RoleLifetime::None) | None => {
+            Err(HandlerError::Structured {
+                code: "role_lifetime_unbounded".to_owned(),
+                status: 400,
+                body: serde_json::json!({
+                    "error": format!(
+                        "role `{}` has no lifetime in seconds, and a grant made under it \
+                         through a token or a self-enrolment needs an end; set `lifetime_secs` \
+                         in the role",
+                        role.name
+                    ),
+                    "error_code": "role_lifetime_unbounded",
+                    "role": role.name,
+                }),
+            })
+        }
+    }
 }
 
 /// Terms for a grant asked for by `authorized_by` and issued as `issued`, for

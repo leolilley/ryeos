@@ -486,7 +486,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn authorize_key_writes_policy_default_expiry_and_records_who_asked() {
+    async fn authorize_key_writes_the_roles_limit_as_expiry_and_records_who_asked() {
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
         let scope = "ryeos.execute.service.vault/list";
         let asking = caller(&state, scope);
@@ -502,9 +502,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let maximum = ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::standard()
-            .max_lifetime_secs
-            .local_client;
+        let maximum = crate::test_support::OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS;
         let ryeos_node_runtime::identity::GrantExpiry::At(expires) = grant.expires_at else {
             panic!("a delegated grant must carry an expiry");
         };
@@ -522,9 +520,7 @@ mod tests {
         let scope = "ryeos.execute.service.vault/list";
         let asking = caller(&state, scope);
         let state = Arc::new(state);
-        let maximum = ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::standard()
-            .max_lifetime_secs
-            .local_client;
+        let maximum = crate::test_support::OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS;
         let (request, fingerprint) = grant_request(scope, Some(maximum + 1));
         let error = handle(request, asking, state.clone()).await.unwrap_err();
         match error {

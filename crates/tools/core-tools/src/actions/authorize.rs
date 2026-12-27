@@ -168,24 +168,26 @@ impl AuthorizeClientParams {
     }
 }
 
-/// The lifetime and provenance an authorize-client grant is issued with:
-/// `lifetime_secs` (or the class maximum) judged against the node's
-/// authorization `policy`, attributed to `authorized_by` and issued as
-/// `issued`. A lifetime above
-/// the class maximum fails with a typed
-/// [`ryeos_node_runtime::identity::GrantLifetimeError`].
+/// The lifetime and provenance an authorize-client grant is issued with on a
+/// stopped node, where no role is read: the stated `lifetime_secs`, required,
+/// ending no later than the issuing grant (`signer_expiry`), attributed to
+/// `authorized_by` and issued as `issued`.
 pub fn authorize_client_terms(
     params: &AuthorizeClientParams,
     lifetime_secs: Option<u64>,
-    policy: &ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy,
+    signer_expiry: ryeos_node_runtime::identity::GrantExpiry,
     authorized_by: ryeos_node_runtime::identity::AuthorizedBy,
     issued: ryeos_node_runtime::identity::Issuance,
 ) -> Result<
     ryeos_node_runtime::identity::GrantTerms,
-    ryeos_node_runtime::identity::GrantLifetimeError,
+    ryeos_node_runtime::issued_grant_lifetime::StatedLifetimeError,
 > {
     Ok(ryeos_node_runtime::identity::GrantTerms {
-        expires_at: policy.expiry_for(params.principal_class(), lifetime_secs, params.issued_at)?,
+        expires_at: ryeos_node_runtime::issued_grant_lifetime::expiry_stated(
+            lifetime_secs,
+            signer_expiry,
+            params.issued_at,
+        )?,
         authorized_by,
         issued,
     })

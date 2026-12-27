@@ -624,11 +624,33 @@ pub fn forwarding_proof_headers(
     ]
 }
 
+/// The role the fixture operator's grant names: every capability, and the
+/// longest grant its holder may issue.
+pub const OPERATOR_FIXTURE_ROLE: &str = "fixture-operator";
+
+/// The longest grant, in seconds, the fixture operator's role lets it issue.
+pub const OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS: u64 = 31_536_000;
+
+fn plant_operator_fixture_role(state: &AppState) {
+    let body = format!(
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    pass_on: true\nlimits:\n  {}: {}\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
+        ryeos_node_runtime::issued_grant_lifetime::ISSUED_GRANT_LIFETIME_LIMIT,
+        OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS,
+    );
+    plant_node_role(
+        state,
+        OPERATOR_FIXTURE_ROLE,
+        &lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
+    );
+}
+
 /// Give the node's operator its own grant, every capability at scope any,
 /// and return the issuance of a grant the operator passes on: a grant passed
 /// on stands only while its issuer holds what it gives.
 pub fn operator_passes_on(state: &AppState) -> ryeos_node_runtime::identity::Issuance {
     use base64::Engine as _;
+    start_authority_log(state);
+    plant_operator_fixture_role(state);
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .expect("the fixture's operator key");
@@ -642,11 +664,15 @@ pub fn operator_passes_on(state: &AppState) -> ryeos_node_runtime::identity::Iss
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
-        &ryeos_node_runtime::identity::GrantContent::direct_any(
-            identity.clone(),
-            "operator",
-            &["*".to_owned()],
-        ),
+        &{
+            let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
+                identity.clone(),
+                "operator",
+                &["*".to_owned()],
+            );
+            content.roles = vec![OPERATOR_FIXTURE_ROLE.to_owned()];
+            content
+        },
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms {
             issued: ryeos_node_runtime::identity::Issuance::admission(identity.clone(), "genesis"),

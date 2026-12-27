@@ -52,14 +52,12 @@ pub async fn handle(
         "ryeos.execute.service.identity/authorize-client",
         &ryeos_node_runtime::grant_body::GrantScope::Any,
     )?;
-    let terms = ryeos_core_tools::actions::authorize::authorize_client_terms(
-        &params,
-        lifetime_secs,
+    let terms = super::grant_terms::issuance_terms(
         &limit,
+        lifetime_secs,
         super::grant_terms::caller_authorized_by(&context),
         issued,
-    )
-    .map_err(|error| anyhow::Error::from(super::grant_terms::lifetime_refusal(error)))?;
+    )?;
     // Standalone dispatch owns the stopped node's lock: borrow that authority,
     // not a boolean mode flag or a second flock acquisition. It writes the
     // grant itself, as a stopped-node act.

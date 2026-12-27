@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-26T18:47:30Z:edbdb1b199f075e56a2ebb6a97408d845be443be0d4e5333753fd08fab4da1c5:ed25519.fQQCORQ6roua7GHunxJ1Pr8vqqnYdwF56aov95PBY70hgBrFZ7KHPF6K5ftlG+noRbTv/2pnHPGuXLXjspC5DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T02:16:13Z:6d17065f57e4ba4e76268396e6afcb2060fced86347fba4d3796b3477e2fb198:ed25519.ByjC3c1JCJKd6hVgYvXabNnBbMLhnWddTs0eOU+CO4AX/8pzJxgkvcD0Hy0sSceuEZ/Texk52EliPXCHw3UEDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -119,7 +119,7 @@ scopes = ["ryeos.execute.service.threads/list"]
 expires_at_unix = 1767225600
 class = "remote_principal"        # local_client | remote_node | remote_principal
 origin_site_id = "site:home"      # remote_principal only
-grant_lifetime_secs = 86400       # optional; bounded by the authorization policy
+grant_lifetime_secs = 86400       # optional; bounded by the token role's lifetime_secs
 ```
 
 The minted grant takes the token's class and origin site, the claim's scopes,

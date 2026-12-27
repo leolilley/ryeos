@@ -56,8 +56,6 @@ fn plant_policy(
     let mut body = serde_json::json!({
         "schema": 1,
         "principals": [owner],
-        "grant_lifetime_secs": LIFETIME_SECS,
-        "renew_before_secs": RENEW_BEFORE_SECS,
     });
     if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
         body.extend(extra.clone());

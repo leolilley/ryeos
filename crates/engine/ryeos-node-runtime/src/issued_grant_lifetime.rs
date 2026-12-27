@@ -80,6 +80,63 @@ pub fn expiry_within(
     Ok(GrantExpiry::At(now.saturating_add(lifetime_secs)))
 }
 
+/// Why a grant issued on a stopped node, where no role is read, cannot be
+/// given the lifetime asked for.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StatedLifetimeError {
+    #[error(
+        "offline_grant_lifetime_required: a grant issued on a stopped node must state its \
+         lifetime in seconds (`lifetime_secs`); there is no default"
+    )]
+    Required,
+    #[error("a grant lifetime must be at least one second")]
+    Zero,
+    #[error(
+        "offline_grant_lifetime_beyond_signer: {requested_secs} seconds would end after the \
+         signer's own grant, which ends at unix time {signer_ends_at}; state a shorter lifetime"
+    )]
+    BeyondSigner {
+        requested_secs: u64,
+        signer_ends_at: u64,
+    },
+}
+
+impl StatedLifetimeError {
+    /// Stable machine-readable code of the refusal.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Required => "offline_grant_lifetime_required",
+            Self::Zero => "grant_lifetime_invalid",
+            Self::BeyondSigner { .. } => "offline_grant_lifetime_beyond_signer",
+        }
+    }
+}
+
+/// The expiry of a grant issued on a stopped node at `now`: the lifetime the
+/// request states, ending no later than the signer's own grant when that
+/// grant has an end. A signer whose grant has none leaves the stated
+/// lifetime as the only bound. No role is read and no number is chosen here.
+pub fn expiry_stated(
+    stated_secs: Option<u64>,
+    signer_expiry: GrantExpiry,
+    now: u64,
+) -> Result<GrantExpiry, StatedLifetimeError> {
+    let lifetime_secs = stated_secs.ok_or(StatedLifetimeError::Required)?;
+    if lifetime_secs == 0 {
+        return Err(StatedLifetimeError::Zero);
+    }
+    let ends_at = now.saturating_add(lifetime_secs);
+    if let GrantExpiry::At(signer_ends_at) = signer_expiry
+        && ends_at > signer_ends_at
+    {
+        return Err(StatedLifetimeError::BeyondSigner {
+            requested_secs: lifetime_secs,
+            signer_ends_at,
+        });
+    }
+    Ok(GrantExpiry::At(ends_at))
+}
+
 #[cfg(test)]
 #[path = "issued_grant_lifetime_tests.rs"]
 mod tests;

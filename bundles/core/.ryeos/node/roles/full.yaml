@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T20:40:34Z:af4ed4892261f83adffe03f2d459d0ba649ef49d6fbe1e261a2bf481c0870a45:ed25519.vHW65Iz0IhMqy5pO40KwWY8ZhQ8gwSok0e9mjZixLL8ePLsUMIXpyCot8FmCV2DCM+BbLtelGT5PJDDgeNsKDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T01:54:31Z:aab1f1800affd180a4b512496e6f33fb2c59366c85115656451715e6299ff121:ed25519.9/sab8oWIkG/6uqnGKSCXdfwN46WAP+FeK2e2OcDPRWE4MXwy8gMI+p4DRhk2q6ENNi7LiJ6UR/0pRMzv9WvBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The full role: every capability at scope any, including one a bundle
 # installed later adds. An owner may replace the wildcard with a list.
 # The wildcard needs a key not held in a browser's non-extractable store;
@@ -22,6 +22,9 @@ capabilities:
 # seconds (30 days). The delegate service reads it; it has no default.
 limits:
   delegation_lifetime_secs: 2592000
+  # The longest grant a holder of this role may issue, in seconds (365
+  # days). A request that states no lifetime gets this limit.
+  issued_grant_lifetime_secs: 31536000
 expiry_required: false
 notice_before_end_days: 0
 data_period_days: 0

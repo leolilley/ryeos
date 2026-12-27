@@ -45,6 +45,20 @@ pub async fn handle(
         .map_err(anyhow::Error::new)?;
     super::grant_terms::require_caller_holds_role(&state, &context, &role)
         .map_err(anyhow::Error::new)?;
+    // A lifetime the token asks for is a request under the role's own: more
+    // is refused here, and a claim caps it again if the role narrows later.
+    let limit = super::grant_terms::role_lifetime_limit(&role).map_err(anyhow::Error::new)?;
+    if let Some(asked) = params.grant_lifetime_secs
+        && asked > limit.secs
+    {
+        return Err(anyhow::Error::new(super::grant_terms::lifetime_refusal(
+            ryeos_node_runtime::identity::GrantLifetimeError::ExceedsRoleLimit {
+                requested_secs: asked,
+                maximum_secs: limit.secs,
+                role: limit.role,
+            },
+        )));
+    }
     // The token's direct scopes are passed on by the minter too: one it could
     // not pass on is refused here, typed, rather than claimed dead.
     super::grant_terms::require_caller_holds(&state, &context, &params.scopes)

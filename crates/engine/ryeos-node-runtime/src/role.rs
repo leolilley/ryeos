@@ -105,6 +105,7 @@ const CAPABILITY_KEYS: &[&str] = &["name", "scope", "conditions", "pass_on", "ma
 /// so a misspelt limit cannot pass for a missing one.
 pub const DECLARED_LIMITS: &[&str] = &[
     crate::issued_grant_lifetime::ISSUED_GRANT_LIFETIME_LIMIT,
+    crate::node_policy::sections::self_enrolment::RENEW_BEFORE_LIMIT,
     crate::remote_delegation::DELEGATION_LIFETIME_LIMIT,
     crate::role_gate::OPEN_GRANTS_PER_WINDOW_LIMIT,
     crate::role_gate::OPEN_GRANTS_WINDOW_SECS_LIMIT,

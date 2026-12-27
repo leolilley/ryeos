@@ -412,10 +412,7 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(refusal_code(error), "grant_not_found");
-        let maximum =
-            ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::standard()
-                .max_lifetime_secs
-                .local_client;
+        let maximum = crate::test_support::OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS;
         let error = handle(
             Request {
                 fingerprint,
