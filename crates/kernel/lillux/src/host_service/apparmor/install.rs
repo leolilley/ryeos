@@ -223,7 +223,7 @@ fn install_locked(
     loader: &dyn ProfileLoader,
     service: &str,
     daemon: &Path,
-) -> Result<()> {
+) -> Result<bool> {
     validate_service(service)?;
     let canonical = std::fs::canonicalize(daemon)
         .with_context(|| format!("daemon image {} is not readable", daemon.display()))?;
@@ -244,7 +244,11 @@ fn install_locked(
         .find(|h| h.file == file)
         .map(|h| h.services.clone())
         .unwrap_or_default();
-    if services.insert(service.to_owned()) {
+    let had_line_elsewhere = held
+        .iter()
+        .any(|h| h.file != file && h.services.contains(service));
+    let added = services.insert(service.to_owned());
+    if added {
         publish(&file, &profile.render_for(&services), loader)?;
     }
     for other in held
@@ -253,7 +257,7 @@ fn install_locked(
     {
         drop_line(other, service, loader)?;
     }
-    Ok(())
+    Ok(added && !had_line_elsewhere)
 }
 
 /// Take `service`'s line out of every profile that holds it, unloading and
@@ -279,12 +283,14 @@ fn locked<T>(directory: &Path, operation: impl FnOnce() -> Result<T>) -> Result<
 /// Make the profile for `daemon` carry `service`'s line, loaded, and take the
 /// service's line out of any profile for another daemon path (an upgrade that
 /// moved the image). Does nothing when the text is already right.
+/// Returns whether the service had no line anywhere before this call, which
+/// is the only case a rollback may undo.
 pub fn install_userns_profile(
     directory: &Path,
     loader: &dyn ProfileLoader,
     service: &str,
     daemon: &Path,
-) -> Result<()> {
+) -> Result<bool> {
     validate_service(service)?;
     locked(directory, || {
         install_locked(directory, loader, service, daemon)
@@ -306,9 +312,12 @@ pub fn remove_userns_profile(
     locked(directory, || remove_locked(directory, loader, service))
 }
 
-/// Install the profile, then run `provision`; when it fails the service's line
-/// is taken out again (with the same last-line rule) and the first error is
-/// returned, so the grant never outlives a service that was never set up.
+/// Install the profile, then run `provision`; when it fails and this call is
+/// what gave the service its line, the line is taken out again (with the same
+/// last-line rule) and the first error is returned, so the grant never outlives
+/// a service that was never set up. A service that already held a line, here or
+/// under an older image path, keeps what it had: setting up a working node
+/// again must not cost it its grant.
 pub fn with_userns_profile(
     directory: &Path,
     loader: &dyn ProfileLoader,
@@ -316,8 +325,10 @@ pub fn with_userns_profile(
     daemon: &Path,
     provision: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    install_userns_profile(directory, loader, service, daemon)?;
+    let fresh = install_userns_profile(directory, loader, service, daemon)?;
     provision().inspect_err(|_| {
-        let _ = remove_userns_profile(directory, loader, service);
+        if fresh {
+            let _ = remove_userns_profile(directory, loader, service);
+        }
     })
 }

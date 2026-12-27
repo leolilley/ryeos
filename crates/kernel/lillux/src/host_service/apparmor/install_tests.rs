@@ -389,3 +389,43 @@ fn two_installs_at_once_on_one_image_both_keep_their_lines() {
     }
     assert_eq!(files(&policy), [name]);
 }
+
+#[test]
+fn a_service_that_already_held_its_line_keeps_it_when_a_later_provision_fails() {
+    let scratch = Scratch::new("had-line");
+    let daemon = scratch.daemon("ryeosd");
+    let loader = Recording::default();
+    with_userns_profile(&scratch.policy(), &loader, "ryeos-aaa", &daemon, || Ok(())).unwrap();
+    let name = UsernsProfile::for_daemon(&daemon)
+        .unwrap()
+        .name()
+        .to_owned();
+    let before = std::fs::read_to_string(scratch.policy().join(&name)).unwrap();
+    assert!(
+        with_userns_profile(&scratch.policy(), &loader, "ryeos-aaa", &daemon, || {
+            bail!("the manager failed again")
+        })
+        .is_err()
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.policy().join(&name)).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn a_service_whose_line_moved_from_an_older_image_keeps_the_new_line_on_failure() {
+    let scratch = Scratch::new("moved-fail");
+    let old = scratch.daemon("old-ryeosd");
+    let new = scratch.daemon("new-ryeosd");
+    let loader = Recording::default();
+    install_userns_profile(&scratch.policy(), &loader, "ryeos-aaa", &old).unwrap();
+    assert!(
+        with_userns_profile(&scratch.policy(), &loader, "ryeos-aaa", &new, || {
+            bail!("the manager failed")
+        })
+        .is_err()
+    );
+    let new_name = UsernsProfile::for_daemon(&new).unwrap().name().to_owned();
+    assert_eq!(files(&scratch.policy()), [new_name]);
+}
