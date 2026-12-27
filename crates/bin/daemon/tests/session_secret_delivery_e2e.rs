@@ -528,7 +528,7 @@ fn write_sealed_vault_names(
 }
 
 /// Replace the `sealed_vault_names` section of the stopped node the way its
-/// operator does: a signed policy-apply request the node judges and applies,
+/// owner does: a signed policy-apply request the node judges and applies,
 /// which logs the section and seals the completion over it. A bare write of
 /// the file is refused at start (`node_space_policy_not_logged`) because the
 /// authority log records the policy files the node last published.
