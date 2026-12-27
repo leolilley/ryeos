@@ -1,4 +1,4 @@
-// Public library interface for ryeosd
+// Public library interface for ryeosd (measuring run)
 use once_cell::sync::OnceCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
