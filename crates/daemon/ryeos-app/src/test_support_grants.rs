@@ -29,7 +29,6 @@ pub fn register_granted_key(state: &AppState, seed: u8, scopes: &[String]) -> St
 /// queued act pins is found. Returns its fingerprint.
 pub fn register_granted_key_in_log(state: &AppState, seed: u8, scopes: &[String]) -> String {
     use ryeos_node_runtime::act_applier::{Act, Admission, Applier, FileWrite, GRANT_ISSUE_KIND};
-    use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
     let fingerprint = register_granted_key(state, seed, scopes);
     let path = state
         .config
@@ -41,11 +40,10 @@ pub fn register_granted_key_in_log(state: &AppState, seed: u8, scopes: &[String]
         .strip_prefix(&state.config.app_root)
         .expect("the grants live under the app root")
         .to_path_buf();
-    let lock = StateLock::acquire(&default_lock_path(&state.config.app_root)).unwrap();
     let actor = format!("pid:v1:{}", "01".repeat(32)).parse().unwrap();
     Applier {
         app_root: &state.config.app_root,
-        held: &lock,
+        held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),
         retention: None,
         now: lillux::time::unix_secs_now(),
