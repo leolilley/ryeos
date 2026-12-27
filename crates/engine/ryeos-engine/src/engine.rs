@@ -1913,6 +1913,28 @@ impl Engine {
         Ok(derived)
     }
 
+    /// The engine one person's runs resolve through: this node's registered
+    /// bundles, then that person's own bundles after them as ordinary bundle
+    /// roots. A name the node or the person already holds is refused as
+    /// `OwnBundleShadowed`. The derived engine has its own caches and, because
+    /// the generation fingerprint folds every registered root in, its own
+    /// executor-cache namespace; the node's engine is unchanged. The caller
+    /// passes only the roots of the identity the run is for.
+    pub fn with_own_bundle_roots(
+        &self,
+        own: &[crate::item_resolution::RegisteredBundleRoot],
+    ) -> Result<Self, EngineError> {
+        let registered =
+            crate::item_resolution::with_own_bundles(&self.registered_bundle_roots, own)?;
+        let mut derived = self.clone();
+        derived.registered_bundle_roots = registered;
+        derived.parser_overlay_cache =
+            std::sync::Arc::new(crate::parser_overlay_cache::ParserOverlayCache::default());
+        derived.immutable_request_snapshot_cache =
+            Arc::new(Mutex::new(ImmutableRequestSnapshotCache::default()));
+        Ok(derived)
+    }
+
     /// Resolve one exact publisher-owned Config from a retained project
     /// snapshot. This is deliberately separate from merged config resolution:
     /// release input ownership must not be changed by an overlay or a live
@@ -6204,6 +6226,76 @@ formats:
             project_root.ai_root,
             PathBuf::from("/workspace/project/.ryeos")
         );
+    }
+
+    #[test]
+    fn a_persons_own_bundles_follow_the_nodes_and_never_displace_them() {
+        let root = |name: &str, path: &str| crate::item_resolution::RegisteredBundleRoot {
+            owned_namespaces: Vec::new(),
+            name: name.to_owned(),
+            canonical_root: PathBuf::from(path),
+        };
+        // No live bundles are read: the engine holds no parsers or handlers.
+        let node = Engine::new(
+            KindRegistry::empty(),
+            crate::parsers::ParserDispatcher::new(
+                crate::parsers::ParserRegistry::empty(),
+                std::sync::Arc::new(crate::handlers::HandlerRegistry::empty()),
+            ),
+            vec![],
+        )
+        .with_registered_bundle_roots(vec![root("core", "/bundles/core")]);
+        let derived = node
+            .with_own_bundle_roots(&[root("mine", "/own/p/mine")])
+            .unwrap();
+
+        // The person's own roots come after the node's; the node's engine
+        // never sees them.
+        let labels: Vec<String> = derived
+            .resolution_roots(
+                None,
+                LogicalProject::Absent(crate::contracts::LogicalProjectAbsence::Projectless),
+            )
+            .ordered
+            .iter()
+            .map(|r| r.label.clone())
+            .collect();
+        assert_eq!(labels, ["bundle:core", "bundle:mine"]);
+        assert_eq!(
+            derived.registered_bundle_name_at(Path::new("/own/p/mine")),
+            Some("mine")
+        );
+        assert_eq!(
+            node.registered_bundle_name_at(Path::new("/own/p/mine")),
+            None
+        );
+        // Its own executor-cache namespace.
+        assert_ne!(
+            derived.request_engine_generation_identity(),
+            node.request_engine_generation_identity()
+        );
+        // Another person's roots are simply not passed: a second derived
+        // engine holds none of the first's.
+        let other = node
+            .with_own_bundle_roots(&[root("theirs", "/own/q/theirs")])
+            .unwrap();
+        assert_eq!(
+            other.registered_bundle_name_at(Path::new("/own/p/mine")),
+            None
+        );
+
+        // A name the node holds, or the person already holds, is refused.
+        for own in [
+            vec![root("core", "/own/p/core")],
+            vec![root("mine", "/own/p/a"), root("mine", "/own/p/b")],
+        ] {
+            let error = node.with_own_bundle_roots(&own).unwrap_err();
+            assert!(
+                matches!(error, EngineError::OwnBundleShadowed { .. }),
+                "{error:?}"
+            );
+            assert!(error.to_string().starts_with("own_bundle_shadowed:"));
+        }
     }
 
     #[test]

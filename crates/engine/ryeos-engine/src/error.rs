@@ -121,6 +121,14 @@ pub enum EngineError {
         refusal: crate::item_resolution::RegisteredBundleSelectionRefusal,
     },
 
+    /// A person's own bundle and a bundle the node holds, or two of the
+    /// person's own, carry one name. The run is refused until the person
+    /// removes or renames theirs; the node's bundle is never displaced.
+    #[error(
+        "own_bundle_shadowed: your own bundle `{name}` has the name of a bundle the node holds; remove or rename your own"
+    )]
+    OwnBundleShadowed { name: String },
+
     #[error("item not found: `{canonical_ref}` (searched: {searched_spaces:?})")]
     ItemNotFound {
         canonical_ref: String,
