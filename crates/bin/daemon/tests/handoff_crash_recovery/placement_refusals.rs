@@ -123,8 +123,11 @@ async fn each_placement_verb_refuses_a_source_node_without_its_own_capability() 
         let (status, body) = call_placement_verb(&handoff, verb).await?;
         let text = body.to_string();
         anyhow::ensure!(
-            !status.is_success() && text.contains(&placement_capability(verb)),
-            "{verb} without its capability was not refused naming it: {status} {text}"
+            status == reqwest::StatusCode::FORBIDDEN
+                && body["error_code"] == "missing_required_capability"
+                && body["required_capability"] == placement_capability(verb).as_str(),
+            "{verb} without its capability was not refused as a missing {}: {status} {text}",
+            placement_capability(verb)
         );
         for other in PLACEMENT_VERBS.iter().filter(|other| **other != verb) {
             anyhow::ensure!(
