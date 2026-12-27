@@ -49,7 +49,12 @@ fn hold(state: &AppState, capabilities: &[&str]) {
         &state.config.authorized_keys_dir,
         &bare(&key),
         &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
-        &GrantContent::direct_any(identity.clone(), "caller", &names),
+        &{
+            test_state::plant_issuer_fixture_role(state);
+            let mut content = GrantContent::direct_any(identity.clone(), "caller", &names);
+            content.roles = vec![test_state::ISSUER_FIXTURE_ROLE.to_owned()];
+            content
+        },
         "2026-01-01T00:00:00Z",
         &GrantTerms {
             issued: Issuance::admission(identity, "genesis"),
@@ -80,7 +85,7 @@ fn node() -> (
     Arc<AppState>,
 ) {
     let (tmp, owner, state) = test_state::build_test_state_with_bundles();
-    test_state::operator_passes_on(&state);
+    test_state::operator_issues_under_role(&state);
     test_state::start_authority_log(&state);
     (tmp, owner, Arc::new(state))
 }

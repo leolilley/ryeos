@@ -233,11 +233,11 @@ mod tests {
     /// A node state holding one lapsed local-client grant that `granter()`
     /// issued. Returns the state and the grantee's fingerprint.
     fn lapsed_grant() -> (Box<dyn std::any::Any>, Arc<AppState>, String) {
-        let (tmp, owner, mut state) = crate::test_support::build_test_state();
+        let (tmp, owner, mut state) = crate::test_support::build_test_state_with_bundles();
         // The granter holds the scope it passed on, as a key of the
         // operator's record.
         crate::test_support::add_key_to_operator_record(&mut state, &granter_key());
-        crate::test_support::grant_key(&state, &granter_key(), &[SCOPE]);
+        crate::test_support::grant_key_under_issuing_role(&state, &granter_key(), &[SCOPE]);
         // The fixture directories and store owner live as long as the guard.
         let guard: Box<dyn std::any::Any> = Box::new((owner, tmp));
         let grantee = lillux::crypto::Ed25519SigningKey::generate();
@@ -290,6 +290,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_uppercase_fingerprint_is_refused_with_the_lowercased_fix() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let error = handle(
             request(&fingerprint.to_ascii_uppercase()),
@@ -313,6 +314,7 @@ mod tests {
 
     #[tokio::test]
     async fn renew_by_granter_extends_a_lapsed_grant_and_records_the_renewer() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let response = handle(
             request(&fingerprint),
@@ -339,6 +341,7 @@ mod tests {
 
     #[tokio::test]
     async fn renew_is_refused_for_the_grantee_and_for_other_principals() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let stranger = format!("fp:{}", "e".repeat(64));
         for principal in [format!("fp:{fingerprint}"), stranger] {
@@ -364,6 +367,7 @@ mod tests {
 
     #[tokio::test]
     async fn renew_by_the_granter_refuses_scopes_it_no_longer_holds() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let error = handle(
             request(&fingerprint),
@@ -377,12 +381,13 @@ mod tests {
 
     #[tokio::test]
     async fn the_configured_operator_renews_any_grant() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
         )
         .unwrap();
-        crate::test_support::operator_passes_on(&state);
+        crate::test_support::operator_issues_under_role(&state);
         handle(
             request(&fingerprint),
             crate::test_support::gated(&state, context(operator.principal_id(), &[]), SERVICE),
@@ -403,6 +408,7 @@ mod tests {
 
     #[tokio::test]
     async fn renew_names_a_missing_grant_and_over_maximum_lifetimes() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let error = handle(
             request(&"f".repeat(64)),

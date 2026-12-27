@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-27T01:54:31Z:aab1f1800affd180a4b512496e6f33fb2c59366c85115656451715e6299ff121:ed25519.9/sab8oWIkG/6uqnGKSCXdfwN46WAP+FeK2e2OcDPRWE4MXwy8gMI+p4DRhk2q6ENNi7LiJ6UR/0pRMzv9WvBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T03:30:36Z:50c2179c7cbdf0ad6280815ab4090415b3ffcee3e14721b6a84a7ef81d5c3343:ed25519.L9Ksf5RfPrceWEQfKiOTfTKW3aQbshMwtUsV0/TbSA94SlUZPMVa9uYnJan0qQeuuGekyMreS75PWD43UJsAAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The full role: every capability at scope any, including one a bundle
 # installed later adds. An owner may replace the wildcard with a list.
 # The wildcard needs a key not held in a browser's non-extractable store;
@@ -26,6 +26,10 @@ limits:
   # days). A request that states no lifetime gets this limit.
   issued_grant_lifetime_secs: 31536000
 expiry_required: false
+# How long a grant made through a token or a self-enrolment under this role
+# lasts, in seconds (365 days). A grant the first holder holds is not ended by
+# it; only an issuing act reads it.
+lifetime_secs: 31536000
 notice_before_end_days: 0
 data_period_days: 0
 allow_short_notice_end: false

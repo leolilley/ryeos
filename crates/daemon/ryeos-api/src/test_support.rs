@@ -644,13 +644,52 @@ fn plant_operator_fixture_role(state: &AppState) {
     );
 }
 
+/// The role that gives only the three issuing services and the longest grant
+/// they may issue: for a key that issues grants without holding everything.
+pub const ISSUER_FIXTURE_ROLE: &str = "fixture-issuer";
+
+/// Plant [`ISSUER_FIXTURE_ROLE`]. The state must read roles.
+pub fn plant_issuer_fixture_role(state: &AppState) {
+    start_authority_log(state);
+    let entries: String = ["authorize-key", "authorize-client", "renew-key"]
+        .iter()
+        .map(|service| {
+            format!(
+                "\n  - name: ryeos.execute.service.identity/{service}\n    scope: any\n    pass_on: false"
+            )
+        })
+        .collect();
+    let body = format!(
+        "capabilities:{entries}\nlimits:\n  {}: {}\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
+        ryeos_node_runtime::issued_grant_lifetime::ISSUED_GRANT_LIFETIME_LIMIT,
+        OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS,
+    );
+    plant_node_role(
+        state,
+        ISSUER_FIXTURE_ROLE,
+        &lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
+    );
+}
+
 /// Give the node's operator its own grant, every capability at scope any,
 /// and return the issuance of a grant the operator passes on: a grant passed
 /// on stands only while its issuer holds what it gives.
 pub fn operator_passes_on(state: &AppState) -> ryeos_node_runtime::identity::Issuance {
-    use base64::Engine as _;
+    operator_grant(state, false)
+}
+
+/// [`operator_passes_on`] with the operator's grant naming the role
+/// [`OPERATOR_FIXTURE_ROLE`], which holds every capability and the longest
+/// grant it may issue: for a test that issues a grant. The state must read
+/// roles (a live-bundle state).
+pub fn operator_issues_under_role(state: &AppState) -> ryeos_node_runtime::identity::Issuance {
     start_authority_log(state);
     plant_operator_fixture_role(state);
+    operator_grant(state, true)
+}
+
+fn operator_grant(state: &AppState, under_role: bool) -> ryeos_node_runtime::identity::Issuance {
+    use base64::Engine as _;
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .expect("the fixture's operator key");
@@ -670,7 +709,10 @@ pub fn operator_passes_on(state: &AppState) -> ryeos_node_runtime::identity::Iss
                 "operator",
                 &["*".to_owned()],
             );
-            content.roles = vec![OPERATOR_FIXTURE_ROLE.to_owned()];
+            if under_role {
+                content.roles = vec![OPERATOR_FIXTURE_ROLE.to_owned()];
+                content.capabilities.clear();
+            }
             content
         },
         "2026-01-01T00:00:00Z",
@@ -731,6 +773,26 @@ pub fn signed_request_context(
 /// store resolves the key to, so what the key holds is judged live as that
 /// identity's (as `gated` calls are).
 pub fn grant_key(state: &AppState, key: &lillux::crypto::Ed25519SigningKey, scopes: &[&str]) {
+    write_key_grant(state, key, scopes, false);
+}
+
+/// [`grant_key`] with the grant also naming [`ISSUER_FIXTURE_ROLE`], so the
+/// key may issue a grant up to that role's limit. The state must read roles.
+pub fn grant_key_under_issuing_role(
+    state: &AppState,
+    key: &lillux::crypto::Ed25519SigningKey,
+    scopes: &[&str],
+) {
+    plant_issuer_fixture_role(state);
+    write_key_grant(state, key, scopes, true);
+}
+
+fn write_key_grant(
+    state: &AppState,
+    key: &lillux::crypto::Ed25519SigningKey,
+    scopes: &[&str],
+    under_role: bool,
+) {
     use base64::Engine as _;
     let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     let identity = state
@@ -743,14 +805,20 @@ pub fn grant_key(state: &AppState, key: &lillux::crypto::Ed25519SigningKey, scop
         &state.config.authorized_keys_dir,
         &fingerprint,
         &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
-        &ryeos_node_runtime::identity::GrantContent::direct_any(
-            identity.clone(),
-            "granted-test",
-            &scopes
-                .iter()
-                .map(|scope| (*scope).to_owned())
-                .collect::<Vec<_>>(),
-        ),
+        &{
+            let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
+                identity.clone(),
+                "granted-test",
+                &scopes
+                    .iter()
+                    .map(|scope| (*scope).to_owned())
+                    .collect::<Vec<_>>(),
+            );
+            if under_role {
+                content.roles = vec![ISSUER_FIXTURE_ROLE.to_owned()];
+            }
+            content
+        },
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms {
             issued: ryeos_node_runtime::identity::Issuance::admission(identity, "test-fixture"),

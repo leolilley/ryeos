@@ -364,7 +364,8 @@ mod tests {
     #[tokio::test]
     async fn grant_lands_in_the_configured_authorized_keys_dir() {
         use base64::Engine as _;
-        let (tmp, _owner, mut state) = crate::test_support::build_test_state();
+        ryeos_engine::skip_without_live_bundles!();
+        let (tmp, _owner, mut state) = crate::test_support::build_test_state_with_bundles();
         let configured = tmp.path().join("custom-auth-dir");
         let mut config = (*state.config).clone();
         config.authorized_keys_dir = configured.clone();
@@ -429,7 +430,7 @@ mod tests {
     /// on.
     fn caller(state: &AppState, scope: &str) -> HandlerContext {
         let ryeos_node_runtime::identity::Issuance { key, .. } =
-            crate::test_support::operator_passes_on(state);
+            crate::test_support::operator_issues_under_role(state);
         crate::test_support::gated(
             state,
             HandlerContext::new(
@@ -454,7 +455,8 @@ mod tests {
     /// retry is refused, and the log holds one issue.
     #[tokio::test]
     async fn a_retry_after_a_lost_answer_is_refused_and_the_grant_is_issued_once() {
-        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        ryeos_engine::skip_without_live_bundles!();
+        let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
         let scope = "ryeos.execute.service.vault/list";
         let first = caller(&state, scope);
         let retry = first
@@ -487,7 +489,8 @@ mod tests {
 
     #[tokio::test]
     async fn authorize_key_writes_the_roles_limit_as_expiry_and_records_who_asked() {
-        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        ryeos_engine::skip_without_live_bundles!();
+        let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
         let scope = "ryeos.execute.service.vault/list";
         let asking = caller(&state, scope);
         let asker = asking.fingerprint.clone();
@@ -516,7 +519,8 @@ mod tests {
 
     #[tokio::test]
     async fn authorize_key_refuses_lifetime_over_maximum_with_a_typed_error() {
-        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        ryeos_engine::skip_without_live_bundles!();
+        let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
         let scope = "ryeos.execute.service.vault/list";
         let asking = caller(&state, scope);
         let state = Arc::new(state);
@@ -545,7 +549,8 @@ mod tests {
     #[tokio::test]
     async fn authorize_key_refuses_the_configured_operator_with_a_typed_conflict() {
         use base64::Engine as _;
-        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        ryeos_engine::skip_without_live_bundles!();
+        let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
         let state = Arc::new(state);
         let scope = "ryeos.execute.service.vault/list";
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
