@@ -322,3 +322,36 @@ fn disabled_leaves_a_bare_command_name_unchanged() {
     assert_eq!(applied.request.argv0, None);
     assert_eq!(applied.provenance.command_delivery, None);
 }
+
+/// A command over the per-file ceiling still runs, as it does today, from the
+/// file its path resolved to rather than by the requested spelling.
+#[cfg(target_os = "linux")]
+#[test]
+fn disabled_runs_an_uncapturable_command_from_its_resolved_file() {
+    let app_root = tempfile::tempdir().unwrap();
+    let mut policy = IsolationPolicy::disabled_for_authoring();
+    policy.limits.verified_artifact_file_bytes = 8;
+    write_policy(app_root.path(), &policy);
+    let runtime = IsolationRuntime::load(app_root.path()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let real = project.path().join("real-tool");
+    executable(&real, b"#!/bin/sh\nprintf large\n");
+    let link = project.path().join("tool");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let lexical = link.to_string_lossy().into_owned();
+    let applied = runtime
+        .apply_with_provenance(
+            request(&lexical, project.path()),
+            context(project.path(), &[]),
+        )
+        .unwrap();
+    assert_eq!(
+        Path::new(&applied.request.cmd),
+        std::fs::canonicalize(&real).unwrap()
+    );
+    assert_eq!(applied.request.argv0.as_deref(), Some(lexical.as_str()));
+    assert_eq!(applied.provenance.command_delivery, None);
+    let result = lillux::run(applied.request);
+    assert!(result.success, "stderr: {}", result.stderr);
+    assert_eq!(result.stdout, "large");
+}

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::canonical_ref::CanonicalRef;
-use crate::error::{EngineError, ExecutableNotPinnedReason};
+use crate::error::{CommandCaptureStep, EngineError, ExecutableNotPinnedReason};
 use crate::trust::TrustStore;
 use ryeos_isolation_protocol::{
     AdapterLaunchLifecycle, AdapterLaunchRequest, AdapterWorkspaceRequest,
@@ -3536,15 +3536,44 @@ impl IsolationRuntime {
                         })?
                         .to_owned(),
                     UnverifiedCommandClass::NodeOrBundle | UnverifiedCommandClass::Captured => {
-                        let handle = seal_unverified_command_for_disabled(
+                        match seal_unverified_command_for_disabled(
                             &lexical,
                             &canonical,
                             self.inspection.limits.verified_artifact_file_bytes,
-                        )?;
-                        let command = handle.path().to_string_lossy().into_owned();
-                        request.inherited_fds.push(handle);
-                        command_delivery = Some(IsolationCommandDelivery::SealedCopy);
-                        command
+                        ) {
+                            Ok(handle) => {
+                                let command = handle.path().to_string_lossy().into_owned();
+                                request.inherited_fds.push(handle);
+                                command_delivery = Some(IsolationCommandDelivery::SealedCopy);
+                                command
+                            }
+                            // A file that cannot be read, or is larger than the
+                            // per-file ceiling, still runs as it does today, but
+                            // from the file its path resolved to, never by the
+                            // requested spelling.
+                            Err(EngineError::CommandNotCaptured {
+                                step: CommandCaptureStep::Read,
+                                detail,
+                            }) => {
+                                tracing::warn!(
+                                    command = %lexical.display(),
+                                    resolved = %canonical.display(),
+                                    step = CommandCaptureStep::Read.code(),
+                                    reason = %detail,
+                                    "command could not be captured; running its resolved file"
+                                );
+                                canonical
+                                    .to_str()
+                                    .ok_or_else(|| {
+                                        refused(format!(
+                                            "command {} resolves to a path that is not valid UTF-8",
+                                            lexical.display()
+                                        ))
+                                    })?
+                                    .to_owned()
+                            }
+                            Err(error) => return Err(error),
+                        }
                     }
                 };
                 if command != request.cmd {
