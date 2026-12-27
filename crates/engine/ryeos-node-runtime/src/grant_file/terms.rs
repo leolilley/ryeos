@@ -2,7 +2,6 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::grant_body::{GrantContent, GrantFieldError, Issuance, IssueKind, PrincipalId};
-use crate::identity::*;
 
 /// Closed create-only publication failure used by online authorization paths.
 /// Callers may expose this as a conflict without parsing an anyhow message;

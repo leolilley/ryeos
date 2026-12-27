@@ -1010,9 +1010,8 @@ mod tests {
     #[test]
     fn a_lowered_or_removed_self_enrolment_is_not_wider() {
         let base = body();
-        for (what, candidate) in [("principals removed", with(|b| b["principals"] = json!([])))] {
-            assert!(!super::widens(&base, &candidate), "{what}");
-        }
+        let removed = with(|b| b["principals"] = json!([]));
+        assert!(!super::widens(&base, &removed), "principals removed");
         let two = with(|b| b["principals"] = json!([principal('a'), principal('b')]));
         assert!(!super::widens(&two, &base));
     }
