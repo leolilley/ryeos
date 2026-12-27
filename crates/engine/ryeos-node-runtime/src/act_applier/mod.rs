@@ -38,6 +38,8 @@ use crate::state_lock::HeldStateLock;
 
 mod act_lock;
 mod enrolment;
+#[cfg(feature = "test-support")]
+mod fixture;
 mod live;
 mod log_repair;
 mod recover;

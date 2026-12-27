@@ -3746,15 +3746,10 @@ async fn run_step(step: &Step, console: &crate::tty::Console) -> Result<()> {
     {
         return Ok(());
     }
-    // The dispatcher reaches this verb again, so the future is boxed.
-    match Box::pin(crate::lifecycle_commands::try_dispatch(verb_argv, console)).await {
-        Ok(true) => Ok(()),
-        Ok(false) => anyhow::bail!(
-            "`{}` is not a verb this CLI runs itself",
-            command_line(&step.argv)
-        ),
-        Err(error) => Err(anyhow::Error::new(error)),
-    }
+    anyhow::bail!(
+        "`{}` is not a verb this CLI runs itself",
+        command_line(&step.argv)
+    )
 }
 
 /// Print the end of an apply: what ran, then the refusal and the commands

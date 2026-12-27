@@ -566,10 +566,23 @@ fn disclose_service_result(
                     .map_err(withheld)?;
                 return Err(error);
             }
-            tracing::warn!(
-                error = %format!("{error:#}"),
-                "service failure withheld from a non-operator caller"
-            );
+            // A typed refusal below 500 is the handler's content answer (a
+            // record that is not there, a gate that said no), not a fault of
+            // the node: it is not logged as a failure.
+            if matches!(
+                ryeos_app::handler_error::extract_handler_error(&error),
+                Some(HandlerError::Structured { status, .. }) if status < 500
+            ) {
+                tracing::debug!(
+                    error = %format!("{error:#}"),
+                    "typed refusal withheld from a non-operator caller"
+                );
+            } else {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "service failure withheld from a non-operator caller"
+                );
+            }
             let shown = match ryeos_app::handler_error::extract_handler_error(&error) {
                 Some(HandlerError::NotFound) => anyhow::Error::new(HandlerError::NotFound),
                 // A message that begins with a stable `code:` keeps that
