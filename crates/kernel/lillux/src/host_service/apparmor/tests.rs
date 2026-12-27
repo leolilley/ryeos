@@ -71,6 +71,24 @@ fn a_relative_path_is_refused() {
     );
 }
 
+#[test]
+fn a_path_that_is_not_canonical_is_refused() {
+    for bad in [
+        "/opt/./ryeos/ryeosd",
+        "/opt/../ryeos/ryeosd",
+        "/opt//ryeos/ryeosd",
+        "/opt/ryeos/ryeosd/",
+        "/",
+    ] {
+        assert_eq!(
+            UsernsProfile::for_daemon(Path::new(bad)),
+            Err(UsernsProfileRefusal::NotCanonical),
+            "{bad:?} must be refused"
+        );
+    }
+    assert!(UsernsProfile::for_daemon(Path::new("/opt/.ryeos/..d/ryeosd")).is_ok());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_path_that_is_not_text_is_refused() {

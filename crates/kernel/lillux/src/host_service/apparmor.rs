@@ -23,6 +23,10 @@ pub enum UsernsProfileRefusal {
     NotText,
     /// The path is not absolute.
     NotAbsolute,
+    /// The path has a `.` or `..` segment, an empty segment or a trailing
+    /// `/`: AppArmor matches the resolved path, so such a profile would load
+    /// and never attach.
+    NotCanonical,
     /// The path holds a glob or special character, white space or a control
     /// or non-ASCII character.
     SpecialCharacter(char),
@@ -33,6 +37,10 @@ impl std::fmt::Display for UsernsProfileRefusal {
         match self {
             Self::NotText => write!(f, "the daemon path is not valid UTF-8"),
             Self::NotAbsolute => write!(f, "the daemon path is not absolute"),
+            Self::NotCanonical => write!(
+                f,
+                "the daemon path is not in canonical form (a `.` or `..` segment, `//` or a trailing `/`)"
+            ),
             Self::SpecialCharacter(character) => write!(
                 f,
                 "the daemon path holds {character:?}, which AppArmor reads as more than a file name"
@@ -56,6 +64,9 @@ impl UsernsProfile {
         let path = daemon.to_str().ok_or(UsernsProfileRefusal::NotText)?;
         if !path.starts_with('/') {
             return Err(UsernsProfileRefusal::NotAbsolute);
+        }
+        if path[1..].split('/').any(|s| matches!(s, "" | "." | "..")) {
+            return Err(UsernsProfileRefusal::NotCanonical);
         }
         if let Some(refused) = path
             .chars()
