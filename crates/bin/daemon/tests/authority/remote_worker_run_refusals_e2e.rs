@@ -29,9 +29,9 @@ use serde_json::{Value, json};
 
 use super::remote_delegation_e2e::{HOSTED_REMOTE, Pair, fingerprint, start_pair_with};
 
-const NODE_STATUS: &str = "ryeos.execute.service.node/status";
-const OBJECTS_HAS: &str = "ryeos.execute.service.objects/has";
-const WORKFLOW_REF: &str = "config:development/ryeos/remote-worker";
+pub(super) const NODE_STATUS: &str = "ryeos.execute.service.node/status";
+pub(super) const OBJECTS_HAS: &str = "ryeos.execute.service.objects/has";
+pub(super) const WORKFLOW_REF: &str = "config:development/ryeos/remote-worker";
 
 const WORKFLOW_CONFIG: &str = r#"category: development/ryeos
 schema: ryeos.remote_worker_workflow.v3
@@ -50,7 +50,7 @@ parameters:
 
 /// A driver the source can resolve and trust; nothing launches it in the
 /// refusal cases, which end at the first contact with the target.
-const WORKFLOW_GRAPH: &str = r#"version: "1.0.0"
+pub(super) const WORKFLOW_GRAPH: &str = r#"version: "1.0.0"
 category: ryeos/development
 description: refusal fixture driver
 config:
@@ -60,7 +60,7 @@ config:
       node_type: return
 "#;
 
-fn write_signed(path: &Path, body: &str, signer: &Ed25519SigningKey) -> Result<()> {
+pub(super) fn write_signed(path: &Path, body: &str, signer: &Ed25519SigningKey) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("signed file has a parent")?)?;
     std::fs::write(
         path,
@@ -90,7 +90,10 @@ fn plant_workflow_project(project: &Path, publisher: &Ed25519SigningKey) -> Resu
 
 /// Call `service:remote-worker-workflows/start` on ORIGIN as U1 with the
 /// pinned `capture_live` project policy the CLI verb sends.
-async fn start_workflow(pair: &Pair, project: &Path) -> Result<(reqwest::StatusCode, Value)> {
+pub(super) async fn start_workflow(
+    pair: &Pair,
+    project: &Path,
+) -> Result<(reqwest::StatusCode, Value)> {
     let key = common::fast_fixture::user_signing_key();
     let body = json!({
         "item_ref": "service:remote-worker-workflows/start",
@@ -146,7 +149,7 @@ async fn start_workflow(pair: &Pair, project: &Path) -> Result<(reqwest::StatusC
 
 /// The refusal ORIGIN returns must be the stable code with the target's
 /// status, carrying the target's status and body as structured fields.
-fn assert_typed_remote_refusal(status: reqwest::StatusCode, body: &Value) -> u64 {
+pub(super) fn assert_typed_remote_refusal(status: reqwest::StatusCode, body: &Value) -> u64 {
     assert_eq!(body["code"], "remote_http_error", "response: {body}");
     let remote_status = body["remote"]["status"]
         .as_u64()
