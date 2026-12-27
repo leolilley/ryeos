@@ -14,6 +14,16 @@ fn placement_capability(verb: &str) -> String {
     format!("ryeos.execute.service.worker-placements/{verb}")
 }
 
+fn placement_item_ref(verb: &str) -> Result<&'static str> {
+    Ok(match verb {
+        "preflight" => "service:worker-placements/preflight",
+        "prepare" => "service:worker-placements/prepare",
+        "adopt" => "service:worker-placements/adopt",
+        "abort" => "service:worker-placements/abort",
+        other => anyhow::bail!("no worker-placements verb {other}"),
+    })
+}
+
 /// The scopes the source node holds on the target, without one verb's.
 fn node_scopes_without(verb: Option<&str>) -> Vec<String> {
     let mut scopes = vec![
@@ -60,7 +70,7 @@ async fn call_placement_verb(
     verb: &str,
 ) -> Result<(reqwest::StatusCode, serde_json::Value)> {
     let body = serde_json::json!({
-        "item_ref": format!("service:worker-placements/{verb}"),
+        "item_ref": placement_item_ref(verb)?,
         "ref_bindings": {},
         "project_path": null,
         "parameters": {},
