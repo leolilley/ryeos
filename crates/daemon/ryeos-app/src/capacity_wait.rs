@@ -42,6 +42,8 @@ pub enum CapacityRefusal {
     WaitEnded,
     /// The node stopped while the launch waited.
     Interrupted,
+    /// As many launches already wait as `capacity_waiters_max` allows.
+    QueueFull,
 }
 
 impl CapacityRefusal {
@@ -49,6 +51,7 @@ impl CapacityRefusal {
         match self {
             Self::WaitEnded => "launch_capacity_wait_ended",
             Self::Interrupted => "launch_capacity_wait_interrupted",
+            Self::QueueFull => "launch_capacity_queue_full",
         }
     }
 
@@ -61,6 +64,10 @@ impl CapacityRefusal {
             ),
             Self::Interrupted => format!(
                 "{}: the node stopped while the launch waited for capacity",
+                self.code()
+            ),
+            Self::QueueFull => format!(
+                "{}: as many launches already wait as process_scopes.capacity_waiters_max allows",
                 self.code()
             ),
         }
@@ -76,6 +83,9 @@ pub struct Waiter {
     pub until_ms: Option<u64>,
     /// The retry now out for this waiter, if one is.
     pub attempt: Option<u64>,
+    /// A leaf was freed while that retry was out: the allocator may have
+    /// tried before it, so a failed answer retries once more at once.
+    pub freed_since_attempt: bool,
 }
 
 #[derive(Debug, Default)]
@@ -89,7 +99,12 @@ pub struct CapacityQueue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// A launch's allocation reported no capacity.
-    NoCapacity { now_ms: u64, wait: CapacityWait },
+    NoCapacity {
+        now_ms: u64,
+        wait: CapacityWait,
+        /// The most launches that may wait at once.
+        max_waiters: u64,
+    },
     /// A leaf was freed (a job's scope ended): the head may retry.
     CapacityFreed,
     /// A retry came back: allocated, or still no capacity.
@@ -142,7 +157,11 @@ impl CapacityQueue {
 
     pub fn step(&mut self, event: Event) -> Vec<Effect> {
         match event {
-            Event::NoCapacity { now_ms, wait } => self.arrive(now_ms, wait),
+            Event::NoCapacity {
+                now_ms,
+                wait,
+                max_waiters,
+            } => self.arrive(now_ms, wait, max_waiters),
             Event::CapacityFreed => self.retry_head(),
             Event::Attempted {
                 ticket,
@@ -160,11 +179,17 @@ impl CapacityQueue {
                         effects.extend(self.retry_head());
                         effects
                     }
-                    // Still no capacity: the waiter keeps its place and
-                    // waits for the next freed leaf.
+                    // Still no capacity: the waiter keeps its place. If a leaf
+                    // was freed while the retry was out it may be free now,
+                    // so it retries once more at once; otherwise it waits
+                    // for the next freed leaf.
                     (Some(waiter), false) => {
                         waiter.attempt = None;
-                        Vec::new()
+                        if std::mem::take(&mut waiter.freed_since_attempt) {
+                            self.retry_head()
+                        } else {
+                            Vec::new()
+                        }
                     }
                     // The waiter is gone: whatever the retry allocated has
                     // no owner.
@@ -201,9 +226,18 @@ impl CapacityQueue {
         }
     }
 
-    fn arrive(&mut self, now_ms: u64, wait: CapacityWait) -> Vec<Effect> {
+    fn arrive(&mut self, now_ms: u64, wait: CapacityWait, max_waiters: u64) -> Vec<Effect> {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
+        // A zero wait never queues, so it never counts against the bound.
+        if wait != CapacityWait::Never
+            && u64::try_from(self.waiters.len()).unwrap_or(u64::MAX) >= max_waiters
+        {
+            return vec![Effect::Refuse {
+                ticket,
+                refusal: CapacityRefusal::QueueFull,
+            }];
+        }
         let until_ms = match wait {
             CapacityWait::Never => {
                 return vec![Effect::Refuse {
@@ -219,6 +253,7 @@ impl CapacityQueue {
             since_ms: now_ms,
             until_ms,
             attempt: None,
+            freed_since_attempt: false,
         });
         let mut effects = vec![Effect::Waiting {
             ticket,
@@ -236,6 +271,7 @@ impl CapacityQueue {
             return Vec::new();
         };
         if head.attempt.is_some() {
+            head.freed_since_attempt = true;
             return Vec::new();
         }
         let attempt = self.next_attempt;

@@ -1,7 +1,11 @@
 use super::*;
 
 fn arrive(queue: &mut CapacityQueue, now_ms: u64, wait: CapacityWait) -> Vec<Effect> {
-    queue.step(Event::NoCapacity { now_ms, wait })
+    queue.step(Event::NoCapacity {
+        now_ms,
+        wait,
+        max_waiters: 2,
+    })
 }
 
 fn retry(ticket: u64, attempt: u64) -> Effect {
@@ -260,4 +264,45 @@ fn a_success_for_a_ticket_the_queue_never_held_is_released() {
         [Effect::Release { ticket: 0 }]
     );
     assert!(queue.has_waiters());
+}
+
+#[test]
+fn a_leaf_freed_during_a_failed_retry_gives_one_new_retry_at_once() {
+    let mut queue = CapacityQueue::new();
+    arrive(&mut queue, 0, CapacityWait::Forever);
+    assert_eq!(queue.step(Event::CapacityFreed), [retry(0, 0)]);
+    // A leaf is freed while that retry is out, after the allocator looked.
+    assert!(queue.step(Event::CapacityFreed).is_empty());
+    // The retry comes back full: exactly one new retry goes out, not none.
+    assert_eq!(answer(&mut queue, 0, 0, false), [retry(0, 1)]);
+    // And with nothing freed meanwhile, a failed retry waits for the next one.
+    assert!(answer(&mut queue, 0, 1, false).is_empty());
+    assert_eq!(queue.step(Event::CapacityFreed), [retry(0, 2)]);
+}
+
+#[test]
+fn a_launch_that_finds_the_queue_full_is_refused_naming_the_field() {
+    let mut queue = CapacityQueue::new();
+    arrive(&mut queue, 0, CapacityWait::Forever);
+    arrive(&mut queue, 1, CapacityWait::Forever);
+    // The bound is two: a third does not queue.
+    assert_eq!(
+        arrive(&mut queue, 2, CapacityWait::Forever),
+        [refuse(2, CapacityRefusal::QueueFull)]
+    );
+    assert_eq!(queue.waiters().len(), 2);
+    let message = CapacityRefusal::QueueFull.message();
+    assert!(
+        message.starts_with("launch_capacity_queue_full"),
+        "{message}"
+    );
+    assert!(
+        message.contains("process_scopes.capacity_waiters_max"),
+        "{message}"
+    );
+    // A zero wait is refused as an ended wait, not as a full queue.
+    assert_eq!(
+        arrive(&mut queue, 3, CapacityWait::Never),
+        [refuse(3, CapacityRefusal::WaitEnded)]
+    );
 }
