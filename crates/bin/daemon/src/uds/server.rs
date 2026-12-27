@@ -1933,12 +1933,15 @@ fn judge_staged_inputs(
                 state.live_input.restore_front(thread_id, held_back);
                 break;
             }
+            // A failed read or append is an availability failure, not a reason
+            // to discard work: what was judged delivered is handed on (its
+            // outcome is already on the chain) and the rest stays staged.
             Err(error) => {
+                tracing::warn!(thread_id, error = %format!("{error:#}"), "judge a staged input again failed; keeping it staged");
                 let mut held_back = vec![input];
                 held_back.extend(rest);
                 state.live_input.restore_front(thread_id, held_back);
-                state.live_input.ack_drained(thread_id, dropped);
-                return Err(error.context("judge a staged operator input again"));
+                break;
             }
         }
     }
@@ -3549,6 +3552,64 @@ mod tests {
         let written = outcomes(&state, &chain);
         assert_eq!(written.len(), 1, "{written:?}");
         assert_eq!(written[0]["result"], "refused");
+    }
+
+    #[test]
+    fn a_queued_act_whose_grant_has_expired_since_is_refused_and_not_delivered() {
+        use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-expired";
+        // The grant is good when the act is queued and lapses before delivery.
+        let key = ryeos_app::test_support_grants::register_expiring_granted_key_in_log(
+            &state,
+            0x56,
+            &["ryeos.act.thread.followup".to_owned()],
+            lillux::time::unix_secs_now() + 2,
+        );
+        create_running_directive_thread(&state, thread_id);
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        let seq = record_queued(&state, &chain, thread_id, &key, QueuedActKind::Followup).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let judged = deliver_queued_act(&state, &chain, thread_id, seq).unwrap();
+        assert!(matches!(judged, Judgement::Refused(_)), "{judged:?}");
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "refused");
+        assert!(written[0]["code"].is_string(), "{written:?}");
+    }
+
+    #[test]
+    fn an_error_judging_a_later_input_keeps_it_staged_and_hands_on_the_earlier_delivery() {
+        use ryeos_app::queued_acts::Judgement;
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-judge-error";
+        for (text, seq) in [("first", 1), ("second", 2)] {
+            let input = ryeos_state::objects::LiveInput::new(
+                text,
+                ryeos_state::objects::LiveInputIntent::Steer,
+            )
+            .with_queued_chain_seq(seq);
+            state.live_input.enqueue(thread_id, input);
+        }
+        let drained = state.live_input.drain(thread_id);
+        let judge = |input: &ryeos_state::objects::LiveInput| match input.queued_chain_seq {
+            Some(1) => Ok(Judgement::Delivered),
+            _ => Err(anyhow!("the chain could not be read")),
+        };
+        let delivered = judge_staged_inputs(&state, thread_id, drained, &judge).unwrap();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].queued_chain_seq, Some(1));
+        state.live_input.ack_drained(thread_id, 1);
+        // The second stays staged and the first is not answered again.
+        let again = state.live_input.drain(thread_id);
+        assert_eq!(again.len(), 1, "{again:?}");
+        assert_eq!(again[0].queued_chain_seq, Some(2));
     }
 
     #[test]

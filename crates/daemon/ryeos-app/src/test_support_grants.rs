@@ -6,6 +6,20 @@ use crate::state::AppState;
 /// A key (from `seed`) holding a node-signed grant that gives `scopes`
 /// directly at scope any. Returns its fingerprint.
 pub fn register_granted_key(state: &AppState, seed: u8, scopes: &[String]) -> String {
+    register_granted_key_with(
+        state,
+        seed,
+        scopes,
+        ryeos_node_runtime::identity::GrantTerms::for_tests(),
+    )
+}
+
+fn register_granted_key_with(
+    state: &AppState,
+    seed: u8,
+    scopes: &[String],
+    terms: ryeos_node_runtime::identity::GrantTerms,
+) -> String {
     use base64::Engine as _;
     let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
     let verifying_key = key.public_key();
@@ -16,7 +30,7 @@ pub fn register_granted_key(state: &AppState, seed: u8, scopes: &[String]) -> St
         &base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests("test-key", scopes),
         "2026-01-01T00:00:00Z",
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &terms,
         state.identity.signing_key(),
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
     )
@@ -28,8 +42,35 @@ pub fn register_granted_key(state: &AppState, seed: u8, scopes: &[String]) -> St
 /// node's authority log, as it is on a node that issued it: the position a
 /// queued act pins is found. Returns its fingerprint.
 pub fn register_granted_key_in_log(state: &AppState, seed: u8, scopes: &[String]) -> String {
+    register_granted_key_in_log_with(
+        state,
+        seed,
+        scopes,
+        ryeos_node_runtime::identity::GrantTerms::for_tests(),
+    )
+}
+
+/// [`register_granted_key_in_log`] for a grant that lapses at the Unix second
+/// `expires_at`.
+pub fn register_expiring_granted_key_in_log(
+    state: &AppState,
+    seed: u8,
+    scopes: &[String],
+    expires_at: u64,
+) -> String {
+    let mut terms = ryeos_node_runtime::identity::GrantTerms::for_tests();
+    terms.expires_at = ryeos_node_runtime::identity::GrantExpiry::At(expires_at);
+    register_granted_key_in_log_with(state, seed, scopes, terms)
+}
+
+fn register_granted_key_in_log_with(
+    state: &AppState,
+    seed: u8,
+    scopes: &[String],
+    terms: ryeos_node_runtime::identity::GrantTerms,
+) -> String {
     use ryeos_node_runtime::act_applier::{Act, Admission, Applier, FileWrite, GRANT_ISSUE_KIND};
-    let fingerprint = register_granted_key(state, seed, scopes);
+    let fingerprint = register_granted_key_with(state, seed, scopes, terms);
     let path = state
         .config
         .authorized_keys_dir

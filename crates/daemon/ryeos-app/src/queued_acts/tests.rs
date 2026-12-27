@@ -14,8 +14,8 @@ fn queued() -> QueuedAct {
 
 fn holding() -> Held {
     Held {
-        position: Ok(()),
-        owner_now: Ok("owner-a".to_owned()),
+        position: PositionRead::Holds,
+        owner_now: OwnerRead::Known("owner-a".to_owned()),
         check: Ok(()),
     }
 }
@@ -46,7 +46,7 @@ fn a_revoked_expired_or_narrowed_grant_refuses_with_the_checks_own_code() {
 #[test]
 fn a_changed_owner_refuses() {
     let held = Held {
-        owner_now: Ok("owner-b".to_owned()),
+        owner_now: OwnerRead::Known("owner-b".to_owned()),
         ..holding()
     };
     assert_eq!(
@@ -58,13 +58,14 @@ fn a_changed_owner_refuses() {
 #[test]
 fn a_grant_position_that_no_longer_holds_refuses() {
     let held = Held {
-        position: Err("the envelope differs".to_owned()),
+        position: PositionRead::Lost,
         ..holding()
     };
-    assert!(matches!(
+    // The stored code is the bare code, never code and text.
+    assert_eq!(
         judge(&queued(), held),
-        Judgement::Refused(code) if code.starts_with(ACT_GRANT_POSITION_LOST)
-    ));
+        Judgement::Refused(ACT_GRANT_POSITION_LOST.to_owned())
+    );
 }
 
 #[test]
@@ -78,7 +79,7 @@ fn a_failed_read_is_unavailable_never_refused_or_delivered() {
         Judgement::Unavailable(_)
     ));
     let unreadable_owner = Held {
-        owner_now: Err("the owner stamp".to_owned()),
+        owner_now: OwnerRead::Unreadable("the owner stamp".to_owned()),
         // A refusal elsewhere must not hide that a read failed.
         check: refused("grant_revoked"),
         ..holding()
@@ -99,4 +100,26 @@ fn the_record_round_trips_and_refuses_unknown_fields() {
     let mut extra = value;
     extra["reason_text"] = json!("free words");
     assert!(serde_json::from_value::<QueuedAct>(extra).is_err());
+}
+
+#[test]
+fn an_unreadable_log_is_unavailable_and_never_a_refusal() {
+    let held = Held {
+        position: PositionRead::Unreadable("the log file".to_owned()),
+        check: refused("grant_revoked"),
+        ..holding()
+    };
+    assert!(matches!(judge(&queued(), held), Judgement::Unavailable(_)));
+}
+
+#[test]
+fn a_thread_whose_owner_reads_as_absent_is_refused_as_changed_not_retried() {
+    let held = Held {
+        owner_now: OwnerRead::Absent,
+        ..holding()
+    };
+    assert_eq!(
+        judge(&queued(), held),
+        Judgement::Refused(ACT_OWNER_CHANGED.to_owned())
+    );
 }

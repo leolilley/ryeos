@@ -11,7 +11,7 @@
 
 use std::sync::Mutex;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -83,31 +83,58 @@ pub enum Judgement {
     Unavailable(String),
 }
 
+/// What reading the grant's recorded position found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PositionRead {
+    /// The log holds the position and its digest.
+    Holds,
+    /// The log was read and the position does not hold: a refusal.
+    Lost,
+    /// The log could not be read: nothing is judged.
+    Unreadable(String),
+}
+
+/// What reading the thread's owner found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnerRead {
+    Known(String),
+    /// The read worked and the thread has no owner now.
+    Absent,
+    /// The read failed: nothing is judged.
+    Unreadable(String),
+}
+
 /// What the node reads to judge a queued act again.
 pub struct Held {
-    /// The grant's recorded position still holds its digest.
-    pub position: Result<(), String>,
+    /// The grant's recorded position, read from the authority log.
+    pub position: PositionRead,
     /// The thread's owner now.
-    pub owner_now: Result<String, String>,
+    pub owner_now: OwnerRead,
     /// The one check's answer for the stored principal and capability.
     pub check: Result<(), LaunchRefusal>,
 }
 
-/// Judge `queued` against `held`. Pure: the reads were already made.
+/// Judge `queued` against `held`. Pure: the reads were already made. A read
+/// that failed is `Unavailable` whatever else was read; only a read that
+/// answered can refuse.
 pub fn judge(queued: &QueuedAct, held: Held) -> Judgement {
-    let owner_now = match held.owner_now {
-        Ok(owner) => owner,
-        Err(reason) => return Judgement::Unavailable(reason),
-    };
-    if let Err(reason) = held.position {
-        return Judgement::Refused(format!("{ACT_GRANT_POSITION_LOST}: {reason}"));
+    if let OwnerRead::Unreadable(reason) = &held.owner_now {
+        return Judgement::Unavailable(reason.clone());
     }
-    if owner_now != queued.owner_at_queue {
+    if let PositionRead::Unreadable(reason) = &held.position {
+        return Judgement::Unavailable(reason.clone());
+    }
+    if let Err(LaunchRefusal::Unavailable(reason)) = &held.check {
+        return Judgement::Unavailable(reason.clone());
+    }
+    if held.position == PositionRead::Lost {
+        return Judgement::Refused(ACT_GRANT_POSITION_LOST.to_owned());
+    }
+    if held.owner_now != OwnerRead::Known(queued.owner_at_queue.clone()) {
         return Judgement::Refused(ACT_OWNER_CHANGED.to_owned());
     }
     match held.check {
         Ok(()) => Judgement::Delivered,
-        Err(LaunchRefusal::Unavailable(reason)) => Judgement::Unavailable(reason),
         Err(refusal) => Judgement::Refused(refusal.code().to_owned()),
     }
 }
@@ -209,7 +236,11 @@ pub fn record_queued(
         &[act.capability().to_owned()],
         &[thread_id],
     );
-    let owner = owner_text(&inputs).map_err(|reason| anyhow!(reason))?;
+    let owner = match owner_read(&inputs) {
+        OwnerRead::Known(owner) => owner,
+        OwnerRead::Absent => bail!("the thread has no owner to queue an act for"),
+        OwnerRead::Unreadable(reason) => bail!("read the thread's owner: {reason}"),
+    };
     let (grant_digest, log_seq, log_envelope_hash) = pinned_grant(state, acting_principal)?;
     let queued = QueuedAct {
         schema: SCHEMA.to_owned(),
@@ -229,11 +260,16 @@ pub fn record_queued(
     )
 }
 
-fn owner_text(inputs: &LaunchInputs) -> Result<String, String> {
+/// The thread's owner as `inputs` read it: a read that answered (with an owner
+/// or with none) is told apart from one that failed.
+fn owner_read(inputs: &LaunchInputs) -> OwnerRead {
     match &inputs.owner {
-        Ok(ryeos_runtime::grant_check::Owner::Known(principal)) => Ok(principal.to_string()),
-        Ok(_) => Err("the thread has no owner to queue an act for".to_owned()),
-        Err(refusal) => Err(format!("{refusal}")),
+        Ok(ryeos_runtime::grant_check::Owner::Known(principal)) => {
+            OwnerRead::Known(principal.to_string())
+        }
+        Ok(_) => OwnerRead::Absent,
+        Err(LaunchRefusal::Refused { .. }) => OwnerRead::Absent,
+        Err(LaunchRefusal::Unavailable(reason)) => OwnerRead::Unreadable(reason.clone()),
     }
 }
 
@@ -310,17 +346,18 @@ pub fn deliver_queued_act(
         &[thread_id],
     );
     let held = Held {
-        position: authority_log(state)
-            .and_then(|log| {
-                log.position_holds(
-                    queued.log_seq,
-                    &queued.log_envelope_hash,
-                    &queued.grant_digest,
-                )
-                .map_err(|refusal| anyhow!("{refusal}"))
-            })
-            .map_err(|error| format!("{error:#}")),
-        owner_now: owner_text(&inputs),
+        position: match authority_log(state) {
+            Ok(log) => match log.position_holds(
+                queued.log_seq,
+                &queued.log_envelope_hash,
+                &queued.grant_digest,
+            ) {
+                Ok(()) => PositionRead::Holds,
+                Err(_) => PositionRead::Lost,
+            },
+            Err(error) => PositionRead::Unreadable(format!("read the authority log: {error:#}")),
+        },
+        owner_now: owner_read(&inputs),
         check: admit_launch(state, &inputs),
     };
     let judgement = judge(&queued, held);

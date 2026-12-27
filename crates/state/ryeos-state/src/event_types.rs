@@ -127,6 +127,9 @@ event_types! {
     ACT_QUEUED = "act_queued";
     /// Daemon-authored, exactly one per `act_queued`: the queued event, and
     /// whether the act was delivered or refused with its typed code.
+    /// `delivered` means judged and released to the runtime's poll, at most
+    /// once: a node crash after the outcome is written and before the runtime
+    /// folds the input loses the input, and the record still says delivered.
     ACT_OUTCOME = "act_outcome";
 
     /// Generic domain-event channel: one engine event carrying a namespaced
