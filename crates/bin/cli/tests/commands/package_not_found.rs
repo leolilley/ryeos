@@ -163,6 +163,16 @@ fn the_package_only_verbs_are_the_shipped_package_resolved_items() {
             if !text.lines().any(|line| line.trim() == "resolve: package") {
                 continue;
             }
+            // The help verbs are items of the package too, but they answer
+            // with no package installed (see `with_no_package_only_built_in_help_answers`).
+            if text.lines().any(|line| {
+                matches!(
+                    line.trim(),
+                    "handler: help_screen" | "handler: commands_screen"
+                )
+            }) {
+                continue;
+            }
             let tokens = text
                 .lines()
                 .find_map(|line| line.strip_prefix("tokens: "))

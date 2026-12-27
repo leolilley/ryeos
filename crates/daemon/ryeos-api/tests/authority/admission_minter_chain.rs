@@ -41,7 +41,7 @@ fn operator_context(
     )
 }
 
-fn operator_fingerprint(state: &ryeos_app::state::AppState) -> String {
+pub(super) fn operator_fingerprint(state: &ryeos_app::state::AppState) -> String {
     ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
         .unwrap()
         .fingerprint()
@@ -52,6 +52,7 @@ fn operator_fingerprint(state: &ryeos_app::state::AppState) -> String {
 /// and a fresh key claims it stating file custody.
 async fn mint_and_claim() -> Admitted {
     let (tmp, owner, state) = test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     test_state::operator_passes_on(&state);
     let context = operator_context(&state);
     let state = Arc::new(state);
@@ -195,7 +196,14 @@ async fn revoking_the_minting_key_refuses_the_role_and_direct_entries_naming_the
 async fn a_minting_key_that_may_no_longer_pass_on_refuses_the_entries_naming_the_link() {
     ryeos_engine::skip_without_live_bundles!();
     let admitted = mint_and_claim().await;
-    let state = &admitted.state;
+    operator_passes_nothing_on(&admitted.state);
+    issuer_refusal(judge(&admitted, DIRECT), "direct entry");
+    issuer_refusal(judge(&admitted, BY_ROLE), "role entry");
+}
+
+/// The operator's grant narrowed: it still holds everything, but may pass
+/// nothing on.
+pub(super) fn operator_passes_nothing_on(state: &ryeos_app::state::AppState) {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
@@ -205,8 +213,6 @@ async fn a_minting_key_that_may_no_longer_pass_on_refuses_the_entries_naming_the
         .owner_for(operator.fingerprint())
         .unwrap()
         .principal;
-    // The operator's grant narrowed: it still holds everything, but may pass
-    // nothing on.
     let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
         identity.clone(),
         "operator",
@@ -232,16 +238,31 @@ async fn a_minting_key_that_may_no_longer_pass_on_refuses_the_entries_naming_the
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
     )
     .unwrap();
-    issuer_refusal(judge(&admitted, DIRECT), "direct entry");
-    issuer_refusal(judge(&admitted, BY_ROLE), "role entry");
 }
 
 /// A signed token record naming `minted_by` and, when given, `minted_key`.
-fn plant_token(
+pub(super) fn plant_token(
     state: &ryeos_app::state::AppState,
     token: &str,
     minted_by: &str,
     minted_key: Option<&str>,
+) {
+    plant_token_until(
+        state,
+        token,
+        minted_by,
+        minted_key,
+        lillux::time::unix_secs_now() + 600,
+    );
+}
+
+/// [`plant_token`], expiring at `expires_at` (Unix seconds).
+pub(super) fn plant_token_until(
+    state: &ryeos_app::state::AppState,
+    token: &str,
+    minted_by: &str,
+    minted_key: Option<&str>,
+    expires_at: u64,
 ) {
     let token_hash = lillux::cas::sha256_hex(token.as_bytes());
     let dir = ryeos_node_runtime::admission_token::admission_tokens_dir(&state.config.app_root);
@@ -251,7 +272,7 @@ fn plant_token(
         "version = 5\nminted_by = \"{minted_by}\"\nclass = \"local_client\"\nrole = \"full\"\n\
          token_hash = \"{token_hash}\"\nscopes = [\"{DIRECT}\"]\nissued_at_unix = {now}\n\
          ttl_secs = 600\nexpires_at_unix = {}\n",
-        now + 600
+        expires_at
     );
     if let Some(key) = minted_key {
         doc.push_str(&format!("minted_key = \"{key}\"\n"));
@@ -263,7 +284,7 @@ fn plant_token(
     .unwrap();
 }
 
-async fn claim_planted(
+pub(super) async fn claim_planted(
     state: Arc<ryeos_app::state::AppState>,
     token: &str,
 ) -> Result<serde_json::Value, HandlerError> {
@@ -298,7 +319,7 @@ async fn claim_planted(
     admission_claim::handle(request, state).await
 }
 
-fn code_of(result: &Result<serde_json::Value, HandlerError>) -> String {
+pub(super) fn code_of(result: &Result<serde_json::Value, HandlerError>) -> String {
     match result {
         Err(HandlerError::Structured { code, .. }) => code.clone(),
         other => panic!("expected a typed refusal, got {other:?}"),
@@ -309,6 +330,7 @@ fn code_of(result: &Result<serde_json::Value, HandlerError>) -> String {
 async fn a_token_the_node_minted_itself_stands_on_its_own() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     let node = ryeos_node_runtime::identity::identity_of_key(
         &state.engine.trust_store,
         state.identity.fingerprint(),
@@ -338,6 +360,7 @@ async fn a_token_the_node_minted_itself_stands_on_its_own() {
 async fn a_token_minted_by_another_identity_without_its_key_is_refused_unbound() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     let other = format!("pid:v1:{}", "7".repeat(64));
     plant_token(&state, "unbound", &other, None);
     let state = Arc::new(state);
@@ -349,6 +372,7 @@ async fn a_token_minted_by_another_identity_without_its_key_is_refused_unbound()
 async fn a_token_whose_minting_key_does_not_act_for_its_minter_is_refused() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     let operator_identity = ryeos_node_runtime::identity::identity_of_key(
         &state.engine.trust_store,
         &operator_fingerprint(&state),
@@ -430,6 +454,7 @@ async fn mint_naming(
 async fn a_token_names_an_offline_operation_only_through_an_entry_the_minter_may_pass_on() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     const PASSES: &str = "ryeos.offline.node.allow-restart";
     const KEPT: &str = "ryeos.offline.node.reset.authorization";
     // The operator holds `*` with leave to pass it on: an offline name rides

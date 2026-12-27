@@ -114,10 +114,6 @@ fn calls(text: &str, call: &str) -> bool {
 /// Every product file that calls a writer directly, and why.
 const DIRECT_WRITERS: &[(&str, &str)] = &[
     (
-        "crates/daemon/ryeos-api/src/handlers/admission_claim.rs",
-        "live admission claim; moves with the claim's token admission",
-    ),
-    (
         "crates/daemon/ryeos-api/src/handlers/authorize_client.rs",
         "standalone dispatch on the stopped node's own lock writes directly until the offline-operation services are admitted as capabilities; a running node's call goes through the applier",
     ),
