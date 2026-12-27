@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-27T10:43:58Z:fc19c68bc0710dc8a268ded65bcd50be9114357f419099cdc0687249d7738d3a:ed25519.dloPMxP0z1JqBwpfvNwZdSFl6aPkVRCo1NvYa8GTTXkXefRIdp5Ua/weWl1gYuOGK6vOAoGKv+dyY1/R0Z2KBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T11:32:05Z:b70b0f9fd559908e54b5107d24ad6713f6b12b523b47255a689778719b710974:ed25519.gxpgwSiHfY7tqfsrG8e7YfzioSxmvp5pdRPE0uhvsTp1B8qZgONEtZHM6SH3VqV0oKuDKKnlHBNduniduLqGAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -249,10 +249,13 @@ policies:
     # the compiler), not the worker that started it. `swap_bytes: 0` gives a
     # job no swap. `capacity_wait_seconds` is how long a launch that cannot
     # get capacity waits before it is refused: 0 never waits, null waits
-    # without end.
+    # without end. `capacity_waiters_max` is the most launches that may wait at
+    # once: a waiting launch holds a thread, and one that finds the queue full
+    # is refused.
     oom_group_kill: false
     swap_bytes: 0
     capacity_wait_seconds: 0
+    capacity_waiters_max: 8
   thread_history:
     schema: 1
     default_retention: durable
