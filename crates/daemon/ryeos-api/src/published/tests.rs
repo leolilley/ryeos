@@ -195,6 +195,7 @@ pub(super) fn role_without(without: &[&str]) -> String {
 
 #[test]
 fn the_gate_reads_the_no_key_role_again_for_every_request() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_node_runtime::node_policy::sections::caller_roles::{
         CURRENT_SCHEMA, CallerRolesPolicy, UnknownKeyRoles,
     };

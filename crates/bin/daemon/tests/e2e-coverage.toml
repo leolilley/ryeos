@@ -249,12 +249,18 @@ authority = true
 [tests.epoch_cut_survival_e2e]
 
 [tests.external_adapter_restart_e2e]
-paths = ["tests/e2e/external-execution/support/admitted_worker_evidence.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/codex_runtime_producer.rs", "tests/e2e/external-execution/support/independent_verifier_race.rs", "tests/e2e/external-execution/support/independent_verifier_scenario.rs", "tests/e2e/external-execution/support/native_evaluation.rs", "tests/e2e/external-execution/support/offline_runtime_input.rs", "tests/e2e/external-execution/support/ordinary_direct.rs", "tests/e2e/external-execution/support/ordinary_evidence.rs", "tests/e2e/external-execution/support/public_enrollment.rs", "tests/e2e/external-execution/support/public_enrollment_flow.rs", "tests/e2e/external-execution/support/public_launch.rs", "tests/e2e/external-execution/support/public_native_evaluation_flow.rs", "tests/e2e/external-execution/support/public_native_mechanism_flow.rs", "tests/e2e/external-execution/support/public_verifier_input_flow.rs", "tests/e2e/external-execution/support/retained_runtime_producer.rs", "tests/e2e/external-execution/support/signed_bundle.rs"]
+paths = ["tests/e2e/external-execution/support/admitted_worker_evidence.rs", "tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/codex_runtime_producer.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/independent_verifier_race.rs", "tests/e2e/external-execution/support/independent_verifier_scenario.rs", "tests/e2e/external-execution/support/native_evaluation.rs", "tests/e2e/external-execution/support/offline_runtime_input.rs", "tests/e2e/external-execution/support/ordinary_direct.rs", "tests/e2e/external-execution/support/ordinary_evidence.rs", "tests/e2e/external-execution/support/ordinary_fixture.rs", "tests/e2e/external-execution/support/public_enrollment.rs", "tests/e2e/external-execution/support/public_enrollment_flow.rs", "tests/e2e/external-execution/support/public_launch.rs", "tests/e2e/external-execution/support/public_native_evaluation_flow.rs", "tests/e2e/external-execution/support/public_native_mechanism_flow.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/public_verifier_input_flow.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/retained_runtime_producer.rs", "tests/e2e/external-execution/support/runtime_qualification.rs", "tests/e2e/external-execution/support/signed_bundle.rs"]
 
 [tests.external_guest_qualification_e2e]
 paths = ["tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/runtime_qualification.rs"]
 isolation = "process_scope"
 synthetic_bins = true
+
+[tests.external_recorded_graph_e2e]
+paths = ["tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/ordinary_direct.rs", "tests/e2e/external-execution/support/ordinary_evidence.rs", "tests/e2e/external-execution/support/ordinary_fixture.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/retained_runtime_producer.rs", "tests/e2e/external-execution/support/runtime_qualification.rs", "tests/e2e/external-execution/support/signed_bundle.rs"]
+isolation = "process_scope"
+synthetic_bins = true
+cli_bin = true
 
 [tests.admitted_interpreter_e2e]
 
@@ -393,6 +399,9 @@ paths = ["tests/e2e/external-execution/support/signed_bundle.rs"]
 [tests.node_start_failure_e2e]
 
 [tests.fleet_operator_key_e2e]
+authority = true
+
+[tests.operator_rotation_start_e2e]
 authority = true
 
 [tests.renamed_node_e2e]
