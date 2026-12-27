@@ -214,7 +214,9 @@ fn ui_checkout() -> Result<tempfile::TempDir> {
     Ok(dir)
 }
 
-async fn push_ui_project(origin_ui: bool, hosted_ui: bool) -> Result<Value> {
+/// The answers of a non-strict and a strict push of the UI project from
+/// ORIGIN to HOSTED, with the UI bundle installed where the flags say.
+async fn push_ui_project(origin_ui: bool, hosted_ui: bool) -> Result<((u16, Value), (u16, Value))> {
     let mut pair = start_pair_for_push_with_ui(origin_ui, hosted_ui).await?;
     let operator = user_signing_key();
     let project = ui_checkout()?;
@@ -229,12 +231,9 @@ async fn push_ui_project(origin_ui: bool, hosted_ui: bool) -> Result<Value> {
         ],
     )
     .await?;
-    let (status, body) = push(&pair, &operator, project.path(), false).await?;
-    ensure!(
-        (200..300).contains(&status),
-        "the push the receiver can take: {status} {body}"
-    );
-    Ok(body)
+    let strict = push(&pair, &operator, project.path(), true).await?;
+    let loose = push(&pair, &operator, project.path(), false).await?;
+    Ok((strict, loose))
 }
 
 /// A project's own views, view sets and Surfaces go to a receiver that has the
@@ -242,28 +241,46 @@ async fn push_ui_project(origin_ui: bool, hosted_ui: bool) -> Result<Value> {
 /// UI config are carried by neither.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_projects_own_views_travel_to_a_receiver_that_has_the_ui_bundle() -> Result<()> {
-    let with_ui = left_out(&push_ui_project(true, true).await?);
+    // Both nodes have the UI bundle: a strict push, which refuses any root the
+    // receiver lacks, is taken, and nothing of the three UI roots is left out.
+    let ((strict_status, strict), (status, body)) = push_ui_project(true, true).await?;
+    ensure!(
+        (200..300).contains(&strict_status) && (200..300).contains(&status),
+        "a receiver with the UI bundle takes the project: {strict_status} {strict}; {status} {body}"
+    );
+    let with_ui = left_out(&body);
     for root in UI_ROOTS {
-        assert!(
+        ensure!(
             !with_ui.iter().any(|(path, _)| path.starts_with(root)),
-            "{root} should travel to a receiver with the UI bundle: {with_ui:?}"
+            "{root} should travel to a receiver with the UI bundle: {body}"
         );
     }
     for root in NEVER_DECLARED {
-        assert!(
+        ensure!(
             with_ui.iter().any(|(path, reason)| {
                 (path.starts_with(root) || root.starts_with(path.as_str()))
                     && reason == "not_in_sync_include"
             }),
-            "{root} is outside every table: {with_ui:?}"
+            "{root} is outside every table: {body}"
         );
     }
 
-    let without_ui = left_out(&push_ui_project(true, false).await?);
+    // HOSTED has no UI bundle: a strict push is refused naming each UI root,
+    // and the other push leaves each out, reported.
+    let ((strict_status, strict), (status, body)) = push_ui_project(true, false).await?;
+    ensure!(
+        strict_status >= 400 && strict.to_string().contains("remote_sync_root_missing"),
+        "a strict push to a receiver without the UI bundle is refused: {strict_status} {strict}"
+    );
+    ensure!(
+        (200..300).contains(&status),
+        "the push it can take: {status} {body}"
+    );
+    let without_ui = left_out(&body);
     for root in UI_ROOTS {
-        assert!(
+        ensure!(
             without_ui.contains(&(root.to_owned(), "receiver_lacks_root".to_owned())),
-            "{root} is reported against a receiver without the UI bundle: {without_ui:?}"
+            "{root} is reported against a receiver without the UI bundle: {body}"
         );
     }
     Ok(())
