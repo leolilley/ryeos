@@ -13,28 +13,40 @@ INSTALLER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(INSTALLER)
 
 
+PIN = "a" * 64
+
+
 class InstallerTests(unittest.TestCase):
     def test_preserves_default_and_unrelated_settings_without_mutating_input(self):
         original = {"default-runtime": "runc", "data-root": "/data/docker", "runtimes": {"other": {"path": "/usr/bin/other"}}}
         snapshot = json.dumps(original, sort_keys=True)
-        result = INSTALLER.merge_config(original, "/usr/lib/ryeos/hook", "/usr/bin/runc")
+        result = INSTALLER.merge_config(original, "/usr/lib/ryeos/hook", "/usr/bin/runc", PIN)
         self.assertEqual(result["default-runtime"], "runc")
         self.assertEqual(result["data-root"], "/data/docker")
         self.assertEqual(result["runtimes"]["other"], original["runtimes"]["other"])
         self.assertEqual(json.dumps(original, sort_keys=True), snapshot)
-        self.assertEqual(INSTALLER.merge_config(result, "/usr/lib/ryeos/hook", "/usr/bin/runc"), result)
+        self.assertEqual(INSTALLER.merge_config(result, "/usr/lib/ryeos/hook", "/usr/bin/runc", PIN), result)
+
+    def test_the_registration_pins_the_runtime_digest(self):
+        runtime = INSTALLER.merge_config({}, "/usr/lib/ryeos/hook", "/usr/bin/runc", PIN)["runtimes"]["ryeos-contained"]
+        self.assertEqual(
+            runtime["runtimeArgs"],
+            ["docker-runtime", "--runc", "/usr/bin/runc", "--runc-sha256", "sha256:" + PIN, "--"],
+        )
+        with self.assertRaisesRegex(ValueError, "migration"):
+            INSTALLER.merge_config({"runtimes": {"ryeos-contained": {"path": "/usr/lib/ryeos/hook", "runtimeArgs": ["docker-runtime", "--runc", "/usr/bin/runc", "--"]}}}, "/usr/lib/ryeos/hook", "/usr/bin/runc", PIN)
 
     def test_different_registration_requires_explicit_migration(self):
-        first = INSTALLER.merge_config({}, "/usr/lib/ryeos/old", "/usr/bin/runc")
+        first = INSTALLER.merge_config({}, "/usr/lib/ryeos/old", "/usr/bin/runc", PIN)
         with self.assertRaisesRegex(ValueError, "migration"):
-            INSTALLER.merge_config(first, "/usr/lib/ryeos/new", "/usr/bin/runc")
+            INSTALLER.merge_config(first, "/usr/lib/ryeos/new", "/usr/bin/runc", PIN)
 
     def test_ambiguous_or_malformed_configuration_refuses(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             json.loads('{"runtimes":{},"runtimes":{}}', object_pairs_hook=INSTALLER.unique_object)
         for original in [[], {"runtimes": None}, {"runtimes": []}]:
             with self.assertRaises(ValueError):
-                INSTALLER.merge_config(original, "/hook", "/runc")
+                INSTALLER.merge_config(original, "/hook", "/runc", PIN)
 
     def test_file_reader_rejects_symlink_hardlink_and_oversize(self):
         with tempfile.TemporaryDirectory() as root:

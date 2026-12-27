@@ -10,19 +10,47 @@ use std::path::{Path, PathBuf};
 
 const MAX_SPEC_BYTES: u64 = 1_048_576;
 
-pub(super) fn run(arguments: Vec<OsString>) -> Result<()> {
-    if arguments.len() < 4 || arguments[0] != "--runc" || arguments[2] != "--" {
+const USAGE: &str = "usage: ryeos-lillux-oci-hook docker-runtime --runc /absolute/path/runc --runc-sha256 sha256:<64 hex> -- <runc arguments>";
+
+/// The installed arguments before `--`: the delegated runtime and its pinned
+/// digest. An install without the digest is refused, never run unpinned.
+struct Installed<'a> {
+    runtime: &'a Path,
+    digest: &'a str,
+    delegated: &'a [OsString],
+}
+
+fn parse_installed(arguments: &[OsString]) -> Result<Installed<'_>> {
+    if arguments.first().is_none_or(|flag| flag != "--runc") || arguments.len() < 3 {
+        bail!(USAGE);
+    }
+    if arguments[2] == "--" {
         bail!(
-            "usage: ryeos-lillux-oci-hook docker-runtime --runc /absolute/path/runc -- <runc arguments>"
+            "{}: the installed hook names no digest for its runtime; install it again with the installer",
+            lillux::program_pin::ProgramPinRefusal::PinMissing.code()
         );
     }
-    let runtime = Path::new(&arguments[1]);
-    require_executable(runtime)?;
+    if arguments[2] != "--runc-sha256" || arguments.len() < 6 || arguments[4] != "--" {
+        bail!(USAGE);
+    }
+    Ok(Installed {
+        runtime: Path::new(&arguments[1]),
+        digest: arguments[3]
+            .to_str()
+            .context("runtime digest is not UTF-8")?,
+        delegated: &arguments[5..],
+    })
+}
+
+pub(super) fn run(arguments: Vec<OsString>) -> Result<()> {
+    let installed = parse_installed(&arguments)?;
+    let runtime = open_pinned_runtime(installed.runtime, installed.digest)?;
     let hook = std::env::current_exe()?;
-    if runtime == hook {
+    if installed.runtime == hook {
         bail!("Docker runtime delegate cannot be the hook executable");
     }
-    let delegated: Vec<String> = arguments[3..]
+    let delegated: Vec<String> = installed
+        .delegated
         .iter()
         .map(|value| {
             value
@@ -34,13 +62,19 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<()> {
     if let Some(bundle) = creation_bundle(&delegated)? {
         install_hooks(&bundle, &hook)?;
     }
-    Err(std::process::Command::new(runtime)
-        .args(&arguments[3..])
+    // The runtime starts from the open file the digest was checked on, so a
+    // swap of the path after the check cannot change what runs.
+    let held = runtime
+        .into_inherited_descriptor_path()
+        .context("hold the checked runtime")?;
+    Err(std::process::Command::new(held.path())
+        .arg0(installed.runtime)
+        .args(installed.delegated)
         .exec())
     .context("execute installed runc")
 }
 
-fn require_executable(path: &Path) -> Result<()> {
+fn open_pinned_runtime(path: &Path, digest: &str) -> Result<lillux::PinnedRegularFile> {
     if !path.is_absolute() {
         bail!("runtime executable must be absolute");
     }
@@ -54,6 +88,12 @@ fn require_executable(path: &Path) -> Result<()> {
         .context("runtime executable is absent")?;
     file.require_owner(0)?;
     file.require_executable()?;
+    check_runtime_digest(&file, digest)?;
+    Ok(file)
+}
+
+fn check_runtime_digest(file: &lillux::PinnedRegularFile, digest: &str) -> Result<()> {
+    lillux::program_pin::require_program_digest(file, Some(digest))?;
     Ok(())
 }
 
@@ -225,6 +265,56 @@ mod tests {
 
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| value.to_string()).collect()
+    }
+
+    fn os(values: &[&str]) -> Vec<OsString> {
+        values.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn an_install_without_its_runtime_digest_is_refused_with_its_code() {
+        let error = parse_installed(&os(&["--runc", "/usr/bin/runc", "--", "create"]))
+            .err()
+            .unwrap();
+        assert!(
+            format!("{error:#}").starts_with("program_pin_missing"),
+            "{error:#}"
+        );
+        let pin = lillux::Sha256Digest::of(b"runc").to_string();
+        let arguments = os(&[
+            "--runc",
+            "/usr/bin/runc",
+            "--runc-sha256",
+            &pin,
+            "--",
+            "create",
+        ]);
+        let installed = parse_installed(&arguments).unwrap();
+        assert_eq!(installed.runtime, Path::new("/usr/bin/runc"));
+        assert_eq!(installed.digest, pin);
+        assert_eq!(installed.delegated, os(&["create"]).as_slice());
+        assert!(
+            parse_installed(&os(&["--runc", "/usr/bin/runc", "--other", "x", "--", "a"])).is_err()
+        );
+    }
+
+    #[test]
+    fn the_pinned_runtime_passes_and_a_swapped_one_is_refused_before_it_starts() {
+        let dir = std::env::temp_dir().join(format!("oci-hook-pin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("runc");
+        std::fs::write(&path, b"original").unwrap();
+        let pin = lillux::Sha256Digest::of(b"original").to_string();
+        let file = lillux::open_pinned_regular_file_no_follow(&path).unwrap();
+        check_runtime_digest(&file, &pin).unwrap();
+        std::fs::write(&path, b"swapped").unwrap();
+        let file = lillux::open_pinned_regular_file_no_follow(&path).unwrap();
+        let error = check_runtime_digest(&file, &pin).unwrap_err();
+        assert!(
+            format!("{error:#}").starts_with("program_digest_mismatch"),
+            "{error:#}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
