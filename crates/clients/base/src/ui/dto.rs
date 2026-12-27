@@ -1,7 +1,7 @@
-//! RyeOs daemon DTOs.
+//! Ryeos daemon DTOs.
 //!
 //! These structs model the JSON returned by the current daemon UI endpoints
-//! without making those endpoint names part of the RyeOs product model.
+//! without making those endpoint names part of the ryeos product model.
 
 use serde::{Deserialize, Serialize};
 

@@ -9,7 +9,7 @@ name = "ryeos-client-rune"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "RyeOS in Rune: the GPU renderer for the browser and, later, a native window, over the shared client runtime"
+description = "Ryeos in Rune: the GPU renderer for the browser and, later, a native window, over the shared client runtime"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -1,7 +1,7 @@
-//! Terminal renderer for the shared RyeOs view model.
+//! Terminal renderer for the shared ryeos view model.
 //!
 //! This is intentionally a renderer only: it consumes `RyeosViewModel`
-//! and emits a terminal `TextSurface`. RyeOs state, intents, and
+//! and emits a terminal `TextSurface`. Ryeos state, intents, and
 //! effects remain in `ryeos-client-base` so terminal and web share the
 //! same product semantics.
 //!
@@ -662,7 +662,7 @@ mod tests {
         let text = surface_text(&long);
         assert!(text.contains("KEY"), "{text}");
         assert!(text.contains("● rye"), "{text}");
-        assert!(!text.contains("RyeOS"), "{text}");
+        assert!(!text.contains("Ryeos"), "{text}");
 
         vm.presentation.chrome.status_bar.segments[0].value = "3".into();
         vm.presentation.chrome.status_bar.segments[0].label = Some("need you".into());

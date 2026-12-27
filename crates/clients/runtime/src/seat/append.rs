@@ -158,7 +158,7 @@ impl PendingTracker {
     pub fn observe(&mut self, events: &[SeatEvent], acknowledged: usize) -> Result<(), String> {
         let observed = self.base + self.sizes.len();
         if events.len() < observed {
-            return Err("RyeOS seat event log moved backwards".to_owned());
+            return Err("Ryeos seat event log moved backwards".to_owned());
         }
         while self.base < acknowledged
             && let Some(size) = self.sizes.pop_front()
