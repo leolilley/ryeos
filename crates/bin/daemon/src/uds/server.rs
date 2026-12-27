@@ -3458,6 +3458,132 @@ mod tests {
     /// on that thread, so thread-bound test owners open and close there. Its
     /// future lives on the heap, as a spawned daemon task does, rather than
     /// in the worker's stack frame.
+    /// A queued act: the key, the thread's chain, and the act's chain sequence.
+    fn queued_followup(state: &AppState, seed: u8, thread_id: &str) -> (String, String, i64) {
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let key = ryeos_app::test_support_grants::register_granted_key_in_log(
+            state,
+            seed,
+            &["ryeos.act.thread.followup".to_owned()],
+        );
+        create_running_directive_thread(state, thread_id);
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        let seq = record_queued(state, &chain, thread_id, &key, QueuedActKind::Followup).unwrap();
+        (key, chain, seq)
+    }
+
+    fn outcomes(state: &AppState, chain: &str) -> Vec<Value> {
+        let wanted = [ryeos_state::event_types::ACT_OUTCOME.to_owned()];
+        state
+            .state_store
+            .replay_events_of_types(chain, None, None, 50, 1 << 20, Some(&wanted))
+            .unwrap()
+            .events
+            .into_iter()
+            .map(|event| event.payload)
+            .collect()
+    }
+
+    #[test]
+    fn a_queued_act_whose_grant_holds_is_delivered_with_one_outcome_however_often_asked() {
+        use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-delivered";
+        let (_key, chain, seq) = queued_followup(&state, 0x51, thread_id);
+        assert_eq!(
+            deliver_queued_act(&state, &chain, thread_id, seq).unwrap(),
+            Judgement::Delivered
+        );
+        assert_eq!(
+            deliver_queued_act(&state, &chain, thread_id, seq).unwrap(),
+            Judgement::Delivered
+        );
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "delivered");
+        assert_eq!(written[0]["queued_chain_seq"], seq);
+    }
+
+    #[test]
+    fn a_queued_act_whose_key_was_revoked_is_refused_with_the_checks_code_and_not_delivered() {
+        use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-revoked";
+        let (key, chain, seq) = queued_followup(&state, 0x52, thread_id);
+        ryeos_app::test_support_grants::revoke_grant(&state, &key);
+        let judged = deliver_queued_act(&state, &chain, thread_id, seq).unwrap();
+        let Judgement::Refused(code) = judged else {
+            panic!("a revoked key's act is refused: {judged:?}");
+        };
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "refused");
+        assert_eq!(written[0]["code"], code);
+        // Asked again, the same refusal answers and nothing more is written.
+        assert_eq!(
+            deliver_queued_act(&state, &chain, thread_id, seq).unwrap(),
+            Judgement::Refused(code)
+        );
+        assert_eq!(outcomes(&state, &chain).len(), 1);
+    }
+
+    #[test]
+    fn a_queued_act_with_no_staging_left_gets_one_queue_lost_outcome_and_is_never_delivered() {
+        use ryeos_app::queued_acts::{
+            ACT_QUEUE_LOST, Judgement, close_unjudged, deliver_queued_act,
+        };
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-crash";
+        // The node stopped after the act was queued and before its delivery:
+        // a restart closes it, and a second restart closes nothing more.
+        let (_key, chain, seq) = queued_followup(&state, 0x53, thread_id);
+        assert_eq!(
+            close_unjudged(&state.state_store, &chain, thread_id).unwrap(),
+            1
+        );
+        assert_eq!(
+            close_unjudged(&state.state_store, &chain, thread_id).unwrap(),
+            0
+        );
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["code"], ACT_QUEUE_LOST);
+        assert_eq!(
+            deliver_queued_act(&state, &chain, thread_id, seq).unwrap(),
+            Judgement::Refused(ACT_QUEUE_LOST.to_owned())
+        );
+        assert_eq!(outcomes(&state, &chain).len(), 1);
+    }
+
+    #[test]
+    fn a_thread_that_ends_with_an_act_queued_gives_it_one_queue_lost_outcome() {
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-thread-end";
+        let (_key, chain, _seq) = queued_followup(&state, 0x54, thread_id);
+        state
+            .threads
+            .finalize_thread(&ThreadFinalizeParams {
+                thread_id: thread_id.to_string(),
+                status: "completed".to_string(),
+                outcome_code: Some("success".to_string()),
+                result: Some(json!({"ok": true})),
+                error: None,
+                metadata: None,
+                artifacts: Vec::new(),
+                final_cost: None,
+                summary_json: None,
+            })
+            .unwrap();
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["code"], ryeos_app::queued_acts::ACT_QUEUE_LOST);
+    }
+
     fn on_daemon_worker_stack<F, Fut>(body: F)
     where
         F: FnOnce() -> Fut + Send + 'static,
