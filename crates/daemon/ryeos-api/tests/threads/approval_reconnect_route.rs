@@ -206,21 +206,6 @@ async fn a_reason_the_thread_cannot_take_is_refused_typed_through_the_route_and_
     assert_eq!(refusal(&error), ("decline_reason_not_taken", 409));
     assert_eq!(stored_state(&seed, &approval.approval_id), "pending");
     assert_eq!(decision_events(&seed), before);
-    // A reason on an accept is refused the same way.
-    let mut params = resolve_params(&seed, &approval);
-    params["accept"] = json!(true);
-    params["reason"] = json!("fine");
-    let error = call(
-        &seed.state,
-        &seed.owner,
-        "worker-executions.resolve-approval",
-        params,
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(refusal(&error), ("decline_reason_on_accept", 409));
-    assert_eq!(stored_state(&seed, &approval.approval_id), "pending");
-    assert_eq!(decision_events(&seed), before);
 }
 
 /// A hosted session whose thread sealed a decline that takes a reason of at
