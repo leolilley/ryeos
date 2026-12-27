@@ -641,6 +641,8 @@ authority = true
 
 [tests.ui_live_rebind_e2e]
 
+[tests.ui_project_travel_e2e]
+
 [tests.ui_session_auth_e2e]
 
 [tests.ui_operator_seat_e2e]
