@@ -860,6 +860,11 @@ mod catalog_rollback_tests {
             "ryeos-node/src/bundle_set_update.rs",
             "bin/daemon/src/test_support/respawn_retry.rs",
             "bin/daemon/tests/bundle_runtime/update_chain_e2e.rs",
+            // The report's reader and the doctor row read through
+            // `read_active_selection`; these two files name the path only in
+            // their tests, to plant an unreadable record.
+            "ryeos-node/src/capability_report.rs",
+            "bin/cli/src/doctor_active_bundle_set.rs",
         ];
         let stray: Vec<_> = found
             .iter()
