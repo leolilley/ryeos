@@ -778,7 +778,6 @@ pub async fn handle(
             super::models_options::judge_requested_rebind(
                 super::models_options::declared_continuation_rebinds(&state, &thread_id)?.as_ref(),
                 rebind.keys().map(String::as_str),
-                ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator(),
             )?;
         }
         validate_rebind_request(&rebind)?;

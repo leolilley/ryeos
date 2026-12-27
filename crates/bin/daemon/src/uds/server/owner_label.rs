@@ -111,4 +111,37 @@ mod tests {
             );
         }
     }
+
+    /// A method the dispatcher gains without a line in the list would carry
+    /// the fixed unrouted label, so the other direction is checked too: every
+    /// quoted `runtime.` arm of the dispatcher is in the list.
+    #[test]
+    fn every_dispatcher_runtime_arm_is_in_the_routed_list() {
+        let dispatcher = include_str!("../server.rs");
+        let mut arms = 0;
+        for line in dispatcher.lines() {
+            let line = line.trim_start();
+            let Some(rest) = line.strip_prefix("\"runtime.") else {
+                continue;
+            };
+            let Some((name, after)) = rest.split_once('"') else {
+                continue;
+            };
+            if !after.trim_start().starts_with("=>") {
+                continue;
+            }
+            // The feature-only qualification method is not part of the
+            // product's routed list.
+            if name == "test_phase_cut" {
+                continue;
+            }
+            arms += 1;
+            let method = format!("runtime.{name}");
+            assert!(
+                ROUTED_METHODS.contains(&method.as_str()),
+                "{method} is dispatched but not in the routed list"
+            );
+        }
+        assert!(arms > 40, "found only {arms} dispatcher arms");
+    }
 }

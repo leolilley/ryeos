@@ -43,14 +43,20 @@ pub struct Cli {
 /// Handle every help form. Returns `None` when the invocation is not help.
 ///
 /// Help never resolves the default app root. Its command list comes from the
-/// install beside the binary (or the built-in verbs); node-backed features
-/// run only when a node is explicitly selected (`--app-root`, or a readable
-/// `RYEOS_APP_ROOT`).
-async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(), CliError>> {
-    let is_help = cli.rest.iter().any(|t| t == "--help" || t == "-h")
-        || cli.rest == ["commands"]
-        || cli.rest.first().is_some_and(|token| token == "help");
-    if !is_help {
+/// install beside the binary; node-backed features run only when a node is
+/// explicitly selected (`--app-root`, or a readable `RYEOS_APP_ROOT`). The
+/// verbs `help`, `help --all` and `commands` are items of that package, run
+/// through `help_screens`, and answer when the package cannot be read too.
+async fn run_help(
+    cli: &Cli,
+    console: &crate::tty::Console,
+    package: &crate::help_source::PackageCommands,
+) -> Option<Result<(), CliError>> {
+    let help = crate::help_source::HelpCommands::from_package(package);
+    let rest = crate::help_source::without_app_root_flag(&cli.rest);
+    let form = crate::help_screens::form_for(&rest, &help);
+    let help_flag = rest.iter().position(|t| t == "--help" || t == "-h");
+    if form.is_none() && help_flag.is_none() {
         return None;
     }
     let app_root = crate::help_source::explicit_app_root(&cli.rest);
@@ -65,69 +71,26 @@ async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(),
             app_root,
             project_path,
         });
-    let rest = crate::help_source::without_app_root_flag(&cli.rest);
-    if let Some(help_idx) = rest.iter().position(|t| t == "--help" || t == "-h") {
+    if let Some(help_idx) = help_flag {
         let command_tokens = &rest[..help_idx];
         return Some(if command_tokens.is_empty() {
-            crate::help::print_quick_help(console, &crate::help_source::load_help_commands())
-                .map_err(CliError::from)
+            crate::help::print_quick_help(console, &help).map_err(CliError::from)
         } else {
-            crate::help::print_command_help(
-                console,
-                command_tokens,
-                &crate::help_source::load_help_commands(),
-                node,
-            )
+            crate::help::print_command_help(console, command_tokens, &help, node)
         });
     }
-
-    if rest == ["commands"] {
-        return Some(
-            crate::help::print_help(console, &crate::help_source::load_help_commands(), node)
-                .map_err(CliError::from),
-        );
-    }
-
-    // Explicit `ryeos help` is the bounded interactive command browser. Its
-    // plain and redirected forms preserve deterministic one-shot output.
-    if rest.first().is_some_and(|token| token == "help") {
-        let force_plain = rest.iter().any(|token| token == "--plain");
-        let exhaustive = rest.iter().any(|token| token == "--all");
-        let help_tokens = rest[1..]
-            .iter()
-            .filter(|token| !matches!(token.as_str(), "--plain" | "--all"))
-            .cloned()
-            .collect::<Vec<_>>();
-        if exhaustive && !help_tokens.is_empty() {
-            return Some(Err(CliError::Local {
-                detail: "`ryeos help --all` cannot be combined with command tokens".to_string(),
-                fix: "run `ryeos help --all` alone, or `ryeos help <command>`".into(),
-            }));
-        }
-        let help = crate::help_source::load_help_commands();
-        if !exhaustive
-            && !force_plain
-            && console.capabilities().interactive()
-            && crate::tty::help_flow::supported_geometry()
-        {
-            return Some(
-                crate::tty::help_flow::run(
-                    console,
-                    &help,
-                    node.map(|node| node.app_root),
-                    project_path,
-                    (!help_tokens.is_empty()).then_some(help_tokens.as_slice()),
-                )
-                .await,
-            );
-        }
-        return Some(if help_tokens.is_empty() {
-            crate::help::print_help(console, &help, node).map_err(CliError::from)
-        } else {
-            crate::help::print_command_help(console, &help_tokens, &help, node)
-        });
-    }
-    None
+    let form = form?;
+    Some(
+        crate::help_screens::run(
+            form,
+            &rest,
+            app_root.as_deref(),
+            project_path,
+            &help,
+            console,
+        )
+        .await,
+    )
 }
 
 /// Main dispatch flow.
@@ -135,13 +98,13 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     // Help is presentation, including for lifecycle commands. It reads the
     // command list from the install beside this binary and never resolves an
     // app root, a project or a node identity, so it is handled first.
-    if let Some(result) = run_help(&cli, console).await {
+    let package = crate::help_source::load_installed_package_commands();
+    if let Some(result) = run_help(&cli, console, &package).await {
         return result;
     }
 
     // A package verb with no installed package is refused here, naming where
     // the package was looked for, before any app root or node config is read.
-    let package = crate::help_source::load_installed_package_commands();
     crate::package_dispatch::refuse_package_verb_without_install(
         &cli.rest,
         &package,

@@ -22,7 +22,7 @@ pub struct GateTerms {
     pub required_caps: Vec<String>,
     pub exact: bool,
     /// The capabilities among `required_caps` the item's `capability_by_value`
-    /// clause declares must be named, each with the refusal code it states.
+    /// clauses declare must be named, each with the refusal code it states.
     pub named: Vec<crate::service_capability_clause::Added>,
     pub requires_fresh_act: bool,
 }
@@ -34,9 +34,8 @@ impl GateTerms {
     ) -> anyhow::Result<Self> {
         let named = crate::service_capability_clause::extract_capability_by_value(metadata_extra)
             .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?
-            .map(|clause| clause.named())
-            .unwrap_or_default()
-            .into_iter()
+            .iter()
+            .flat_map(|clause| clause.named())
             .filter(|added| required_caps.contains(&added.capability))
             .collect();
         Ok(Self {

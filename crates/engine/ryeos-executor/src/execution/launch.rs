@@ -4796,7 +4796,7 @@ async fn prepare_managed_launch_authority_in_mode(
             metadata_template.is_some(),
         )
         .map_err(BuildAndLaunchError::Internal)?;
-        ryeos_app::state_store::require_operator_rebindable(source, names).map_err(|error| {
+        ryeos_app::state_store::require_rebindable(source, names).map_err(|error| {
             BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
                 &format!("{error:#}"),
@@ -6696,15 +6696,13 @@ fn seal_rebound_launch_metadata(
                 "operator rebind successor produced no admitted launch capsule"
             ))
         })?;
-    ryeos_app::state_store::require_operator_rebindable(source_capsule, names).map_err(
-        |error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
-                super::launch_rebind::REBIND_NOT_PERMITTED,
-                &format!("{error:#}"),
-                names,
-            ))
-        },
-    )?;
+    ryeos_app::state_store::require_rebindable(source_capsule, names).map_err(|error| {
+        BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
+            super::launch_rebind::REBIND_NOT_PERMITTED,
+            &format!("{error:#}"),
+            names,
+        ))
+    })?;
     if !source_capsule
         .same_rebound_continuation_admission(&successor_capsule, names)
         .map_err(BuildAndLaunchError::Internal)?
@@ -10807,7 +10805,7 @@ pub async fn prepare_operator_rebind_successor_launch(
         .admitted_launch_capsule(source_thread_id)?
         .ok_or_else(|| anyhow::anyhow!("source {source_thread_id} has no admitted launch capsule"))
         .map_err(rebind_refused(super::launch_rebind::REBIND_NOT_PERMITTED))?;
-    ryeos_app::state_store::require_operator_rebindable(&source_capsule, names)
+    ryeos_app::state_store::require_rebindable(&source_capsule, names)
         .map_err(rebind_refused(super::launch_rebind::REBIND_NOT_PERMITTED))?;
     // The seed comes from the runtime database's working copy. It must still
     // describe the capsule the state store rooted, or nothing is derived from

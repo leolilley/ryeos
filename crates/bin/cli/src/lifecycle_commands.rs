@@ -106,23 +106,7 @@ pub struct LocalCommandDescriptor {
     pub category: &'static str,
 }
 
-const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
-    LocalCommandDescriptor {
-        tokens: &["help"],
-        summary: "Open the compact TTY help screen",
-        category: "meta",
-    },
-    LocalCommandDescriptor {
-        tokens: &["help", "--all"],
-        summary: "Print the exhaustive CLI reference",
-        category: "meta",
-    },
-    LocalCommandDescriptor {
-        tokens: &["commands"],
-        summary: "Print the full verified command list",
-        category: "meta",
-    },
-];
+const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[];
 
 pub fn local_command_descriptors() -> &'static [LocalCommandDescriptor] {
     LOCAL_COMMANDS

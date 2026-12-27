@@ -117,6 +117,10 @@ fn help_with_no_node_selected_leaves_home_empty() {
 
 const COMMAND_BODY: &str = "tokens:\n- authorize-key\ndescription: Authorize a key for the node\ndispatch:\n  kind: execute_ref\n  execute: service:identity/authorize-key\n";
 
+/// The package's own `help` item: an installed package answers help only
+/// through it.
+const HELP_BODY: &str = "tokens:\n- help\ndescription: Open the compact command browser\ndispatch:\n  kind: local_handler\n  handler: help_screen\n  resolve: package\n  availability: any\n";
+
 fn trust_text(key: &Ed25519SigningKey) -> String {
     let verifying = key.public_key();
     ryeos_engine::trust::PublisherTrustDoc {
@@ -158,6 +162,10 @@ fn help_reads_the_install_beside_the_binary_and_skips_unverified_items() {
     write(
         &share.join("core/.ryeos/node/commands/authorize-key.yaml"),
         &lillux::signature::sign_content(COMMAND_BODY, &publisher, "#", None),
+    );
+    write(
+        &share.join("core/.ryeos/node/commands/help.yaml"),
+        &lillux::signature::sign_content(HELP_BODY, &publisher, "#", None),
     );
     write(
         &share.join("core/.ryeos/node/commands/forged.yaml"),

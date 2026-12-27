@@ -198,6 +198,7 @@ impl Walker {
                             step,
                             node: current.to_string(),
                             error: error.clone(),
+                            code: None,
                         })),
                 );
                 // Expression `continue` terminates this graph path. It
@@ -365,19 +366,15 @@ impl Walker {
         )
         .await;
 
-        // A follow the daemon refused, ending the graph with no `on_error`,
-        // fails it with the refusal's own code, from the same outcome object a
-        // redirect would put in `state._outcome`.
-        let refused_failure = if emit_started {
-            None
-        } else {
-            worker_outcome.as_ref().and_then(|outcome| {
-                super::follow::member_failure(
-                    outcome,
-                    Some(format!("node '{current}' failed: {error}").as_str()),
-                )
-            })
-        };
+        // A failed step with a typed outcome and no `on_error` fails the graph
+        // with that outcome's code and origin: the same object a redirect puts
+        // in `state._outcome`, so the two cannot disagree.
+        let outcome_failure = worker_outcome.as_ref().and_then(|outcome| {
+            super::follow::member_failure(
+                outcome,
+                Some(format!("node '{current}' failed: {error}").as_str()),
+            )
+        });
         if let Some(worker_outcome) = worker_outcome
             && !matches!(next_on_error, NextOnError::PolicyFail)
         {
@@ -412,6 +409,7 @@ impl Walker {
                         step,
                         node: current.to_string(),
                         error: error.clone(),
+                        code: None,
                     },
                 );
                 match edges::evaluate_next(
@@ -465,6 +463,7 @@ impl Walker {
                                 error: format!(
                                     "expression evaluation failed while continuing after node error: {expression_error}"
                                 ),
+                                code: None,
                             },
                         );
                         self.commit_terminal(CommitTerminalInput {
@@ -494,7 +493,7 @@ impl Walker {
                     output: None,
                     guard,
                     inputs,
-                    failure: refused_failure,
+                    failure: outcome_failure,
                 })
                 .await
             }
@@ -612,6 +611,7 @@ impl Walker {
                         step,
                         node: current.to_string(),
                         error: error.clone(),
+                        code: None,
                     },
                 );
                 match edges::evaluate_next(
@@ -664,6 +664,7 @@ impl Walker {
                                 error: format!(
                                     "expression evaluation failed while continuing after node error: {expression_error}"
                                 ),
+                                code: None,
                             },
                         );
                         self.commit_terminal(CommitTerminalInput {

@@ -571,7 +571,7 @@ pub fn refuse_package_verb_without_install(
     package: &PackageCommands,
     share: Option<&Path>,
 ) -> Result<(), CliError> {
-    if !matches!(package.source, crate::help_source::HelpSource::BuiltinOnly) {
+    if matches!(package.source, crate::help_source::HelpSource::Installed(_)) {
         return Ok(());
     }
     let words: Vec<String> = crate::help_source::without_app_root_flag(rest)
@@ -588,11 +588,19 @@ pub fn refuse_package_verb_without_install(
         || "the share directory beside this binary (its path could not be read)".to_owned(),
         |share| share.display().to_string(),
     );
-    let message = format!(
-        "`ryeos {}` comes from the installed ryeos package, and there is none at {looked}: this \
-         binary was run without the package installed beside it",
-        verb.join(" ")
-    );
+    let message = match &package.source {
+        crate::help_source::HelpSource::Unreadable { share, fault } => format!(
+            "`ryeos {}` comes from the installed ryeos package, and the package at {} cannot be \
+             read: {fault}",
+            verb.join(" "),
+            share.display()
+        ),
+        _ => format!(
+            "`ryeos {}` comes from the installed ryeos package, and there is none at {looked}: \
+             this binary was run without the package installed beside it",
+            verb.join(" ")
+        ),
+    };
     let fix = "install the release so its package sits beside the binary (`<prefix>/share/ryeos` \
                for `<prefix>/bin/ryeos`): the distribution package, or unpack the release's node \
                archive and run `./ryeos install`; then run the installed `ryeos`";
