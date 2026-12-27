@@ -16,6 +16,7 @@ use crate::secure_fs::PinnedRegularFile;
 
 use super::{
     InheritedDescriptorAuthority, SubordinateForkCustody, prepare_subordinate_fork_custody,
+    start_with_custody,
 };
 
 /// A command that executes the exact open file, with that descriptor
@@ -49,6 +50,19 @@ pub struct DetachedPinnedRequest {
 /// Start the executable the request holds. The child's lifetime is the
 /// caller's: it is neither waited for nor signalled here.
 pub fn spawn_pinned_detached(request: DetachedPinnedRequest) -> Result<Child, String> {
+    #[cfg(not(unix))]
+    {
+        let _ = request;
+        return Err(
+            "a detached start from an open executable is unavailable on this platform".to_owned(),
+        );
+    }
+    #[cfg(unix)]
+    spawn_pinned_detached_unix(request)
+}
+
+#[cfg(unix)]
+fn spawn_pinned_detached_unix(request: DetachedPinnedRequest) -> Result<Child, String> {
     let mut inherited_fds = Vec::new();
     let (mut command, custody) = pinned_command(request.executable, &mut inherited_fds)?;
     command
@@ -65,12 +79,6 @@ pub fn spawn_pinned_detached(request: DetachedPinnedRequest) -> Result<Child, St
         );
     configure_owner_private_creation_mask(&mut command);
     configure_inherited_descriptor_authorities(&mut command, &inherited_fds)?;
-    #[cfg(unix)]
-    let spawned = crate::exec::spawn_command_with_fork_custody(&mut command, Some(custody));
-    #[cfg(not(unix))]
-    let spawned = {
-        let () = custody;
-        command.spawn()
-    };
-    spawned.map_err(|error| format!("spawn detached pinned process: {error}"))
+    start_with_custody(command, custody)
+        .map_err(|error| format!("spawn detached pinned process: {error}"))
 }

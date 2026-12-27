@@ -23,8 +23,24 @@ use crate::time::MonotonicDeadline;
 
 mod pinned;
 
-pub use pinned::{DetachedPinnedRequest, spawn_pinned_detached};
 use pinned::pinned_command;
+pub use pinned::{DetachedPinnedRequest, spawn_pinned_detached};
+
+/// The one place a prepared command is started with its fork custody held.
+fn start_with_custody(
+    mut command: Command,
+    custody: SubordinateForkCustody,
+) -> std::io::Result<Child> {
+    #[cfg(unix)]
+    {
+        crate::exec::spawn_command_with_fork_custody(&mut command, Some(custody))
+    }
+    #[cfg(not(unix))]
+    {
+        let () = custody;
+        command.spawn()
+    }
+}
 
 pub struct SubordinateProcessRequest {
     pub cmd: String,
@@ -309,13 +325,7 @@ impl SubordinateProcess {
 
         // The window reopens once the child has exec'd, or once the creation
         // witness proves no created process still holds its pre-exec table.
-        #[cfg(unix)]
-        let spawned = crate::exec::spawn_command_with_fork_custody(&mut command, Some(custody));
-        #[cfg(not(unix))]
-        let spawned = {
-            let () = custody;
-            command.spawn()
-        };
+        let spawned = start_with_custody(command, custody);
         let mut child = spawned.map_err(|error| format!("spawn subordinate process: {error}"))?;
         // After a successful spawn, return the owner without another fallible
         // host operation. Stream acquisition/configuration errors must leave
