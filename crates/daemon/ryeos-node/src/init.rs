@@ -75,6 +75,7 @@ mod policy_profile_identity;
 mod profile_defaults;
 mod rollback;
 pub(crate) mod root_judgement;
+mod second_holder_off_volume;
 pub mod update_completion;
 pub mod update_proof;
 
@@ -1331,6 +1332,20 @@ fn run_init_under_lock_on_storage(
     // never bound as the node's operator key.
     let (supplied, top_up_signer) =
         split_second_holder_key(&opts.app_root, start, authority, supplied, &user_key_path)?;
+    // On a node whose operator key is held off its volume, a second first
+    // holder's run is its own top-up and nothing else.
+    if let Some(holder_key) = top_up_signer.as_ref()
+        && second_holder_off_volume::operator_key_off_volume(&opts.app_root, &user_key_path)?
+    {
+        let confirm = ceremony
+            .as_ref()
+            .and_then(|ceremony| ceremony.confirm_first_holder_scope_additions.as_deref());
+        // What the report needs is read before the top-up writes.
+        let (node_key, mut report) = second_holder_off_volume::read_report(opts)?;
+        report.first_holder_scope_additions =
+            first_holder_top_up::run(&opts.app_root, state_lock, &node_key, holder_key, confirm)?;
+        return Ok(report);
+    }
     let node_key_path = opts
         .app_root
         .join(ryeos_engine::AI_DIR)
@@ -4424,8 +4439,9 @@ fn load_or_create_key_locked(path: &Path) -> Result<(Ed25519SigningKey, bool)> {
 /// the node's volume nor the one its operator-genesis record names, and holds
 /// a first holder's grant (the top-up's own lookup), is returned as the
 /// signer of that holder's top-up and not as a supplied operator key, so the
-/// rest of the run is the run of an init without a supplied key. A key with
-/// no such grant is refused here, before anything is written.
+/// rest of the run is the run of an init without a supplied key; where the
+/// node's operator key is held off its volume, the run is that top-up alone.
+/// A key with no such grant is refused here, before anything is written.
 fn split_second_holder_key(
     app_root: &Path,
     start: StartKind,
@@ -4525,19 +4541,12 @@ fn refuse_stray_volume_operator_key(app_root: &Path, key_path: &Path) -> Result<
 /// its first run has none there, and the run is refused before it writes
 /// anything.
 fn require_operator_key_a_keyless_init_may_use(app_root: &Path, key_path: &Path) -> Result<()> {
-    refuse_stray_volume_operator_key(app_root, key_path)?;
-    if recorded_operator_fingerprint(app_root)?.is_some() {
-        match fs::symlink_metadata(key_path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!(
-                "operator_key_required: this node's operator key was supplied at its first run \
-                 and is not on its volume; run init with --operator-key <path> --operator-custody \
-                 <file|hardware_store>"
-            ),
-            Err(error) => {
-                return Err(error).with_context(|| format!("inspect key {}", key_path.display()));
-            }
-            Ok(_) => {}
-        }
+    if second_holder_off_volume::operator_key_off_volume(app_root, key_path)? {
+        bail!(
+            "operator_key_required: this node's operator key was supplied at its first run \
+             and is not on its volume; run init with --operator-key <path> --operator-custody \
+             <file|hardware_store>"
+        );
     }
     Ok(())
 }

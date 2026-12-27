@@ -32,8 +32,13 @@ pub struct PushResult {
     /// conflict detection (can't recompute later; workspace may drift).
     pub tree: ProjectTree,
     pub tree_entries: usize,
+    /// File blobs the push sent, and file blobs the receiver already had.
     pub blobs_uploaded: usize,
     pub blobs_skipped: usize,
+    /// Typed objects (snapshot, tree, manifest) the push sent, and ones the
+    /// receiver already had. Blobs are counted only in the fields above.
+    pub objects_uploaded: usize,
+    pub objects_skipped: usize,
     /// `.ryeos` paths an AI-only capture did not ship, by path and reason;
     /// empty for pushes that capture no sync table.
     pub left_out: Vec<ryeos_project_capture::LeftOutPath>,
@@ -109,6 +114,8 @@ pub async fn push_snapshot_generation(
                 tree,
                 blobs_uploaded: 0,
                 blobs_skipped: 0,
+                objects_uploaded: 0,
+                objects_skipped: 0,
                 left_out: Vec::new(),
             });
         }
@@ -153,8 +160,10 @@ pub async fn push_snapshot_generation(
             tree_hash: snapshot.project_tree_hash,
             tree_entries: tree.files.len(),
             tree,
-            blobs_uploaded: upload.uploaded,
-            blobs_skipped: upload.skipped,
+            blobs_uploaded: upload.uploaded_blobs,
+            blobs_skipped: upload.skipped_blobs,
+            objects_uploaded: upload.uploaded_objects,
+            objects_skipped: upload.skipped_objects,
             left_out: Vec::new(),
         })
     }
@@ -268,8 +277,10 @@ pub async fn push_descendant_snapshot_with_session(
             tree_hash: snapshot.project_tree_hash,
             tree_entries: tree.files.len(),
             tree,
-            blobs_uploaded: upload.uploaded,
-            blobs_skipped: upload.skipped,
+            blobs_uploaded: upload.uploaded_blobs,
+            blobs_skipped: upload.skipped_blobs,
+            objects_uploaded: upload.uploaded_objects,
+            objects_skipped: upload.skipped_objects,
             left_out: Vec::new(),
         })
     }
@@ -446,8 +457,10 @@ pub async fn push_project_ai_only(
             tree_hash,
             tree,
             tree_entries,
-            blobs_uploaded: upload.uploaded,
-            blobs_skipped: upload.skipped,
+            blobs_uploaded: upload.uploaded_blobs,
+            blobs_skipped: upload.skipped_blobs,
+            objects_uploaded: upload.uploaded_objects,
+            objects_skipped: upload.skipped_objects,
             left_out: dropped_roots
                 .iter()
                 .map(|dropped| ryeos_project_capture::LeftOutPath {
@@ -611,8 +624,10 @@ pub async fn push_project(
             tree_hash,
             tree,
             tree_entries,
-            blobs_uploaded: upload.uploaded,
-            blobs_skipped: upload.skipped,
+            blobs_uploaded: upload.uploaded_blobs,
+            blobs_skipped: upload.skipped_blobs,
+            objects_uploaded: upload.uploaded_objects,
+            objects_skipped: upload.skipped_objects,
             left_out: Vec::new(),
         })
     }
@@ -681,8 +696,10 @@ pub(crate) fn collect_snapshot_upload_hashes(
 pub(crate) struct StagedUploadResult {
     pub staging_id: String,
     pub expected_previous_hash: Option<String>,
-    pub uploaded: usize,
-    pub skipped: usize,
+    pub uploaded_blobs: usize,
+    pub uploaded_objects: usize,
+    pub skipped_blobs: usize,
+    pub skipped_objects: usize,
 }
 
 pub(crate) async fn upload_missing(
@@ -718,10 +735,12 @@ pub(crate) async fn upload_missing(
             &upload_closure.blob_hashes,
         )
         .await?;
-    let skipped = has_resp.found_object_hashes.len() + has_resp.found_blob_hashes.len();
+    let skipped_objects = has_resp.found_object_hashes.len();
+    let skipped_blobs = has_resp.found_blob_hashes.len();
     let missing_objects = has_resp.missing_object_hashes;
     let missing_blobs = has_resp.missing_blob_hashes;
-    let uploaded = missing_objects.len() + missing_blobs.len();
+    let uploaded_objects = missing_objects.len();
+    let uploaded_blobs = missing_blobs.len();
 
     let limits = ryeos_state::object_closure::ObjectClosureLimits::for_project_snapshot_transport();
     // The final publication root must itself be bound to the server-issued
@@ -905,8 +924,10 @@ pub(crate) async fn upload_missing(
     Ok(StagedUploadResult {
         staging_id,
         expected_previous_hash,
-        uploaded,
-        skipped,
+        uploaded_blobs,
+        uploaded_objects,
+        skipped_blobs,
+        skipped_objects,
     })
 }
 

@@ -409,6 +409,13 @@ fn supervisor_exit_from_parts(
 }
 
 fn owner() -> Result<()> {
+    // The launcher starts this process from a descriptor-bound image and
+    // leaves that descriptor inheritable; nothing this process spawns may
+    // receive it.
+    #[cfg(target_os = "linux")]
+    lillux::protect_running_image_descriptors()
+        .map_err(anyhow::Error::msg)
+        .context("protect the running image descriptor from exec")?;
     lillux::progress::install_beacon(progress_beacon);
     enter(Step::AssignmentArgument);
     let assignment = decode_assignment_argument(std::env::args_os().skip(1))?;
