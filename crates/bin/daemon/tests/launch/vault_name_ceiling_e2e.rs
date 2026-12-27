@@ -45,25 +45,63 @@ fn principal_of(key: &Ed25519SigningKey) -> String {
 
 /// Replace the node-signed `sealed_vault_names` section, as
 /// `ryeos node policy-apply sealed_vault_names` would on a stopped node.
-fn write_sealed_vault_names(
-    state_path: &Path,
-    node: &Ed25519SigningKey,
-    recipients: &[&str],
-    writers: &[&str],
-) -> anyhow::Result<()> {
+/// The `sealed_vault_names` section's body: the recipients and writers of the
+/// one name, as a policy body without a signature line.
+fn vault_names_body(recipients: &[&str], writers: &[&str]) -> anyhow::Result<String> {
     let list = |principals: &[&str]| json!({"principals": principals, "capabilities": []});
-    let body = serde_yaml::to_string(&json!({
+    Ok(serde_yaml::to_string(&json!({
         "schema": 1,
         "names": [{
             "name": SECRET_NAME,
             "recipients": list(recipients),
             "writers": list(writers),
         }],
-    }))?;
-    let signed = lillux::signature::sign_content(&body, node, "#", None);
+    }))?)
+}
+
+fn write_sealed_vault_names(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+    recipients: &[&str],
+    writers: &[&str],
+) -> anyhow::Result<()> {
+    let signed =
+        lillux::signature::sign_content(&vault_names_body(recipients, writers)?, node, "#", None);
     std::fs::write(
         state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
         signed,
+    )?;
+    Ok(())
+}
+
+/// Replace the `sealed_vault_names` section of the stopped node the way its
+/// operator does: a signed policy-apply request the node judges and applies,
+/// which logs the section and seals the completion over it.
+fn apply_sealed_vault_names(
+    state_path: &Path,
+    operator: &Ed25519SigningKey,
+    recipients: &[&str],
+    writers: &[&str],
+) -> anyhow::Result<()> {
+    let policy = vault_names_body(recipients, writers)?.into_bytes();
+    let pinned = ryeos_node::offline_operation::handlers::prospective_policy_apply_digest(
+        state_path,
+        "sealed_vault_names",
+        &policy,
+    )?;
+    ryeos_node::offline_operation::apply_local(
+        state_path,
+        &ryeos_node::offline_operation::BareHost,
+        operator,
+        ryeos_node::offline_operation::LocalDraft {
+            operation: "node.policy-apply".to_owned(),
+            arguments: json!({ "section": "sealed_vault_names" }),
+            inputs: std::collections::BTreeMap::from([("policy".to_owned(), policy)]),
+            expected_result: std::collections::BTreeMap::from([(
+                "policy_generation".to_owned(),
+                pinned,
+            )]),
+        },
     )?;
     Ok(())
 }
@@ -422,13 +460,10 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
         signer_c_id.as_str(),
     ];
     recipients.sort();
-    write_sealed_vault_names(&h.state_path, &fixture.node, &recipients, &[&operator])
+    // The signed init completion binds the policy generation: the policy-apply
+    // operation seals it again over the new section.
+    apply_sealed_vault_names(&h.state_path, &operator_key, &recipients, &[&operator])
         .expect("apply the new ceiling");
-    // The signed init completion binds the policy generation, so the stopped
-    // node's completion is sealed again over the edited policy, as the offline
-    // policy-apply operation leaves it.
-    common::fast_fixture::seal_initialized_state(&h.state_path)
-        .expect("seal the node over the new ceiling");
     h.respawn_with(|_| {})
         .await
         .expect("restart on the new policy");

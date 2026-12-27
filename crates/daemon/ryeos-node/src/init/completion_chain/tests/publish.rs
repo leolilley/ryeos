@@ -4,7 +4,7 @@ use super::*;
 
 fn chain_of(k: &Keys, disk: &Disk) -> Chain {
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -16,7 +16,7 @@ fn chain_of(k: &Keys, disk: &Disk) -> Chain {
 /// A chain read where no receipt names a successor, as after a rollback.
 fn chain_without_receipt(k: &Keys, disk: &Disk) -> Chain {
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
