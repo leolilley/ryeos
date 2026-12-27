@@ -221,6 +221,8 @@ async fn renewing_needs_the_capability_or_being_the_granter_and_covering_what_th
     );
 
     // The capability and the coverage: renewed.
+    // What the grant carries is passed on again only by a caller that holds it.
+    hold(&state, &[RENEW, HELD]);
     renew(&state, &stranger, call(&state, "renew-key", b"c", &["*"]))
         .await
         .unwrap();
