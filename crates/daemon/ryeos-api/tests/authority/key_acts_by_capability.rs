@@ -30,9 +30,13 @@ fn caller(state: &AppState) -> Ed25519SigningKey {
         .clone()
 }
 
-/// A fingerprint that names no key of this node.
-fn someone_else() -> String {
-    format!("fp:{}", "a".repeat(64))
+/// A granter that is not the caller and still holds what it passes on: the
+/// node's operator.
+fn someone_else(state: &AppState) -> String {
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .expect("the fixture's operator key");
+    format!("fp:{}", operator.fingerprint())
 }
 
 fn caller_principal(state: &AppState) -> String {
@@ -153,7 +157,7 @@ async fn a_holder_of_the_revoke_capability_revokes_a_grant_it_did_not_issue_and_
  {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = node();
-    let stranger = plant(&state, 90, &someone_else());
+    let stranger = plant(&state, 90, &someone_else(&state));
 
     hold(&state, &[HELD]);
     let refused = revoke(&state, &stranger, call(&state, "revoke-key", b"no", &["*"]))
@@ -189,7 +193,7 @@ async fn a_granter_revokes_its_own_grant_without_the_capability() {
 async fn renewing_needs_the_capability_or_being_the_granter_and_covering_what_the_grant_carries() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = node();
-    let stranger = plant(&state, 92, &someone_else());
+    let stranger = plant(&state, 92, &someone_else(&state));
 
     // Not the granter, no capability: refused naming it.
     hold(&state, &[HELD]);

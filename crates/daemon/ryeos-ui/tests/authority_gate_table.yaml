@@ -765,8 +765,6 @@ sites:
   term: operator_authorized(
   calls: 1
   callee: offline_operation::HandlerContext::operator_authorized
-error: test failed, to rerun pass `-p ryeos-ui --test authority_gate_table`
-     Running tests/authority_sync_jobs_list_owner.rs (target/debug/deps/authority_sync_jobs_list_owner-498dff9fc60d1010)
   changes_with: ''
 - file: crates/daemon/ryeos-node/src/offline_operation/handlers.rs
   function: capacity_reanchor
@@ -934,3 +932,5 @@ error: test failed, to rerun pass `-p ryeos-ui --test authority_gate_table`
   function: check_scopes
   term: .authorize(
   calls: 1
+  callee: Authorizer::authorize
+  changes_with: ''
