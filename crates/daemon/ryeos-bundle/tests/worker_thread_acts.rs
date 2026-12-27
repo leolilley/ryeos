@@ -119,3 +119,44 @@ fn an_item_without_acts_or_with_an_unknown_mode_is_refused() {
         );
     }
 }
+
+fn with_decline(decline: Value) -> Value {
+    let (_, mut item) = shipped_items().into_iter().next().unwrap();
+    item["config"]["thread_acts"]["decline"] = decline;
+    item
+}
+
+#[test]
+fn a_decline_that_takes_a_reason_states_its_limit_and_one_that_takes_none_states_none() {
+    let contract = contract();
+    // Missing on both modes that take a reason.
+    for mode in ["next_prompt", "in_reply"] {
+        let item = with_decline(json!({"reason": mode}));
+        assert!(
+            !refusal_paths(&contract, &item).is_empty(),
+            "a {mode} decline with no limit passed"
+        );
+    }
+    // Present on `none`.
+    let item = with_decline(json!({"reason": "none", "max_chars": 100}));
+    assert!(
+        !refusal_paths(&contract, &item).is_empty(),
+        "a limit on a decline that takes no reason passed"
+    );
+    // Present and valid on a mode that takes a reason; and `none` bare.
+    for item in [
+        with_decline(json!({"reason": "next_prompt", "max_chars": 280})),
+        with_decline(json!({"reason": "in_reply", "max_chars": 1})),
+        with_decline(json!({"reason": "none"})),
+    ] {
+        assert_eq!(refusal_paths(&contract, &item), Vec::<String>::new());
+    }
+    // The limit is bounded either side.
+    for limit in [0, 4097] {
+        let item = with_decline(json!({"reason": "next_prompt", "max_chars": limit}));
+        assert!(
+            !refusal_paths(&contract, &item).is_empty(),
+            "{limit} passed"
+        );
+    }
+}

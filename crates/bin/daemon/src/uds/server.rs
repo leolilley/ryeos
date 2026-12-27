@@ -3535,6 +3535,49 @@ mod tests {
         assert_eq!(outcomes(&state, &chain).len(), 1);
     }
 
+    fn queued_decline(state: &AppState, seed: u8, thread_id: &str) -> (String, String, i64) {
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let key = ryeos_app::test_support_grants::register_granted_key_in_log(
+            state,
+            seed,
+            &["ryeos.act.thread.decline".to_owned()],
+        );
+        create_running_directive_thread(state, thread_id);
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        let seq = record_queued(state, &chain, thread_id, &key, QueuedActKind::Decline).unwrap();
+        (key, chain, seq)
+    }
+
+    #[test]
+    fn a_queued_decline_is_judged_at_delivery_by_the_same_hook_as_a_followup() {
+        use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+        let (_tmp, _owner, state) = setup_app_state();
+        // First boundary (the record) passed when it was queued; at the second
+        // (delivery) a grant that still holds delivers it, once.
+        let (_key, chain, seq) = queued_decline(&state, 0x5a, "T-decline-delivered");
+        assert_eq!(
+            deliver_queued_act(&state, &chain, "T-decline-delivered", seq).unwrap(),
+            Judgement::Delivered
+        );
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "delivered");
+        // A key revoked between the record and the delivery is refused there,
+        // and nothing reaches the worker.
+        let (key, chain, seq) = queued_decline(&state, 0x5b, "T-decline-revoked");
+        ryeos_app::test_support_grants::revoke_grant(&state, &key);
+        let judged = deliver_queued_act(&state, &chain, "T-decline-revoked", seq).unwrap();
+        assert!(matches!(judged, Judgement::Refused(_)), "{judged:?}");
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "refused");
+    }
+
     #[test]
     fn a_queued_act_whose_grant_was_narrowed_since_is_refused_and_not_delivered() {
         use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
