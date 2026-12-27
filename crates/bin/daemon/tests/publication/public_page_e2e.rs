@@ -14,6 +14,8 @@ use ryeosd::test_support as common;
 
 use std::path::Path;
 
+use ryeos_node_runtime::identity::NodeIdentity;
+
 use common::DaemonHarness;
 use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture, register_presigned_fixture_bundle};
 use lillux::crypto::Ed25519SigningKey;
@@ -23,7 +25,17 @@ const FRONT: &str = "public/front";
 
 const FRONT_ITEM: &str = ".ryeos/node/routes/public/front.yaml";
 
-/// A synthetic bundle carrying the shipped, signed page route item unchanged.
+/// The signed no-key role `ryeos-public` ships, named by its one step.
+const SHIPPED_ROLE: &str = "no-key-public";
+
+const SHIPPED_ROLE_ITEM: &str = ".ryeos/node/roles/no-key-public.yaml";
+
+/// The name the fixture node carries, a word the page does not use, so the
+/// check that it is not served can fail.
+const NODE_NAME: &str = "front-page-node";
+
+/// A synthetic bundle carrying the shipped, signed page route item and the
+/// shipped, signed no-key role, each unchanged.
 fn plant_shipped_page(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
     let bundle = state_path.join(".ryeos/bundles/public-page-fixture");
     let item = bundle.join(FRONT_ITEM);
@@ -45,19 +57,49 @@ fn plant_shipped_page(state_path: &Path, fixture: &FastFixture) -> anyhow::Resul
             FAST_FIXTURE_TIME,
         ),
     )?;
-    let roles = bundle.join(".ryeos/node/roles");
-    std::fs::create_dir_all(&roles)?;
-    std::fs::write(
-        roles.join(format!("{PUBLIC_PAGE_ROLE}.yaml")),
-        lillux::signature::sign_content_at(
-            &public_page_role_body(FRONT),
-            &fixture.publisher,
-            "#",
-            None,
-            FAST_FIXTURE_TIME,
-        ),
+    let role = bundle.join(SHIPPED_ROLE_ITEM);
+    std::fs::create_dir_all(role.parent().expect("the role has a parent"))?;
+    std::fs::copy(
+        common::workspace_root()
+            .join("bundles/ryeos-public")
+            .join(SHIPPED_ROLE_ITEM),
+        &role,
     )?;
     register_presigned_fixture_bundle(state_path, "public-page-fixture", &bundle, fixture)
+}
+
+/// Give the fixture node a name, signed into its public identity document.
+fn name_the_node(state_path: &Path) -> anyhow::Result<()> {
+    let identity_dir = state_path.join(".ryeos/node/identity");
+    NodeIdentity::load(&identity_dir.join("private_key.pem"))?.write_named_public_identity_at(
+        &identity_dir.join("public-identity.json"),
+        FAST_FIXTURE_TIME,
+        Some(NODE_NAME),
+    )
+}
+
+/// The words that would name this node, its version or its host, in the order
+/// the check reports them.
+fn words_naming_the_node(state_path: &Path) -> anyhow::Result<Vec<String>> {
+    let fingerprint = NodeIdentity::load(&state_path.join(".ryeos/node/identity/private_key.pem"))?
+        .fingerprint()
+        .to_owned();
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .or_else(|_| {
+            std::process::Command::new("hostname")
+                .output()
+                .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        })?
+        .trim()
+        .to_owned();
+    anyhow::ensure!(!host.is_empty(), "the host has a name to look for");
+    Ok(vec![
+        fingerprint.clone(),
+        format!("fp:{fingerprint}"),
+        NODE_NAME.to_owned(),
+        env!("CARGO_PKG_VERSION").to_owned(),
+        host,
+    ])
 }
 
 fn name_front_route(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
@@ -66,10 +108,10 @@ fn name_front_route(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Resu
 
 pub(crate) use common::public_routes::edit_public_routes;
 
-/// The role a keyless caller holds on a node that serves a public page: the
-/// UI node's no-key role and the capability to read `route_id`'s route. The
-/// shipped no-key roles name no public page, so a node that serves one is
-/// given a role that does, carried in the same bundle as the page's route.
+/// The role a keyless caller holds on a node that serves a test page of its
+/// own: the UI node's no-key role and the capability to read `route_id`'s
+/// route, carried in the same bundle as that route. The shipped page's own
+/// route uses the role `ryeos-public` ships.
 pub(crate) const PUBLIC_PAGE_ROLE: &str = "no-key-public-page";
 
 /// The body of [`PUBLIC_PAGE_ROLE`] (unsigned), read from the shipped UI
@@ -166,12 +208,14 @@ async fn the_public_page_serves_at_the_root_with_exactly_its_headers() {
         |state_path, _, fixture| {
             plant_shipped_page(state_path, fixture)?;
             name_front_route(state_path, &fixture.node)?;
-            name_public_page_role(state_path, &fixture.node)
+            name_no_key_role(state_path, &fixture.node, SHIPPED_ROLE)?;
+            name_the_node(state_path)
         },
         |_| {},
     )
     .await
     .expect("start a node with the public page");
+    let naming = words_naming_the_node(&h.state_path).expect("the words that name the node");
 
     let (status, headers, body) = request(&h, reqwest::Method::GET, "/").await;
     assert_eq!(status, 200, "{headers:?}");
@@ -210,6 +254,20 @@ async fn the_public_page_serves_at_the_root_with_exactly_its_headers() {
     assert_eq!(value("accept-ranges"), "bytes");
     assert_eq!(value("content-length"), page.len().to_string());
 
+    // Nothing in the headers or the body names the node: not its fingerprint
+    // or principal, its name, its version or its host.
+    let everything = format!("{headers:?}\n{page}");
+    for word in &naming {
+        assert!(
+            !everything.contains(word.as_str()),
+            "the answer names the node by {word:?}: {everything}"
+        );
+    }
+    assert!(
+        headers.iter().all(|(name, _)| name != "set-cookie"),
+        "{headers:?}"
+    );
+
     // HEAD answers the same headers with no body.
     let (status, head_headers, head_body) = request(&h, reqwest::Method::HEAD, "/").await;
     assert_eq!(status, 200);
@@ -222,4 +280,22 @@ async fn the_public_page_serves_at_the_root_with_exactly_its_headers() {
         .expect("start a node without the public page");
     let (status, _, _) = request(&bare, reqwest::Method::GET, "/").await;
     assert_eq!(status, 404);
+}
+
+/// A node that has the page's bundle and names its route, but does not name the
+/// shipped role, answers `/` as a request the keyless caller may not make: the
+/// role lends the capability, and the node's owner takes one step to lend it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_does_not_name_the_shipped_role_answers_the_root_403() {
+    let (h, _fixture): (DaemonHarness, FastFixture) = DaemonHarness::start_fast_with(
+        |state_path, _, fixture| {
+            plant_shipped_page(state_path, fixture)?;
+            name_front_route(state_path, &fixture.node)
+        },
+        |_| {},
+    )
+    .await
+    .expect("start a node with the page and without the role named");
+    let (status, _, body) = request(&h, reqwest::Method::GET, "/").await;
+    assert_eq!(status, 403, "{}", String::from_utf8_lossy(&body));
 }
