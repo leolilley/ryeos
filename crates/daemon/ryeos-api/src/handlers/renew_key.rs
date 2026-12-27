@@ -390,7 +390,7 @@ mod tests {
         crate::test_support::operator_issues_under_role(&state);
         handle(
             request(&fingerprint),
-            crate::test_support::gated(&state, context(operator.principal_id(), &[]), SERVICE),
+            crate::test_support::gated(&state, context(operator.principal_id(), &["*"]), SERVICE),
             state.clone(),
         )
         .await

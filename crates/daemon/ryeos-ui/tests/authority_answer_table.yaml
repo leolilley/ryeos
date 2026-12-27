@@ -3808,29 +3808,30 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
+  differs: false
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request carries no usable key, so every shape that passes the gate stops at the request''s own input, an answer the caller could act on; the answers by what the caller holds are tested in key_acts_by_capability.rs (a_caller_issues_only_what_it_holds_whoever_it_is)'
 - kind: service
   id: identity/authorize-key
   gap: none
@@ -3933,13 +3934,13 @@ rows:
     scopes: ''
   today:
     g01_full: stopped:admission_role_unknown
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:admission_role_unknown
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: stopped:admission_role_unknown
+    g05_second_key: stopped:admission_role_unknown
+    g06_remote_principal: stopped:admission_role_unknown
+    g07_remote_node: stopped:admission_role_unknown
+    g08_class: stopped:admission_role_unknown
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -3953,9 +3954,10 @@ rows:
     g08_class: stopped:admission_role_unknown
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
+  differs: false
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request names a role the node does not install, so every shape that passes the gate stops `admission_role_unknown`, an answer the caller could act on; the answers by what the minter holds are tested in admission.rs (minting_a_role_beyond_the_minters_own_grant_is_refused)'
 - kind: service
   id: identity/public_key
   gap: none
@@ -3991,29 +3993,29 @@ rows:
     fingerprint: $exact_grant
   today:
     g01_full: admit
-    g02_exact: refuse:grant_renewal_not_permitted
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: refuse:grant_renewal_not_permitted
-    g05_second_key: refuse:grant_renewal_not_permitted
-    g06_remote_principal: refuse:grant_renewal_not_permitted
+    g05_second_key: admit
+    g06_remote_principal: refuse:capability_missing
     g07_remote_node: refuse:grant_renewal_not_permitted
-    g08_class: refuse:grant_renewal_not_permitted
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:grant_renewal_not_permitted
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: refuse:grant_renewal_not_permitted
-    g05_second_key: refuse:grant_renewal_not_permitted
-    g06_remote_principal: refuse:grant_renewal_not_permitted
+    g05_second_key: admit
+    g06_remote_principal: refuse:capability_missing
     g07_remote_node: refuse:grant_renewal_not_permitted
-    g08_class: refuse:grant_renewal_not_permitted
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
-  why: ''
-  changes_with: ''
+  why: 'renewing is judged by the grant''s granter or by `ryeos.key.renew` at scope any, and the caller covering what the grant carries; no check names a kind of caller'
+  changes_with: AR-11a
 - kind: service
   id: identity/revoke-delegation
   gap: none
@@ -4054,29 +4056,30 @@ rows:
     reason: answer-table
   today:
     g01_full: stopped:grant_not_found
-    g02_exact: refuse:grant_revocation_not_permitted
+    g02_exact: stopped:grant_not_found
     g03_none: refuse:missing_required_capability
     g04_other: refuse:grant_revocation_not_permitted
-    g05_second_key: refuse:grant_revocation_not_permitted
-    g06_remote_principal: refuse:grant_revocation_not_permitted
+    g05_second_key: stopped:grant_not_found
+    g06_remote_principal: stopped:grant_not_found
     g07_remote_node: refuse:grant_revocation_not_permitted
-    g08_class: refuse:grant_revocation_not_permitted
+    g08_class: stopped:grant_not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:grant_not_found
-    g02_exact: refuse:grant_revocation_not_permitted
+    g02_exact: stopped:grant_not_found
     g03_none: refuse:missing_required_capability
     g04_other: refuse:grant_revocation_not_permitted
-    g05_second_key: refuse:grant_revocation_not_permitted
-    g06_remote_principal: refuse:grant_revocation_not_permitted
+    g05_second_key: stopped:grant_not_found
+    g06_remote_principal: stopped:grant_not_found
     g07_remote_node: refuse:grant_revocation_not_permitted
-    g08_class: refuse:grant_revocation_not_permitted
+    g08_class: stopped:grant_not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder names a grant the node does not hold, so a shape that passes the gate stops `grant_not_found`, an answer the caller could act on; the answers by capability or by being the granter are tested in key_acts_by_capability.rs'
 - kind: service
   id: identity/self-enrol
   gap: empty-caps
