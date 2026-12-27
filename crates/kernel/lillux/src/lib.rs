@@ -42,6 +42,7 @@ pub mod platform;
 pub mod process_control;
 pub mod process_probe;
 mod procfs;
+pub mod program_pin;
 pub mod progress;
 /// Test support only: a spawn path without the fork barrier.
 #[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
