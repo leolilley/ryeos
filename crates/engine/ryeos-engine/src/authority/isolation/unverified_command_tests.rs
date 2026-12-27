@@ -323,8 +323,9 @@ fn disabled_refuses_a_bare_command_name() {
         .apply_with_provenance(request("sh", project.path()), context(project.path(), &[]))
         .err()
         .expect("a bare command name must not launch");
+    assert_eq!(step_of(&error), CommandCaptureStep::NotAbsolute);
     assert!(
-        error.to_string().contains("command path must be absolute"),
+        error.to_string().contains("command_path_not_absolute"),
         "{error}"
     );
 }
@@ -350,4 +351,12 @@ fn disabled_refuses_a_command_over_the_file_ceiling() {
         .err()
         .expect("a command over the ceiling must not launch");
     assert_eq!(step_of(&error), CommandCaptureStep::Read);
+}
+
+/// Enforced isolation refuses a bare name with the same code.
+#[test]
+fn a_bare_name_is_refused_with_one_code() {
+    let error = require_absolute_command(Path::new("python3")).unwrap_err();
+    assert_eq!(step_of(&error), CommandCaptureStep::NotAbsolute);
+    assert!(require_absolute_command(Path::new("/usr/bin/python3")).is_ok());
 }

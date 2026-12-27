@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::canonical_ref::CanonicalRef;
-use crate::error::{EngineError, ExecutableNotPinnedReason};
+use crate::error::{CommandCaptureStep, EngineError, ExecutableNotPinnedReason};
 use crate::trust::TrustStore;
 use ryeos_isolation_protocol::{
     AdapterLaunchLifecycle, AdapterLaunchRequest, AdapterWorkspaceRequest,
@@ -24,8 +24,8 @@ use ryeos_isolation_protocol::{
     WorkspaceLifecycleOperation,
 };
 use unverified_command::{
-    UnverifiedCommandClass, UnverifiedCommandPlace, classify_unverified_command,
-    resolve_unverified_command, seal_unverified_command_for_disabled,
+    UnverifiedCommandClass, UnverifiedCommandPlace, classify_unverified_command, not_captured,
+    require_absolute_command, resolve_unverified_command, seal_unverified_command_for_disabled,
 };
 
 /// Modes a realization-member command may have on disk: a content tree's
@@ -2422,12 +2422,7 @@ impl IsolationRuntime {
         project_root: Option<&Path>,
         live_access: Option<&IsolationLiveAccessAuthority>,
     ) -> Result<IsolationVerifiedCode, EngineError> {
-        if !command.is_absolute() {
-            return Err(refused(format!(
-                "captured command path must be absolute: {}",
-                command.display()
-            )));
-        }
+        require_absolute_command(command)?;
         if command.components().enumerate().any(|(index, component)| {
             !matches!(
                 (index, component),
@@ -2504,7 +2499,8 @@ impl IsolationRuntime {
                             canonical_command.display()
                         ))
                     })?;
-                read_descriptor_relative_regular_file_limited(root, relative, max_file_bytes)?
+                read_descriptor_relative_regular_file_limited(root, relative, max_file_bytes)
+                    .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?
             } else {
                 if origin == CommandOrigin::NotAdmitted {
                     return Err(interpreter_not_admitted(command, &canonical_command));
@@ -2513,7 +2509,8 @@ impl IsolationRuntime {
                     "captured command",
                     &canonical_command,
                     max_file_bytes,
-                )?
+                )
+                .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?
             };
             root.ensure_path_binding().map_err(|error| {
                 refused(format!(
@@ -2525,7 +2522,8 @@ impl IsolationRuntime {
             if origin == CommandOrigin::NotAdmitted {
                 return Err(interpreter_not_admitted(command, &canonical_command));
             }
-            read_regular_file_bytes_limited("captured command", &canonical_command, max_file_bytes)?
+            read_regular_file_bytes_limited("captured command", &canonical_command, max_file_bytes)
+                .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?
         };
 
         if !metadata.is_executable().map_err(|error| {
@@ -3369,15 +3367,7 @@ impl IsolationRuntime {
             let unverified_command = match verified_command_authority {
                 None => {
                     let lexical = PathBuf::from(&request.cmd);
-                    // A bare name would be found through PATH at spawn,
-                    // with nothing checked. Enforced isolation refuses it
-                    // the same way.
-                    if !lexical.is_absolute() {
-                        return Err(refused(format!(
-                            "command path must be absolute: {}",
-                            lexical.display()
-                        )));
-                    }
+                    require_absolute_command(&lexical)?;
                     let canonical = resolve_unverified_command(&lexical)?;
                     Some((lexical, canonical))
                 }
@@ -3389,12 +3379,7 @@ impl IsolationRuntime {
                     .map(|authority| {
                         let admitted = authority.identity();
                         let lexical_command = PathBuf::from(&request.cmd);
-                        if !lexical_command.is_absolute() {
-                            return Err(refused(format!(
-                                "command path must be absolute: {}",
-                                lexical_command.display()
-                            )));
-                        }
+                        require_absolute_command(&lexical_command)?;
                         match authority {
                             IsolationCommandAuthorityRef::Revalidate(_) => {
                                 let canonical_command =
@@ -3547,8 +3532,7 @@ impl IsolationRuntime {
                         })?
                         .to_owned(),
                     UnverifiedCommandClass::NodeOrBundle => {
-                        refuse_unverified_node_code(true, &canonical)?;
-                        unreachable!("node or bundle code without an identity was refused")
+                        return Err(unverified_node_code(&canonical));
                     }
                     UnverifiedCommandClass::Captured => {
                         let handle = seal_unverified_command_for_disabled(
@@ -4287,12 +4271,7 @@ impl IsolationRuntime {
         push_verified_code_handoff(&mut envs, verified_code_handoff)?;
 
         let lexical_command = PathBuf::from(&cmd);
-        if !lexical_command.is_absolute() {
-            return Err(refused(format!(
-                "command path must be absolute: {}",
-                lexical_command.display()
-            )));
-        }
+        require_absolute_command(&lexical_command)?;
         let (canonical_command, command_argv0) = match verified_command_authority {
             Some(IsolationCommandAuthorityRef::DescriptorBound(command)) => {
                 if lexical_command != command.identity().source_path {
@@ -8533,15 +8512,21 @@ fn refuse_unverified_node_code(
     canonical_command: &Path,
 ) -> Result<(), EngineError> {
     if is_node_or_bundle_code {
-        return Err(not_pinned(
-            ExecutableNotPinnedReason::NoVerifiedIdentity,
-            format!(
-                "node or bundle executable {} lacks a verified content identity",
-                canonical_command.display()
-            ),
-        ));
+        return Err(unverified_node_code(canonical_command));
     }
     Ok(())
+}
+
+/// The refusal of node or bundle code that carries no admitted content
+/// identity.
+fn unverified_node_code(canonical_command: &Path) -> EngineError {
+    not_pinned(
+        ExecutableNotPinnedReason::NoVerifiedIdentity,
+        format!(
+            "node or bundle executable {} lacks a verified content identity",
+            canonical_command.display()
+        ),
+    )
 }
 
 /// Open-file limit the target runs under: the caller's request, narrowed by

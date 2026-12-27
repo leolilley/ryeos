@@ -179,40 +179,35 @@ fn project(h: &DaemonHarness, fixture: &FastFixture, profile: &str) -> PathBuf {
     project
 }
 
-/// The largest per-file limit the profile's isolation policy states.
+/// The per-file limit the profile's isolation policy states: the field the
+/// node loads as `inspection.limits.verified_artifact_file_bytes`, which both
+/// the plan-time command capture and the disabled launch branch read.
 fn file_limit(profile: &str) -> u64 {
-    fn find(value: &Value, limit: &mut Option<u64>) {
-        match value {
-            Value::Object(map) => {
-                if let Some(bytes) = map
-                    .get("verified_artifact_file_bytes")
-                    .and_then(Value::as_u64)
-                {
-                    *limit = Some(limit.map_or(bytes, |seen| seen.max(bytes)));
-                }
-                map.values().for_each(|inner| find(inner, limit));
-            }
-            Value::Array(items) => items.iter().for_each(|inner| find(inner, limit)),
-            _ => {}
-        }
-    }
     let path = workspace_root()
         .join(PROFILES)
         .join(format!("{profile}.yaml"));
     let raw = std::fs::read_to_string(&path).expect("read profile");
     let document: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))
         .expect("parse profile");
-    let mut limit = None;
-    find(&document, &mut limit);
-    limit.unwrap_or_else(|| panic!("{} states no verified_artifact_file_bytes", path.display()))
+    document
+        .pointer("/policies/isolation/policy/limits/verified_artifact_file_bytes")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| {
+            panic!(
+                "{} states no policies.isolation.policy.limits.verified_artifact_file_bytes",
+                path.display()
+            )
+        })
 }
 
-/// A launch that must be refused before it starts.
+/// A launch that must be refused before it starts, as a launch policy
+/// refusal carrying `code`.
 async fn refused(
     h: &DaemonHarness,
     project: &Path,
     item_ref: &str,
     marker: &str,
+    code: &str,
 ) -> Result<(), String> {
     let (status, body) = h
         .post_execute(
@@ -222,8 +217,13 @@ async fn refused(
         )
         .await
         .map_err(|error| format!("{item_ref}: post /execute: {error:#}"))?;
-    if status.is_success() || body.to_string().contains(marker) {
-        return Err(format!("{item_ref} was not refused: {status}: {body}"));
+    if status != reqwest::StatusCode::FORBIDDEN
+        || body.get("code").and_then(Value::as_str) != Some(code)
+        || body.to_string().contains(marker)
+    {
+        return Err(format!(
+            "{item_ref} was not refused 403 {code}: {status}: {body}"
+        ));
     }
     Ok(())
 }
@@ -280,6 +280,7 @@ pub async fn prove(profile: &'static str, class: &'static str) -> Result<(), Str
         &project,
         "tool:offprofile/oversized",
         "oversized-launch-ran",
+        "command_capture_read_failed",
     )
     .await?;
     let body = run(&h, &project, "tool:offprofile/sealed", "sealed-launch-ran").await?;

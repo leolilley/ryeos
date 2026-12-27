@@ -1580,7 +1580,8 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
                     message: refusal.to_string(),
                     binding: None,
                 }),
-                CommandCaptureStep::Read
+                CommandCaptureStep::NotAbsolute
+                | CommandCaptureStep::Read
                 | CommandCaptureStep::NotExecutable
                 | CommandCaptureStep::Changed => Some(DispatchError::LaunchPolicyForbidden {
                     code: step.code().to_owned(),
@@ -2009,6 +2010,7 @@ mod runner_error_tests {
             other => panic!("expected a typed not-found refusal, got {other:?}"),
         }
         for (step, expected) in [
+            (CommandCaptureStep::NotAbsolute, "command_path_not_absolute"),
             (CommandCaptureStep::Read, "command_capture_read_failed"),
             (
                 CommandCaptureStep::NotExecutable,
