@@ -6,6 +6,7 @@ use ryeos_runtime::graph_result::GraphRunStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(test)]
 #[path = "follow_member_code_tests.rs"]
 mod follow_member_code;
 
