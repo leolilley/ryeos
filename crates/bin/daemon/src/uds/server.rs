@@ -1999,12 +1999,7 @@ fn handle_poll_input_judged(
         return Ok(json!({ "inputs": [] }));
     };
 
-    let pending = judge_staged_inputs(
-        state,
-        &detail.chain_root_id,
-        thread_id,
-        state.live_input.drain(thread_id),
-    )?;
+    let pending = judge_staged_inputs(state, thread_id, state.live_input.drain(thread_id), judge)?;
     if pending.is_empty() {
         return Ok(json!({ "inputs": [] }));
     }
