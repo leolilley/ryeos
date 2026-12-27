@@ -30,8 +30,28 @@ use ryeos_runtime::{CommandDef, CommandDispatch};
 pub enum HelpSource {
     /// Read from the install's share directory at this path.
     Installed(PathBuf),
-    /// No usable install was found; only the CLI's built-in verbs exist.
+    /// No install was found; only the CLI's built-in verbs exist.
     BuiltinOnly,
+    /// An install directory exists at `share` and cannot be read: help names
+    /// the fault and the next step, and lists only the built-in verbs.
+    Unreadable { share: PathBuf, fault: String },
+}
+
+impl HelpSource {
+    /// The line help shows when no installed package supplies commands: why,
+    /// and what to do next.
+    pub fn note(&self) -> Option<String> {
+        match self {
+            Self::Installed(_) => None,
+            Self::BuiltinOnly => Some(NO_INSTALL_NOTE.to_owned()),
+            Self::Unreadable { share, fault } => Some(format!(
+                "The installed package at {} cannot be read ({fault}), so only the built-in \
+                 commands are listed. Reinstall the release so its package sits beside the \
+                 binary, then run `ryeos help` again.",
+                share.display()
+            )),
+        }
+    }
 }
 
 /// The bundle commands help can list, and where they came from.
@@ -45,6 +65,15 @@ pub struct HelpCommands {
 }
 
 impl HelpCommands {
+    /// What help lists from an installed package's items.
+    pub(crate) fn from_package(package: &PackageCommands) -> Self {
+        Self {
+            commands: package.verified.clone(),
+            refused: package.refused.clone(),
+            source: package.source.clone(),
+        }
+    }
+
     pub(crate) fn builtin_only() -> Self {
         Self {
             commands: Vec::new(),
@@ -89,6 +118,17 @@ pub struct PackageCommands {
 }
 
 impl PackageCommands {
+    /// An install directory that exists and cannot be read.
+    pub(crate) fn unreadable(share: &Path, fault: &str) -> Self {
+        Self {
+            source: HelpSource::Unreadable {
+                share: share.to_path_buf(),
+                fault: fault.to_owned(),
+            },
+            ..Self::builtin_only()
+        }
+    }
+
     pub(crate) fn builtin_only() -> Self {
         Self {
             verified: Vec::new(),
@@ -207,8 +247,18 @@ pub fn installed_share_dir() -> Option<PathBuf> {
 pub fn load_package_commands(share: &Path) -> PackageCommands {
     // The secure walk below follows no symlink, so resolve the path first.
     let share = &std::fs::canonicalize(share).unwrap_or_else(|_| share.to_path_buf());
-    let Some((trust, install_publisher)) = install_trust(share) else {
+    if !share.is_dir() {
         return PackageCommands::builtin_only();
+    }
+    let Some((trust, install_publisher)) = install_trust(share) else {
+        // A directory with nothing in it holds no install.
+        if std::fs::read_dir(share).is_ok_and(|mut entries| entries.next().is_none()) {
+            return PackageCommands::builtin_only();
+        }
+        return PackageCommands::unreadable(
+            share,
+            "no publisher trust file of the install or its bundles can be read",
+        );
     };
     let mut signers = std::collections::BTreeMap::new();
     let mut bundles = match std::fs::read_dir(share) {
@@ -220,7 +270,12 @@ pub fn load_package_commands(share: &Path) -> PackageCommands {
             })
             .map(|entry| entry.path())
             .collect::<Vec<_>>(),
-        Err(_) => return PackageCommands::builtin_only(),
+        Err(error) => {
+            return PackageCommands::unreadable(
+                share,
+                &format!("the directory cannot be listed: {error}"),
+            );
+        }
     };
     bundles.sort();
 
@@ -544,14 +599,23 @@ mod tests {
     }
 
     #[test]
-    fn share_without_trust_file_is_builtin_only() {
+    fn share_without_trust_file_is_unreadable_and_says_what_to_do() {
         let dir = tempfile::tempdir().unwrap();
         write(
             &dir.path().join("demo/.ryeos/node/commands/demo-run.yaml"),
             COMMAND_BODY,
         );
         let help = load_help_commands_from_share(dir.path());
-        assert_eq!(help.source, HelpSource::BuiltinOnly);
+        let HelpSource::Unreadable { share, fault } = &help.source else {
+            panic!("expected an unreadable install: {:?}", help.source);
+        };
+        assert_eq!(share, &std::fs::canonicalize(dir.path()).unwrap());
+        let note = help.source.note().expect("a note");
+        assert!(
+            note.contains(fault.as_str()) && note.contains("Reinstall"),
+            "{note}"
+        );
+        assert!(help.commands.is_empty());
     }
 
     #[test]

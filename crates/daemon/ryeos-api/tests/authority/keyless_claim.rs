@@ -53,6 +53,7 @@ async fn a_keyless_claim_through_the_route_admits_a_minted_token_once_and_refuse
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     let raw: RawRouteSpec = serde_yaml::from_str(&lillux::signature::strip_signature_lines(
         &std::fs::read_to_string(ROUTE_YAML).unwrap(),
     ))
