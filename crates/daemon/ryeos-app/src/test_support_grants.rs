@@ -40,12 +40,18 @@ pub fn register_granted_key_in_log(state: &AppState, seed: u8, scopes: &[String]
         .strip_prefix(&state.config.app_root)
         .expect("the grants live under the app root")
         .to_path_buf();
+    const RETENTION: ryeos_node_runtime::authority_log::trim::Retention =
+        ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: 31_536_000,
+            envelope_retention_secs: 31_536_000,
+            max_bytes: 1 << 30,
+        };
     let actor = format!("pid:v1:{}", "01".repeat(32)).parse().unwrap();
     Applier {
         app_root: &state.config.app_root,
         held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),
-        retention: None,
+        retention: Some(&RETENTION),
         now: lillux::time::unix_secs_now(),
     }
     .apply(
