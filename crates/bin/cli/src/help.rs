@@ -294,10 +294,8 @@ fn build_quick_help(help: &crate::help_source::HelpCommands) -> crate::tty::Docu
     if let Some(section) = refused_section(help) {
         document.sections.push(section);
     }
-    if help.source == crate::help_source::HelpSource::BuiltinOnly {
-        document
-            .hints
-            .push(crate::tty::Hint::new(crate::help_source::NO_INSTALL_NOTE));
+    if let Some(note) = help.source.note() {
+        document.hints.push(crate::tty::Hint::new(note));
     }
     document.hints.push(crate::tty::Hint::new(
         "Run `ryeos help` for interactive search or `ryeos help --plain` for deterministic text.",
@@ -339,12 +337,6 @@ pub(crate) fn names_package_command(
 fn built_in_lifecycle_rows() -> impl Iterator<Item = crate::tty::Row> {
     crate::lifecycle_commands::local_command_descriptors()
         .iter()
-        .filter(|descriptor| {
-            !matches!(
-                descriptor.tokens,
-                ["help"] | ["help", "--all"] | ["commands"]
-            )
-        })
         .map(|descriptor| {
             crate::tty::Row::key_value(descriptor.tokens.join(" "), descriptor.summary)
         })
@@ -527,10 +519,8 @@ fn build_top_level_help(
         }
     }
 
-    if !from_node && help.source == crate::help_source::HelpSource::BuiltinOnly {
-        document
-            .hints
-            .push(crate::tty::Hint::new(crate::help_source::NO_INSTALL_NOTE));
+    if !from_node && let Some(note) = help.source.note() {
+        document.hints.push(crate::tty::Hint::new(note));
     }
     document.hints.push(crate::tty::Hint::new(
         "Run `ryeos help <command>` for command-specific help.",
@@ -736,10 +726,8 @@ pub(crate) fn build_command_help(
         return document;
     }
     let mut document = build_lifecycle_command_help(command_tokens);
-    if help.source == crate::help_source::HelpSource::BuiltinOnly {
-        document
-            .hints
-            .push(crate::tty::Hint::new(crate::help_source::NO_INSTALL_NOTE));
+    if let Some(note) = help.source.note() {
+        document.hints.push(crate::tty::Hint::new(note));
     }
     document
 }

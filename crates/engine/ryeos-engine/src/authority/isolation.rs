@@ -39,9 +39,11 @@ mod inspection;
 mod network_inputs;
 mod policy;
 mod provenance;
+mod sandbox_mount;
 mod unverified_command;
 
 use authority::IsolationReadOnlyMountScope;
+use sandbox_mount::{WRITABLE_MOUNT_LAYER, sandbox_mount};
 
 pub use authority::{
     BUNDLE_STATE_ISOLATION_DESTINATION, IsolationAdmittedCommand, IsolationBundleStateHome,
@@ -5162,7 +5164,7 @@ impl IsolationRuntime {
                     &mount.destination,
                     IsolationMountAccess::Writable,
                     IsolationAuthorityPurpose::WritableMount,
-                    10,
+                    WRITABLE_MOUNT_LAYER,
                 )?;
             }
             if project_workspace.is_none() {
@@ -7880,7 +7882,7 @@ pub fn project_mount_for_probe(
         cwd_destination: destination,
         canonical_cwd: &canonical_project,
     };
-    let (source_handle, destination, access) = if writable {
+    let (source_handle, destination, access, layer) = if writable {
         let mount = resolve_writable_mount(
             "{project}",
             &WritableMountResolution {
@@ -7895,7 +7897,8 @@ pub fn project_mount_for_probe(
         (
             mount.source_handle,
             mount.destination,
-            lillux::LinuxSandboxMountAccess::Writable,
+            IsolationMountAccess::Writable,
+            WRITABLE_MOUNT_LAYER,
         )
     } else {
         let mut mounts = resolve_readable_mounts(
@@ -7919,7 +7922,9 @@ pub fn project_mount_for_probe(
         (
             mount.source_handle,
             mount.destination,
-            lillux::LinuxSandboxMountAccess::ReadOnly,
+            IsolationMountAccess::ReadOnly,
+            // The layer the resolver gave this mount, as apply reads it.
+            mount.layer,
         )
     };
     let source_fd = source_handle
@@ -7928,12 +7933,7 @@ pub fn project_mount_for_probe(
     // The handle owns the descriptor the mount names: the caller keeps it
     // alive until the sandbox has been prepared.
     Ok((
-        lillux::LinuxSandboxMount {
-            source_fd,
-            destination,
-            access,
-            layer: 20,
-        },
+        sandbox_mount(source_fd, destination, access, layer),
         source_handle,
     ))
 }
@@ -8481,15 +8481,12 @@ fn expected_mount_preparation_commitments(
             let source_fd = *by_id.get(&mount.source).ok_or_else(|| {
                 refused("compiled mount source has no admitted descriptor".into())
             })?;
-            Ok(lillux::LinuxSandboxMount {
+            Ok(sandbox_mount(
                 source_fd,
-                destination: PathBuf::from(mount.destination.as_str()),
-                access: match mount.access {
-                    IsolationMountAccess::ReadOnly => lillux::LinuxSandboxMountAccess::ReadOnly,
-                    IsolationMountAccess::Writable => lillux::LinuxSandboxMountAccess::Writable,
-                },
-                layer: mount.layer,
-            })
+                PathBuf::from(mount.destination.as_str()),
+                mount.access,
+                mount.layer,
+            ))
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
     let descendants = plan
