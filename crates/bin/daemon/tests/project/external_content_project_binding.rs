@@ -682,6 +682,39 @@ async fn no_project_identity_refused_typed() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn no_live_write_finds_no_binding() -> Result<()> {
+    // A launch of the live checkout (a pinned capture of the files on disk,
+    // with no pushed snapshot) states no project identity the node
+    // established, so the project's binding is never found for it: the
+    // identity is the one admission set, never the caller's.
+    let scenario = Scenario::start(None).await?;
+    let mut policy = ExecutionPolicy::local_pinned_capture(ExecutionResponse::Wait);
+    policy.environment = ExecutionEnvironmentPolicy::None;
+    policy.validate()?;
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(120),
+        scenario.h.post_json(
+            "/execute",
+            json!({
+                "item_ref": TOOL_REF, "project_path": scenario.live_path, "ref_bindings": {},
+                "parameters": {}, "execution_policy": policy,
+            }),
+        ),
+    )
+    .await
+    .context("live launch timed out")??;
+    ensure!(
+        !(status.is_success() && completed(&body)),
+        "a live launch must not run on the project binding: {status}: {body}"
+    );
+    ensure!(
+        refusal_code(&body).as_deref() == Some(IDENTITY_ABSENT),
+        "a live launch finds no project identity: {status}: {body}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn untrusted_signer_revision_refused() -> Result<()> {
     let scenario = Scenario::start(None).await?;
     // A key the node does not trust for the project signs the next revision.
