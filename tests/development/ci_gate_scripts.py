@@ -831,7 +831,7 @@ class E2ERouting(unittest.TestCase):
     select = E2ESelection.select
     MAP = E2ESelection.MAP + (
         '\n[tests.ra_e2e]\nbundle_set = "release-authority"\nisolation = "process_scope"\n\n'
-        '[tests.bs_e2e]\nbundle_set = "bundle-source"\nsynthetic_bins = true\n\n'
+        '[tests.bs_e2e]\nbundle_set = "bundle-source"\nsynthetic_bins = true\ncli_bin = true\n\n'
         '[tests.three_e2e]\n'
     )
     BASE_FILES = {
@@ -856,11 +856,39 @@ class E2ERouting(unittest.TestCase):
         out = self.outputs({"crates/a/src/lib.rs": "pub fn f() { }\n"})
         self.assertEqual(json.loads(out["e2e_tests"]), ["one_e2e", "three_e2e", "two_e2e"])
         self.assertEqual(json.loads(out["e2e_routed"]), [
-            {"bundle_set": "bundle-source", "isolation": "none", "tests": ["bs_e2e"], "synthetic_bins": True},
+            {"bundle_set": "bundle-source", "isolation": "none", "tests": ["bs_e2e"], "synthetic_bins": True, "cli_bin": True},
             {"bundle_set": "release-authority", "isolation": "process_scope", "tests": ["ra_e2e"]},
         ])
         self.assertEqual(out["e2e_exclude"], "binary(bs_e2e) | binary(ra_e2e)")
         self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
+
+    def test_a_routed_test_that_runs_the_cli_needs_the_flag_the_job_builds_it_for(self):
+        loads = '#[path = "support/cli.rs"]\nmod cli;\n'
+        support = "pub fn run() { let _ = common::ryeos_binary(); }\n"
+        files = {
+            "crates/bin/daemon/tests/ra_e2e.rs": loads,
+            "crates/bin/daemon/tests/support/cli.rs": support,
+        }
+        root, _ = self.repo(files)
+        faults = "\n".join(classify_mod.check_e2e_coverage(root)[0])
+        self.assertIn("[tests.ra_e2e] runs the prepared ryeos CLI but its entry lacks `cli_bin = true`", faults)
+        self.assertNotIn("[tests.bs_e2e] runs", faults)
+        flagged = self.MAP.replace('isolation = "process_scope"\n', 'isolation = "process_scope"\ncli_bin = true\n', 1)
+        root, _ = self.repo({**files, "crates/bin/daemon/tests/e2e-coverage.toml": flagged})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
+        bad = self.MAP.replace("cli_bin = true", "cli_bin = false")
+        root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad})
+        self.assertIn("cli_bin must be true when present", "\n".join(classify_mod.check_e2e_coverage(root)[0]))
+
+    def test_the_routed_job_builds_the_cli_only_for_a_group_that_carries_the_flag(self):
+        workflow = (TOP / ".github/workflows/ci.yml").read_text()
+        self.assertIn("CLI_BIN: ${{ matrix.group.cli_bin || 'false' }}", workflow)
+        guarded = workflow.index('if [[ "$CLI_BIN" == true ]]; then')
+        build = workflow.index("cargo build --locked -p ryeos-cli --bin ryeos", guarded)
+        close = workflow.index("\n          fi\n", guarded)
+        self.assertTrue(guarded < build < close)
+        self.assertIn('export RYEOS_TEST_CLI_BINARY="$PWD/target/debug/ryeos"', workflow[guarded:close])
+        self.assertIn('${RYEOS_TEST_CLI_BINARY:+"RYEOS_TEST_CLI_BINARY=$RYEOS_TEST_CLI_BINARY"}', workflow)
 
     def test_an_unrouted_change_routes_nothing_but_the_full_list_stays(self):
         out = self.outputs({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"})
