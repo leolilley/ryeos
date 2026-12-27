@@ -69,6 +69,33 @@ pub(crate) fn require_caller_holds(
         .map_err(|name| issuer_not_holding(&issuer, &name))
 }
 
+/// Whether the caller holds `capability` now at scope any, across its live
+/// grants, each passed-on holding judged live against its issuer. A store
+/// that cannot be read is `authority_unavailable`, never "does not hold".
+pub(crate) fn caller_holds_at_scope_any(
+    state: &AppState,
+    context: &HandlerContext,
+    capability: &str,
+) -> Result<bool, HandlerError> {
+    let (issuer, held) = caller_live_holdings(state, context)?;
+    let wanted = ryeos_node_runtime::issuer_chain::Holding {
+        capability: capability.to_owned(),
+        scope: ryeos_runtime::grant_check::Scope::Any,
+        resources: None,
+        conditions: Vec::new(),
+        pass_on: false,
+        max_hops: None,
+    };
+    Ok(ryeos_node_runtime::issuer_chain::issuer_holds(
+        &issuer, &held, &wanted,
+    ))
+}
+
+/// The capability that lets a caller renew a grant it did not issue.
+pub(crate) const RENEW_KEY_CAPABILITY: &str = "ryeos.key.renew";
+/// The capability that lets a caller revoke a grant it did not issue.
+pub(crate) const REVOKE_KEY_CAPABILITY: &str = "ryeos.key.revoke";
+
 /// The refusal of a grant passing `name` on that `issuer` does not hold now
 /// at scope any, or may not pass on.
 pub(crate) fn issuer_not_holding(issuer: &PrincipalId, name: &str) -> HandlerError {
@@ -317,7 +344,7 @@ pub(crate) fn operator_grant_refusal() -> HandlerError {
 pub(crate) fn renewal_refusal(error: &AuthorizedKeyRenewError) -> HandlerError {
     let status = match error {
         AuthorizedKeyRenewError::NotFound { .. } => 404,
-        AuthorizedKeyRenewError::NotGranterOrOperator { .. }
+        AuthorizedKeyRenewError::NotGranterOrHolder { .. }
         | AuthorizedKeyRenewError::ScopesNoLongerCovered { .. } => 403,
         AuthorizedKeyRenewError::NeverExpires => 400,
         AuthorizedKeyRenewError::PastEnd { .. } => 409,
@@ -339,7 +366,7 @@ pub(crate) fn renewal_refusal(error: &AuthorizedKeyRenewError) -> HandlerError {
 pub(crate) fn revocation_refusal(error: &AuthorizedKeyRevokeError) -> HandlerError {
     let status = match error {
         AuthorizedKeyRevokeError::NotFound { .. } => 404,
-        AuthorizedKeyRevokeError::NotGranterOrOperator { .. } => 403,
+        AuthorizedKeyRevokeError::NotGranterOrHolder { .. } => 403,
         AuthorizedKeyRevokeError::OperatorGrantIsOfflineOnly => 409,
         AuthorizedKeyRevokeError::BadReason => 400,
     };

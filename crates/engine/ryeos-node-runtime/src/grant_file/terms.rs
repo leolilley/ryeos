@@ -301,15 +301,15 @@ pub enum AuthorizedKeyRenewError {
     #[error("no authorized-key grant exists for fingerprint {fingerprint}")]
     NotFound { fingerprint: String },
     #[error(
-        "only the principal that granted {fingerprint} or the node operator may renew it; \
-         the grantee cannot renew its own grant"
+        "only the principal that granted {fingerprint}, or a holder of `ryeos.key.renew` at scope any, \
+         may renew it; the grantee cannot renew its own grant"
     )]
-    NotGranterOrOperator { fingerprint: String },
+    NotGranterOrHolder { fingerprint: String },
     #[error("the configured operator's grant never expires and is not renewed")]
     NeverExpires,
     #[error(
         "the renewing principal no longer holds the scope `{scope}` of grant {fingerprint}; \
-         renew it as the node operator, or re-issue the grant with narrower scopes"
+         renew it as a holder of `ryeos.key.renew` that covers it, or re-issue the grant with narrower scopes"
     )]
     ScopesNoLongerCovered { fingerprint: String, scope: String },
     #[error(
@@ -329,7 +329,7 @@ impl AuthorizedKeyRenewError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound { .. } => "grant_not_found",
-            Self::NotGranterOrOperator { .. } => "grant_renewal_not_permitted",
+            Self::NotGranterOrHolder { .. } => "grant_renewal_not_permitted",
             Self::NeverExpires => "grant_never_expires",
             Self::ScopesNoLongerCovered { .. } => "grant_renewal_scopes_not_covered",
             Self::PastEnd { .. } => "grant_renewal_past_end",

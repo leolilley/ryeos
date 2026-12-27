@@ -23,8 +23,6 @@ pub async fn handle(
     context: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &context)
-        .context("grant reconciliation requires the configured local operator")?;
     let lifetime_secs = request.lifetime_secs;
     let stated_custody = request.custody;
     let mut params = request.into_params(state.config.app_root.clone())?;

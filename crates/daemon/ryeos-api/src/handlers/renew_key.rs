@@ -75,34 +75,37 @@ pub async fn handle(
         })
     })?;
 
-    let renewer_is_operator =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx).is_ok();
-    if !renewer_is_operator {
-        if !existing.was_granted_by(&ctx.fingerprint) {
+    // The grant's granter, or a holder of the renew capability at scope any,
+    // may renew it; either must still cover what the grant carries, because
+    // renewing extends authority.
+    let renewer_holds_capability = existing.was_granted_by(&ctx.fingerprint)
+        || super::grant_terms::caller_holds_at_scope_any(
+            &state,
+            &ctx,
+            super::grant_terms::RENEW_KEY_CAPABILITY,
+        )?;
+    if !renewer_holds_capability {
+        return Err(super::grant_terms::renewal_refusal(
+            &AuthorizedKeyRenewError::NotGranterOrHolder {
+                fingerprint: fingerprint.clone(),
+            },
+        ));
+    }
+    for scope in &existing.content.capability_names() {
+        let covered = state
+            .authorizer
+            .authorize(
+                &ctx.scopes,
+                &ryeos_runtime::authorizer::AuthorizationPolicy::require(scope.as_str()),
+            )
+            .is_ok();
+        if !covered {
             return Err(super::grant_terms::renewal_refusal(
-                &AuthorizedKeyRenewError::NotGranterOrOperator {
+                &AuthorizedKeyRenewError::ScopesNoLongerCovered {
                     fingerprint: fingerprint.clone(),
+                    scope: scope.clone(),
                 },
             ));
-        }
-        // A granter whose own authority has narrowed since cannot renew what it
-        // no longer covers.
-        for scope in &existing.content.capability_names() {
-            let covered = state
-                .authorizer
-                .authorize(
-                    &ctx.scopes,
-                    &ryeos_runtime::authorizer::AuthorizationPolicy::require(scope.as_str()),
-                )
-                .is_ok();
-            if !covered {
-                return Err(super::grant_terms::renewal_refusal(
-                    &AuthorizedKeyRenewError::ScopesNoLongerCovered {
-                        fingerprint: fingerprint.clone(),
-                        scope: scope.clone(),
-                    },
-                ));
-            }
         }
     }
 
@@ -117,7 +120,7 @@ pub async fn handle(
         &auth_dir,
         &fingerprint,
         &ctx.fingerprint,
-        renewer_is_operator,
+        renewer_holds_capability,
         &terms,
         &state.identity,
     )
