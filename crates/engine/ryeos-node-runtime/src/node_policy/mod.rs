@@ -121,6 +121,7 @@ impl NodePolicyTable {
             Box::new(sections::native_capacity::NodeNativeCapacityPolicySection),
             Box::new(sections::object_closure::NodeObjectClosurePolicySection),
             Box::new(sections::persistent_sessions::PersistentSessionPolicySection),
+            Box::new(sections::process_scopes::ProcessScopesPolicySection),
             Box::new(sections::provider_environment::ProviderEnvironmentPolicySection),
             Box::new(sections::public_routes::PublicRoutesPolicySection),
             Box::new(sections::publication::PublicationPolicySection),

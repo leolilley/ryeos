@@ -287,10 +287,10 @@ pub use oci_lifecycle::{
 pub use scope::{
     ControllerAccount, ProbeBarrier, ProcessHostLifetime, ProcessScope, ProcessScopeAllocation,
     ProcessScopeCapability, ProcessScopeConfiguration, ProcessScopeLaunchError,
-    ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
-    ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome, ScopeMemoryVerdict,
-    StrandedLeafFacts, require_administrator,
+    ProcessScopeMemoryPolicy, ProcessScopeProvider, ProcessScopeQualification,
+    ProcessScopeRecovery, ProcessScopeResourceLimits, QuiescedProcessScope,
+    ResourceLimitedProcessScope, ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome,
+    ScopeMemoryVerdict, StrandedLeafFacts, require_administrator,
 };
 
 #[cfg(target_os = "linux")]

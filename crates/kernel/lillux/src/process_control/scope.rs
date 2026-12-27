@@ -791,6 +791,24 @@ impl ProcessScopeResourceLimits {
     }
 }
 
+/// How a job's scope treats memory beyond its ceiling, chosen by the caller:
+/// Lillux holds no default for either field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessScopeMemoryPolicy {
+    /// On reaching `memory.max` the kernel kills the whole scope (`true`,
+    /// `memory.oom.group` 1) or only the task that allocated (`false`).
+    pub oom_group_kill: bool,
+    /// The swap the scope may use, in bytes (`memory.swap.max`); 0 allows none.
+    pub swap_bytes: u64,
+}
+
+/// What the qualification probe's scope is written with.
+const PROBE_MEMORY_POLICY: ProcessScopeMemoryPolicy = ProcessScopeMemoryPolicy {
+    oom_group_kill: true,
+    swap_bytes: 0,
+};
+
 /// The memory events of one execution scope, read from the kernel at the
 /// scope's end: how often it reached its own `memory.max`, and how many of its
 /// tasks the kernel killed for it. A killed job is reported from these, never
@@ -2630,7 +2648,9 @@ impl ProcessScope {
         }
         let result = match &self.backend {
             #[cfg(target_os = "linux")]
-            ScopeBackend::LinuxCgroupV2(scope) => scope.install_resource_limits(PROBE_SCOPE_LIMITS),
+            ScopeBackend::LinuxCgroupV2(scope) => {
+                scope.install_resource_limits(PROBE_SCOPE_LIMITS, PROBE_MEMORY_POLICY)
+            }
             #[cfg(target_os = "linux")]
             ScopeBackend::PidNamespaceInit(_) => {
                 Err("PID-namespace containment carries no scope-wide resource limits".to_owned())
@@ -2655,6 +2675,7 @@ impl ProcessScope {
     pub fn into_resource_limited(
         mut self,
         limits: ProcessScopeResourceLimits,
+        memory_policy: ProcessScopeMemoryPolicy,
     ) -> Result<ResourceLimitedProcessScope, (ProcessScopeRecovery, String)> {
         if let Err(error) = limits.validate() {
             self.launch_available = false;
@@ -2668,7 +2689,9 @@ impl ProcessScope {
         }
         let result = match &self.backend {
             #[cfg(target_os = "linux")]
-            ScopeBackend::LinuxCgroupV2(scope) => scope.install_resource_limits(limits),
+            ScopeBackend::LinuxCgroupV2(scope) => {
+                scope.install_resource_limits(limits, memory_policy)
+            }
             #[cfg(target_os = "linux")]
             ScopeBackend::PidNamespaceInit(_) => {
                 Err("PID-namespace containment carries no scope-wide resource limits".to_owned())
@@ -3935,10 +3958,16 @@ mod tests {
             .unwrap();
         let recovery = scope.recovery().clone();
         let limited = scope
-            .into_resource_limited(ProcessScopeResourceLimits {
-                maximum_memory_bytes: limit,
-                maximum_processes: 16,
-            })
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: limit,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
             .map_err(|(_, reason)| reason)
             .unwrap();
         let request = native_shell_request(
@@ -4013,10 +4042,16 @@ mod tests {
             .unwrap();
         let recovery = scope.recovery().clone();
         let limited = scope
-            .into_resource_limited(ProcessScopeResourceLimits {
-                maximum_memory_bytes: limit,
-                maximum_processes: 16,
-            })
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: limit,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
             .map_err(|(_, reason)| reason)
             .unwrap();
         // Touch every page of a buffer four times the limit. Swap is zero, so
@@ -4057,6 +4092,76 @@ mod tests {
         sibling.wait().unwrap();
     }
 
+    /// With `oom_group_kill` off, the kernel kills the task that allocated and
+    /// leaves the rest of the scope: the shell that started it survives, says
+    /// so, and the scope's events record the kill. The swap allowance is read
+    /// back from the file the policy wrote.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_memory_limit_without_group_kill_kills_the_allocator_and_spares_the_worker() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_memory_limit_without_group_kill_kills_the_allocator_and_spares_the_worker",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": std::path::Path::new(&root)}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let limit: u64 = 64 * 1024 * 1024;
+        let name = format!("oomtask-{:032x}", rand::random::<u128>());
+        let scope = provider.reserve(&name, Duration::from_secs(5)).unwrap();
+        let recovery = scope.recovery().clone();
+        let limited = scope
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: limit,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: false,
+                    swap_bytes: 0,
+                },
+            )
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        let group = std::fs::read_to_string(
+            std::path::Path::new(&root)
+                .join(&name)
+                .join("memory.oom.group"),
+        )
+        .unwrap();
+        assert_eq!(group.trim(), "0");
+        // The shell is the worker; the python it starts is the allocator.
+        let request = native_shell_request(
+            "/usr/bin/python3 -c \"b = bytearray(b'a' * (256 * 1024 * 1024)); print(len(b))\"; echo worker-survived",
+            &[],
+        );
+        let running = limited
+            .spawn_awaiting_attachment(request)
+            .unwrap()
+            .release_after_attachment()
+            .unwrap();
+        let completed = running.wait();
+        assert!(
+            completed.stdout.contains("worker-survived"),
+            "the worker was killed with the allocator: {} {}",
+            completed.stdout,
+            completed.stderr
+        );
+        let ended = provider.recover(&recovery, Duration::from_secs(5)).unwrap();
+        ended.wait_empty(Duration::from_secs(5)).unwrap();
+        let outcome = ended.memory_outcome().unwrap();
+        assert!(outcome.events.oom_kill >= 1, "{outcome:?}");
+        assert_eq!(outcome.events.oom_group_kill, 0, "{outcome:?}");
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+    }
+
     /// Where the job sees the host cgroup tree as its own uid, it can write
     /// its leaf's own limit file: the kernel gives it no protection from
     /// itself. This is why a node that cannot isolate the job's view of the
@@ -4090,10 +4195,16 @@ mod tests {
         };
         let limit_file = std::path::Path::new(&root).join(name).join("memory.max");
         let limited = scope
-            .into_resource_limited(ProcessScopeResourceLimits {
-                maximum_memory_bytes: 64 * 1024 * 1024,
-                maximum_processes: 16,
-            })
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: 64 * 1024 * 1024,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
             .map_err(|(_, reason)| reason)
             .unwrap();
         let request = native_shell_request(

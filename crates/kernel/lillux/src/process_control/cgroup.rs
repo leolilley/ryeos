@@ -260,7 +260,7 @@ pub(crate) fn prepare_oci_controller_root(
     enable_node_resource_controllers(&lifecycle_fd, false)?;
     // C now dominates init, R and every worker; R receives the same or a
     // stricter subordinate ceiling and propagates memory/pids to workers.
-    install_empty_scope_resource_limits(&controller_fd, node_resources)?;
+    install_empty_scope_resource_limits(&controller_fd, node_resources, 0)?;
     require_protected_node_limit_controls(&controller_fd)?;
     enable_node_resource_controllers(&controller_fd, false)?;
     progress!(ControllersEnabled, None, None);
@@ -1295,7 +1295,7 @@ impl ControllerBootstrap {
             // mutate the predecessor's limits to make launch convenient.
             require_scope_resource_limits(&directory, limits)?;
         } else {
-            install_empty_scope_resource_limits(&directory, limits)?;
+            install_empty_scope_resource_limits(&directory, limits, 0)?;
         }
         enable_node_resource_controllers(&directory, false)?;
         self.parent.ensure_path_binding_fixed().map_err(display)?;
@@ -1845,17 +1845,24 @@ impl ProcessCgroup {
     pub(crate) fn install_resource_limits(
         &self,
         limits: super::scope::ProcessScopeResourceLimits,
+        memory_policy: super::scope::ProcessScopeMemoryPolicy,
     ) -> Result<(), String> {
         let directory = self.directory.try_clone_descriptor().map_err(display)?;
-        install_empty_scope_resource_limits(&directory, limits)?;
-        // A job's scope is killed whole when it reaches its own memory.max, so
-        // no half-killed tree outlives the refusal. Only job leaves set this:
-        // the node envelope and the controller leaf never do, because a kill
-        // there would take the daemon with it.
+        install_empty_scope_resource_limits(&directory, limits, memory_policy.swap_bytes)?;
+        // Whether the kernel kills a job's whole scope when it reaches its own
+        // memory.max (1) or only the task that allocated (0) is the caller's
+        // policy. Only job leaves set this: the node envelope and the
+        // controller leaf never do, because a whole-scope kill there would
+        // take the daemon with it.
+        let wanted: &[u8] = if memory_policy.oom_group_kill {
+            b"1"
+        } else {
+            b"0"
+        };
         let group = open_control(&directory, c"memory.oom.group", libc::O_RDWR)?;
-        write_control(&group, b"1")?;
-        if read_control(&group)?.trim() != "1" {
-            return Err("memory.oom.group did not retain the whole-scope kill".to_owned());
+        write_control(&group, wanted)?;
+        if read_control(&group)?.trim().as_bytes() != wanted {
+            return Err("memory.oom.group did not retain the requested kill scope".to_owned());
         }
         Ok(())
     }
@@ -2682,6 +2689,7 @@ fn display(error: impl std::fmt::Display) -> String {
 fn install_empty_scope_resource_limits(
     directory: &File,
     limits: super::scope::ProcessScopeResourceLimits,
+    swap_bytes: u64,
 ) -> Result<(), String> {
     limits.validate()?;
     let events = open_control(directory, c"cgroup.events", libc::O_RDONLY)?;
@@ -2700,8 +2708,9 @@ fn install_empty_scope_resource_limits(
             "memory.max",
             limits.maximum_memory_bytes.to_string(),
         ),
-        // The memory ceiling includes no separately available swap budget.
-        (&swap, "memory.swap.max", "0".to_owned()),
+        // The memory ceiling includes no swap beyond the caller's allowance;
+        // the node envelope and controller leaf are always given none.
+        (&swap, "memory.swap.max", swap_bytes.to_string()),
         (&processes, "pids.max", limits.maximum_processes.to_string()),
     ] {
         write_control(control, value.as_bytes())?;
@@ -3255,7 +3264,15 @@ pub(super) mod tests {
             maximum_memory_bytes: 64 * 1024 * 1024,
             maximum_processes: 4,
         };
-        scope.install_resource_limits(limits).unwrap();
+        scope
+            .install_resource_limits(
+                limits,
+                super::super::scope::ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
+            .unwrap();
         let fd = scope.directory.try_clone_descriptor().unwrap();
         for (name, expected) in [
             (c"memory.max", "67108864"),
