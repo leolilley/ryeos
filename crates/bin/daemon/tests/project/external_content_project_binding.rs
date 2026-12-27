@@ -179,7 +179,8 @@ async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result
     .with_context(|| format!("{item_ref} timed out"))??;
     ensure!(
         status.is_success(),
-        "{item_ref} failed: {status}: {response}"
+        "{item_ref} failed: {status}: {response}\nnode log tail:\n{}",
+        h.stderr_tail(40)
     );
     response
         .get("result")
