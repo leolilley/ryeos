@@ -221,8 +221,24 @@ async fn refused(
         || body.get("code").and_then(Value::as_str) != Some(code)
         || body.to_string().contains(marker)
     {
+        // A run that failed instead says why only in its thread's
+        // diagnostics: name them, so the failure shows its cause.
+        let diagnostics = match body.pointer("/details/thread_id").and_then(Value::as_str) {
+            Some(thread_id) => h
+                .post_execute(
+                    "service:threads/diagnostics",
+                    ".",
+                    serde_json::json!({ "thread_id": thread_id }),
+                )
+                .await
+                .map_or_else(
+                    |error| format!("{error:#}"),
+                    |(_, answer)| answer.to_string(),
+                ),
+            None => "no thread".to_owned(),
+        };
         return Err(format!(
-            "{item_ref} was not refused 403 {code}: {status}: {body}"
+            "{item_ref} was not refused 403 {code}: {status}: {body}; diagnostics: {diagnostics}"
         ));
     }
     Ok(())
