@@ -151,18 +151,18 @@ fn code_of(error: &anyhow::Error) -> Option<String> {
 
 /// Consumer admission on a stopped node (the load `ryeos bundle-set update`
 /// makes) reads the same frozen fact and refuses with the same code.
-async fn consumer_admission_answer(frozen: bool) -> Option<String> {
+async fn consumer_admission(frozen: bool) -> anyhow::Result<()> {
     let mut h = start(frozen).await;
     h.kill_daemon().await.expect("stop the node");
-    let outcome = ryeos_node::bundle_set_update::load_current_consumer_publication_policy(
+    ryeos_node::bundle_set_update::load_current_consumer_publication_policy(
         &h.state_path,
         NAMESPACE,
-    );
-    outcome.err().and_then(|error| code_of(&error))
+    )
+    .map(|_| ())
 }
 
 /// The standalone publisher derives its policy from the node's own section.
-fn standalone_publisher_answer(frozen: bool) -> Option<String> {
+fn standalone_publisher(frozen: bool) -> anyhow::Result<()> {
     let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[0x61; 32]).public_key();
     let section: ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy =
         serde_json::from_value(json!({
@@ -178,8 +178,7 @@ fn standalone_publisher_answer(frozen: bool) -> Option<String> {
     ryeos_app::bundle_publication::standalone_publisher::StandalonePublisherPolicy::from_node_policy(
         &section, NAMESPACE,
     )
-    .err()
-    .and_then(|error| code_of(&error))
+    .map(|_| ())
 }
 
 /// The consumer's pull admission and the standalone publisher are reached by
@@ -190,28 +189,32 @@ fn standalone_publisher_answer(frozen: bool) -> Option<String> {
 /// nearest route test.
 #[tokio::test(flavor = "multi_thread")]
 async fn consumer_admission_refuses_a_frozen_namespace_with_its_code() {
+    let refused = consumer_admission(true)
+        .await
+        .expect_err("a frozen namespace is not admitted");
     assert_eq!(
-        consumer_admission_answer(true).await.as_deref(),
-        Some("catalog_namespace_frozen")
+        code_of(&refused).as_deref(),
+        Some("catalog_namespace_frozen"),
+        "{refused:#}"
     );
 }
 
 #[test]
 fn the_standalone_publisher_refuses_a_frozen_namespace_with_its_code_and_serves_another() {
+    let refused =
+        standalone_publisher(true).expect_err("a frozen namespace gives no publisher policy");
     assert_eq!(
-        standalone_publisher_answer(true).as_deref(),
-        Some("catalog_namespace_frozen")
+        code_of(&refused).as_deref(),
+        Some("catalog_namespace_frozen"),
+        "{refused:#}"
     );
-    assert_ne!(
-        standalone_publisher_answer(false).as_deref(),
-        Some("catalog_namespace_frozen")
-    );
+    standalone_publisher(false)
+        .unwrap_or_else(|error| panic!("a namespace that is not frozen is served: {error:#}"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn consumer_admission_serves_a_namespace_that_is_not_frozen() {
-    assert_ne!(
-        consumer_admission_answer(false).await.as_deref(),
-        Some("catalog_namespace_frozen")
-    );
+    consumer_admission(false)
+        .await
+        .unwrap_or_else(|error| panic!("a namespace that is not frozen is served: {error:#}"));
 }
