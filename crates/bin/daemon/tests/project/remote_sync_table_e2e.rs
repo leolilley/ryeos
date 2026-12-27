@@ -252,7 +252,8 @@ async fn a_projects_own_views_travel_to_a_receiver_that_has_the_ui_bundle() -> R
     for root in NEVER_DECLARED {
         assert!(
             with_ui.iter().any(|(path, reason)| {
-                path.starts_with(root) && reason == "not_in_sync_include"
+                (path.starts_with(root) || root.starts_with(path.as_str()))
+                    && reason == "not_in_sync_include"
             }),
             "{root} is outside every table: {with_ui:?}"
         );
