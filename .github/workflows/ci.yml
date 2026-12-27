@@ -4071,6 +4071,18 @@ jobs:
           echo "== the profiled image, with the unconfined-exec rule"
           "$smoke" check "$twin" | tee /tmp/ux.txt
           grep -q '^forked child: created a user namespace' /tmp/ux.txt
+          echo "== the profiled image, enforce mode, everything allowed, with ux"
+          {
+            sed -n '1,/^profile /p' "$profile" | sed '$d'
+            printf 'profile ryeos-userns-enforce %s {\n' "$smoke"
+            printf '  capability,\n  network,\n  file,\n  mount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  userns,\n  /** ux,\n}\n'
+          } > /tmp/enforce.profile
+          cat /tmp/enforce.profile
+          sudo -n /usr/sbin/apparmor_parser -R "$profile"
+          sudo -n /usr/sbin/apparmor_parser -a -W /tmp/enforce.profile
+          "$smoke" check "$twin" | tee /tmp/enforce.txt
+          sudo -n /usr/sbin/apparmor_parser -R /tmp/enforce.profile
+          sudo -n /usr/sbin/apparmor_parser -a -W "$profile"
           sudo -n "$smoke" remove ryeos-ci-smoke
           if ls /etc/apparmor.d/ryeos-userns-* 2>/dev/null; then echo "retire left the profile" >&2; exit 1; fi
           # The proof the row wants: an exec'd program is refused.
