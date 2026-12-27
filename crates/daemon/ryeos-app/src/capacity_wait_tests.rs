@@ -4,6 +4,22 @@ fn arrive(queue: &mut CapacityQueue, now_ms: u64, wait: CapacityWait) -> Vec<Eff
     queue.step(Event::NoCapacity { now_ms, wait })
 }
 
+fn retry(ticket: u64, attempt: u64) -> Effect {
+    Effect::Retry { ticket, attempt }
+}
+
+fn answer(queue: &mut CapacityQueue, ticket: u64, attempt: u64, allocated: bool) -> Vec<Effect> {
+    queue.step(Event::Attempted {
+        ticket,
+        attempt,
+        allocated,
+    })
+}
+
+fn refuse(ticket: u64, refusal: CapacityRefusal) -> Effect {
+    Effect::Refuse { ticket, refusal }
+}
+
 #[test]
 fn a_launch_waits_then_is_admitted_when_a_leaf_is_freed() {
     let mut queue = CapacityQueue::new();
@@ -22,15 +38,9 @@ fn a_launch_waits_then_is_admitted_when_a_leaf_is_freed() {
         ]
     );
     assert!(queue.has_waiters());
+    assert_eq!(queue.step(Event::CapacityFreed), [retry(0, 0)]);
     assert_eq!(
-        queue.step(Event::CapacityFreed),
-        [Effect::Retry { ticket: 0 }]
-    );
-    assert_eq!(
-        queue.step(Event::Attempted {
-            ticket: 0,
-            allocated: true
-        }),
+        answer(&mut queue, 0, 0, true),
         [Effect::Admit { ticket: 0 }]
     );
     assert!(!queue.has_waiters());
@@ -53,13 +63,7 @@ fn a_wait_that_runs_out_is_refused_naming_the_policy_field() {
         ticket: 0,
         now_ms: 2_000,
     });
-    assert_eq!(
-        effects,
-        [Effect::Refuse {
-            ticket: 0,
-            refusal: CapacityRefusal::WaitEnded
-        }]
-    );
+    assert_eq!(effects, [refuse(0, CapacityRefusal::WaitEnded)]);
     let message = CapacityRefusal::WaitEnded.message();
     assert!(
         message.starts_with("launch_capacity_wait_ended"),
@@ -77,10 +81,7 @@ fn zero_refuses_at_once_and_never_queues() {
     let mut queue = CapacityQueue::new();
     assert_eq!(
         arrive(&mut queue, 10, CapacityWait::Never),
-        [Effect::Refuse {
-            ticket: 0,
-            refusal: CapacityRefusal::WaitEnded
-        }]
+        [refuse(0, CapacityRefusal::WaitEnded)]
     );
     assert!(!queue.has_waiters());
     assert_eq!(
@@ -124,14 +125,8 @@ fn a_stop_ends_every_wait_typed_in_arrival_order() {
     assert_eq!(
         effects,
         [
-            Effect::Refuse {
-                ticket: 0,
-                refusal: CapacityRefusal::Interrupted
-            },
-            Effect::Refuse {
-                ticket: 1,
-                refusal: CapacityRefusal::Interrupted
-            }
+            refuse(0, CapacityRefusal::Interrupted),
+            refuse(1, CapacityRefusal::Interrupted)
         ]
     );
     assert_eq!(
@@ -145,10 +140,8 @@ fn a_stop_ends_every_wait_typed_in_arrival_order() {
 fn a_late_timer_whose_waiter_is_gone_changes_nothing() {
     let mut queue = CapacityQueue::new();
     arrive(&mut queue, 0, CapacityWait::Millis(1_000));
-    queue.step(Event::Attempted {
-        ticket: 0,
-        allocated: true,
-    });
+    queue.step(Event::CapacityFreed);
+    answer(&mut queue, 0, 0, true);
     // The wait was already served: its timer firing later is nothing.
     assert!(
         queue
@@ -159,15 +152,8 @@ fn a_late_timer_whose_waiter_is_gone_changes_nothing() {
             .is_empty()
     );
     assert!(!queue.has_waiters());
-    // An answer for a ticket the queue never held changes nothing either.
-    assert!(
-        queue
-            .step(Event::Attempted {
-                ticket: 9,
-                allocated: true
-            })
-            .is_empty()
-    );
+    // A still-full answer for a waiter the queue never held changes nothing.
+    assert!(answer(&mut queue, 9, 0, false).is_empty());
 }
 
 #[test]
@@ -176,30 +162,14 @@ fn waiters_are_served_in_arrival_order() {
     arrive(&mut queue, 0, CapacityWait::Forever);
     arrive(&mut queue, 1, CapacityWait::Forever);
     // Only the earlier waiter is asked to retry.
-    assert_eq!(
-        queue.step(Event::CapacityFreed),
-        [Effect::Retry { ticket: 0 }]
-    );
+    assert_eq!(queue.step(Event::CapacityFreed), [retry(0, 0)]);
     // A still-full answer leaves the order alone and asks nobody else.
-    assert!(
-        queue
-            .step(Event::Attempted {
-                ticket: 0,
-                allocated: false
-            })
-            .is_empty()
-    );
-    assert_eq!(
-        queue.step(Event::CapacityFreed),
-        [Effect::Retry { ticket: 0 }]
-    );
+    assert!(answer(&mut queue, 0, 0, false).is_empty());
+    assert_eq!(queue.step(Event::CapacityFreed), [retry(0, 1)]);
     // The head is admitted, and the next one is then offered the turn.
     assert_eq!(
-        queue.step(Event::Attempted {
-            ticket: 0,
-            allocated: true
-        }),
-        [Effect::Admit { ticket: 0 }, Effect::Retry { ticket: 1 }]
+        answer(&mut queue, 0, 1, true),
+        [Effect::Admit { ticket: 0 }, retry(1, 2)]
     );
     assert_eq!(
         queue.waiters().iter().map(|w| w.ticket).collect::<Vec<_>>(),
@@ -218,12 +188,76 @@ fn an_ended_head_hands_its_turn_to_the_next_waiter() {
     });
     assert_eq!(
         effects,
-        [
-            Effect::Refuse {
-                ticket: 0,
-                refusal: CapacityRefusal::WaitEnded
-            },
-            Effect::Retry { ticket: 1 }
-        ]
+        [refuse(0, CapacityRefusal::WaitEnded), retry(1, 0)]
     );
+}
+
+#[test]
+fn two_freed_leaves_while_a_retry_is_out_give_one_retry() {
+    let mut queue = CapacityQueue::new();
+    arrive(&mut queue, 0, CapacityWait::Forever);
+    assert_eq!(queue.step(Event::CapacityFreed), [retry(0, 0)]);
+    // The head's retry has not answered yet: no second retry goes out.
+    assert!(queue.step(Event::CapacityFreed).is_empty());
+    assert_eq!(
+        answer(&mut queue, 0, 0, true),
+        [Effect::Admit { ticket: 0 }]
+    );
+    // A second answer for the same attempt finds nothing held: what it
+    // allocated is released, not admitted twice.
+    assert_eq!(
+        answer(&mut queue, 0, 0, true),
+        [Effect::Release { ticket: 0 }]
+    );
+}
+
+#[test]
+fn a_timer_during_the_heads_retry_refuses_it_and_the_success_is_released() {
+    let mut queue = CapacityQueue::new();
+    arrive(&mut queue, 0, CapacityWait::Millis(100));
+    assert_eq!(queue.step(Event::CapacityFreed), [retry(0, 0)]);
+    let effects = queue.step(Event::TimerDue {
+        ticket: 0,
+        now_ms: 100,
+    });
+    assert_eq!(effects, [refuse(0, CapacityRefusal::WaitEnded)]);
+    // The retry that was out then succeeds: nobody holds it, so it is released.
+    assert_eq!(
+        answer(&mut queue, 0, 0, true),
+        [Effect::Release { ticket: 0 }]
+    );
+    assert!(!queue.has_waiters());
+}
+
+#[test]
+fn a_stop_during_a_retry_releases_the_success() {
+    let mut queue = CapacityQueue::new();
+    arrive(&mut queue, 0, CapacityWait::Forever);
+    queue.step(Event::CapacityFreed);
+    assert_eq!(
+        queue.step(Event::Stop),
+        [refuse(0, CapacityRefusal::Interrupted)]
+    );
+    assert_eq!(
+        answer(&mut queue, 0, 0, true),
+        [Effect::Release { ticket: 0 }]
+    );
+}
+
+#[test]
+fn a_success_for_a_ticket_the_queue_never_held_is_released() {
+    let mut queue = CapacityQueue::new();
+    assert_eq!(
+        answer(&mut queue, 9, 3, true),
+        [Effect::Release { ticket: 9 }]
+    );
+    // And a success naming the wrong attempt of a waiter that is held does
+    // not admit it.
+    arrive(&mut queue, 0, CapacityWait::Forever);
+    queue.step(Event::CapacityFreed);
+    assert_eq!(
+        answer(&mut queue, 0, 7, true),
+        [Effect::Release { ticket: 0 }]
+    );
+    assert!(queue.has_waiters());
 }

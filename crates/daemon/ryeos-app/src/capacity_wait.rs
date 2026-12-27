@@ -9,7 +9,10 @@
 //!
 //! Waiters are served in arrival order: a later launch never takes a freed
 //! leaf ahead of an earlier one, and only the head of the queue is asked to
-//! retry.
+//! retry, one attempt at a time. A retry that succeeds for a launch the queue
+//! no longer holds (its wait ended, or the node stopped, while the retry was
+//! out) is answered with `Release`: a scope nobody owns is never left to use
+//! up the capacity being waited on.
 
 /// How long a launch waits for capacity, from the policy field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,11 +74,14 @@ pub struct Waiter {
     pub since_ms: u64,
     /// When the wait ends; `None` waits without end.
     pub until_ms: Option<u64>,
+    /// The retry now out for this waiter, if one is.
+    pub attempt: Option<u64>,
 }
 
 #[derive(Debug, Default)]
 pub struct CapacityQueue {
     next_ticket: u64,
+    next_attempt: u64,
     /// In arrival order.
     waiters: Vec<Waiter>,
 }
@@ -86,8 +92,12 @@ pub enum Event {
     NoCapacity { now_ms: u64, wait: CapacityWait },
     /// A leaf was freed (a job's scope ended): the head may retry.
     CapacityFreed,
-    /// The head's retry came back: allocated, or still no capacity.
-    Attempted { ticket: u64, allocated: bool },
+    /// A retry came back: allocated, or still no capacity.
+    Attempted {
+        ticket: u64,
+        attempt: u64,
+        allocated: bool,
+    },
     /// A timer the caller set for `ticket` is due.
     TimerDue { ticket: u64, now_ms: u64 },
     /// The node is stopping.
@@ -98,8 +108,12 @@ pub enum Event {
 pub enum Effect {
     /// This launch now waits; its identity for later events.
     Waiting { ticket: u64, since_ms: u64 },
-    /// Retry this waiter's allocation, then answer with `Attempted`.
-    Retry { ticket: u64 },
+    /// Retry this waiter's allocation, then answer with `Attempted` naming
+    /// the same ticket and attempt.
+    Retry { ticket: u64, attempt: u64 },
+    /// A retry allocated a scope for a launch that is no longer waiting:
+    /// retire it.
+    Release { ticket: u64 },
     /// Wake the machine with `TimerDue` for `ticket` at this time.
     WakeAt { ticket: u64, due_ms: u64 },
     /// This launch holds a scope now.
@@ -132,17 +146,32 @@ impl CapacityQueue {
             Event::CapacityFreed => self.retry_head(),
             Event::Attempted {
                 ticket,
-                allocated: true,
+                attempt,
+                allocated,
             } => {
-                if !self.remove(ticket) {
-                    return Vec::new();
+                let held = self
+                    .waiters
+                    .iter_mut()
+                    .find(|w| w.ticket == ticket && w.attempt == Some(attempt));
+                match (held, allocated) {
+                    (Some(_), true) => {
+                        self.remove(ticket);
+                        let mut effects = vec![Effect::Admit { ticket }];
+                        effects.extend(self.retry_head());
+                        effects
+                    }
+                    // Still no capacity: the waiter keeps its place and
+                    // waits for the next freed leaf.
+                    (Some(waiter), false) => {
+                        waiter.attempt = None;
+                        Vec::new()
+                    }
+                    // The waiter is gone: whatever the retry allocated has
+                    // no owner.
+                    (None, true) => vec![Effect::Release { ticket }],
+                    (None, false) => Vec::new(),
                 }
-                let mut effects = vec![Effect::Admit { ticket }];
-                effects.extend(self.retry_head());
-                effects
             }
-            // Still no capacity: the waiter stays where it is.
-            Event::Attempted { .. } => Vec::new(),
             Event::TimerDue { ticket, now_ms } => {
                 // A timer for a waiter the queue no longer holds, or whose
                 // wait has not run out, changes nothing.
@@ -189,6 +218,7 @@ impl CapacityQueue {
             ticket,
             since_ms: now_ms,
             until_ms,
+            attempt: None,
         });
         let mut effects = vec![Effect::Waiting {
             ticket,
@@ -200,12 +230,21 @@ impl CapacityQueue {
         effects
     }
 
-    fn retry_head(&self) -> Vec<Effect> {
-        self.waiters
-            .first()
-            .map(|w| Effect::Retry { ticket: w.ticket })
-            .into_iter()
-            .collect()
+    /// Ask the head to retry, unless a retry for it is already out.
+    fn retry_head(&mut self) -> Vec<Effect> {
+        let Some(head) = self.waiters.first_mut() else {
+            return Vec::new();
+        };
+        if head.attempt.is_some() {
+            return Vec::new();
+        }
+        let attempt = self.next_attempt;
+        self.next_attempt += 1;
+        head.attempt = Some(attempt);
+        vec![Effect::Retry {
+            ticket: head.ticket,
+            attempt,
+        }]
     }
 
     fn remove(&mut self, ticket: u64) -> bool {
