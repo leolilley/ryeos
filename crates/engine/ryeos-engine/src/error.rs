@@ -62,6 +62,37 @@ impl ExecutableNotPinnedReason {
     }
 }
 
+/// The step at which a launch command that carries no admitted content
+/// identity could not be resolved or captured. The codes are stable strings a
+/// caller can match without parsing a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandCaptureStep {
+    /// The command path does not resolve to an existing file.
+    Resolve,
+    /// The resolved file could not be opened, inspected or read within the
+    /// node's per-file byte ceiling.
+    Read,
+    /// The resolved file is not executable.
+    NotExecutable,
+    /// The command resolved to a different file while its bytes were read.
+    Changed,
+    /// The captured bytes could not be sealed into an immutable copy.
+    Seal,
+}
+
+impl CommandCaptureStep {
+    /// The stable code for this failure.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Resolve => "command_capture_resolve_failed",
+            Self::Read => "command_capture_read_failed",
+            Self::NotExecutable => "command_capture_not_executable",
+            Self::Changed => "command_capture_changed",
+            Self::Seal => "command_capture_seal_failed",
+        }
+    }
+}
+
 /// Structured engine errors.
 ///
 /// Every resolution failure, trust failure, and planning failure is a
@@ -499,6 +530,15 @@ pub enum EngineError {
     #[error("executable refused ({}): {detail}", reason.code())]
     ExecutableNotPinned {
         reason: ExecutableNotPinnedReason,
+        detail: String,
+    },
+
+    /// A launch command that carries no admitted content identity could not
+    /// be resolved or captured, so no process was created. `detail` names the
+    /// command and the failure.
+    #[error("command not captured ({}): {detail}", step.code())]
+    CommandNotCaptured {
+        step: CommandCaptureStep,
         detail: String,
     },
 

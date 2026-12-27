@@ -2092,9 +2092,14 @@ pub(super) async fn locked_principal_store(
 }
 
 fn retained_principal_id(_state: &AppState) -> Result<String> {
-    crate::seat_auth::compiled_ui_attachment()
-        .map(|attachment| attachment.compiled_binding.binding.principal_id.clone())
-        .ok_or_else(|| HandlerError::Forbidden("compiled UI attachment required".into()).into())
+    let attachment = crate::seat_auth::compiled_ui_attachment()
+        .ok_or_else(|| HandlerError::Forbidden("compiled UI attachment required".into()))?;
+    Ok(attachment
+        .compiled_binding
+        .binding
+        .named_principal()
+        .map_err(HandlerError::from)?
+        .to_owned())
 }
 
 fn ensure_version(label: &str, found: u32, expected: u32) -> Result<()> {

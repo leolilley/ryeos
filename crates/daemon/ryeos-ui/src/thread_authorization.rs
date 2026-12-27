@@ -26,7 +26,7 @@ pub(crate) fn thread_reader(caller: &SeatCaller) -> Result<ThreadReader, Handler
                 .is_some();
             let binding = &attachment.compiled_binding.binding;
             ThreadReader::for_sealed_seat(
-                &binding.principal_id,
+                binding.named_principal()?,
                 bound_to_checkout,
                 &binding.signer_project,
                 crate::seat_auth::compiled_ui_source_is_project_authored(),

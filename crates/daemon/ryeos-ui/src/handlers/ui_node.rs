@@ -172,7 +172,7 @@ pub async fn handle_activity(
             .summarize_usage_by_subject(ryeos_state::queries::UsageSummaryFilter {
                 namespace: Some(&usage_subject.namespace),
                 subject: Some(&usage_subject.subject),
-                asserted_by: Some(caller.principal_id()),
+                asserted_by: Some(caller.principal_id()?),
                 settled_at_gte: Some(&since_iso),
                 settled_at_lt: None,
             });

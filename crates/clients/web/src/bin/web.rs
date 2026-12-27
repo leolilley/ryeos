@@ -1,4 +1,4 @@
-//! `web` — mints a ryeos RyeOs launch token and opens the browser.
+//! `web` — mints a ryeos launch token and opens the browser.
 //!
 //! This binary is the `cli_exec` target for `client:ryeos/web`. It:
 //! 1. Parses an explicit Config or Surface selection and project.
@@ -47,7 +47,7 @@ struct Cli {
     #[arg(long = "no-open")]
     no_open: bool,
 
-    /// Bind RyeOs principal storage to this launcher's signing-key principal.
+    /// Bind ryeos principal storage to this launcher's signing-key principal.
     #[arg(long = "hosted-principal")]
     hosted_principal: bool,
 
