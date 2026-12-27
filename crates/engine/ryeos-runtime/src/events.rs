@@ -708,6 +708,8 @@ pub enum RuntimeEventType {
     /// Operator-authored triage record: one attention item was acknowledged.
     /// Daemon-authored through the attention service; a runtime cannot append it.
     AttentionAcknowledged,
+    ActQueued,
+    ActOutcome,
 }
 
 impl RuntimeEventType {
@@ -774,6 +776,8 @@ impl RuntimeEventType {
             Self::Milestone => wire::MILESTONE,
             Self::ThreadUsage => wire::THREAD_USAGE,
             Self::AttentionAcknowledged => wire::ATTENTION_ACKNOWLEDGED,
+            Self::ActQueued => wire::ACT_QUEUED,
+            Self::ActOutcome => wire::ACT_OUTCOME,
         }
     }
 
@@ -842,6 +846,8 @@ impl RuntimeEventType {
             wire::MILESTONE => Ok(Self::Milestone),
             wire::THREAD_USAGE => Ok(Self::ThreadUsage),
             wire::ATTENTION_ACKNOWLEDGED => Ok(Self::AttentionAcknowledged),
+            wire::ACT_QUEUED => Ok(Self::ActQueued),
+            wire::ACT_OUTCOME => Ok(Self::ActOutcome),
             other if other.trim().is_empty() => bail!("event_type must not be empty"),
             other => bail!("invalid event_type: {other}"),
         }
@@ -952,7 +958,9 @@ impl RuntimeEventType {
             | Self::CostUntracked
             | Self::Milestone
             | Self::ThreadUsage
-            | Self::AttentionAcknowledged => false,
+            | Self::AttentionAcknowledged
+            | Self::ActQueued
+            | Self::ActOutcome => false,
         }
     }
 
@@ -1033,7 +1041,9 @@ impl RuntimeEventType {
             | Self::CostUntracked
             | Self::Milestone
             | Self::ThreadUsage
-            | Self::AttentionAcknowledged => StorageClass::Indexed,
+            | Self::AttentionAcknowledged
+            | Self::ActQueued
+            | Self::ActOutcome => StorageClass::Indexed,
         }
     }
 }
@@ -1257,6 +1267,8 @@ mod tests {
             RuntimeEventType::Milestone,
             RuntimeEventType::ThreadUsage,
             RuntimeEventType::AttentionAcknowledged,
+            RuntimeEventType::ActQueued,
+            RuntimeEventType::ActOutcome,
         ];
         for v in variants {
             let s = v.as_str();
