@@ -6,6 +6,8 @@ A runtime declares a ref binding replaceable with `continuation_rebind: by_capab
 
 A service item's `capability_by_value` is now a list of clauses, one per request field. A clause may say `present: {adds, must_be_named}` instead of value cases: the capability is added whenever the field exists, whatever it holds (`null`, `{}` and `[]` included). A list that is empty, names a field twice, or holds a `present` clause with `cases`, `other_value` or `declared_by` is refused at load with its own code.
 
+`models.options` judges an item's execute capability the way a launch does, at a target the caller owns. A caller that holds that capability only for other owners' objects (a `named_owners` scope that leaves out its own identity) is no longer described the item, and its choices are not shown as executable.
+
 Detector: none: the shipped items are updated with the release and a refused item is named at load
 
 ## Cuts
