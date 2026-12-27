@@ -1643,6 +1643,24 @@ mod tests {
     }
 
     #[test]
+    fn a_service_path_is_one_exported_variable_and_an_empty_one_exports_none() {
+        let with_path = String::from_utf8(
+            run_program(&launch(
+                serde_json::json!({"PATH": "/opt/node/bin:/usr/bin"}),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            with_path,
+            "#!/bin/sh\nexec 2>&1\nexport PATH='/opt/node/bin:/usr/bin'\nexec '/usr/bin/ryeosd' 'host-service' '--app-root' '/home/example/.local/share/ryeos'\n"
+        );
+        let without =
+            String::from_utf8(run_program(&launch(serde_json::json!({}))).unwrap()).unwrap();
+        assert!(!without.contains("export"), "{without}");
+    }
+
+    #[test]
     fn run_program_rejects_invalid_environment_syntax_and_control_values() {
         assert!(run_program(&launch(serde_json::json!({"BAD-NAME": "value"}))).is_err());
         assert!(run_program(&launch(serde_json::json!({"HOME": "line\nbreak"}))).is_err());

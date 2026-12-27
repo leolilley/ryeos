@@ -3914,6 +3914,7 @@ fn main() -> Result<()> {
         app_root,
         controller_account_json,
         node_resources_json,
+        service_path_json,
         bundle_publisher_json,
     }) = &cli.command
     {
@@ -3929,11 +3930,13 @@ fn main() -> Result<()> {
         );
         let bundle_publisher =
             config::parse_bundle_publisher_declaration(bundle_publisher_json.as_deref())?;
+        let service_path = ryeos_node::service_path::parse_json(service_path_json)?;
         let desired = ryeos_node::supervision::provision_host_service(
             app_root,
             account,
             node_resources,
             bundle_publisher,
+            service_path,
             restart_prevent_exit_statuses(),
         )?;
         println!(
