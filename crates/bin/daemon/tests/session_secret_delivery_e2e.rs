@@ -527,6 +527,46 @@ fn write_sealed_vault_names(
     Ok(())
 }
 
+/// Replace the `sealed_vault_names` section of the stopped node the way its
+/// operator does: a signed policy-apply request the node judges and applies,
+/// which logs the section and seals the completion over it. A bare write of
+/// the file is refused at start (`node_space_policy_not_logged`) because the
+/// authority log records the policy files the node last published.
+fn apply_sealed_vault_names(state_path: &Path, operator: &str, recipients: &[&str]) -> Result<()> {
+    let list = |principals: &[&str]| json!({"principals": principals, "capabilities": []});
+    let policy = serde_yaml::to_string(&json!({
+        "schema": 1,
+        "names": [{
+            "name": SECRET_NAME,
+            "recipients": list(recipients),
+            "writers": list(&[operator]),
+        }],
+    }))?
+    .into_bytes();
+    let operator_key = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(state_path.to_path_buf())
+            .operator_signing_key_path(),
+    )
+    .context("load the operator key")?;
+    let pinned = ryeos_node::offline_operation::handlers::prospective_policy_apply_digest(
+        state_path,
+        "sealed_vault_names",
+        &policy,
+    )?;
+    ryeos_node::offline_operation::apply_local(
+        state_path,
+        &ryeos_node::offline_operation::BareHost,
+        &operator_key,
+        ryeos_node::offline_operation::LocalDraft {
+            operation: "node.policy-apply".to_owned(),
+            arguments: json!({ "section": "sealed_vault_names" }),
+            inputs: BTreeMap::from([("policy".to_owned(), policy)]),
+            expected_result: BTreeMap::from([("policy_generation".to_owned(), pinned)]),
+        },
+    )?;
+    Ok(())
+}
+
 fn plant_sealed_vault_secrets(state_path: &Path, secrets: &HashMap<String, String>) -> Result<()> {
     let vault_dir = state_path
         .join(ryeos_engine::AI_DIR)
@@ -1100,10 +1140,8 @@ async fn recovery_after_the_recipient_rule_is_withdrawn_is_refused_as_revoked() 
     // The first worker's report must not be rewritten: a respawn would
     // write it again.
     std::fs::remove_file(&report_path).context("clear the first worker's report")?;
-    let node = common::fast_fixture::node_signing_key();
     let other = other_principal();
-    write_sealed_vault_names(&daemon.state_path, &node, &operator, &[other.as_str()])?;
-    common::fast_fixture::seal_initialized_state(&daemon.state_path)?;
+    apply_sealed_vault_names(&daemon.state_path, &operator, &[other.as_str()])?;
     daemon.respawn_with(|_| {}).await?;
 
     // A restarted session is `recovering`; the node accepts no caller command
