@@ -852,20 +852,27 @@ mod catalog_rollback_tests {
                 continue;
             }
             let mut depth = 0usize;
-            let mut end = body.len();
+            let mut end = None;
             for (i, c) in body[open..].char_indices() {
                 match c {
                     '{' => depth += 1,
                     '}' => {
                         depth -= 1;
                         if depth == 0 {
-                            end = open + i + 1;
+                            end = Some(open + i + 1);
                             break;
                         }
                     }
                     _ => {}
                 }
             }
+            let Some(end) = end else {
+                // Braces that never balance: nothing is dropped, so the rest
+                // of the file is still scanned.
+                out.push_str("#[cfg(test)]");
+                out.push_str(after);
+                return out;
+            };
             rest = &body[end..];
         }
         out.push_str(rest);
@@ -881,6 +888,9 @@ mod catalog_rollback_tests {
         // A test module declared out of line leaves the rest of the file alone.
         let out_of_line = "#[cfg(test)]\nmod tests;\nfn d() { active_selection_path(); }\n";
         assert!(without_test_modules(out_of_line).contains("active_selection_path"));
+        // A test module whose braces never balance hides nothing after it.
+        let unbalanced = "#[cfg(test)]\nmod tests {\n    const OPEN: &str = \"{\";\n}\nfn e() { active_selection_path(); }\n";
+        assert!(without_test_modules(unbalanced).contains("active_selection_path"));
     }
 
     /// The active-selection record has one reader, the loader that checks the
