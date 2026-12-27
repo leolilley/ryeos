@@ -191,6 +191,16 @@ fn recorded_digest(record_path: &Path, trust: &TrustStore) -> Result<String, Rye
     Ok(record.ryeosd)
 }
 
+/// The `sha256:<hex>` digest of the held file, read from the handle itself.
+pub fn held_digest(file: &PinnedRegularFile) -> Result<String, RyeosdRefusal> {
+    let unreadable = |error: anyhow::Error| RyeosdRefusal::Unreadable {
+        reason: format!("{}: {error:#}", file.path().display()),
+    };
+    let observation = file.observation().map_err(unreadable)?;
+    let digest = file.digest_stable_exact(&observation).map_err(unreadable)?;
+    Ok(format!("{DIGEST_PREFIX}{digest}"))
+}
+
 /// Open the `ryeosd` beside the running binary (in `bin_dir`), hash the held
 /// handle, and return it when the verified record states the same digest.
 pub fn resolve(bin_dir: &Path, trust: &TrustStore) -> Result<VerifiedRyeosd, RyeosdRefusal> {
@@ -207,18 +217,7 @@ pub fn resolve(bin_dir: &Path, trust: &TrustStore) -> Result<VerifiedRyeosd, Rye
         }
     };
     let recorded = recorded_digest(&record_path(bin_dir), trust)?;
-    let observation = file
-        .observation()
-        .map_err(|error| RyeosdRefusal::Unreadable {
-            reason: format!("{}: {error:#}", program.display()),
-        })?;
-    let found = format!(
-        "{DIGEST_PREFIX}{}",
-        file.digest_stable_exact(&observation)
-            .map_err(|error| RyeosdRefusal::Unreadable {
-                reason: format!("{}: {error:#}", program.display()),
-            })?
-    );
+    let found = held_digest(&file)?;
     if found != recorded {
         return Err(RyeosdRefusal::DigestMismatch {
             path: program,
