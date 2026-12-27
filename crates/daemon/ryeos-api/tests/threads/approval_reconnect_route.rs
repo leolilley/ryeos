@@ -223,6 +223,99 @@ async fn a_reason_the_thread_cannot_take_is_refused_typed_through_the_route_and_
     assert_eq!(decision_events(&seed), before);
 }
 
+/// A hosted session whose thread sealed a decline that takes a reason of at
+/// most `LIMIT` characters, with one pending approval.
+const LIMIT: usize = 20;
+
+fn seeded_with_sealed_limit(root: &'static str) -> (Seeded, DedicatedSessionApprovalRecord) {
+    let (tmp, store_owner, state) = test_state::build_test_state();
+    let owner = operator(&state);
+    let worker_instance_id = "worker-sealed-limit";
+    state
+        .state_store
+        .install_dedicated_session_sealing_acts(
+            &state,
+            root,
+            &format!("W-{root}"),
+            worker_instance_id,
+            &owner,
+            std::path::Path::new("/external-placement-test"),
+            json!({
+                "interrupt": {"mode": "none"},
+                "followup": {"mode": "none"},
+                "decline": {"reason": "in_reply", "max_chars": LIMIT}
+            }),
+        )
+        .unwrap();
+    let pending = PendingTurnFixture {
+        worker_instance_id: worker_instance_id.to_owned(),
+        command_payload: json!({}),
+        request_digest: "d".repeat(64),
+        sequence: 1,
+        turn_id: "turn-seeded".to_owned(),
+        result: json!({}),
+    };
+    let approval = create_pending_approval(&state, root, &pending, "request-one");
+    (
+        Seeded {
+            state: Arc::new(state),
+            owner,
+            root,
+            pending,
+            _tmp: tmp,
+            _store_owner: store_owner,
+        },
+        approval,
+    )
+}
+
+#[tokio::test]
+async fn a_reason_over_the_threads_sealed_limit_is_refused_and_at_it_is_taken() {
+    let (seed, approval) = seeded_with_sealed_limit("T-approval-sealed-limit");
+    let before = decision_events(&seed);
+    // One character over the limit the thread sealed: refused typed, never cut,
+    // and nothing is written.
+    let mut params = resolve_params(&seed, &approval);
+    params["reason"] = json!("x".repeat(LIMIT + 1));
+    let error = call(
+        &seed.state,
+        &seed.owner,
+        "worker-executions.resolve-approval",
+        params,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal(&error), ("decline_reason_too_long", 400));
+    assert_eq!(stored_state(&seed, &approval.approval_id), "pending");
+    assert_eq!(decision_events(&seed), before);
+    // At the limit the bound passes: whatever the route answers next, it is not
+    // a refusal of the reason, and the decision is reserved with the reason.
+    let mut params = resolve_params(&seed, &approval);
+    params["reason"] = json!("x".repeat(LIMIT));
+    let answer = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        call(
+            &seed.state,
+            &seed.owner,
+            "worker-executions.resolve-approval",
+            params,
+        ),
+    )
+    .await
+    .expect("the route answers");
+    if let Err(error) = &answer {
+        let code = match error.downcast_ref::<HandlerError>() {
+            Some(HandlerError::Structured { code, .. }) => code.as_str(),
+            _ => "",
+        };
+        assert!(
+            !code.starts_with("decline_reason"),
+            "a reason at the limit was refused: {error:#}"
+        );
+    }
+    assert!(decision_events(&seed) > before, "{answer:?}");
+}
+
 #[tokio::test]
 async fn a_second_decision_on_a_decided_approval_is_refused_typed_and_reaches_no_worker() {
     let seed = seeded("T-approval-decided-once");
