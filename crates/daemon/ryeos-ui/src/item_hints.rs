@@ -250,7 +250,8 @@ mod tests {
         let mut context = test_context();
         let binding = &mut Arc::make_mut(&mut context.compiled_binding).binding;
         binding.project_root = project.map(str::to_owned);
-        binding.principal_id = principal.to_owned();
+        binding.principal =
+            crate::binding_principal::Principal::Named((principal.to_owned()).to_string());
         for view in views {
             binding.views.insert(
                 (*view).to_owned(),
@@ -527,7 +528,8 @@ mod tests {
         let mut context = test_context();
         let binding = &mut Arc::make_mut(&mut context.compiled_binding).binding;
         binding.project_root = Some(project_key.clone());
-        binding.principal_id = ALICE_KEY.to_owned();
+        binding.principal =
+            crate::binding_principal::Principal::Named((ALICE_KEY.to_owned()).to_string());
         binding.views.insert(
             "view:acme/missing".to_owned(),
             EmbeddedViewIdentity::Degraded {
