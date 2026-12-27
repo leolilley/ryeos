@@ -380,7 +380,7 @@ mod tests {
         crate::test_support::operator_passes_on(&state);
         handle(
             request(&fingerprint),
-            crate::test_support::gated(&state, context(operator.principal_id(), &[]), SERVICE),
+            crate::test_support::gated(&state, context(operator.principal_id(), &["*"]), SERVICE),
             state.clone(),
         )
         .await
