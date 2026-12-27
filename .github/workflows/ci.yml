@@ -4051,20 +4051,30 @@ jobs:
           smoke="$RYEOS_SMOKE_PREFIX/bin/userns-smoke"
           twin="$RYEOS_SMOKE_PREFIX/bin/userns-twin"
           echo "== before the profile"
-          "$smoke" check | tee /tmp/before.txt
+          "$smoke" check "$twin" | tee /tmp/before.txt
           grep -q '^forked child: refused' /tmp/before.txt
           sudo -n "$smoke" install ryeos-ci-smoke
           ls -l /etc/apparmor.d/ryeos-userns-*
           cat /etc/apparmor.d/ryeos-userns-*
-          echo "== the profiled image"
-          "$smoke" check | tee /tmp/with.txt
+          echo "== the profiled image, profile as written: a forked child, and an image it execs"
+          "$smoke" check "$twin" | tee /tmp/with.txt
           grep -q '^forked child: created a user namespace' /tmp/with.txt
-          grep -q "^exec'd program: refused" /tmp/with.txt
           echo "== red twin: an image at another path"
-          "$twin" check | tee /tmp/twin.txt
+          "$twin" check "$smoke" | tee /tmp/twin.txt
           grep -q '^forked child: refused' /tmp/twin.txt
+          # The experiment: the profile with one added rule, an unconfined exec
+          # for every program the image starts, loaded over the first.
+          profile="$(ls /etc/apparmor.d/ryeos-userns-*)"
+          sudo -n sed -i 's|^  userns,$|  userns,\n  /** ux,|' "$profile"
+          sudo -n /usr/sbin/apparmor_parser -r -W "$profile"
+          cat "$profile"
+          echo "== the profiled image, with the unconfined-exec rule"
+          "$smoke" check "$twin" | tee /tmp/ux.txt
+          grep -q '^forked child: created a user namespace' /tmp/ux.txt
           sudo -n "$smoke" remove ryeos-ci-smoke
           if ls /etc/apparmor.d/ryeos-userns-* 2>/dev/null; then echo "retire left the profile" >&2; exit 1; fi
+          # The proof the row wants: an exec'd program is refused.
+          grep -q "^exec'd> forked child: refused" /tmp/ux.txt
           echo "== after remove"
           "$smoke" check | tee /tmp/after.txt
           grep -q '^forked child: refused' /tmp/after.txt

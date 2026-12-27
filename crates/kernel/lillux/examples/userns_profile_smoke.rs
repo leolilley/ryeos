@@ -6,8 +6,9 @@
 //! `install <service>` and `remove <service>` run the profile writer exactly as
 //! host provision and retire do, for this program's own path. `check` prints
 //! what the host does for this program: the probe's verdict (a forked child
-//! creating a user namespace), the program's AppArmor label, and for a program
-//! it execs the label and whether it could create one.
+//! creating a user namespace) and the program's AppArmor label; `check
+//! <program>` also runs that program's own `check` as a program this image
+//! execs and prints its lines after `exec'd>`.
 
 use std::process::{Command, ExitCode};
 
@@ -31,19 +32,17 @@ fn check() -> ExitCode {
             refusal.apparmor_restricted
         ),
     }
-    let exec_label = Command::new("/usr/bin/cat")
-        .arg("/proc/self/attr/current")
-        .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        .unwrap_or_else(|error| format!("not run ({error})"));
-    println!("exec'd program label: {exec_label}");
-    let exec = Command::new("/usr/bin/unshare")
-        .args(["-U", "true"])
-        .status();
-    match exec {
-        Ok(status) if status.success() => println!("exec'd program: created a user namespace"),
-        Ok(status) => println!("exec'd program: refused ({status})"),
-        Err(error) => println!("exec'd program: not run ({error})"),
+    // A program this image execs: another copy of this example, at a path no
+    // profile names, running its own check.
+    if let Some(program) = std::env::args().nth(2) {
+        match Command::new(&program).arg("check").output() {
+            Ok(out) => {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    println!("exec'd> {line}");
+                }
+            }
+            Err(error) => println!("exec'd program: not run ({error})"),
+        }
     }
     ExitCode::SUCCESS
 }
@@ -53,7 +52,7 @@ fn main() -> ExitCode {
     let me = std::env::current_exe().and_then(std::fs::canonicalize);
     let directory = std::path::Path::new(POLICY_DIRECTORY);
     let result = match (arguments.first().map(String::as_str), arguments.get(1), me) {
-        (Some("check"), None, _) => return check(),
+        (Some("check"), _, _) => return check(),
         (Some("install"), Some(service), Ok(me)) => {
             install_userns_profile(directory, &root_profile_loader(), service, &me)
         }
