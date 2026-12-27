@@ -131,7 +131,11 @@ fn session_seat(state: &AppState, session_id: &str) -> Result<Seat> {
         .get(&session.root_attachment_id)
         .ok_or_else(|| HandlerError::Forbidden("session has no root attachment".into()))?;
     Ok(Seat {
-        principal: attachment.compiled_binding.binding.named_principal()?.to_owned(),
+        principal: attachment
+            .compiled_binding
+            .binding
+            .named_principal()?
+            .to_owned(),
         project: crate::seat_auth::attachment_project_access(attachment)?,
     })
 }

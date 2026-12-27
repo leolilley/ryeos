@@ -50,7 +50,8 @@ fn seat_on(
     );
     {
         let binding = &mut Arc::make_mut(&mut launch.compiled_binding).binding;
-        binding.principal = ryeos_ui::binding_principal::Principal::Named((operator_key.to_owned()).to_string());
+        binding.principal =
+            ryeos_ui::binding_principal::Principal::Named((operator_key.to_owned()).to_string());
         binding.signer_project = LogicalProject::Stated(identity.clone());
     }
     launch.project_authority = Some(Arc::new(

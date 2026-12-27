@@ -3587,7 +3587,8 @@ mod tests {
         {
             // The seal a launch without live write receives: no identity.
             let binding = &mut Arc::make_mut(&mut launch.compiled_binding).binding;
-            binding.principal = crate::binding_principal::Principal::Named((key.clone()).to_string());
+            binding.principal =
+                crate::binding_principal::Principal::Named((key.clone()).to_string());
             binding.signer_project = ryeos_app::project_registry::live_logical_project(
                 &state, &key, None, &scopes, &canonical,
             );
