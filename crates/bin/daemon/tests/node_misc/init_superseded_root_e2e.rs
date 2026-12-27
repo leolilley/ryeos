@@ -120,7 +120,10 @@ fn drop_scope(app_root: &Path, holder: &str) {
 
 /// The registrations as a node set up before the rename wrote them: each
 /// signed by the node's key, its `path` under the old `.ai` directory.
-fn plant_old_registrations(app_root: &Path) -> Vec<String> {
+fn plant_old_registrations(
+    app_root: &Path,
+    foreign: Option<(&str, &lillux::crypto::Ed25519SigningKey)>,
+) -> Vec<String> {
     let node = ryeos_node_runtime::identity::NodeIdentity::load(
         &app_root.join(".ryeos/node/identity/private_key.pem"),
     )
@@ -155,7 +158,16 @@ fn plant_old_registrations(app_root: &Path) -> Vec<String> {
             &path,
             lillux::signature::sign_content(
                 &serde_yaml::to_string(&body).unwrap(),
-                node.signing_key(),
+                match foreign {
+                    Some((name, key))
+                        if path
+                            .file_stem()
+                            .is_some_and(|stem| stem == std::ffi::OsStr::new(name)) =>
+                    {
+                        key
+                    }
+                    _ => node.signing_key(),
+                },
                 "#",
                 None,
             ),
@@ -165,6 +177,44 @@ fn plant_old_registrations(app_root: &Path) -> Vec<String> {
     }
     assert!(!planted.is_empty(), "the node has registrations");
     planted
+}
+
+/// The signer a registration's signature line names, and whether the line's
+/// content hash is the digest of the body it signs.
+fn registration_signer(path: &Path) -> (String, bool) {
+    let content = std::fs::read_to_string(path).expect("registration");
+    let header = lillux::signature::parse_signature_line(
+        content.lines().next().expect("a signature line"),
+        "#",
+        None,
+    )
+    .expect("a signature line");
+    let body = lillux::signature::strip_signature_lines_with_envelope(&content, "#", None);
+    (
+        header.signer_fingerprint,
+        header.content_hash == lillux::sha256_hex(body.as_bytes()),
+    )
+}
+
+/// Every registration is signed by `fingerprint` and covers its own body.
+fn assert_signed_by(app_root: &Path, fingerprint: &str) {
+    for entry in std::fs::read_dir(app_root.join(".ryeos/node/bundles")).expect("registrations") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_some_and(|ext| ext == "yaml") {
+            let (signer, covers_body) = registration_signer(&path);
+            assert_eq!(
+                signer,
+                fingerprint,
+                "{} is signed by another key",
+                path.display()
+            );
+            assert!(
+                covers_body,
+                "{} signature line does not cover its body",
+                path.display()
+            );
+        }
+    }
 }
 
 fn registration_paths(app_root: &Path) -> Vec<String> {
@@ -286,10 +336,11 @@ fn a_confirmed_init_re_points_every_registration_and_the_node_keeps_its_key() {
     let node_fingerprint = fingerprint_of_key(&app_root);
     // The node as it stood before the rename: registrations naming `.ai`, and
     // a grant the first holder's top-up still has to complete.
-    plant_old_registrations(&app_root);
+    plant_old_registrations(&app_root, None);
     drop_scope(&app_root, &holder);
-    std::fs::rename(app_root.join(".ryeos"), app_root.join(".ai")).unwrap();
-    std::fs::rename(app_root.join(".ai"), app_root.join(".ryeos")).unwrap();
+    // The directory is `.ryeos` again after the by-hand rename; what makes the
+    // node one from before the rename is that its registrations still name
+    // `.ai/`, as the planted ones do.
     let planted = registration_paths(&app_root);
     assert!(
         planted.iter().all(|path| path.contains("/.ai/")),
@@ -323,6 +374,7 @@ fn a_confirmed_init_re_points_every_registration_and_the_node_keeps_its_key() {
         "init left registrations under the old directory: {moved:?}"
     );
     assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
+    assert_signed_by(&app_root, &node_fingerprint);
 
     // What the node's start verifies first, and the doctor.
     let verified = ryeos_node::init::verify_init_completion(&app_root);
@@ -337,4 +389,49 @@ fn a_confirmed_init_re_points_every_registration_and_the_node_keeps_its_key() {
         &["node", "doctor", "--app-root", text(&app_root), "--json"],
     );
     assert!(doctor.status.success(), "{}", printed(&doctor));
+}
+
+#[test]
+fn a_registration_signed_by_another_key_is_replaced_by_the_confirmed_init() {
+    let dir = tempfile::tempdir().unwrap();
+    let app_root = dir.path().join("node");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+
+    let first = report(&init(&app_root, &home, None));
+    let holder = first["user_key_fingerprint"].as_str().unwrap().to_owned();
+    let node_fingerprint = fingerprint_of_key(&app_root);
+    // One registration signed by a key that is not the node's own, naming the
+    // old directory like the rest.
+    let stranger = lillux::crypto::generate_signing_key();
+    let planted_names = plant_old_registrations(&app_root, Some(("core", &stranger)));
+    assert!(
+        planted_names.iter().any(|name| name == "core.yaml"),
+        "{planted_names:?}"
+    );
+    let (planted_signer, _) = registration_signer(&app_root.join(".ryeos/node/bundles/core.yaml"));
+    assert_ne!(
+        planted_signer, node_fingerprint,
+        "the plant is another key's"
+    );
+    drop_scope(&app_root, &holder);
+
+    let shown = report(&init(&app_root, &home, None));
+    let digest = shown["first_holder_scope_additions"]["confirmation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let confirmed = init(&app_root, &home, Some(&digest));
+    // The reinstall replaces it: no registration is left signed as if it were
+    // the node's own, or by another key, and none names the old directory.
+    assert!(confirmed.status.success(), "{}", printed(&confirmed));
+    assert_signed_by(&app_root, &node_fingerprint);
+    assert!(
+        registration_paths(&app_root)
+            .iter()
+            .all(|path| path.contains("/.ryeos/")),
+        "{:?}",
+        registration_paths(&app_root)
+    );
+    assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
 }
