@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T08:50:16Z:116695630a6c43ac44c9f4b6a02b370e1bbcc8255f4aa63f870393560fa9447d:ed25519.GFdlr3jDVgPU2Xy0UF92Ai6rO89H/1Ezd1Wmqq8qGSqngrWwdOFNj4IxOiOVOsE97/NAPU9piD08h/ws6gRZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T06:02:40Z:142f1dd808a556a7c6623bc9c458bce8a399e2bf43bd1c7b056a4a78509db8c6:ed25519.InymHVDcEerH/dpfHDLotYxa6py07XVwFcqpU1bI+TgD0c1RgwlpTvBP5ktZpf6WQDbZ5h4Lxa0MY7Fpce0FDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -242,10 +242,12 @@ if ((rc == 0)); then
     entries="$(field tree_entries)"
     uploaded="$(field blobs_uploaded)"
     skipped="$(field blobs_skipped)"
-    if [[ "$entries" == 2 && "$skipped" == 0 && "$uploaded" =~ ^[0-9]+$ && "$uploaded" -ge 2 ]]; then
-        pass "claim 1: node 2 received a tree of $entries files, $uploaded blobs and objects uploaded and $skipped already held: the strict push left nothing behind"
+    objects_up="$(field objects_uploaded)"
+    objects_skipped="$(field objects_skipped)"
+    if [[ "$entries" == 2 && "$uploaded" == 2 && "$skipped" == 0 && "$objects_skipped" == 0 && "$objects_up" =~ ^[0-9]+$ && "$objects_up" -ge 1 ]]; then
+        pass "claim 1: node 2 received a tree of $entries files: $uploaded blobs and $objects_up objects uploaded, $skipped blobs and $objects_skipped objects already held: the strict push left nothing behind"
     else
-        fail_check "claim 1: tree_entries=$entries blobs_uploaded=$uploaded blobs_skipped=$skipped, want 2 files, at least 2 uploaded and 0 already held"
+        fail_check "claim 1: tree_entries=$entries blobs_uploaded=$uploaded blobs_skipped=$skipped objects_uploaded=$objects_up objects_skipped=$objects_skipped, want 2 files, exactly 2 blobs uploaded, at least 1 object uploaded and nothing already held"
     fi
     snapshot="$(field snapshot_hash)"
     tree="$(field tree_hash)"
