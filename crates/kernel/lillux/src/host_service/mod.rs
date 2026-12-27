@@ -153,18 +153,22 @@ pub fn provision_host_service(
     }
     // A kernel whose AppArmor restricts user namespaces refuses the daemon's
     // sandbox without a profile for its image; the profile goes in before the
-    // service exists and is never a reason to touch the sysctl.
+    // service exists, comes out again if the service is not set up, and is
+    // never a reason to touch the sysctl.
+    let publish = || match manager {
+        HostServiceManager::Runit => runit::provision(name, launch),
+        HostServiceManager::Systemd => systemd::provision(name, launch, policy),
+    };
     if apparmor::mediates_userns() {
-        apparmor::install_userns_profile(
+        apparmor::with_userns_profile(
             std::path::Path::new(apparmor::POLICY_DIRECTORY),
             &apparmor::root_profile_loader(),
             name,
             &launch.executable,
-        )?;
-    }
-    match manager {
-        HostServiceManager::Runit => runit::provision(name, launch),
-        HostServiceManager::Systemd => systemd::provision(name, launch, policy),
+            publish,
+        )
+    } else {
+        publish()
     }
 }
 

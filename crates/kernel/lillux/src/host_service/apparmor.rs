@@ -163,7 +163,7 @@ mod install;
 
 pub use install::{
     POLICY_DIRECTORY, ProfileLoader, ProfilePolicyRefusal, install_userns_profile, mediates_userns,
-    remove_userns_profile, root_profile_loader,
+    remove_userns_profile, root_profile_loader, with_userns_profile,
 };
 
 #[cfg(test)]

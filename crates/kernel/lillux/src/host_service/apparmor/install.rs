@@ -21,11 +21,19 @@ use super::{SERVICE_LINE_PREFIX, UsernsProfile};
 pub const POLICY_DIRECTORY: &str = "/etc/apparmor.d";
 const FAMILY_PREFIX: &str = "ryeos-userns-";
 const MEDIATION_FEATURE: &str = "/sys/kernel/security/apparmor/features/namespaces/userns_create";
+const APPARMOR_DIRECTORY: &str = "/sys/kernel/security/apparmor";
+/// The lock target; the lock helper keeps it as the dot-named `.ryeos-userns.lock`
+/// beside the policy files, which the boot loader skips.
+const LOCK_FILE: &str = "ryeos-userns";
 const APPARMOR_PARSER: &str = "/usr/sbin/apparmor_parser";
 const MAXIMUM_SERVICE_NAME: usize = 128;
 
 /// Loads and unloads profile files into the kernel.
 pub trait ProfileLoader {
+    /// Whether this host can load and unload profiles at all. When it cannot
+    /// (AppArmor is gone or `apparmor_parser` is not installed), nothing is
+    /// loaded, so removing a profile file skips the unload.
+    fn available(&self) -> bool;
     /// Load or replace the profile in `file`.
     fn load(&self, file: &Path) -> Result<()>;
     /// Remove the profile in `file` from the kernel.
@@ -37,6 +45,9 @@ pub trait ProfileLoader {
 pub fn root_profile_loader() -> impl ProfileLoader {
     struct Parser;
     impl ProfileLoader for Parser {
+        fn available(&self) -> bool {
+            Path::new(APPARMOR_DIRECTORY).exists() && Path::new(APPARMOR_PARSER).exists()
+        }
         fn load(&self, file: &Path) -> Result<()> {
             let file = file.to_string_lossy();
             super::super::systemd::run_root_tool(
@@ -194,7 +205,9 @@ fn drop_line(held: &Held, service: &str, loader: &dyn ProfileLoader) -> Result<(
     let mut left = held.services.clone();
     left.remove(service);
     if left.is_empty() {
-        loader.unload(&held.file)?;
+        if loader.available() {
+            loader.unload(&held.file)?;
+        }
         std::fs::remove_file(&held.file)?;
         Ok(())
     } else {
@@ -205,7 +218,7 @@ fn drop_line(held: &Held, service: &str, loader: &dyn ProfileLoader) -> Result<(
 /// Make the profile for `daemon` carry `service`'s line, loaded, and take the
 /// service's line out of any profile for another daemon path (an upgrade that
 /// moved the image). Does nothing when the text is already right.
-pub fn install_userns_profile(
+fn install_locked(
     directory: &Path,
     loader: &dyn ProfileLoader,
     service: &str,
@@ -245,11 +258,7 @@ pub fn install_userns_profile(
 
 /// Take `service`'s line out of every profile that holds it, unloading and
 /// deleting a profile only when its last line goes. Nothing held is `Ok`.
-pub fn remove_userns_profile(
-    directory: &Path,
-    loader: &dyn ProfileLoader,
-    service: &str,
-) -> Result<()> {
+fn remove_locked(directory: &Path, loader: &dyn ProfileLoader, service: &str) -> Result<()> {
     validate_service(service)?;
     for held in scan(directory)?
         .iter()
@@ -258,4 +267,57 @@ pub fn remove_userns_profile(
         drop_line(held, service, loader)?;
     }
     Ok(())
+}
+
+/// Hold the policy directory's lock across one scan-and-write, so two setups
+/// of one image never lose each other's line. The lock file is dot-named, so
+/// the boot loader skips it.
+fn locked<T>(directory: &Path, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    crate::locks::with_exclusive_file_lock(&directory.join(LOCK_FILE), operation)
+}
+
+/// Make the profile for `daemon` carry `service`'s line, loaded, and take the
+/// service's line out of any profile for another daemon path (an upgrade that
+/// moved the image). Does nothing when the text is already right.
+pub fn install_userns_profile(
+    directory: &Path,
+    loader: &dyn ProfileLoader,
+    service: &str,
+    daemon: &Path,
+) -> Result<()> {
+    validate_service(service)?;
+    locked(directory, || {
+        install_locked(directory, loader, service, daemon)
+    })
+}
+
+/// Take `service`'s line out of every profile that holds it, unloading and
+/// deleting a profile only when its last line goes. Nothing held, or no policy
+/// directory, is `Ok`.
+pub fn remove_userns_profile(
+    directory: &Path,
+    loader: &dyn ProfileLoader,
+    service: &str,
+) -> Result<()> {
+    validate_service(service)?;
+    if !directory.exists() {
+        return Ok(());
+    }
+    locked(directory, || remove_locked(directory, loader, service))
+}
+
+/// Install the profile, then run `provision`; when it fails the service's line
+/// is taken out again (with the same last-line rule) and the first error is
+/// returned, so the grant never outlives a service that was never set up.
+pub fn with_userns_profile(
+    directory: &Path,
+    loader: &dyn ProfileLoader,
+    service: &str,
+    daemon: &Path,
+    provision: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    install_userns_profile(directory, loader, service, daemon)?;
+    provision().inspect_err(|_| {
+        let _ = remove_userns_profile(directory, loader, service);
+    })
 }

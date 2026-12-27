@@ -35,9 +35,13 @@ impl Drop for Scratch {
 struct Recording {
     calls: RefCell<Vec<String>>,
     fail_load: bool,
+    unavailable: bool,
 }
 
 impl ProfileLoader for Recording {
+    fn available(&self) -> bool {
+        !self.unavailable
+    }
     fn load(&self, file: &Path) -> Result<()> {
         self.calls.borrow_mut().push(format!(
             "load {}",
@@ -49,6 +53,9 @@ impl ProfileLoader for Recording {
         Ok(())
     }
     fn unload(&self, file: &Path) -> Result<()> {
+        if self.unavailable {
+            bail!("apparmor_parser is not available");
+        }
         self.calls.borrow_mut().push(format!(
             "unload {}",
             file.file_name().unwrap().to_string_lossy()
@@ -61,6 +68,7 @@ fn files(policy: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(policy)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.ends_with(".lock"))
         .collect();
     names.sort();
     names
@@ -273,4 +281,111 @@ fn the_verdict_type_is_still_reachable_from_the_module() {
         super::userns_verdict(Ok(()), false),
         UsernsVerdict::Permitted
     );
+}
+
+#[test]
+fn a_provision_that_fails_after_the_install_takes_its_line_out_again() {
+    let scratch = Scratch::new("rollback");
+    let daemon = scratch.daemon("ryeosd");
+    let loader = Recording::default();
+    install_userns_profile(&scratch.policy(), &loader, "ryeos-aaa", &daemon).unwrap();
+    let name = UsernsProfile::for_daemon(&daemon)
+        .unwrap()
+        .name()
+        .to_owned();
+    let error = with_userns_profile(&scratch.policy(), &loader, "ryeos-bbb", &daemon, || {
+        bail!("the manager refused")
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), "the manager refused");
+    let text = std::fs::read_to_string(scratch.policy().join(&name)).unwrap();
+    assert!(text.contains("ryeos-aaa") && !text.contains("ryeos-bbb"));
+
+    let alone = Scratch::new("rollback-alone");
+    let daemon = alone.daemon("ryeosd");
+    assert!(
+        with_userns_profile(&alone.policy(), &loader, "ryeos-ccc", &daemon, || {
+            bail!("the manager refused")
+        })
+        .is_err()
+    );
+    assert!(files(&alone.policy()).is_empty());
+}
+
+#[test]
+fn a_provision_that_succeeds_keeps_its_line() {
+    let scratch = Scratch::new("kept-line");
+    let daemon = scratch.daemon("ryeosd");
+    let loader = Recording::default();
+    with_userns_profile(&scratch.policy(), &loader, "ryeos-aaa", &daemon, || Ok(())).unwrap();
+    assert_eq!(files(&scratch.policy()).len(), 1);
+}
+
+#[test]
+fn retire_on_a_host_without_apparmor_still_removes_the_file_and_skips_the_unload() {
+    let scratch = Scratch::new("gone");
+    let daemon = scratch.daemon("ryeosd");
+    install_userns_profile(
+        &scratch.policy(),
+        &Recording::default(),
+        "ryeos-aaa",
+        &daemon,
+    )
+    .unwrap();
+    let gone = Recording {
+        unavailable: true,
+        ..Recording::default()
+    };
+    remove_userns_profile(&scratch.policy(), &gone, "ryeos-aaa").unwrap();
+    assert!(files(&scratch.policy()).is_empty());
+    assert!(gone.calls.borrow().is_empty());
+}
+
+struct Sharing(std::sync::Mutex<Vec<String>>);
+
+impl ProfileLoader for Sharing {
+    fn available(&self) -> bool {
+        true
+    }
+    fn load(&self, file: &Path) -> Result<()> {
+        // A slow load widens the window in which an unlocked second install
+        // would read the old file.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        self.0
+            .lock()
+            .unwrap()
+            .push(file.to_string_lossy().into_owned());
+        Ok(())
+    }
+    fn unload(&self, _file: &Path) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn two_installs_at_once_on_one_image_both_keep_their_lines() {
+    let scratch = Scratch::new("race");
+    let daemon = scratch.daemon("ryeosd");
+    let policy = scratch.policy();
+    let loader = Sharing(std::sync::Mutex::new(Vec::new()));
+    std::thread::scope(|scope| {
+        for service in ["ryeos-aaa", "ryeos-bbb", "ryeos-ccc", "ryeos-ddd"] {
+            let (policy, loader, daemon) = (&policy, &loader, &daemon);
+            scope.spawn(move || {
+                install_userns_profile(policy, loader, service, daemon).unwrap();
+            });
+        }
+    });
+    let name = UsernsProfile::for_daemon(&daemon)
+        .unwrap()
+        .name()
+        .to_owned();
+    let text = std::fs::read_to_string(policy.join(&name)).unwrap();
+    for service in ["ryeos-aaa", "ryeos-bbb", "ryeos-ccc", "ryeos-ddd"] {
+        assert!(
+            text.contains(&format!("# ryeos-host-service: {service}\n")),
+            "{text}"
+        );
+    }
+    assert_eq!(files(&policy), [name]);
 }
