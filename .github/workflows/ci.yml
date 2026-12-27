@@ -4022,6 +4022,48 @@ jobs:
           sudo -n chown nobody:nogroup /var/log/lillux-host-service
           stat -c '%n %U:%G %a' /var/log/lillux-host-service
 
+      # Ubuntu 24.04 and 26.04 runners restrict unprivileged user namespaces
+      # (kernel.apparmor_restrict_unprivileged_userns=1). A throwaway image at a
+      # root-owned path installs its own profile through the writer host setup
+      # uses, then shows, as the unprivileged runner user: before the profile a
+      # forked child cannot create a user namespace; with it the forked child
+      # can and a program the image execs cannot; an image at another path (the
+      # red twin) still cannot; after retire the profile is gone and the child
+      # cannot again.
+      - name: User namespace profile on a restricted host
+        if: ${{ inputs.host_service_plant != 'wrong-log-owner' }}
+        run: |
+          set -euo pipefail
+          echo "kernel: $(uname -r)"
+          restricted="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)"
+          echo "kernel.apparmor_restrict_unprivileged_userns: $restricted"
+          [ "$restricted" = 1 ] || { echo "this runner does not restrict user namespaces: nothing to prove" >&2; exit 1; }
+          [ -e /sys/kernel/security/apparmor/features/namespaces/userns_create ] || { echo "AppArmor does not mediate user namespace creation here" >&2; exit 1; }
+          cargo build -p lillux --example userns_profile_smoke
+          for name in userns-smoke userns-twin; do
+            sudo -n install -o root -g root -m 0755 target/debug/examples/userns_profile_smoke "$RYEOS_SMOKE_PREFIX/bin/$name"
+          done
+          smoke="$RYEOS_SMOKE_PREFIX/bin/userns-smoke"
+          twin="$RYEOS_SMOKE_PREFIX/bin/userns-twin"
+          echo "== before the profile"
+          "$smoke" check | tee /tmp/before.txt
+          grep -q '^forked child: refused' /tmp/before.txt
+          sudo -n "$smoke" install ryeos-ci-smoke
+          ls -l /etc/apparmor.d/ryeos-userns-*
+          cat /etc/apparmor.d/ryeos-userns-*
+          echo "== the profiled image"
+          "$smoke" check | tee /tmp/with.txt
+          grep -q '^forked child: created a user namespace' /tmp/with.txt
+          grep -q "^exec'd program: refused" /tmp/with.txt
+          echo "== red twin: an image at another path"
+          "$twin" check | tee /tmp/twin.txt
+          grep -q '^forked child: refused' /tmp/twin.txt
+          sudo -n "$smoke" remove ryeos-ci-smoke
+          if ls /etc/apparmor.d/ryeos-userns-* 2>/dev/null; then echo "retire left the profile" >&2; exit 1; fi
+          echo "== after remove"
+          "$smoke" check | tee /tmp/after.txt
+          grep -q '^forked child: refused' /tmp/after.txt
+
       - name: Set up, start, check and retire a host service
         env:
           PLANT: ${{ inputs.host_service_plant }}
@@ -4052,6 +4094,9 @@ jobs:
             exit 0
           fi
           timeout 120 "${setup[@]}"
+          # Host setup wrote the daemon image's user namespace profile and
+          # recorded this service in it.
+          grep -h '^# ryeos-host-service: ryeos-' /etc/apparmor.d/ryeos-userns-*
           stat -c '%n %U:%G %a' /var/log/lillux-host-service /var/log/lillux-host-service/*
           timeout 60 ryeos start
           deadline=$((SECONDS + 60))
@@ -4062,6 +4107,9 @@ jobs:
           timeout 60 ryeos node doctor
           timeout 60 ryeos stop
           timeout 60 ryeos node host retire --confirm
+          if ls /etc/apparmor.d/ryeos-userns-* 2>/dev/null; then
+            echo "retire left the user namespace profile" >&2; exit 1
+          fi
           leftover="$(ls -A /var/log/lillux-host-service 2>/dev/null || true)"
           if [ -n "$leftover" ]; then
             echo "retire left service log directories: $leftover" >&2; exit 1
