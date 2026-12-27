@@ -5,9 +5,9 @@
 //! The pushed items are signed by the project's operator. A seat bound to the
 //! applied project opens the Surface through the presentation's open-surface
 //! operation, and the held descriptor shows that the receiver compiled the
-//! travelled items as project-authored: the good view is held with its source
-//! marked `project_authored`, and a view whose source lies outside the
-//! receiver's list of read services comes back degraded with its refusal code.
+//! travelled items under its own bounds: both views are trusted project
+//! items, the view whose read source is listed keeps it, and the view whose
+//! source lies outside the receiver's list of read services keeps none.
 
 use crate::project_apply;
 use crate::project_push;
@@ -187,13 +187,32 @@ async fn a_pushed_project_surface_compiles_on_the_receiver_as_project_authored()
             .is_some_and(|items| items.iter().any(|item| item == GOOD_VIEW)),
         "the compiled Surface names {GOOD_VIEW}: {shown}"
     );
+    // Each travelled item is read from the project space as a trusted project
+    // item of the operator who signed it.
+    let presentation = &held["presentation"];
+    let surface = &presentation["definition"]["surface"]["authorship"];
     anyhow::ensure!(
-        shown.contains("\"project_authored\":true"),
-        "the travelled view's source is compiled as project-authored: {shown}"
+        surface["space"] == "project" && surface["trust_class"] == "trusted_project",
+        "the Surface is a trusted project item: {shown}"
+    );
+    let views = &presentation["views"];
+    for view in [GOOD_VIEW, PLANTED_VIEW] {
+        let authorship = &views[view]["authorship"];
+        anyhow::ensure!(
+            authorship["space"] == "project" && authorship["trust_class"] == "trusted_project",
+            "{view} is a trusted project item: {shown}"
+        );
+    }
+    // The receiver's own bounds apply: the view whose read source the node
+    // does not list keeps none of it, and the listed one keeps its source.
+    anyhow::ensure!(
+        views[GOOD_VIEW]["sources"]["default"]["ref"] == "service:ui/ryeos-ui/field/project",
+        "the listed source stays on {GOOD_VIEW}: {shown}"
     );
     anyhow::ensure!(
-        shown.contains("project_authored_source_outside_ceiling") && shown.contains(PLANTED_VIEW),
-        "the view planted past the source ceiling comes back degraded with its code: {shown}"
+        views[PLANTED_VIEW]["sources"] == json!({})
+            && views[PLANTED_VIEW]["authorship"]["source_refs"] == json!([]),
+        "{PLANTED_VIEW} keeps no source past the node's list: {shown}"
     );
     Ok(())
 }
