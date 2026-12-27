@@ -141,6 +141,7 @@ async fn admission_claim_writes_authorized_key_and_rejects_reuse() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     let token = "test-admission-token";
     write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
     let claimant = lillux::crypto::Ed25519SigningKey::generate();
@@ -577,6 +578,7 @@ async fn unknown_spent_and_expired_tokens_get_the_same_refusal() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     write_admission_token_file(&state, "spent-token", PUSH_SCOPES, None, 600);
     write_admission_token_file_with_issued_at(
         &state,
@@ -722,6 +724,7 @@ async fn a_local_claim_built_from_a_minted_token_is_admitted_and_a_reuse_or_anot
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     let audience = state.identity.principal_id();
     let claimant = lillux::crypto::Ed25519SigningKey::generate();
     write_local_client_token_file(&state, "local-claim-token", PUSH_SCOPES);
@@ -980,6 +983,7 @@ async fn admission_claim_concurrent_claims_with_different_keys_admit_exactly_one
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     let token = "test-admission-token-race";
     write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
     let first_key = lillux::crypto::Ed25519SigningKey::generate();
@@ -1175,6 +1179,7 @@ async fn principal_token_requires_principal_and_node_cosignature() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     write_class_token(&state, &PRINCIPAL_TOKEN, 5);
     let token = PRINCIPAL_TOKEN.token;
     let (toml, _) = token_file_paths(&state, token);
@@ -1450,6 +1455,7 @@ async fn local_client_token_admits_a_local_client_grant_without_origin_site() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     let local = ClassFixture {
         token: "local-client-token",
         class: "local_client",
@@ -1557,6 +1563,7 @@ async fn a_claim_with_custody_records_it_and_the_role_capability_is_usable() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     let token = "custody-token";
     write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
     let claimant = lillux::crypto::Ed25519SigningKey::generate();
