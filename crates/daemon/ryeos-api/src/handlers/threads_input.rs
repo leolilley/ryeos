@@ -866,8 +866,13 @@ pub async fn handle(
                     &ctx.fingerprint,
                     act,
                 )
-                .map_err(|error| {
-                    HandlerError::Internal(format!("record the queued act: {error:#}"))
+                .map_err(|error| match error.downcast::<HandlerError>() {
+                    // A refusal the record named (an unrecorded grant, an
+                    // unreadable log) is the answer, not a fault.
+                    Ok(refusal) => refusal,
+                    Err(error) => {
+                        HandlerError::Internal(format!("record the queued act: {error:#}"))
+                    }
                 })?;
                 let pending = match state.live_input.enqueue(
                     &detail.thread_id,

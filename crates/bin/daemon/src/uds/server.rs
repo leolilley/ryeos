@@ -3612,6 +3612,76 @@ mod tests {
         assert_eq!(again[0].queued_chain_seq, Some(2));
     }
 
+    /// The refusal `record_queued` answered, as its stable code and status.
+    fn refusal_of(error: anyhow::Error) -> (String, u16) {
+        match error.downcast::<ryeos_app::handler_error::HandlerError>() {
+            Ok(ryeos_app::handler_error::HandlerError::Structured { code, status, .. }) => {
+                (code, status)
+            }
+            other => panic!("not a typed refusal: {other:?}"),
+        }
+    }
+
+    fn queued_events(state: &AppState, chain: &str) -> usize {
+        let wanted = [ryeos_state::event_types::ACT_QUEUED.to_owned()];
+        state
+            .state_store
+            .replay_events_of_types(chain, None, None, 50, 1 << 20, Some(&wanted))
+            .unwrap()
+            .events
+            .len()
+    }
+
+    #[test]
+    fn a_valid_grant_the_log_does_not_hold_cannot_queue_an_act() {
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-unlogged";
+        // The grant file is valid and current; nothing issued it into the log.
+        let key = ryeos_app::test_support_grants::register_granted_key(
+            &state,
+            0x57,
+            &["ryeos.act.thread.followup".to_owned()],
+        );
+        create_running_directive_thread(&state, thread_id);
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        let error = record_queued(&state, &chain, thread_id, &key, QueuedActKind::Followup)
+            .expect_err("an unlogged grant must not queue an act");
+        assert_eq!(
+            refusal_of(error),
+            ("queued_act_grant_unrecorded".to_owned(), 409)
+        );
+        assert_eq!(queued_events(&state, &chain), 0);
+    }
+
+    #[test]
+    fn an_authority_log_that_cannot_be_read_is_unavailable_not_a_refusal_of_the_grant() {
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-log-unreadable";
+        let key = queued_followup(&state, 0x58, thread_id).0;
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        // The log's directory becomes a plain file: it cannot be read.
+        let log_dir = ryeos_node_runtime::authority_log::authority_log_dir(&state.config.app_root);
+        std::fs::remove_dir_all(&log_dir).unwrap();
+        std::fs::write(&log_dir, b"not a directory").unwrap();
+        let before = queued_events(&state, &chain);
+        let error = record_queued(&state, &chain, thread_id, &key, QueuedActKind::Followup)
+            .expect_err("an unreadable log must not queue an act");
+        assert_eq!(refusal_of(error), ("authority_unavailable".to_owned(), 503));
+        assert_eq!(queued_events(&state, &chain), before);
+    }
+
     #[test]
     fn a_queued_act_with_no_staging_left_gets_one_queue_lost_outcome_and_is_never_delivered() {
         use ryeos_app::queued_acts::{

@@ -273,17 +273,52 @@ fn owner_read(inputs: &LaunchInputs) -> OwnerRead {
     }
 }
 
-/// The digest, log sequence and envelope hash of the acting key's grant.
+/// Code of the refusal for an acting key whose grant file is valid but absent
+/// from the node's authority log: the node was set up before the log, or the
+/// log lost it.
+pub const QUEUED_ACT_GRANT_UNRECORDED: &str = "queued_act_grant_unrecorded";
+
+/// Code of the refusal when the node cannot read what it needs to pin the
+/// grant. Nothing is written.
+pub const QUEUED_ACT_AUTHORITY_UNAVAILABLE: &str = "authority_unavailable";
+
+fn unavailable(what: &str, error: impl std::fmt::Display) -> anyhow::Error {
+    typed(
+        QUEUED_ACT_AUTHORITY_UNAVAILABLE,
+        503,
+        format!("{what}: {error:#}"),
+    )
+}
+
+fn typed(code: &str, status: u16, message: String) -> anyhow::Error {
+    crate::handler_error::typed_refusal(code, status, message).into()
+}
+
+/// The digest, log sequence and envelope hash of the acting key's grant. A log
+/// that cannot be read is `authority_unavailable`; a log that reads and holds
+/// no entry for the grant refuses `queued_act_grant_unrecorded`.
 fn pinned_grant(state: &AppState, acting_principal: &str) -> Result<(String, u64, String)> {
     let fingerprint = acting_principal
         .strip_prefix("fp:")
         .unwrap_or(acting_principal);
-    let digest = grant_digest(state, fingerprint)?
+    let digest = grant_digest(state, fingerprint)
+        .map_err(|error| unavailable("read the acting key's grant", error))?
         .ok_or_else(|| anyhow!("the acting key holds no current grant to queue an act on"))?;
-    let log = authority_log(state)?;
+    let log = authority_log(state).map_err(|error| unavailable("open the authority log", error))?;
     let (seq, hash) = log
-        .grant_position(&digest)?
-        .ok_or_else(|| anyhow!("the authority log holds no position for the acting key's grant"))?;
+        .grant_position(&digest)
+        .map_err(|error| unavailable("read the authority log", error))?
+        .ok_or_else(|| {
+            typed(
+                QUEUED_ACT_GRANT_UNRECORDED,
+                409,
+                format!(
+                    "the acting key's grant {digest} is not in the node's authority log, so an act \
+                     cannot be queued on it; the node was set up before the log or the log lost it. \
+                     Re-run `ryeos init` as the holder to record it"
+                ),
+            )
+        })?;
     Ok((digest, seq, hash))
 }
 
