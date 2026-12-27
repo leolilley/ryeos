@@ -11,7 +11,7 @@ use std::process::Output;
 
 use serde_json::Value;
 
-const SCOPE: &str = "ryeos.offline.node.registrations.reissue";
+use super::renamed_node_e2e::before_the_log;
 
 fn ryeos(app_root: &Path, home: &Path, args: &[&str]) -> Output {
     std::process::Command::new(common::ryeos_binary())
@@ -79,43 +79,6 @@ fn report(output: &Output) -> Value {
     assert!(output.status.success(), "init failed: {}", printed(output));
     serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|error| panic!("init printed no JSON ({error}): {}", printed(output)))
-}
-
-/// The holder's grant as a node set up before the command existed wrote it:
-/// every capability but that command's.
-fn drop_scope(app_root: &Path, holder: &str) {
-    let node = ryeos_node_runtime::identity::NodeIdentity::load(
-        &app_root.join(".ryeos/node/identity/private_key.pem"),
-    )
-    .expect("the node's identity");
-    let keys = app_root.join(".ryeos/node/auth/authorized_keys");
-    let grant =
-        ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(holder, &keys, &node)
-            .unwrap()
-            .expect("the first holder's grant");
-    let mut content = grant.content.clone();
-    content.capabilities.retain(|entry| entry.name != SCOPE);
-    assert_ne!(content.capabilities.len(), grant.content.capabilities.len());
-    ryeos_node_runtime::identity::write_authorized_key_toml(
-        &keys,
-        holder,
-        &base64::Engine::encode(
-            &base64::engine::general_purpose::STANDARD,
-            grant.public_key.raw_bytes(),
-        ),
-        &content,
-        &grant.created_at,
-        &ryeos_node_runtime::identity::GrantTerms {
-            expires_at: grant.expires_at,
-            authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
-                holder, None,
-            ),
-            issued: grant.issued.clone(),
-        },
-        node.signing_key(),
-        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
-    )
-    .unwrap();
 }
 
 /// The registrations as a node set up before the rename wrote them: each
@@ -331,13 +294,12 @@ fn a_confirmed_init_re_points_every_registration_and_the_node_keeps_its_key() {
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
 
-    let first = report(&init(&app_root, &home, None));
-    let holder = first["user_key_fingerprint"].as_str().unwrap().to_owned();
+    report(&init(&app_root, &home, None));
     let node_fingerprint = fingerprint_of_key(&app_root);
     // The node as it stood before the rename: registrations naming `.ai`, and
-    // a grant the first holder's top-up still has to complete.
+    // a node with no authority log yet, which the first holder's init records.
     plant_old_registrations(&app_root, None);
-    drop_scope(&app_root, &holder);
+    before_the_log(&app_root);
     // The directory is `.ryeos` again after the by-hand rename; what makes the
     // node one from before the rename is that its registrations still name
     // `.ai/`, as the planted ones do.
@@ -398,8 +360,7 @@ fn a_registration_signed_by_another_key_is_replaced_by_the_confirmed_init() {
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
 
-    let first = report(&init(&app_root, &home, None));
-    let holder = first["user_key_fingerprint"].as_str().unwrap().to_owned();
+    report(&init(&app_root, &home, None));
     let node_fingerprint = fingerprint_of_key(&app_root);
     // One registration signed by a key that is not the node's own, naming the
     // old directory like the rest.
@@ -414,7 +375,7 @@ fn a_registration_signed_by_another_key_is_replaced_by_the_confirmed_init() {
         planted_signer, node_fingerprint,
         "the plant is another key's"
     );
-    drop_scope(&app_root, &holder);
+    before_the_log(&app_root);
 
     let shown = report(&init(&app_root, &home, None));
     let digest = shown["first_holder_scope_additions"]["confirmation"]

@@ -71,6 +71,44 @@ fn write_public_routes(
     write_public_routes_with_cap(state_path, node, names, 1_048_576)
 }
 
+/// Replace the `public_routes` section of the stopped node the way its
+/// operator does: a signed policy-apply request the node judges and applies,
+/// which logs the section and seals the completion over it.
+fn apply_public_routes(
+    state_path: &Path,
+    operator: &Ed25519SigningKey,
+    names: &[&str],
+) -> anyhow::Result<()> {
+    let set: Vec<(&str, Option<u64>, u32)> =
+        names.iter().map(|id| (*id, Some(1_048_576), 4)).collect();
+    let remove: Vec<&str> = [ROUTE_ID]
+        .into_iter()
+        .filter(|id| !names.contains(id))
+        .collect();
+    let policy =
+        common::public_routes::edited_public_routes_body(state_path, &set, &remove)?.into_bytes();
+    let pinned = ryeos_node::offline_operation::handlers::prospective_policy_apply_digest(
+        state_path,
+        "public_routes",
+        &policy,
+    )?;
+    ryeos_node::offline_operation::apply_local(
+        state_path,
+        &ryeos_node::offline_operation::BareHost,
+        operator,
+        ryeos_node::offline_operation::LocalDraft {
+            operation: "node.policy-apply".to_owned(),
+            arguments: json!({ "section": "public_routes" }),
+            inputs: std::collections::BTreeMap::from([("policy".to_owned(), policy)]),
+            expected_result: std::collections::BTreeMap::from([(
+                "policy_generation".to_owned(),
+                pinned,
+            )]),
+        },
+    )?;
+    Ok(())
+}
+
 struct Answer {
     status: u16,
     headers: Vec<(String, String)>,
@@ -128,7 +166,7 @@ fn doctor_row(h: &DaemonHarness) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_public_route_the_policy_stops_naming_is_not_served_and_the_node_says_so() {
-    let (mut h, fixture): (DaemonHarness, FastFixture) = DaemonHarness::start_fast_with(
+    let (mut h, _fixture): (DaemonHarness, FastFixture) = DaemonHarness::start_fast_with(
         |state_path, _, fixture| {
             register_config_fixture_bundle(state_path, "fixture-public-page", fixture, |root| {
                 plant_public_route(root, &fixture.publisher)
@@ -149,9 +187,12 @@ async fn a_public_route_the_policy_stops_naming_is_not_served_and_the_node_says_
     // The policy stops naming it; the stopped node is resealed over the new
     // policy and restarts.
     h.kill_daemon().await.expect("stop the daemon");
-    write_public_routes(&h.state_path, &fixture.node, &[]).expect("apply the new policy");
-    common::fast_fixture::seal_initialized_state(&h.state_path)
-        .expect("seal the node over the new policy");
+    apply_public_routes(
+        &h.state_path,
+        &h.user_key.clone().expect("operator key"),
+        &[],
+    )
+    .expect("apply the new policy");
     h.respawn_with(|_| {})
         .await
         .expect("the node starts without the route");
