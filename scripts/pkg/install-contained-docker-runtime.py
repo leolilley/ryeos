@@ -21,14 +21,14 @@ import tempfile
 RUNTIME = "ryeos-contained"
 
 
-def merge_config(existing, executable, runc):
+def merge_config(existing, executable, runc, runc_sha256):
     if not isinstance(existing, dict):
         raise ValueError("Docker configuration must be an object")
     result = dict(existing)
     runtimes = result.get("runtimes", {})
     if not isinstance(runtimes, dict):
         raise ValueError("Docker runtimes must be an object")
-    runtime = {"path": str(executable), "runtimeArgs": ["docker-runtime", "--runc", str(runc), "--"]}
+    runtime = {"path": str(executable), "runtimeArgs": ["docker-runtime", "--runc", str(runc), "--runc-sha256", "sha256:" + runc_sha256, "--"]}
     if RUNTIME in runtimes and runtimes[RUNTIME] != runtime:
         raise ValueError("ryeos-contained is already registered differently; explicit runtime migration is required")
     result["runtimes"] = dict(runtimes, **{RUNTIME: runtime})
@@ -95,6 +95,13 @@ def require_executable(path):
                     or metadata.st_nlink != 1 or metadata.st_mode & 0o022
                     or not metadata.st_mode & 0o111):
                 raise ValueError(f"unsafe installed executable: {path}")
+            digest = hashlib.sha256()
+            while True:
+                chunk = os.read(descriptor, 1048576)
+                if not chunk:
+                    break
+                digest.update(chunk)
+            return digest.hexdigest()
         finally:
             os.close(descriptor)
     finally:
@@ -114,7 +121,7 @@ def main():
         raise ValueError("installation requires administrator authority")
     if not re.fullmatch(r"[0-9a-f]{64}", args.sha256):
         raise ValueError("--sha256 must pin the exact adapter bytes")
-    require_executable(args.runc)
+    runc_sha256 = require_executable(args.runc)
     require_executable(args.dockerd)
     # Cargo hard-links target/debug/<binary> to its deps artifact. This is an
     # untrusted input snapshot: authenticate the bytes below, then copy those
@@ -135,7 +142,7 @@ def main():
         existing = json.loads(original, object_pairs_hook=unique_object) if original is not None else {}
         installation = Path("/usr/lib/ryeos/contained-oci") / args.sha256
         executable = installation / "ryeos-lillux-oci-hook"
-        merged = merge_config(existing, executable, args.runc)
+        merged = merge_config(existing, executable, args.runc, runc_sha256)
 
         installed_parent = protected_directory(installation, create=True)
         try:

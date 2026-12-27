@@ -66,6 +66,7 @@ pub mod guest_runtime_upload;
 pub mod handler_context;
 pub mod handler_error;
 pub mod host_access;
+pub mod host_id_map_tool_record;
 pub mod hosted_candidate_result;
 pub mod hosted_operation;
 pub mod ignore;

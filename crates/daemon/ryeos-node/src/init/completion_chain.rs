@@ -37,13 +37,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::apply_authority::{self, Acceptance, Authority};
-use crate::init::reissue_completion::REISSUE_OPERATION;
 use crate::init::update_proof::{
     GrantPosition, ProofRefusal, SetRule, UpdateProof, VerifiedUpdateProof, verify_proof,
 };
 use crate::offline_operation::applied_update;
 use crate::offline_operation::contract::SignedRequest;
-use crate::offline_operation::facts::FACT_INIT_COMPLETION;
 use ryeos_node_runtime::authority_log::position::PositionRefusal;
 
 /// The directory of chain links, beside the head record.
@@ -201,11 +199,17 @@ impl Link {
     }
 }
 
-/// What the verifier holds: the node's key, the operator keys it knows, and
-/// the grant positions its log still holds.
+/// What the verifier holds: the node's key, the judgement of who signed a
+/// root, and the grant positions its log still holds.
 pub(super) struct Verifier<'a> {
     pub(super) node_key: &'a PublicKey,
-    pub(super) operator_key: &'a dyn Fn(&str) -> Result<PublicKey>,
+    /// The key that stands behind a root's signature, judged from the
+    /// signer's grant and the log; none for a root the node signed alone.
+    pub(super) root_signer: &'a dyn Fn(
+        &Authority,
+        Option<&SignedRequest>,
+        Option<&super::root_judgement::RotationRecord>,
+    ) -> Result<Option<PublicKey>>,
     /// The operations whose request may authorize a root completion: the
     /// chain's root is judged exactly as a completion with no chain is.
     pub(super) root_operations: &'a [&'a str],
@@ -269,20 +273,11 @@ fn judge_link(
             ),
         ));
     };
-    match (entry.changes_selection, link.selection.is_some()) {
-        (false, _) if link.selection != pred.selection => {
-            return Err(ChainRefusal::new(
-                "completion_successor_changed_field",
-                "only a bundle-set update changes the active-selection digest the completion pins",
-            ));
-        }
-        (true, false) => {
-            return Err(ChainRefusal::new(
-                "completion_successor_selection_unpinned",
-                "a bundle-set update's successor pins the active selection it activates",
-            ));
-        }
-        _ => {}
+    if link.selection.is_none() {
+        return Err(ChainRefusal::new(
+            "completion_successor_selection_unpinned",
+            "a bundle-set update's successor pins the active selection it activates",
+        ));
     }
     let proof = verified_proof(entry.operation, entry.set_rule, link, request, verifier)?;
     (entry.check)(pred, link, request, &proof, verifier)
@@ -374,30 +369,18 @@ type SuccessorCheck = fn(
 struct Successor {
     operation: &'static str,
     check: SuccessorCheck,
-    /// Whether the successor pins an active selection of its own. Only a
-    /// bundle-set update does; every other successor holds its predecessor's.
-    changes_selection: bool,
     /// What the entry's proof says about the bundle set: the update names the
-    /// set its request signed; the others name none.
+    /// set its request signed.
     set_rule: SetRule,
 }
 
 /// The one list of operations whose request may authorize a successor
 /// completion, each with its own argument check.
-const SUCCESSORS: &[Successor] = &[
-    Successor {
-        operation: applied_update::UPDATE_OPERATION,
-        check: judge_bundle_set_update,
-        changes_selection: true,
-        set_rule: SetRule::SignedArgument,
-    },
-    Successor {
-        operation: REISSUE_OPERATION,
-        check: judge_registrations_reissue,
-        changes_selection: false,
-        set_rule: SetRule::Unnamed,
-    },
-];
+const SUCCESSORS: &[Successor] = &[Successor {
+    operation: applied_update::UPDATE_OPERATION,
+    check: judge_bundle_set_update,
+    set_rule: SetRule::SignedArgument,
+}];
 
 /// The node signed the successor under the request the proof is for.
 fn verify_under_proof(
@@ -440,59 +423,6 @@ fn judge_bundle_set_update(
     verifier: &Verifier<'_>,
 ) -> std::result::Result<(), ChainRefusal> {
     verify_under_proof(link, request, proof, verifier)
-}
-
-/// The request was judged against the completion this successor replaces.
-fn require_judged_against(
-    pred: &Link,
-    request: &SignedRequest,
-) -> std::result::Result<(), ChainRefusal> {
-    let judged = request.body.precondition.get(FACT_INIT_COMPLETION);
-    if judged.map(String::as_str) != Some(pred.digest.as_str()) {
-        return Err(ChainRefusal::new(
-            "completion_successor_judged_against",
-            "the request was judged against another completion than the one this succeeds",
-        ));
-    }
-    Ok(())
-}
-
-/// A successor a `node.registrations.reissue` request stands behind. The
-/// signer is whoever the one check admitted and holds a grant the log
-/// records; no operator lineage is read. It changes the digest of
-/// registrations the completion already names, and nothing else.
-fn judge_registrations_reissue(
-    pred: &Link,
-    link: &Link,
-    request: &SignedRequest,
-    proof: &VerifiedUpdateProof,
-    verifier: &Verifier<'_>,
-) -> std::result::Result<(), ChainRefusal> {
-    verify_under_proof(link, request, proof, verifier)?;
-    require_judged_against(pred, request)?;
-    for name in pred.registrations.keys() {
-        if !link.registrations.contains_key(name) {
-            return Err(ChainRefusal::new(
-                "completion_successor_registration_removed",
-                format!("the successor drops the registration of `{name}`"),
-            ));
-        }
-    }
-    for name in link.registrations.keys() {
-        if !pred.registrations.contains_key(name) {
-            return Err(ChainRefusal::new(
-                "completion_successor_registration_added",
-                format!("the successor adds the registration of `{name}`; a re-issue adds none"),
-            ));
-        }
-    }
-    if link.registrations == pred.registrations {
-        return Err(ChainRefusal::new(
-            "completion_successor_no_change",
-            "the successor changes no registration",
-        ));
-    }
-    Ok(())
 }
 
 fn chain_directory(onboarding: &Path) -> PathBuf {
@@ -640,6 +570,22 @@ pub(super) fn read_chain(
         .get("operator_fingerprint")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let rotation: Option<super::root_judgement::RotationRecord> = root
+        .fixed
+        .get("rotation")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|error| {
+            ChainRefusal::new(
+                "completion_chain_broken",
+                format!("the root's rotation record does not read: {error}"),
+            )
+        })?;
+    let signer = (verifier.root_signer)(&root.authority, root.request.as_ref(), rotation.as_ref())
+        .map_err(|error| {
+            ChainRefusal::new("completion_chain_broken", format!("the root: {error:#}"))
+        })?;
+    let signer_lookup = |_: &str| signer.clone().context("the node alone signed this root");
     apply_authority::verify(
         &root.canonical,
         &root.signature,
@@ -647,7 +593,7 @@ pub(super) fn read_chain(
         root.request.as_ref(),
         &Acceptance {
             node_key: verifier.node_key,
-            operator_key: verifier.operator_key,
+            operator_key: &signer_lookup,
             operations: verifier.root_operations,
             allow_node_alone: true,
             claimed_operator: claimed,
@@ -798,7 +744,7 @@ fn write_link_file(directory: &Path, sequence: u64, link: &Link) -> Result<()> {
 }
 
 /// Verify a head record that names a predecessor: the whole chain behind it,
-/// from the root, against the node's key and the operator keys it knows. Unpublished links beyond the head are set aside. The head's other
+/// from the root, against the node's key and the log's grants. Unpublished links beyond the head are set aside. The head's other
 /// facts (registrations, policy, identity) are checked by the caller as for
 /// any completion.
 pub(super) fn verify_head_chain(
@@ -806,8 +752,9 @@ pub(super) fn verify_head_chain(
     head_path: &Path,
     head_bytes: &[u8],
     node_key: &PublicKey,
-    operator_key: &dyn Fn(&str) -> Result<PublicKey>,
     root_operations: &[&str],
+    resuming: Option<&str>,
+    logged: bool,
 ) -> Result<()> {
     let onboarding = head_path
         .parent()
@@ -817,9 +764,17 @@ pub(super) fn verify_head_chain(
             .map_err(|_| PositionRefusal::NotCovered)?;
         log.position_holds(at.seq, &at.envelope_hash, grant)
     };
+    let root_signer =
+        |authority: &Authority,
+         request: Option<&SignedRequest>,
+         rotation: Option<&super::root_judgement::RotationRecord>| {
+            super::root_judgement::root_signer(
+                app_root, node_key, authority, request, rotation, resuming, logged,
+            )
+        };
     let verifier = Verifier {
         node_key,
-        operator_key,
+        root_signer: &root_signer,
         root_operations,
         position: &position,
     };
@@ -841,9 +796,6 @@ pub(super) fn verify_head_chain(
     set_aside_unpublished(onboarding, &chain)?;
     Ok(())
 }
-
-/// The key of a live apply receipt's result that names the successor's digest.
-pub(crate) const RECEIPT_SUCCESSOR_KEY: &str = "successor_completion_digest";
 
 /// A link file beyond the head was never published: move it to the sibling
 /// `completion-chain-unpublished/` so the chain directory holds only links and
