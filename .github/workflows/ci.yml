@@ -4078,7 +4078,13 @@ jobs:
           echo "== red twin: an image at another path"
           "$twin" check "$smoke" | tee /tmp/twin.txt
           grep -q '^forked child: refused' /tmp/twin.txt
-          sudo -n "$smoke" remove ryeos-ci-smoke
+          mark="$(date '+%Y-%m-%d %H:%M:%S')"
+          if ! sudo -n "$smoke" remove ryeos-ci-smoke; then
+            sleep 2
+            echo "the profiled image could not remove its own profile; AppArmor audit lines:"
+            sudo -n journalctl -k --no-pager --since "$mark" | grep 'apparmor=' || true
+            exit 1
+          fi
           if ls /etc/apparmor.d/ryeos-userns-* 2>/dev/null; then echo "retire left the profile" >&2; exit 1; fi
           echo "== after remove"
           "$smoke" check | tee /tmp/after.txt
