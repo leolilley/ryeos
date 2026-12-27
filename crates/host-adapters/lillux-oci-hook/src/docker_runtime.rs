@@ -64,14 +64,31 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<()> {
     }
     // The runtime starts from the open file the digest was checked on, so a
     // swap of the path after the check cannot change what runs.
-    let held = runtime
-        .into_inherited_descriptor_path()
-        .context("hold the checked runtime")?;
-    Err(std::process::Command::new(held.path())
-        .arg0(installed.runtime)
-        .args(installed.delegated)
-        .exec())
-    .context("execute installed runc")
+    Err(start_held(runtime, installed.runtime, installed.delegated)
+        .context("execute installed runc"))
+}
+
+/// Replace this process with the checked file: the command is built on the
+/// held descriptor's path, Lillux keeps the descriptor open across the start,
+/// and the process is replaced through Lillux. Returns only the failure.
+fn start_held(
+    file: lillux::PinnedRegularFile,
+    argv0: &Path,
+    arguments: &[OsString],
+) -> anyhow::Error {
+    let held = match file.into_inherited_descriptor_path() {
+        Ok(held) => held,
+        Err(error) => return error.context("hold the checked runtime"),
+    };
+    let mut command = std::process::Command::new(held.path());
+    command.arg0(argv0).args(arguments);
+    if let Err(error) = lillux::configure_inherited_descriptor_authorities(
+        &mut command,
+        std::slice::from_ref(&held),
+    ) {
+        return anyhow::anyhow!("retain the checked runtime: {error}");
+    }
+    anyhow::Error::new(lillux::replace_current_process(&mut command))
 }
 
 fn open_pinned_runtime(path: &Path, digest: &str) -> Result<lillux::PinnedRegularFile> {
@@ -314,6 +331,49 @@ mod tests {
             format!("{error:#}").starts_with("program_digest_mismatch"),
             "{error:#}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Runs in a child process of the test below: opens the script, swaps the
+    // path's bytes, then replaces itself with the held file.
+    #[test]
+    fn held_start_child() {
+        let Some(path) = std::env::var_os("HOOK_HELD_START_SCRIPT") else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        let file = lillux::open_pinned_regular_file_no_follow(&path).unwrap();
+        let other = path.with_extension("other");
+        std::fs::write(&other, b"#!/bin/sh\necho swapped\n").unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        let error = start_held(file, &path, &[]);
+        panic!("the held start returned: {error:#}");
+    }
+
+    #[test]
+    fn a_swapped_path_still_starts_the_held_bytes_even_for_a_script() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("oci-hook-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("runtime");
+        std::fs::write(&path, b"#!/bin/sh\necho held\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "docker_runtime::tests::held_start_child",
+                "--nocapture",
+            ])
+            .env("HOOK_HELD_START_SCRIPT", &path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains("held"),
+            "{text} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!text.contains("swapped"), "{text}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
