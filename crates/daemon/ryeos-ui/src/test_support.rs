@@ -591,7 +591,7 @@ pub fn launch_context(
             binding: CompiledUiBinding {
                 view_sets: Default::default(),
                 contract_revision: crate::UI_BINDING_CONTRACT_REVISION.to_string(),
-                principal_id: FIXTURE_KEY.to_string(),
+                principal: crate::binding_principal::Principal::Named(FIXTURE_KEY.to_string()),
                 signer_project: ryeos_engine::contracts::LogicalProject::Absent(
                     ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered,
                 ),
@@ -607,6 +607,7 @@ pub fn launch_context(
                 },
                 views: BTreeMap::new(),
                 sources: BTreeMap::new(),
+                published_sources: Default::default(),
                 affordances: BTreeMap::new(),
                 surface_route: None,
                 attenuated: Vec::new(),
