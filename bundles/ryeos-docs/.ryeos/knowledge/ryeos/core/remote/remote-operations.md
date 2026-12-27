@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-27T12:19:17Z:0820289138327a53239decaeef3f30a28e84d9bea5bb2dd00f42747b2710287d:ed25519.v1stWQMS+yW2QOR3cXlBXlL46nONJZ80RzmLl6d5Z9pGNaPRRjxsQo4g6F7o+mh8HgQyHZBHo0A1afrXJlikBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:21:54Z:6624ec3faad5f8a633a9eab519dd7d89e713aefe8f3e3c4c5e23ef78ee6f641f:ed25519.Nl3llEBP75rKxUlmuE7hprvepIMP8zVNnybIjJyVBrHES4ZdpEUuPHiyGZBKbeGdVs+jSj3INxVNxl86nTE3CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -96,8 +96,8 @@ A principal that has no grant on the remote yet is admitted with a
 
    The caller needs `ryeos.execute.service.remote/admit-principal` on A.
    Scopes must be a subset of the token's. The grant on B is a
-   `remote_principal` grant bound to A's site, with an expiry bounded by B's
-   authorization policy. A remote pinned inbound-only is refused with
+   `remote_principal` grant bound to A's site, with an expiry bounded by the
+   token role's `lifetime_secs` on B. A remote pinned inbound-only is refused with
    `remote_inbound_only`.
 
 3. **Delegate.** With the grant in place, sign the delegation that lets A act
