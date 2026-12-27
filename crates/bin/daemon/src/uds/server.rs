@@ -3660,6 +3660,27 @@ mod tests {
     }
 
     #[test]
+    fn an_act_whose_key_lost_its_grant_before_the_record_is_refused_typed() {
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-grant-lost";
+        let key = queued_followup(&state, 0x59, thread_id).0;
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        // The key was admitted; its grant is revoked before the act is recorded.
+        ryeos_app::test_support_grants::revoke_grant(&state, &key);
+        let before = queued_events(&state, &chain);
+        let error = record_queued(&state, &chain, thread_id, &key, QueuedActKind::Followup)
+            .expect_err("a key with no current grant must not queue an act");
+        assert_eq!(refusal_of(error), ("queued_act_no_grant".to_owned(), 409));
+        assert_eq!(queued_events(&state, &chain), before);
+    }
+
+    #[test]
     fn an_authority_log_that_cannot_be_read_is_unavailable_not_a_refusal_of_the_grant() {
         use ryeos_app::queued_acts::{QueuedActKind, record_queued};
         let (_tmp, _owner, state) = setup_app_state();
