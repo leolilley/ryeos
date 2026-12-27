@@ -830,6 +830,59 @@ mod catalog_rollback_tests {
         assert!(serde_json::from_value::<StoppedBundleSetUpdateRequest>(document).is_err());
     }
 
+    /// `text` without its `#[cfg(test)] mod name { ... }` blocks, so a file
+    /// is judged by the code it ships, not by the tests that plant records.
+    fn without_test_modules(text: &str) -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(at) = rest.find("#[cfg(test)]") {
+            out.push_str(&rest[..at]);
+            let after = &rest[at + "#[cfg(test)]".len()..];
+            let trimmed = after.trim_start();
+            let Some(body) = trimmed.strip_prefix("mod ") else {
+                out.push_str("#[cfg(test)]");
+                rest = after;
+                continue;
+            };
+            let Some(open) = body.find(['{', ';']) else {
+                break;
+            };
+            if body.as_bytes()[open] == b';' {
+                rest = &body[open + 1..];
+                continue;
+            }
+            let mut depth = 0usize;
+            let mut end = body.len();
+            for (i, c) in body[open..].char_indices() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = open + i + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            rest = &body[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    #[test]
+    fn test_modules_are_not_the_code_a_file_ships() {
+        let text = "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() { active_selection_path(); }\n    mod inner { }\n}\nfn c() {}\n";
+        let shipped = without_test_modules(text);
+        assert!(shipped.contains("fn a()") && shipped.contains("fn c()"));
+        assert!(!shipped.contains("active_selection_path"));
+        // A test module declared out of line leaves the rest of the file alone.
+        let out_of_line = "#[cfg(test)]\nmod tests;\nfn d() { active_selection_path(); }\n";
+        assert!(without_test_modules(out_of_line).contains("active_selection_path"));
+    }
+
     /// The active-selection record has one reader, the loader that checks the
     /// completion's pin, and one writer. No other source file touches it.
     #[test]
@@ -843,6 +896,7 @@ mod catalog_rollback_tests {
                     }
                 } else if path.extension().is_some_and(|ext| ext == "rs") {
                     let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    let text = without_test_modules(&text);
                     if text.contains("ActiveBundleSelectionStore")
                         || text.contains("active_selection_path")
                     {
@@ -860,11 +914,6 @@ mod catalog_rollback_tests {
             "ryeos-node/src/bundle_set_update.rs",
             "bin/daemon/src/test_support/respawn_retry.rs",
             "bin/daemon/tests/bundle_runtime/update_chain_e2e.rs",
-            // The report's reader and the doctor row read through
-            // `read_active_selection`; these two files name the path only in
-            // their tests, to plant an unreadable record.
-            "ryeos-node/src/capability_report.rs",
-            "bin/cli/src/doctor_active_bundle_set.rs",
         ];
         let stray: Vec<_> = found
             .iter()
