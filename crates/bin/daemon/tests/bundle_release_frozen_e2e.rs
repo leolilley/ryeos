@@ -11,6 +11,7 @@ use ryeosd::test_support as common;
 
 use common::DaemonHarness;
 use common::bundle_release_fixture::plant_release_catalog_frozen;
+use common::catalog_policy_fixture::{CatalogAuthority, catalog_policy_entry};
 use serde_json::{Value, json};
 
 const NAMESPACE: &str = "official";
@@ -137,5 +138,80 @@ async fn a_namespace_that_is_not_frozen_goes_on_to_the_work() {
         }),
         "the release work answered a snapshot no project holds without a typed 4xx:\n{}",
         answers.join("\n")
+    );
+}
+
+/// The refusal code an error carries on its way to a caller, if any.
+fn code_of(error: &anyhow::Error) -> Option<String> {
+    match ryeos_app::handler_error::extract_handler_error(error)? {
+        ryeos_app::handler_error::HandlerError::Structured { code, .. } => Some(code),
+        _ => None,
+    }
+}
+
+/// Consumer admission on a stopped node (the load `ryeos bundle-set update`
+/// makes) reads the same frozen fact and refuses with the same code.
+async fn consumer_admission_answer(frozen: bool) -> Option<String> {
+    let mut h = start(frozen).await;
+    h.kill_daemon().await.expect("stop the node");
+    let outcome = ryeos_node::bundle_set_update::load_current_consumer_publication_policy(
+        &h.state_path,
+        NAMESPACE,
+    );
+    outcome.err().and_then(|error| code_of(&error))
+}
+
+/// The standalone publisher derives its policy from the node's own section.
+fn standalone_publisher_answer(frozen: bool) -> Option<String> {
+    let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[0x61; 32]).public_key();
+    let section: ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy =
+        serde_json::from_value(json!({
+            "schema": 2,
+            "catalogs": [catalog_policy_entry(&CatalogAuthority {
+                namespace: NAMESPACE,
+                publisher: &publisher,
+                authorized_uploaders: &[],
+                frozen,
+            })],
+        }))
+        .expect("the catalog entry parses as a policy section");
+    ryeos_app::bundle_publication::standalone_publisher::StandalonePublisherPolicy::from_node_policy(
+        &section, NAMESPACE,
+    )
+    .err()
+    .and_then(|error| code_of(&error))
+}
+
+/// The consumer's pull admission and the standalone publisher are reached by
+/// no daemon route: `bundle-set update` is a stopped-node act and the
+/// publisher is its own program, so each is called as its own entry point
+/// does. The release producer's own check (`check_policy`) is reached only
+/// after the release handlers' check above, so those handler answers are its
+/// nearest route test.
+#[tokio::test(flavor = "multi_thread")]
+async fn consumer_admission_refuses_a_frozen_namespace_with_its_code() {
+    assert_eq!(
+        consumer_admission_answer(true).await.as_deref(),
+        Some("catalog_namespace_frozen")
+    );
+}
+
+#[test]
+fn the_standalone_publisher_refuses_a_frozen_namespace_with_its_code_and_serves_another() {
+    assert_eq!(
+        standalone_publisher_answer(true).as_deref(),
+        Some("catalog_namespace_frozen")
+    );
+    assert_ne!(
+        standalone_publisher_answer(false).as_deref(),
+        Some("catalog_namespace_frozen")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn consumer_admission_serves_a_namespace_that_is_not_frozen() {
+    assert_ne!(
+        consumer_admission_answer(false).await.as_deref(),
+        Some("catalog_namespace_frozen")
     );
 }
