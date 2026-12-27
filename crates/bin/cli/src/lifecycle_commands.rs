@@ -7532,6 +7532,13 @@ mod tests {
             ryeos_node::node_journal::NodeJournal::for_app_root(root, node)
         }
 
+        fn journal_again(root: &std::path::Path) -> ryeos_node::node_journal::NodeJournal {
+            let key =
+                ryeos_engine::roots::RuntimeRoot::new(root.to_path_buf()).node_signing_key_path();
+            let node = ryeos_node_runtime::identity::NodeIdentity::load(&key).unwrap();
+            ryeos_node::node_journal::NodeJournal::for_app_root(root, node)
+        }
+
         #[test]
         fn a_verifying_journal_is_ok() {
             let root = tempfile::tempdir().unwrap();
@@ -7540,6 +7547,60 @@ mod tests {
             let result = node_journal_check_with(journal);
             assert_eq!(result.status, OK, "{:?}", result.detail);
             assert_eq!(result.detail["last_sequence"], 1);
+        }
+
+        /// After a recovery, doctor's journal row names the cause the stopped
+        /// run left, and a journal with no recorded end names none.
+        #[test]
+        fn the_row_shows_the_last_stops_cause_after_a_recovery() {
+            use ryeos_node::lifecycle_marker::{InferredExit, LaunchRoute, UncleanExit};
+            use ryeos_node::node_journal::StartFacts;
+
+            let root = tempfile::tempdir().unwrap();
+            let journal = journal(root.path());
+            journal.record_initialized("standard").unwrap();
+            let before = node_journal_check_with(journal_again(root.path()));
+            assert_eq!(before.status, OK, "{:?}", before.detail);
+            assert_eq!(before.detail["last_stop"], serde_json::Value::Null);
+
+            let pid = 4242;
+            let lost = InferredExit::Unclean(UncleanExit {
+                identity: lillux::process_control::ExactProcessIdentity {
+                    boot_id: "00000000-dead-beef-0000-000000000000".into(),
+                    target_pid: pid,
+                    target_start_time_ticks: 5,
+                    group_leader_pid: pid,
+                    group_leader_start_time_ticks: 5,
+                    pid_namespace: lillux::current_pid_namespace().expect("pid namespace"),
+                    group_basis: Default::default(),
+                },
+                started_at: "2026-11-19T00:00:00Z".into(),
+                launch_route: Some(LaunchRoute::Supervised),
+                cause: Some("fatal signal SIGSEGV (11)".into()),
+            });
+            journal
+                .record_start(
+                    Some(&lost),
+                    &StartFacts {
+                        version: "1.2.3",
+                        revision: None,
+                        profile: None,
+                        pid: 4343,
+                        started_at: "2026-11-20T00:00:00Z",
+                        launch_route: LaunchRoute::Direct,
+                    },
+                )
+                .unwrap();
+            let after = node_journal_check_with(journal_again(root.path()));
+            assert_eq!(after.status, OK, "{:?}", after.detail);
+            assert_eq!(
+                after.detail["last_stop"]["cause"],
+                serde_json::json!("fatal signal SIGSEGV (11)")
+            );
+            assert_eq!(
+                after.detail["last_stop"]["record"],
+                serde_json::json!("node.exit_inferred_unclean")
+            );
         }
 
         #[test]
