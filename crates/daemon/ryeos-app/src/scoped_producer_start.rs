@@ -216,9 +216,13 @@ pub fn start_scoped_producer(
         if let Some(gate) = state.extensions.get::<test_support::ReservedAttemptGate>() {
             gate.reach(key, coordinate, release_deadline)?;
         }
-        let scope = state
-            .isolation
-            .allocate_process_scope(&initial.scope_allocation)?;
+        // Entered only from the scoped-child handler, which runs on a
+        // blocking thread.
+        let scope = crate::execution_resources::allocate_scope(
+            state,
+            &initial.scope_allocation,
+            crate::execution_resources::CapacityWaitSite::Blocking,
+        )?;
         let recovery = scope.recovery().clone();
         if let Err(error) = state
             .state_store

@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-type Try = Attempt<u32, String>;
+type Try = CapacityAttempt<u32, String>;
 
 fn full() -> Try {
-    Attempt::Full
+    CapacityAttempt::Full
 }
 
 #[test]
@@ -15,7 +15,7 @@ fn a_free_delegation_hands_back_the_scope_without_waiting() {
     let got = gate.acquire(
         CapacityWait::Never,
         2,
-        || Attempt::Got::<_, String>(7),
+        || CapacityAttempt::Got::<_, String>(7),
         |_| {},
     );
     assert_eq!(got.unwrap(), 7);
@@ -27,7 +27,7 @@ fn a_zero_wait_refuses_a_full_delegation_at_once() {
     let got = gate.acquire(CapacityWait::Never, 2, full, |_| {});
     assert!(matches!(
         got,
-        Err(GateError::Refused(CapacityRefusal::WaitEnded))
+        Err(CapacityGateError::Refused(CapacityRefusal::WaitEnded))
     ));
 }
 
@@ -38,7 +38,7 @@ fn a_timed_wait_ends_at_its_deadline_without_a_freed_leaf() {
     let got = gate.acquire(CapacityWait::Millis(120), 2, full, |_| {});
     assert!(matches!(
         got,
-        Err(GateError::Refused(CapacityRefusal::WaitEnded))
+        Err(CapacityGateError::Refused(CapacityRefusal::WaitEnded))
     ));
     assert!(started.elapsed() >= Duration::from_millis(100));
     assert!(gate.waiters().is_empty());
@@ -56,9 +56,9 @@ fn a_waiter_is_admitted_when_a_leaf_is_freed() {
                 2,
                 || {
                     if free.load(Ordering::SeqCst) {
-                        Attempt::Got::<_, String>(9)
+                        CapacityAttempt::Got::<_, String>(9)
                     } else {
-                        Attempt::Full
+                        CapacityAttempt::Full
                     }
                 },
                 |_| {},
@@ -91,14 +91,14 @@ fn a_stop_ends_a_wait_without_end_promptly_and_refuses_later_launches() {
     for waiter in waiters {
         assert!(matches!(
             waiter.join().unwrap(),
-            Err(GateError::Refused(CapacityRefusal::Interrupted))
+            Err(CapacityGateError::Refused(CapacityRefusal::Interrupted))
         ));
     }
     assert!(started.elapsed() < Duration::from_millis(500));
     let later = gate.acquire(CapacityWait::Forever, 8, full, |_| {});
     assert!(matches!(
         later,
-        Err(GateError::Refused(CapacityRefusal::Interrupted))
+        Err(CapacityGateError::Refused(CapacityRefusal::Interrupted))
     ));
 }
 
@@ -115,7 +115,7 @@ fn a_launch_finding_the_queue_full_is_refused_and_holds_no_place() {
     let refused = gate.acquire(CapacityWait::Forever, 1, full, |_| {});
     assert!(matches!(
         refused,
-        Err(GateError::Refused(CapacityRefusal::QueueFull))
+        Err(CapacityGateError::Refused(CapacityRefusal::QueueFull))
     ));
     assert_eq!(gate.waiters().len(), 1);
     gate.stop();
@@ -134,9 +134,9 @@ fn a_retry_that_fails_for_another_reason_leaves_the_queue() {
                 2,
                 || {
                     if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                        Attempt::Full
+                        CapacityAttempt::Full
                     } else {
-                        Attempt::Failed("refused".to_owned())
+                        CapacityAttempt::Failed("refused".to_owned())
                     }
                 },
                 |_: u32| {},
@@ -149,7 +149,7 @@ fn a_retry_that_fails_for_another_reason_leaves_the_queue() {
     gate.capacity_freed();
     assert!(matches!(
         waiter.join().unwrap(),
-        Err(GateError::Failed(message)) if message == "refused"
+        Err(CapacityGateError::Failed(message)) if message == "refused"
     ));
     assert!(gate.waiters().is_empty());
 }
@@ -169,4 +169,64 @@ fn a_spurious_wakeup_with_no_event_changes_nothing() {
     assert_eq!(gate.waiters().len(), 1);
     gate.stop();
     waiter.join().unwrap().unwrap_err();
+}
+
+#[test]
+fn the_status_reading_counts_waiters_and_reports_none_when_nothing_waits() {
+    let gate = Arc::new(CapacityGate::detached());
+    assert_eq!(gate.waiting(), None);
+    let waiter = {
+        let gate = Arc::clone(&gate);
+        thread::spawn(move || gate.acquire(CapacityWait::Forever, 2, full, |_| {}))
+    };
+    while gate.waiters().is_empty() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(gate.waiting().map(|(launches, _)| launches), Some(1));
+    gate.stop();
+    waiter.join().unwrap().unwrap_err();
+    assert_eq!(gate.waiting(), None);
+}
+
+#[test]
+fn a_scope_a_retry_allocated_for_a_launch_stopped_meanwhile_is_released() {
+    let gate = Arc::new(CapacityGate::detached());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let released = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let waiter = {
+        let (gate, released, calls) =
+            (Arc::clone(&gate), Arc::clone(&released), Arc::clone(&calls));
+        thread::spawn(move || {
+            gate.acquire(
+                CapacityWait::Forever,
+                2,
+                || {
+                    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return CapacityAttempt::Full;
+                    }
+                    // The retry is out: hold it while the node stops.
+                    entered_tx.send(()).unwrap();
+                    go_rx.recv().unwrap();
+                    CapacityAttempt::Got::<_, String>(5)
+                },
+                |_scope: u32| {
+                    released.fetch_add(1, Ordering::SeqCst);
+                },
+            )
+        })
+    };
+    while gate.waiters().is_empty() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    gate.capacity_freed();
+    entered_rx.recv().unwrap();
+    gate.stop();
+    go_tx.send(()).unwrap();
+    assert!(matches!(
+        waiter.join().unwrap(),
+        Err(CapacityGateError::Refused(CapacityRefusal::Interrupted))
+    ));
+    assert_eq!(released.load(Ordering::SeqCst), 1);
 }

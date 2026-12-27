@@ -6921,9 +6921,15 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
             capacity,
             capacity_error,
             service_window,
+            capacity_waiting,
             ..
         } => {
             let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "RUNNING");
+            for (key, value) in
+                ryeos_node::status::capacity_waiting_status_rows(capacity_waiting.as_ref())
+            {
+                banner.rows.push(crate::tty::Row::key_value(key, value));
+            }
             for (key, value) in ryeos_node::status::capacity_status_rows(
                 capacity.as_ref(),
                 capacity_error.as_deref(),

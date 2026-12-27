@@ -4209,6 +4209,108 @@ mod tests {
         provider.retire(&recovery, Duration::from_secs(5)).unwrap();
     }
 
+    /// A delegation planted full: its descendant budget is its live count plus
+    /// one, and a first scope holds the last slot. A second launch is told
+    /// "no capacity", waits in the node's queue, and starts when the first
+    /// ends (the leaf's removal wakes it), without any caller polling.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_full_delegation_makes_a_second_launch_wait_until_the_first_ends() {
+        use super::super::capacity_gate::{CapacityAttempt, CapacityGate, CapacityGateError};
+        use super::super::capacity_queue::CapacityWait;
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_full_delegation_makes_a_second_launch_wait_until_the_first_ends",
+        ) {
+            return;
+        }
+        let root = std::path::PathBuf::from(
+            std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+                .expect("set explicit disposable delegation"),
+        );
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": &root}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let live: u64 = std::fs::read_to_string(root.join("cgroup.stat"))
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("nr_descendants "))
+            .expect("cgroup.stat names nr_descendants")
+            .trim()
+            .parse()
+            .unwrap();
+        // Put the budget back whatever happens below.
+        struct Budget(std::path::PathBuf);
+        impl Drop for Budget {
+            fn drop(&mut self) {
+                let _ = std::fs::write(self.0.join("cgroup.max.descendants"), "max");
+            }
+        }
+        let _restore = Budget(root.clone());
+        std::fs::write(root.join("cgroup.max.descendants"), (live + 1).to_string())
+            .expect("the delegated parent's descendant budget is writable");
+
+        let timeout = Duration::from_secs(5);
+        let first_plan = provider
+            .plan_allocation(&format!("full1-{:032x}", rand::random::<u128>()), timeout)
+            .unwrap();
+        let second_plan = provider
+            .plan_allocation(&format!("full2-{:032x}", rand::random::<u128>()), timeout)
+            .unwrap();
+        let first = provider.allocate_classified(&first_plan).unwrap();
+        let first_recovery = first.recovery().clone();
+        assert!(
+            matches!(
+                provider.allocate_classified(&second_plan),
+                Err(ProcessScopeAllocateError::NoCapacity(_))
+            ),
+            "a delegation at its descendant budget must report no capacity"
+        );
+
+        let gate = CapacityGate::new();
+        let second = std::thread::scope(|threads| {
+            let waiter = threads.spawn(|| {
+                gate.acquire(
+                    CapacityWait::Millis(60_000),
+                    4,
+                    || match provider.allocate_classified(&second_plan) {
+                        Ok(scope) => CapacityAttempt::Got(scope),
+                        Err(ProcessScopeAllocateError::NoCapacity(_)) => CapacityAttempt::Full,
+                        Err(ProcessScopeAllocateError::Refused(message)) => {
+                            CapacityAttempt::Failed(message)
+                        }
+                    },
+                    |scope| {
+                        let _ = scope.retire_unlaunched(timeout);
+                    },
+                )
+            });
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while gate.waiting().is_none() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the second launch never began waiting"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Still waiting while the first holds the last slot.
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(gate.waiting().is_some());
+            // The first launch ends: its leaf's removal wakes the queue.
+            provider.retire(&first_recovery, timeout).unwrap();
+            match waiter.join().unwrap() {
+                Ok(scope) => scope,
+                Err(CapacityGateError::Refused(refusal)) => panic!("refused: {refusal:?}"),
+                Err(CapacityGateError::Failed(message)) => panic!("failed: {message}"),
+            }
+        });
+        assert!(gate.waiting().is_none());
+        second.retire_unlaunched(timeout).unwrap();
+    }
+
     /// Where the job sees the host cgroup tree as its own uid, it can write
     /// its leaf's own limit file: the kernel gives it no protection from
     /// itself. This is why a node that cannot isolate the job's view of the

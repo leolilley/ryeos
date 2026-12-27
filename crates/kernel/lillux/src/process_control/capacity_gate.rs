@@ -15,10 +15,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
-use crate::capacity_wait::{CapacityQueue, CapacityRefusal, CapacityWait, Effect, Event, Waiter};
+use super::capacity_queue::{
+    CapacityQueue, CapacityRefusal, CapacityWait, CapacityWaiter, Effect, Event,
+};
 
 /// What one allocation attempt came to.
-pub enum Attempt<T, E> {
+pub enum CapacityAttempt<T, E> {
     /// The scope was allocated.
     Got(T),
     /// The delegation holds no more scopes: wait.
@@ -29,7 +31,7 @@ pub enum Attempt<T, E> {
 
 /// Why `acquire` did not hand back a scope.
 #[derive(Debug)]
-pub enum GateError<E> {
+pub enum CapacityGateError<E> {
     Refused(CapacityRefusal),
     Failed(E),
 }
@@ -64,7 +66,7 @@ impl CapacityGate {
                 gate.capacity_freed();
             }
         });
-        lillux::subscribe_leaf_freed(&listener);
+        super::leaf_freed::subscribe_leaf_freed(&listener);
         *gate.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(listener);
         gate
     }
@@ -88,9 +90,22 @@ impl CapacityGate {
         u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    /// The launches waiting now, for status.
-    pub fn waiters(&self) -> Vec<Waiter> {
+    /// The launches waiting now, in arrival order.
+    pub fn waiters(&self) -> Vec<CapacityWaiter> {
         self.lock().queue.waiters().to_vec()
+    }
+
+    /// How many launches wait and for how many seconds the longest has, or
+    /// `None` while none waits.
+    pub fn waiting(&self) -> Option<(u64, u64)> {
+        let now = self.now_ms();
+        let inner = self.lock();
+        let waiters = inner.queue.waiters();
+        let oldest = waiters.iter().map(|waiter| waiter.since_ms).min()?;
+        Some((
+            u64::try_from(waiters.len()).unwrap_or(u64::MAX),
+            now.saturating_sub(oldest) / 1000,
+        ))
     }
 
     /// A leaf was freed: the head of the queue may retry.
@@ -143,27 +158,27 @@ impl CapacityGate {
         &self,
         wait: CapacityWait,
         max_waiters: u64,
-        mut try_allocate: impl FnMut() -> Attempt<T, E>,
+        mut try_allocate: impl FnMut() -> CapacityAttempt<T, E>,
         release: impl FnOnce(T),
-    ) -> Result<T, GateError<E>> {
+    ) -> Result<T, CapacityGateError<E>> {
         {
             let inner = self.lock();
             if inner.stopped {
-                return Err(GateError::Refused(CapacityRefusal::Interrupted));
+                return Err(CapacityGateError::Refused(CapacityRefusal::Interrupted));
             }
             // A launch never takes a leaf ahead of those already waiting.
             if !inner.queue.has_waiters() {
                 drop(inner);
                 match try_allocate() {
-                    Attempt::Got(scope) => return Ok(scope),
-                    Attempt::Failed(error) => return Err(GateError::Failed(error)),
-                    Attempt::Full => {}
+                    CapacityAttempt::Got(scope) => return Ok(scope),
+                    CapacityAttempt::Failed(error) => return Err(CapacityGateError::Failed(error)),
+                    CapacityAttempt::Full => {}
                 }
             }
         }
         let mut inner = self.lock();
         if inner.stopped {
-            return Err(GateError::Refused(CapacityRefusal::Interrupted));
+            return Err(CapacityGateError::Refused(CapacityRefusal::Interrupted));
         }
         let effects = inner.queue.step(Event::NoCapacity {
             now_ms: self.now_ms(),
@@ -182,7 +197,7 @@ impl CapacityGate {
                     refusal,
                 } => {
                     inner.mail.remove(refused);
-                    return Err(GateError::Refused(*refusal));
+                    return Err(CapacityGateError::Refused(*refusal));
                 }
                 _ => {}
             }
@@ -191,13 +206,13 @@ impl CapacityGate {
         let mut release = Some(release);
         loop {
             match inner.mail.remove(&ticket) {
-                Some(Mail::Refuse(refusal)) => return Err(GateError::Refused(refusal)),
+                Some(Mail::Refuse(refusal)) => return Err(CapacityGateError::Refused(refusal)),
                 Some(Mail::Retry(attempt)) => {
                     drop(inner);
                     let outcome = try_allocate();
                     inner = self.lock();
                     match outcome {
-                        Attempt::Got(scope) => {
+                        CapacityAttempt::Got(scope) => {
                             let effects = inner.queue.step(Event::Attempted {
                                 ticket,
                                 attempt,
@@ -216,9 +231,9 @@ impl CapacityGate {
                             if let Some(release) = release.take() {
                                 release(scope);
                             }
-                            return Err(GateError::Refused(refusal));
+                            return Err(CapacityGateError::Refused(refusal));
                         }
-                        Attempt::Full => {
+                        CapacityAttempt::Full => {
                             let effects = inner.queue.step(Event::Attempted {
                                 ticket,
                                 attempt,
@@ -226,10 +241,10 @@ impl CapacityGate {
                             });
                             self.deliver(&mut inner, &effects);
                         }
-                        Attempt::Failed(error) => {
+                        CapacityAttempt::Failed(error) => {
                             let effects = inner.queue.step(Event::Abandon { ticket });
                             self.deliver(&mut inner, &effects);
-                            return Err(GateError::Failed(error));
+                            return Err(CapacityGateError::Failed(error));
                         }
                     }
                 }

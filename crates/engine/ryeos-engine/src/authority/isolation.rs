@@ -1070,6 +1070,30 @@ fn open_backend_relative_directory(
     Ok(current)
 }
 
+/// Why a scope could not be allocated.
+#[derive(Debug)]
+pub enum ScopeAllocationRefusal {
+    /// The delegation holds as many scopes as its descendant budget allows;
+    /// one ending frees a slot, so a caller may wait.
+    NoCapacity(EngineError),
+    /// Any other refusal; waiting would not change it.
+    Other(EngineError),
+}
+
+impl ScopeAllocationRefusal {
+    pub fn into_error(self) -> EngineError {
+        match self {
+            Self::NoCapacity(error) | Self::Other(error) => error,
+        }
+    }
+}
+
+impl From<EngineError> for ScopeAllocationRefusal {
+    fn from(error: EngineError) -> Self {
+        Self::Other(error)
+    }
+}
+
 impl IsolationRuntime {
     fn verify_runtime_workspace_layout(
         &self,
@@ -2133,19 +2157,39 @@ impl IsolationRuntime {
         &self,
         allocation: &lillux::ProcessScopeAllocation,
     ) -> Result<lillux::ProcessScope, EngineError> {
+        self.allocate_process_scope_classified(allocation)
+            .map_err(ScopeAllocationRefusal::into_error)
+    }
+
+    /// `allocate_process_scope`, with the one refusal a caller may wait out
+    /// (the delegation holds no more scopes) told apart from the rest.
+    pub fn allocate_process_scope_classified(
+        &self,
+        allocation: &lillux::ProcessScopeAllocation,
+    ) -> Result<lillux::ProcessScope, ScopeAllocationRefusal> {
         self.ensure_registered_generation_current()?;
         let timeout = self.process_scope_control_timeout()?;
         let provider = self
             .process_scope_provider
             .as_ref()
             .ok_or_else(|| refused("node process-scope qualification is unavailable".to_owned()))?;
-        let scope = provider.allocate(allocation).map_err(refused)?;
+        let scope = provider
+            .allocate_classified(allocation)
+            .map_err(|error| match error {
+                lillux::ProcessScopeAllocateError::NoCapacity(message) => {
+                    ScopeAllocationRefusal::NoCapacity(refused(message))
+                }
+                lillux::ProcessScopeAllocateError::Refused(message) => {
+                    ScopeAllocationRefusal::Other(refused(message))
+                }
+            })?;
         if let Err(error) = self.ensure_registered_generation_current() {
             let retirement = provider.retire(scope.recovery(), timeout);
             return Err(refused(format!(
                 "process-scope reservation lost its generation: {error}; retirement: {retirement:?}; recovery: {:?}",
                 scope.recovery()
-            )));
+            ))
+            .into());
         }
         Ok(scope)
     }

@@ -21,6 +21,10 @@ pub const CONTROLLER_MEMLOCK_CEILING_BYTES: u64 = 256 * 1024 * 1024;
 /// Descriptor soft ceiling for a node controller; the inherited hard limit
 /// still bounds it, and no host-wide maximum is raised.
 pub const CONTROLLER_NOFILE_SOFT_CEILING: u64 = 65_536;
+mod capacity_gate;
+mod capacity_queue;
+pub use capacity_gate::{CapacityAttempt, CapacityGate, CapacityGateError};
+pub use capacity_queue::{CapacityRefusal, CapacityWait, CapacityWaiter};
 mod host_capability;
 mod leaf_freed;
 pub use leaf_freed::subscribe_leaf_freed;

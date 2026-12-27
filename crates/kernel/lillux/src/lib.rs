@@ -145,7 +145,8 @@ pub use locks::{
     ExclusiveLockWitness, SharedFileLock, with_exclusive_file_lock,
 };
 pub use process_control::{
-    ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
+    CapacityAttempt, CapacityGate, CapacityGateError, CapacityRefusal, CapacityWait,
+    CapacityWaiter, ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
     OciPreparationPhase, OciPreparationProgress, ProcessHostLifetime, ProcessScope,
     ProcessScopeAllocateError, ProcessScopeAllocation, ProcessScopeCapability,
     ProcessScopeConfiguration, ProcessScopeLaunchError, ProcessScopeMemoryPolicy,

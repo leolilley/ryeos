@@ -76,7 +76,7 @@ impl CapacityRefusal {
 
 /// One waiting launch. `ticket` is its arrival order and its identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Waiter {
+pub struct CapacityWaiter {
     pub ticket: u64,
     pub since_ms: u64,
     /// When the wait ends; `None` waits without end.
@@ -93,7 +93,7 @@ pub struct CapacityQueue {
     next_ticket: u64,
     next_attempt: u64,
     /// In arrival order.
-    waiters: Vec<Waiter>,
+    waiters: Vec<CapacityWaiter>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +144,7 @@ pub enum Effect {
 }
 
 impl CapacityQueue {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -154,7 +155,7 @@ impl CapacityQueue {
         !self.waiters.is_empty()
     }
 
-    pub fn waiters(&self) -> &[Waiter] {
+    pub fn waiters(&self) -> &[CapacityWaiter] {
         &self.waiters
     }
 
@@ -258,7 +259,7 @@ impl CapacityQueue {
             CapacityWait::Millis(millis) => Some(now_ms.saturating_add(millis)),
             CapacityWait::Forever => None,
         };
-        self.waiters.push(Waiter {
+        self.waiters.push(CapacityWaiter {
             ticket,
             since_ms: now_ms,
             until_ms,
@@ -301,5 +302,5 @@ impl CapacityQueue {
 }
 
 #[cfg(test)]
-#[path = "capacity_wait_tests.rs"]
+#[path = "capacity_queue_tests.rs"]
 mod tests;
