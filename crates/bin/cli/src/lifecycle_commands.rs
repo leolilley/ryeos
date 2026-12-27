@@ -3143,6 +3143,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // The bundle set the node last applied, from its own record.
+    if initialized {
+        checks.push(crate::doctor_active_bundle_set::check(&config.app_root));
+    }
+
     // Public-page routes the running node left out at its start.
     if daemon_running {
         checks.push(crate::doctor_public_routes::check(&config.app_root).await);
@@ -8853,6 +8858,7 @@ mod tests {
             },
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            active_bundle_set: None,
             secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         let row = |section: &crate::tty::Section, key: &str| {
@@ -8983,6 +8989,7 @@ mod tests {
                         publications: ryeos_node::capability_report::PublicationsReport::empty(
                             1 << 30,
                         ),
+                        active_bundle_set: None,
                         secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
                     },
                     digest: "sha256:fixture".to_owned(),

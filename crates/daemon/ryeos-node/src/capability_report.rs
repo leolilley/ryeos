@@ -20,7 +20,7 @@ use lillux::process_control::{
 use ryeos_engine::isolation::add_pid_namespace_containment;
 use serde::{Deserialize, Serialize};
 
-pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v12";
+pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v13";
 /// Provider-delivered environment values available for authorized delivery.
 pub const SECRETS_PROVIDER_ENV: &str = "secrets:provider_env";
 /// Provider id of the environment the hosting provider delivers to the node
@@ -208,6 +208,33 @@ pub struct RetiredPublicationFacts {
     pub retired_at: String,
     /// `retired`, `expired` or `version_cut`; never free text.
     pub reason: String,
+}
+
+/// The bundle set a node last applied, named by its selection hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActiveBundleSet {
+    pub selection_hash: String,
+}
+
+fn required_nullable_set<'de, D>(deserializer: D) -> Result<Option<ActiveBundleSet>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<ActiveBundleSet>::deserialize(deserializer)
+}
+
+/// The set the node at `app_root` last applied, read from its active-selection
+/// record: `None` when none was applied, an error when the record cannot be
+/// read. The capability report and `ryeos node doctor` both read it here.
+pub fn read_active_bundle_set(app_root: &Path) -> Result<Option<ActiveBundleSet>> {
+    Ok(
+        ryeos_app::bundle_set_transaction::read_active_selection(app_root)?.map(|selection| {
+            ActiveBundleSet {
+                selection_hash: selection.selection_hash,
+            }
+        }),
+    )
 }
 
 /// What the node publishes to strangers and the limits it publishes under.
@@ -424,6 +451,11 @@ pub struct NodeCapabilityReport {
     pub established_residency: Option<ResidencyProof>,
     /// What the node publishes to strangers, and under what limits.
     pub publications: PublicationsReport,
+    /// The bundle set the node last applied, or an explicit `null` when none
+    /// was applied. Always present, so a `null` is never a report from a
+    /// build that does not know the field.
+    #[serde(deserialize_with = "required_nullable_set")]
+    pub active_bundle_set: Option<ActiveBundleSet>,
     /// What the node withholds from a caller that is not its operator.
     pub secret_floor: SecretFloorReport,
 }
@@ -580,6 +612,8 @@ impl NodeCapabilityReport {
             floor,
             established_residency: None,
             publications: inputs.publications,
+            active_bundle_set: read_active_bundle_set(inputs.app_root)
+                .context("read the active bundle set for the node capability report")?,
             secret_floor: SecretFloorReport::current(),
         })
     }
@@ -1432,7 +1466,7 @@ mod tests {
                 .retirement_note
                 .contains("the identity that retired the publication")
         );
-        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v12"));
+        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v13"));
     }
 
     #[test]
@@ -1649,6 +1683,7 @@ mod tests {
             capacity: BTreeMap::new(),
             established_residency: None,
             publications: PublicationsReport::empty(1 << 30),
+            active_bundle_set: None,
             secret_floor: SecretFloorReport::current(),
         }
     }
@@ -2566,6 +2601,35 @@ mod tests {
     }
 
     #[test]
+    fn the_active_bundle_set_is_always_present_and_null_when_none_applied() {
+        let mut base = report(HostCapabilities::default(), Vec::new());
+        assert_eq!(base.active_bundle_set, None);
+        let value = serde_json::to_value(&base).unwrap();
+        assert!(value["active_bundle_set"].is_null(), "present as null");
+        let back: NodeCapabilityReport = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(back.active_bundle_set, None);
+        // A report with the field absent is not read as "none applied".
+        let mut absent = value;
+        absent.as_object_mut().unwrap().remove("active_bundle_set");
+        assert!(serde_json::from_value::<NodeCapabilityReport>(absent).is_err());
+        base.active_bundle_set = Some(ActiveBundleSet {
+            selection_hash: "b".repeat(64),
+        });
+        let value = serde_json::to_value(&base).unwrap();
+        assert_eq!(value["active_bundle_set"]["selection_hash"], "b".repeat(64));
+    }
+
+    #[test]
+    fn the_set_is_read_from_the_active_selection_record() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_active_bundle_set(dir.path()).unwrap(), None);
+        let path = ryeos_app::bundle_set_transaction::active_selection_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(read_active_bundle_set(dir.path()).is_err());
+    }
+
+    #[test]
     fn a_report_in_an_older_format_is_refused_as_stale() {
         let current = serde_json::json!({
             "report": {"schema": CAPABILITY_REPORT_SCHEMA, "host": {"version": lillux::process_control::HOST_FACTS_VERSION}}
@@ -2578,6 +2642,14 @@ mod tests {
             stale_format(&older_schema)
                 .unwrap()
                 .contains("capability-report/v6")
+        );
+        let v12 = serde_json::json!({
+            "report": {"schema": "ryeos.node.capability-report/v12", "host": {"version": lillux::process_control::HOST_FACTS_VERSION}}
+        });
+        assert!(
+            stale_format(&v12)
+                .unwrap()
+                .contains("capability-report/v12")
         );
         let older_host = serde_json::json!({
             "report": {"schema": CAPABILITY_REPORT_SCHEMA, "host": {"version": 5}}
