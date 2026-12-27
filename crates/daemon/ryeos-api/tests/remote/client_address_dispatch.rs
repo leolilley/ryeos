@@ -26,6 +26,9 @@ use ryeos_engine::route_raw::{
 use ryeos_node_runtime::node_policy::sections::client_address::{
     ClientAddressHeader, ClientAddressPolicy, SourceAddress,
 };
+use ryeos_node_runtime::node_policy::sections::public_routes::{
+    PublicRouteLimits, PublicRoutesPolicy,
+};
 use serde_json::{Value, json};
 
 /// What the last handler invocation saw: outer `None` means the handler did
@@ -61,6 +64,16 @@ async fn dispatch_probe(
     peer: Option<SocketAddr>,
     forwarded_for: Option<&str>,
 ) -> (axum::http::StatusCode, Value, Option<Option<SourceAddress>>) {
+    let (_owners, api_state) = probe_api_state(policy, None);
+    send_probe(&api_state, peer, forwarded_for).await
+}
+
+/// The probe route's API state. With `limits` the keyless limiter is built
+/// from that policy, so its buckets persist across `send_probe` calls.
+fn probe_api_state(
+    policy: ClientAddressPolicy,
+    limits: Option<PublicRoutesPolicy>,
+) -> (impl Sized, ApiState) {
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
     // A ruled keyless service, so the keyless probe route discloses its
@@ -102,9 +115,16 @@ async fn dispatch_probe(
     let (mut composition, _) = ryeos_executor::SelectedInvocationCompositionBarrier::bootstrap();
     composition.arm_from_app_generation(&state).unwrap();
     let publication = composition.publication(Arc::new(state.clone())).unwrap();
-    let public_routes = Arc::new(
-        ryeos_api::routes::public_limits::PublicRouteLimiter::naming_every_keyless_route(&table),
-    );
+    let public_routes = Arc::new(match limits {
+        Some(limits) => ryeos_api::routes::public_limits::PublicRouteLimiter::build(
+            std::path::Path::new("/nonexistent"),
+            &limits,
+            0,
+        ),
+        None => {
+            ryeos_api::routes::public_limits::PublicRouteLimiter::naming_every_keyless_route(&table)
+        }
+    });
     let api_state = ApiState {
         app: publication.app().clone(),
         route_table: Arc::new(table),
@@ -112,7 +132,15 @@ async fn dispatch_probe(
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
         public_routes,
     };
+    ((_tmp, _state_owner), api_state)
+}
 
+/// One request to the probe route through `api_state`.
+async fn send_probe(
+    api_state: &ApiState,
+    peer: Option<SocketAddr>,
+    forwarded_for: Option<&str>,
+) -> (axum::http::StatusCode, Value, Option<Option<SourceAddress>>) {
     let mut builder = Request::builder().method(Method::GET).uri("/probe");
     if let Some(value) = forwarded_for {
         builder = builder.header("x-forwarded-for", value);
@@ -123,7 +151,7 @@ async fn dispatch_probe(
     }
 
     *OBSERVED.lock().unwrap() = None;
-    let response = route_dispatcher(State(api_state), request).await;
+    let response = route_dispatcher(State(api_state.clone()), request).await;
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
@@ -141,7 +169,7 @@ fn policy(trusted: &[&str]) -> ClientAddressPolicy {
 }
 
 // One test function: the observation slot is process-global, so the cases
-// run strictly in sequence.
+// run strictly in sequence, the limit cases after the resolution ones.
 #[tokio::test(flavor = "multi_thread")]
 async fn dispatcher_resolves_the_source_address_from_peer_and_policy() {
     ryeos_engine::skip_without_live_bundles!();
@@ -166,13 +194,12 @@ async fn dispatcher_resolves_the_source_address_from_peer_and_policy() {
         Some(SourceAddress::Network("198.51.100.9".parse().unwrap())),
     );
 
-    // A request with no socket peer has no resolvable source: it stays
-    // unresolved rather than becoming a local or network address.
-    assert_eq!(
-        observed_source_address(policy(&[]), None, Some("203.0.113.7")).await,
-        None,
-        "a request without a socket peer must stay unresolved"
-    );
+    // A keyless request with no socket peer has no resolvable source: it is
+    // refused, never counted against a shared bucket or let through free.
+    let (status, body, observed) = dispatch_probe(policy(&[]), None, Some("203.0.113.7")).await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "client_address_unresolved", "{body}");
+    assert!(observed.is_none(), "the handler ran without a source");
 
     // A trusted proxy that sends no usable forwarding header is refused,
     // and the handler never runs: the proxy's own address is never the
@@ -191,4 +218,71 @@ async fn dispatcher_resolves_the_source_address_from_peer_and_policy() {
         );
         assert!(observed.is_none(), "{header:?}: the handler ran");
     }
+    clients_behind_a_trusted_proxy_are_limited_by_their_own_address().await;
+    a_flood_of_addresses_stays_bounded_and_a_limited_address_stays_limited().await;
+}
+
+fn limits(capacity: u32, tracked_max: u32) -> PublicRoutesPolicy {
+    let mut limits = PublicRoutesPolicy::as_shipped();
+    limits.keyless_in_flight_max = 64;
+    limits.per_address_capacity = capacity;
+    limits.per_address_refill_millis = 3_600_000;
+    limits.per_address_tracked_max = tracked_max;
+    limits.routes.insert(
+        "probe/source-address".to_owned(),
+        PublicRouteLimits {
+            daily_bytes: None,
+            concurrent_max: 8,
+        },
+    );
+    limits
+}
+
+// Clients behind one trusted proxy are limited one by one, by the address the
+// proxy forwards; the proxy's own address is never the key.
+async fn clients_behind_a_trusted_proxy_are_limited_by_their_own_address() {
+    let proxy: SocketAddr = "10.1.2.3:4433".parse().unwrap();
+    let (_owners, api_state) = probe_api_state(policy(&["10.0.0.0/8"]), Some(limits(1, 16)));
+    let first = send_probe(&api_state, Some(proxy), Some("198.51.100.9")).await;
+    assert_eq!(first.0, axum::http::StatusCode::OK, "{}", first.1);
+    // The same client again: its bucket is spent.
+    let again = send_probe(&api_state, Some(proxy), Some("198.51.100.9")).await;
+    assert_eq!(again.0, axum::http::StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(again.1["code"], "public_route_address_limited");
+    // A different client through the same proxy is not limited by it.
+    let other = send_probe(&api_state, Some(proxy), Some("198.51.100.10")).await;
+    assert_eq!(other.0, axum::http::StatusCode::OK, "{}", other.1);
+}
+
+// A flood of source addresses keeps the table at its cap, and an address that
+// is limited stays limited after it.
+async fn a_flood_of_addresses_stays_bounded_and_a_limited_address_stays_limited() {
+    let (_owners, api_state) = probe_api_state(policy(&[]), Some(limits(1, 8)));
+    let first: SocketAddr = "192.0.2.1:1000".parse().unwrap();
+    assert_eq!(
+        send_probe(&api_state, Some(first), None).await.0,
+        axum::http::StatusCode::OK
+    );
+    assert_eq!(
+        send_probe(&api_state, Some(first), None).await.0,
+        axum::http::StatusCode::TOO_MANY_REQUESTS
+    );
+    let mut refused_for_room = 0;
+    for n in 0..200u32 {
+        let peer: SocketAddr = format!("198.51.{}.{}:1000", n / 250, n % 250 + 1)
+            .parse()
+            .unwrap();
+        let (status, body, _) = send_probe(&api_state, Some(peer), None).await;
+        if status == axum::http::StatusCode::TOO_MANY_REQUESTS
+            && body["per_address_tracked_max"] == 8
+        {
+            refused_for_room += 1;
+        }
+    }
+    assert!(
+        refused_for_room > 0,
+        "a full table of spent buckets refuses a new address, naming per_address_tracked_max"
+    );
+    let (status, body, _) = send_probe(&api_state, Some(first), None).await;
+    assert_eq!(status, axum::http::StatusCode::TOO_MANY_REQUESTS, "{body}");
 }
