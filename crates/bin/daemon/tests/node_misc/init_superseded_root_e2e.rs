@@ -314,11 +314,18 @@ fn a_confirmed_init_re_points_every_registration_and_the_node_keeps_its_key() {
     let shown = report(&init(&app_root, &home, None));
     let list = &shown["first_holder_scope_additions"];
     assert_eq!(list["applied"], false, "{shown}");
+    // Every init holds the operator lock, which is not node state; nothing
+    // else may move on a bare run, the signed public identity included.
+    let moved_by_a_bare_init = changed_files(&before, &file_digests(&app_root))
+        .into_iter()
+        .filter(|path| path != ".ryeos/state/operator.lock")
+        .collect::<Vec<_>>();
     assert_eq!(
-        changed_files(&before, &file_digests(&app_root)),
+        moved_by_a_bare_init,
         Vec::<String>::new(),
         "a bare init changed the node"
     );
+    assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
     assert_eq!(registration_paths(&app_root), planted);
 
     // The confirmed init reinstalls the bundles, which re-points each

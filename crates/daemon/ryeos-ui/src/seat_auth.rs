@@ -400,7 +400,12 @@ fn resolve_compiled_ui_session(
         ctx.browser_session_id() == Some(session_id)
     };
     if !caller_matches
-        || dispatch.attachment.compiled_binding.binding.principal_id != session.principal_id
+        || dispatch
+            .attachment
+            .compiled_binding
+            .binding
+            .named_principal()?
+            != session.principal_id
     {
         return Err(HandlerError::Forbidden(
             "compiled UI session principal mismatch".into(),
@@ -433,10 +438,10 @@ impl SeatCaller {
     /// Durable principal already authenticated by signed execution or retained
     /// in the compiled UI binding. Read projections use this as their owner
     /// filter; browser-session transport never broadens it to node-wide data.
-    pub fn principal_id(&self) -> &str {
+    pub fn principal_id(&self) -> Result<&str, crate::binding_principal::BindingHasNoPrincipal> {
         match self {
-            Self::Attachment(attachment) => &attachment.compiled_binding.binding.principal_id,
-            Self::Direct { principal_id, .. } => principal_id,
+            Self::Attachment(attachment) => attachment.compiled_binding.binding.named_principal(),
+            Self::Direct { principal_id, .. } => Ok(principal_id),
         }
     }
 
@@ -449,7 +454,7 @@ impl SeatCaller {
     ) -> Result<ryeos_state::principal_id::PrincipalId, HandlerError> {
         ryeos_app::handler_context::acting_identity_of_key(
             &state.engine.trust_store,
-            self.principal_id(),
+            self.principal_id()?,
         )
     }
 
@@ -562,7 +567,7 @@ pub fn require_local_operator_seat(
             if operator_seat_holds(
                 state,
                 compiled_ui_operator_seat(),
-                &attachment.compiled_binding.binding.principal_id,
+                attachment.compiled_binding.binding.named_principal()?,
             )? {
                 Ok(())
             } else {
@@ -591,8 +596,10 @@ mod tests {
                 binding: crate::compiled_binding::CompiledUiBinding {
                     view_sets: Default::default(),
                     contract_revision: crate::UI_BINDING_CONTRACT_REVISION.into(),
-                    principal_id:
-                        "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57".into(),
+                    principal: crate::binding_principal::Principal::Named(
+                        "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+                            .into(),
+                    ),
                     signer_project: ryeos_engine::contracts::LogicalProject::Absent(
                         ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered,
                     ),
@@ -610,6 +617,7 @@ mod tests {
                     },
                     views: Default::default(),
                     sources: Default::default(),
+                    published_sources: Default::default(),
                     affordances: Default::default(),
                     surface_route: None,
                     attenuated: Vec::new(),
@@ -681,7 +689,7 @@ mod tests {
         )
         .expect("fixture owns compiled binding")
         .binding
-        .principal_id = operator_principal.clone();
+        .principal = crate::binding_principal::Principal::Named(operator_principal.clone());
         let operator_seat = SeatCaller::Attachment(operator_attachment.clone());
         // Its principal alone is not enough: a seat with no operator-seat
         // field (a hosted-lane seat minted by the operator's key) is refused.

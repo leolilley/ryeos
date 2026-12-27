@@ -1521,7 +1521,8 @@ fn validate_direct_source_closure(
 fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
     use ryeos_app::thread_lifecycle::RealizationMemberRefused;
     use ryeos_engine::error::{
-        EngineError, INTERPRETER_NOT_ADMITTED_CODE, RUNTIME_BINARY_NOT_FOUND_CODE,
+        CommandCaptureStep, EngineError, INTERPRETER_NOT_ADMITTED_CODE,
+        RUNTIME_BINARY_NOT_FOUND_CODE,
     };
     if let Some(refusal) = error
         .chain()
@@ -1561,6 +1562,24 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
                     binding: None,
                 })
             }
+            // A command with no admitted identity that did not resolve, or
+            // whose file was refused while it was captured. A sealing failure
+            // is the node's own and stays a run failure with its cause code.
+            refusal @ EngineError::CommandNotCaptured { step, .. } => match step {
+                CommandCaptureStep::Resolve => Some(DispatchError::LaunchResourceNotFound {
+                    code: step.code().to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                }),
+                CommandCaptureStep::Read
+                | CommandCaptureStep::NotExecutable
+                | CommandCaptureStep::Changed => Some(DispatchError::LaunchPolicyForbidden {
+                    code: step.code().to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                }),
+                CommandCaptureStep::Seal => None,
+            },
             _ => None,
         })
 }
@@ -1689,6 +1708,7 @@ fn runner_cause(error: &anyhow::Error) -> &'static str {
                 EngineError::SubprocessSpawnFailed { .. } => Some("spawn_failed"),
                 EngineError::IsolationPolicyRefused { .. }
                 | EngineError::IsolationPolicyValueAboveMaximum { .. } => Some("isolation_refused"),
+                EngineError::CommandNotCaptured { step, .. } => Some(step.code()),
                 _ => None,
             }
         })
@@ -1955,6 +1975,46 @@ mod runner_error_tests {
         .context("spawn item");
         assert_eq!(runner_cause(&scope), "process_scope_unavailable");
         assert_eq!(runner_cause(&anyhow::anyhow!("anything")), "unclassified");
+        let seal = anyhow::Error::new(ryeos_engine::error::EngineError::CommandNotCaptured {
+            step: ryeos_engine::error::CommandCaptureStep::Seal,
+            detail: "/srv/secret".to_owned(),
+        })
+        .context("spawn item");
+        assert_eq!(runner_cause(&seal), "command_capture_seal_failed");
+    }
+
+    #[test]
+    fn a_command_that_was_not_captured_keeps_its_step_code() {
+        use ryeos_engine::error::{CommandCaptureStep, EngineError};
+        let not_captured = |step| {
+            anyhow::Error::new(EngineError::CommandNotCaptured {
+                step,
+                detail: "command /opt/tool".to_owned(),
+            })
+            .context("spawn item")
+        };
+        match typed_interpreter_refusal(&not_captured(CommandCaptureStep::Resolve)) {
+            Some(DispatchError::LaunchResourceNotFound { code, .. }) => {
+                assert_eq!(code, "command_capture_resolve_failed");
+            }
+            other => panic!("expected a typed not-found refusal, got {other:?}"),
+        }
+        for (step, expected) in [
+            (CommandCaptureStep::Read, "command_capture_read_failed"),
+            (
+                CommandCaptureStep::NotExecutable,
+                "command_capture_not_executable",
+            ),
+            (CommandCaptureStep::Changed, "command_capture_changed"),
+        ] {
+            match typed_interpreter_refusal(&not_captured(step)) {
+                Some(DispatchError::LaunchPolicyForbidden { code, .. }) => {
+                    assert_eq!(code, expected);
+                }
+                other => panic!("expected a typed forbidden refusal, got {other:?}"),
+            }
+        }
+        assert!(typed_interpreter_refusal(&not_captured(CommandCaptureStep::Seal)).is_none());
     }
 
     #[test]

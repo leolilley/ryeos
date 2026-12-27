@@ -280,7 +280,7 @@ fn revalidate_activation_bindings<'a>(
         if binding.request_engine_generation_identity
             != generation.request_engine_generation_identity()
             || binding.node_policy_generation_digest != state.node_policy.generation_digest()
-            || binding.principal_id != session.principal_id
+            || binding.named_principal()? != session.principal_id
         {
             return Err(conflict(
                 "retained activation admission generation is stale",

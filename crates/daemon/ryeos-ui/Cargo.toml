@@ -152,6 +152,10 @@ path = "tests/item_titles_retired_guard.rs"
 
 # Source guard that names its own file path.
 [[test]]
+name = "binding_principal_readers_guard"
+path = "tests/binding_principal_readers_guard.rs"
+
+[[test]]
 name = "project_identity_sites_guard"
 path = "tests/project_identity_sites_guard.rs"
 
