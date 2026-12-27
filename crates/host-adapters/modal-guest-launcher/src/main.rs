@@ -131,8 +131,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn an_owner_past_its_timeout_is_stopped_and_refused() {
-        let sleeper = sealed("/bin/sleep");
-        let error = run_owner(&sleeper, &[OsString::from("30")], 0.3).unwrap_err();
+        let shell = sealed("/bin/sh");
+        let spin = ["-c".into(), "while :; do :; done".into()];
+        let error = run_owner(&shell, &spin, 0.3).unwrap_err();
         assert!(error.to_string().contains("timed out"));
     }
 
