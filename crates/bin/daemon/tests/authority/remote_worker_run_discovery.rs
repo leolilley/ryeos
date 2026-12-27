@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use super::remote_delegation_e2e::{Pair, start_pair_with};
+use super::remote_delegation_e2e::{Pair, start_pair_with_remote_project};
 use super::remote_worker_run_refusals_e2e::{
     NODE_STATUS, WORKFLOW_GRAPH, WORKFLOW_REF, start_workflow, write_signed,
 };
@@ -74,7 +74,12 @@ async fn x7_discovery() -> Result<()> {
     let mut log = Vec::new();
     for round in 0..14 {
         let refs: Vec<&str> = scopes.iter().map(String::as_str).collect();
-        let pair = start_pair_with(Some(project.path()), &refs).await?;
+        let target = tempfile::tempdir()?;
+        std::fs::write(
+            target.path().join(".ryeos-fixture"),
+            "remote project directory\n",
+        )?;
+        let pair = start_pair_with_remote_project(project.path(), &refs, target.path()).await?;
         let status = hosted_status(&pair).await?;
         let isolation = status
             .pointer("/result/isolation")

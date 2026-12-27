@@ -262,6 +262,44 @@ async fn start_pair_configured(
     origin_sync_roots: &[&str],
     push_ready: bool,
 ) -> Result<Pair> {
+    start_pair_configured_at(
+        bound_project,
+        u1_hosted_scopes,
+        admit_origin,
+        origin_sync_roots,
+        push_ready,
+        None,
+    )
+    .await
+}
+
+/// The ordinary pair with ORIGIN's remote bound to `bound_project`, whose
+/// project on HOSTED is the directory `remote_project_path` names: the push
+/// and the launch read it there. It must be a directory the test made.
+pub async fn start_pair_with_remote_project(
+    bound_project: &Path,
+    u1_hosted_scopes: &[&str],
+    remote_project_path: &Path,
+) -> Result<Pair> {
+    start_pair_configured_at(
+        Some(bound_project),
+        u1_hosted_scopes,
+        true,
+        &[],
+        true,
+        Some(remote_project_path),
+    )
+    .await
+}
+
+async fn start_pair_configured_at(
+    bound_project: Option<&Path>,
+    u1_hosted_scopes: &[&str],
+    admit_origin: bool,
+    origin_sync_roots: &[&str],
+    push_ready: bool,
+    remote_project_path: Option<&Path>,
+) -> Result<Pair> {
     let origin_node = common::fast_fixture::node_signing_key();
     let u1 = common::fast_fixture::user_signing_key();
     let u2 = u2_key();
@@ -354,7 +392,9 @@ async fn start_pair_configured(
                     remote_owner: format!("pid:v1:{}", "a".repeat(64))
                         .parse()
                         .expect("fixture project owner principal"),
-                    remote_project_path: "/srv/remote-worker-refusals/project".to_owned(),
+                    remote_project_path: remote_project_path
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| "/srv/remote-worker-refusals/project".to_owned()),
                     sync_scope: ryeos_api::remote::config::ProjectSyncScope::FullProject,
                 },
             )])
