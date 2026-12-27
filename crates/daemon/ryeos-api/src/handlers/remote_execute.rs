@@ -258,6 +258,8 @@ fn remote_execute_response(forward_result: forward::RemoteForwardResult) -> Valu
             "tree_entries": forward_result.push_summary.tree_entries,
             "blobs_uploaded": forward_result.push_summary.blobs_uploaded,
             "blobs_skipped": forward_result.push_summary.blobs_skipped,
+            "objects_uploaded": forward_result.push_summary.objects_uploaded,
+            "objects_skipped": forward_result.push_summary.objects_skipped,
         },
         "remote": {
             "snapshot_hash": forward_result.result_snapshot_hash,
@@ -428,6 +430,8 @@ mod tests {
                 tree_entries: 1,
                 blobs_uploaded: 1,
                 blobs_skipped: 0,
+                objects_uploaded: 3,
+                objects_skipped: 0,
             },
             result_snapshot_hash: Some("sha256:result".to_string()),
             pull_summary: Some(forward::PullSummary {

@@ -179,6 +179,12 @@ pub(super) async fn run_init_command_planned(
     };
     let app_root = args.app_root.unwrap_or_else(default_app_root);
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
+    // A root holding only the superseded control directory is a node from
+    // before the rename. A fresh init beside it would mint a second identity,
+    // so it is refused here, before the lock or any file exists, naming the
+    // rename. Once renamed by hand, init carries the node across.
+    ryeos_engine::control_directory::refuse_superseded_control_directory(&app_root)
+        .map_err(|refused| anyhow::anyhow!(refused.for_init()))?;
 
     // Before anything is written: a host below the floor is refused by name.
     require_host_floor()?;

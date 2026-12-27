@@ -76,6 +76,9 @@ fn home() -> tempfile::TempDir {
 #[test]
 fn a_registry_refusal_keeps_the_trust_codes_own_code() {
     let home = home();
+    // A node with no identity: the node's own trust refusal answers, not
+    // the missing package.
+    std::fs::create_dir_all(home.path().join("app/.ryeos/node")).unwrap();
     let output = run(home.path(), &["bundle", "list", "--json"]);
     let value = error_object(&output);
     assert_eq!(value["error"]["code"], "trust_node_identity_unavailable");

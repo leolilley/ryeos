@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T19:51:11Z:0c446bd2c4c62d8929a5009847c2a1002af221c4f9cd5c48ac78c491ae43278d:ed25519.37pfA34vdxRovL3YcGUnhsal/fJEMNCEHElYwmsfVXsqkK4m5AiJFcupDuRRbnkcwuakMOD5x6NZ3HFRwqBECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T08:40:18Z:630df115c0254ae9067d0f3b997ba113434c2b2563c3eaf93bb934db68cda898:ed25519.QRMb41hIVP7IwQISqroSK47mLaOrlK6Y6CGnugitLRjWBU7Zw/OsbUcXUVtRflUmhya6thqavRJf0xnZN4VpDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -107,6 +107,7 @@ DETECTORS = ("D2", "D3", "D3b", "D4", "D4b", "D5", "D6", "D7", "D8", "fresh-inst
 DETECTOR_HELP = (", ".join(DETECTORS) + ", or `none: <reason>` (a non-empty reason); "
                  "several may be joined with \", \" except `none:`")
 NOTES_DIR = "release-notes"
+MANY_DETECTORS = "`Detector:` lines"
 
 
 def git(*args: str) -> str:
@@ -616,25 +617,28 @@ def entries(files: dict[str, str]) -> tuple[dict[str, bool], dict[str, str | Non
     found: dict[str, bool] = {}
     problems: dict[str, str | None] = {}
     for text in files.values():
-        current, steps, awaiting, in_cuts, detector = None, False, False, False, None
+        current, steps, awaiting, in_cuts, detector, labels = None, False, False, False, None, 0
         for line in text.splitlines() + ["### "]:
             heading = re.match(r"^(#{1,3})\s+(.*?)\s*$", line)
             if heading:
                 if current is not None:
                     found[current] = found.get(current, False) or steps
-                    problem = detector_problem(detector)
+                    problem = (f"the entry has {labels} {MANY_DETECTORS}; one entry names one detector, so a note with no `### <id>` heading of its own was read into this one"
+                               if labels > 1 else detector_problem(detector))
                     problems[current] = None if problems.get(current, "x") is None else problem
                 if heading.group(1) != "###":
                     in_cuts = heading.group(1) == "##" and heading.group(2) == CUTS_SECTION
                 current = heading.group(2) if heading.group(1) == "###" and heading.group(2) and in_cuts else None
                 steps = awaiting = False
-                detector = None
+                detector, labels = None, 0
                 continue
             if current is None:
                 continue
             labelled = re.match(r"^Detector:\s*(.*)$", line)
-            if labelled and detector is None:
-                detector = labelled.group(1)
+            if labelled:
+                labels += 1
+                if detector is None:
+                    detector = labelled.group(1)
                 continue
             label = re.match(r"^Operator steps:\s*(.*)$", line)
             if label:
@@ -710,6 +714,9 @@ def main() -> int:
     for cut in undetected:
         refusals.append(f"the entry for `{cut}`: {detector_problems[cut]}; the `Detector:` line names how "
                         f"`ryeos node upgrade` detects this cut; allowed: {DETECTOR_HELP}")
+    for cut, problem in sorted(detector_problems.items()):
+        if problem and MANY_DETECTORS in problem and cut not in found:
+            refusals.append(f"the entry for `{cut}`: {problem}")
     for duplicate in duplicates:
         refusals.append(f"a note is written twice in {PENDING}: {duplicate}")
     for refusal in refusals:

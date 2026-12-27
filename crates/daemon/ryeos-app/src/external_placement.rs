@@ -9532,12 +9532,16 @@ pub mod cleanup_backoff;
 mod controller_clock;
 mod lease_lifecycle;
 mod lease_ready_gate;
+pub(crate) mod start_confirm;
 pub(crate) use lease_lifecycle::admit_turn_on_external_lease;
 pub use lease_lifecycle::{
     PREDECESSOR_LEASE_INTERRUPTION, PredecessorLeaseTermination,
     terminate_predecessor_external_leases,
 };
 pub use lease_ready_gate::ExternalChannelExchangeUnavailable;
+pub use start_confirm::PreflightedExternalEndpoint;
+#[cfg(test)]
+mod start_confirm_tests;
 
 #[cfg(test)]
 mod guest_package_artifact_floor_tests {
@@ -13066,7 +13070,8 @@ mod tests {
         let error =
             admit_current_runtime_qualification(&state, &contract, binding.digest()).unwrap_err();
         assert!(
-            format!("{error:#}").contains("grant was revoked"),
+            format!("{error:#}")
+                .contains("no grant file for the remote qualification attester key"),
             "{error:#}"
         );
     }
