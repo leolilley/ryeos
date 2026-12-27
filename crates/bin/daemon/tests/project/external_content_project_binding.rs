@@ -310,6 +310,17 @@ impl Scenario {
         narrow: Option<(Ed25519SigningKey, &'static [&'static str])>,
         bundle_declares: Option<String>,
     ) -> Result<Self> {
+        Self::start_bound(narrow, bundle_declares, false).await
+    }
+
+    /// [`Self::start_with`], with the content bound to the first head alone
+    /// (a pinned-project binding made by `bind-selected`, no products
+    /// selected) when `pinned`, and to the project as a whole otherwise.
+    async fn start_bound(
+        narrow: Option<(Ed25519SigningKey, &'static [&'static str])>,
+        bundle_declares: Option<String>,
+        pinned: bool,
+    ) -> Result<Self> {
         let inputs = tempfile::tempdir()?;
         std::fs::write(inputs.path().join(PRODUCT_NAME), PRODUCT_BYTES)?;
         std::fs::write(inputs.path().join(OTHER_PRODUCT_NAME), OTHER_PRODUCT_BYTES)?;
@@ -359,23 +370,47 @@ impl Scenario {
                 .as_str()
                 .with_context(|| format!("project/owner returned no owner: {owner}"))?
         );
-        let bound = service(
-            &h,
-            "service:external-content/bind-project-product",
-            json!({
-                "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
-                "manifest_hash": manifest_hash,
-                "project_identity": project_identity,
-            }),
-        )
-        .await?;
-        ensure!(
-            bound["project_identity"] == project_identity.as_str()
-                && bound["manifest_hash"] == manifest_hash.as_str()
-                && bound["consumer_ref"].is_null()
-                && bound["publisher_fingerprint"].is_null(),
-            "bind did not name exactly the project and the product: {bound}"
-        );
+        let bound = if pinned {
+            service(
+                &h,
+                "service:external-content/bind-selected",
+                json!({
+                    "staging_id": imported["staging_id"],
+                    "request_digest": imported["request_digest"],
+                    "manifest_hash": manifest_hash,
+                    "consumer_ref": TOOL_REF,
+                    "consumer_kind": "pinned_project",
+                    "project_snapshot_hash": head1,
+                    "project_path": live_path,
+                    "product_selections": [],
+                    "product_owner_principal": format!(
+                        "fp:{}",
+                        lillux::crypto::fingerprint(&fixture.user.public_key())
+                    ),
+                }),
+            )
+            .await?
+        } else {
+            service(
+                &h,
+                "service:external-content/bind-project-product",
+                json!({
+                    "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
+                    "manifest_hash": manifest_hash,
+                    "project_identity": project_identity,
+                }),
+            )
+            .await?
+        };
+        if !pinned {
+            ensure!(
+                bound["project_identity"] == project_identity.as_str()
+                    && bound["manifest_hash"] == manifest_hash.as_str()
+                    && bound["consumer_ref"].is_null()
+                    && bound["publisher_fingerprint"].is_null(),
+                "bind did not name exactly the project and the product: {bound}"
+            );
+        }
         let binding_subject_id = bound["binding_subject_id"]
             .as_str()
             .context("bind returned no binding subject")?
@@ -678,6 +713,33 @@ async fn no_project_identity_refused_typed() -> Result<()> {
     scenario
         .require_refused(&scenario.head1, IDENTITY_ABSENT, "a superseded snapshot")
         .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn product_slot_tool_still_needs_rebind_per_revision() -> Result<()> {
+    // The same content bound to one head alone (the binding a tool with
+    // product slots has, made by the same `bind-selected` the command line
+    // uses) is not carried to the next revision: the project-wide binding of
+    // the other tests is a different kind and does not stand in for it.
+    let scenario = Scenario::start_bound(None, None, true).await?;
+    scenario
+        .require_runs(&scenario.head1, 1, "the head it was bound to")
+        .await?;
+    let head2 = scenario
+        .push_revision(
+            &scenario.fixture.publisher,
+            &scenario.manifest_hash,
+            2,
+            &scenario.head1,
+        )
+        .await?;
+    let (status, body) = scenario.launch(&head2).await?;
+    ensure!(
+        status == reqwest::StatusCode::CONFLICT
+            && refusal_code(&body).as_deref() == Some("content_binding_missing"),
+        "the next revision needs a rebind, got {status}: {body}"
+    );
     Ok(())
 }
 
