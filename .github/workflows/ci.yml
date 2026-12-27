@@ -4058,35 +4058,24 @@ jobs:
           cat /etc/apparmor.d/ryeos-userns-*
           echo "== the profiled image, profile as written: a forked child, and an image it execs"
           "$smoke" check "$twin" | tee /tmp/with.txt
+          grep -q '^self label: ryeos-userns-.* (enforce)$' /tmp/with.txt
           grep -q '^forked child: created a user namespace' /tmp/with.txt
+          # Every program the image starts is unconfined and so refused a
+          # user namespace, whether it runs from a path or from a memfd.
+          grep -q "^exec'd> self label: unconfined$" /tmp/with.txt
+          grep -q "^exec'd> forked child: refused" /tmp/with.txt
+          grep -q "^memfd exec'd> self label: unconfined$" /tmp/with.txt
+          grep -q "^memfd exec'd> forked child: refused" /tmp/with.txt
+          echo "== the parser accepts the whole text with no warning"
+          profile="$(ls /etc/apparmor.d/ryeos-userns-*)"
+          warnings="$(sudo -n /usr/sbin/apparmor_parser -QT -W "$profile" 2>&1 || true)"
+          echo "parser output: [$warnings]"
+          [ -z "$warnings" ] || { echo "the profile parser warned" >&2; exit 1; }
           echo "== red twin: an image at another path"
           "$twin" check "$smoke" | tee /tmp/twin.txt
           grep -q '^forked child: refused' /tmp/twin.txt
-          # The experiment: the profile with one added rule, an unconfined exec
-          # for every program the image starts, loaded over the first.
-          profile="$(ls /etc/apparmor.d/ryeos-userns-*)"
-          sudo -n sed -i 's|^  userns,$|  userns,\n  /** ux,|' "$profile"
-          sudo -n /usr/sbin/apparmor_parser -r -W "$profile"
-          cat "$profile"
-          echo "== the profiled image, with the unconfined-exec rule"
-          "$smoke" check "$twin" | tee /tmp/ux.txt
-          grep -q '^forked child: created a user namespace' /tmp/ux.txt
-          echo "== the profiled image, enforce mode, everything allowed, with ux"
-          {
-            sed -n '1,/^profile /p' "$profile" | sed '$d'
-            printf 'profile ryeos-userns-enforce %s {\n' "$smoke"
-            printf '  capability,\n  network,\n  /** rwlkm,\n  mount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  userns,\n  /** ux,\n}\n'
-          } > /tmp/enforce.profile
-          cat /tmp/enforce.profile
-          sudo -n /usr/sbin/apparmor_parser -R "$profile"
-          sudo -n /usr/sbin/apparmor_parser -a -W /tmp/enforce.profile
-          "$smoke" check "$twin" | tee /tmp/enforce.txt
-          sudo -n /usr/sbin/apparmor_parser -R /tmp/enforce.profile
-          sudo -n /usr/sbin/apparmor_parser -a -W "$profile"
           sudo -n "$smoke" remove ryeos-ci-smoke
           if ls /etc/apparmor.d/ryeos-userns-* 2>/dev/null; then echo "retire left the profile" >&2; exit 1; fi
-          # The proof the row wants: an exec'd program is refused.
-          grep -q "^exec'd> forked child: refused" /tmp/ux.txt
           echo "== after remove"
           "$smoke" check | tee /tmp/after.txt
           grep -q '^forked child: refused' /tmp/after.txt
@@ -4120,6 +4109,26 @@ jobs:
             echo "planted directory refused, typed, and left unchanged"
             exit 0
           fi
+          # The node runs under the stock restriction: the runner preparation
+          # switched it off, so put the stock value back until this step ends.
+          restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          prepared="$(cat "$restrict")"
+          trap 'sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns="$prepared" >/dev/null' EXIT
+          sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          # Where AppArmor writes its audit lines on this runner, and proof the
+          # check below can fail: a throwaway profile that denies one read, then
+          # a read it denies, must show up as a DENIED line.
+          audit_lines() { sudo -n journalctl -k --no-pager --since "$1" 2>/dev/null | grep 'apparmor="DENIED"' || true; }
+          mark="$(date '+%Y-%m-%d %H:%M:%S')"
+          sudo -n sh -c 'printf "abi <abi/4.0>,\ninclude <tunables/global>\nprofile ryeos-ci-planted-denial /bin/cat flags=(attach_disconnected) {\n  /** rwlkm,\n  deny /etc/hostname r,\n}\n" > /tmp/ryeos-planted.profile'
+          sudo -n /usr/sbin/apparmor_parser -r -W /tmp/ryeos-planted.profile
+          /bin/cat /etc/hostname >/dev/null 2>&1 || true
+          sleep 2
+          planted="$(audit_lines "$mark")"
+          sudo -n /usr/sbin/apparmor_parser -R /tmp/ryeos-planted.profile
+          echo "planted denial seen: [$planted]"
+          grep -q 'profile="ryeos-ci-planted-denial"' <<<"$planted" || { echo "the denial check cannot see a denial here" >&2; exit 1; }
+          mark="$(date '+%Y-%m-%d %H:%M:%S')"
           timeout 120 "${setup[@]}"
           # Host setup wrote the daemon image's user namespace profile and
           # recorded this service in it.
@@ -4132,6 +4141,13 @@ jobs:
             sleep 1
           done
           timeout 60 ryeos node doctor
+          # The daemon runs under the enforce profile, and nothing it did was
+          # denied.
+          daemon_pid="$(timeout 5 ryeos node status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("pid") or d.get("daemon_pid") or "")')"
+          if [ -n "$daemon_pid" ]; then echo "daemon label: $(sudo -n cat /proc/$daemon_pid/attr/current)"; fi
+          denied="$(audit_lines "$mark")"
+          echo "denials since setup: [$denied]"
+          [ -z "$denied" ] || { echo "AppArmor denied the node something" >&2; exit 1; }
           timeout 60 ryeos stop
           timeout 60 ryeos node host retire --confirm
           if ls /etc/apparmor.d/ryeos-userns-* 2>/dev/null; then

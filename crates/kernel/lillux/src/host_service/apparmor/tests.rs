@@ -11,15 +11,40 @@ fn refusal(apparmor_restricted: bool) -> UsernsRefusal {
 }
 
 #[test]
-fn the_profile_is_exactly_the_userns_rule_on_the_one_path() {
+fn the_profile_is_the_pinned_enforce_text_on_the_one_path() {
     let profile = UsernsProfile::for_daemon(Path::new("/usr/libexec/ryeos/ryeosd")).unwrap();
-    assert_eq!(
-        profile.text(),
-        format!(
-            "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile {} /usr/libexec/ryeos/ryeosd flags=(unconfined) {{\n  userns,\n}}\n",
-            profile.name()
-        )
+    let expected = format!(
+        "abi <abi/4.0>,\n\
+         include <tunables/global>\n\
+         \n\
+         profile {} /usr/libexec/ryeos/ryeosd flags=(attach_disconnected) {{\n\
+         \x20 capability,\n\
+         \x20 network,\n\
+         \x20 /** rwlkm,\n\
+         \x20 mount,\n\
+         \x20 remount,\n\
+         \x20 umount,\n\
+         \x20 pivot_root,\n\
+         \x20 ptrace,\n\
+         \x20 signal,\n\
+         \x20 unix,\n\
+         \x20 dbus,\n\
+         \x20 mqueue,\n\
+         \x20 io_uring,\n\
+         \x20 userns,\n\
+         \x20 /** ux,\n\
+         }}\n",
+        profile.name()
     );
+    assert_eq!(profile.text(), expected);
+}
+
+#[test]
+fn the_profile_is_never_in_unconfined_mode_and_every_exec_is_unconfined() {
+    let profile = UsernsProfile::for_daemon(Path::new("/usr/libexec/ryeos/ryeosd")).unwrap();
+    assert!(!profile.text().contains("unconfined)"));
+    assert!(profile.text().contains("  /** ux,\n"));
+    assert!(!profile.text().contains("Ux"));
 }
 
 #[test]

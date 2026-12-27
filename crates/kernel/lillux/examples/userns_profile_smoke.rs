@@ -8,8 +8,12 @@
 //! what the host does for this program: the probe's verdict (a forked child
 //! creating a user namespace) and the program's AppArmor label; `check
 //! <program>` also runs that program's own `check` as a program this image
-//! execs and prints its lines after `exec'd>`.
+//! execs and prints its lines after `exec'd>`, then runs the same program a
+//! second time from an anonymous in-memory file (as the daemon executes a
+//! sealed program) and prints its lines after `memfd exec'd>`.
 
+use std::io::Write as _;
+use std::os::fd::FromRawFd as _;
 use std::process::{Command, ExitCode};
 
 use lillux::host_service::apparmor::{
@@ -20,6 +24,26 @@ fn label(of: &str) -> String {
     std::fs::read_to_string(of)
         .map(|text| text.trim().to_owned())
         .unwrap_or_else(|error| format!("unreadable ({error})"))
+}
+
+/// Run `program` from an anonymous in-memory file, the way a sealed program is
+/// executed: the image path is `/proc/self/fd/N`, which AppArmor sees as a
+/// disconnected path.
+fn run_from_memfd(program: &str) -> std::io::Result<std::process::Output> {
+    let bytes = std::fs::read(program)?;
+    let name = std::ffi::CString::new("userns-smoke-memfd").expect("no interior nul");
+    // SAFETY: `memfd_create` takes a valid nul-terminated name and flags, and
+    // returns a new descriptor this function owns.
+    let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a fresh descriptor nothing else owns.
+    let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+    file.write_all(&bytes)?;
+    Command::new(format!("/proc/self/fd/{fd}"))
+        .arg("check")
+        .output()
 }
 
 fn check() -> ExitCode {
@@ -42,6 +66,14 @@ fn check() -> ExitCode {
                 }
             }
             Err(error) => println!("exec'd program: not run ({error})"),
+        }
+        match run_from_memfd(&program) {
+            Ok(out) => {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    println!("memfd exec'd> {line}");
+                }
+            }
+            Err(error) => println!("memfd exec'd program: not run ({error})"),
         }
     }
     ExitCode::SUCCESS

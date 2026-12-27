@@ -137,7 +137,7 @@ fn read_held(file: &Path) -> Option<Held> {
             path = rest
                 .split(' ')
                 .nth(1)
-                .filter(|_| rest.ends_with(" flags=(unconfined) {"))
+                .filter(|_| rest.ends_with(&format!(" {} {{", super::PROFILE_FLAGS)))
                 .map(str::to_owned);
         }
     }

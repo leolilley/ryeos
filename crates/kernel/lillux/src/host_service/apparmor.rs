@@ -2,9 +2,13 @@
 //! namespaces on a host that restricts them
 //! (`kernel.apparmor_restrict_unprivileged_userns=1`).
 //!
-//! The grant is exactly the `userns` rule, attached by path to the one pinned
-//! daemon image, under `flags=(unconfined)` so nothing else about the process
-//! changes. The profile is named from a digest of that path, a name and
+//! The profile is attached by path to the one pinned daemon image and allows
+//! everything the daemon did unconfined, naming each rule class, plus the
+//! `userns` rule. Every program the image executes runs unconfined (`ux`), so
+//! the grant stays with the daemon image alone: a profile in unconfined mode
+//! would keep its label across an exec and hand the grant to every worker.
+//! `attach_disconnected` lets an exec from a memfd or an unlinked file match
+//! `/** ux`. The profile is named from a digest of that path, a name and
 //! nothing more: AppArmor attaches by path, so the digest pins no content.
 
 use std::collections::BTreeSet;
@@ -113,6 +117,14 @@ impl UsernsProfile {
 /// on.
 pub(super) const SERVICE_LINE_PREFIX: &str = "# ryeos-host-service: ";
 
+/// The profile's flags: enforce mode, with disconnected paths (a memfd or a
+/// deleted file the image executes) attached like any other.
+pub(super) const PROFILE_FLAGS: &str = "flags=(attach_disconnected)";
+
+/// What the daemon image may do. Every class is named, so a denial can only
+/// come from a class this list leaves out.
+const PROFILE_RULES: &str = "  capability,\n  network,\n  /** rwlkm,\n  mount,\n  remount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  dbus,\n  mqueue,\n  io_uring,\n  userns,\n  /** ux,\n";
+
 fn render(name: &str, path: &str, services: &BTreeSet<String>) -> String {
     let mut text = String::from("abi <abi/4.0>,\n");
     for service in services {
@@ -121,7 +133,7 @@ fn render(name: &str, path: &str, services: &BTreeSet<String>) -> String {
         text.push('\n');
     }
     text.push_str(&format!(
-        "include <tunables/global>\n\nprofile {name} {path} flags=(unconfined) {{\n  userns,\n}}\n"
+        "include <tunables/global>\n\nprofile {name} {path} {PROFILE_FLAGS} {{\n{PROFILE_RULES}}}\n"
     ));
     text
 }
