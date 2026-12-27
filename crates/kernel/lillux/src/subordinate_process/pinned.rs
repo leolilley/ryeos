@@ -16,7 +16,6 @@ use crate::secure_fs::PinnedRegularFile;
 
 use super::{
     InheritedDescriptorAuthority, SubordinateForkCustody, prepare_subordinate_fork_custody,
-    start_with_custody,
 };
 
 /// A command that executes the exact open file, with that descriptor
@@ -36,6 +35,22 @@ pub(super) fn pinned_command(
     inherited_fds.push(executable);
     let custody = prepare_subordinate_fork_custody(&mut command, inherited_fds)?;
     Ok((command, custody))
+}
+
+/// The one place a prepared command is started with its fork custody held.
+pub(super) fn start_with_custody(
+    mut command: Command,
+    custody: SubordinateForkCustody,
+) -> std::io::Result<Child> {
+    #[cfg(unix)]
+    {
+        crate::exec::spawn_command_with_fork_custody(&mut command, Some(custody))
+    }
+    #[cfg(not(unix))]
+    {
+        let () = custody;
+        command.spawn()
+    }
 }
 
 pub struct DetachedPinnedRequest {

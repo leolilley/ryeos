@@ -23,24 +23,8 @@ use crate::time::MonotonicDeadline;
 
 mod pinned;
 
-use pinned::pinned_command;
 pub use pinned::{DetachedPinnedRequest, spawn_pinned_detached};
-
-/// The one place a prepared command is started with its fork custody held.
-fn start_with_custody(
-    mut command: Command,
-    custody: SubordinateForkCustody,
-) -> std::io::Result<Child> {
-    #[cfg(unix)]
-    {
-        crate::exec::spawn_command_with_fork_custody(&mut command, Some(custody))
-    }
-    #[cfg(not(unix))]
-    {
-        let () = custody;
-        command.spawn()
-    }
-}
+use pinned::{pinned_command, start_with_custody};
 
 pub struct SubordinateProcessRequest {
     pub cmd: String,
