@@ -524,7 +524,10 @@ async fn public_ordinary_external_tool_uses_captured_runtime_and_authenticated_c
         }
     };
     eprintln!("ordinary external public response: {status}: {response}");
-    anyhow::ensure!(status.is_success(), "ordinary admission failed: {response}");
+    if !status.is_success() {
+        let report = failure_report::failure_report(&harness, &response.to_string()).await;
+        anyhow::bail!("ordinary admission failed: {response}{report}");
+    }
     anyhow::ensure!(
         response.pointer("/thread/status") == Some(&json!("completed"))
             && response.pointer("/result/outcome_code") == Some(&json!("exit:0"))
