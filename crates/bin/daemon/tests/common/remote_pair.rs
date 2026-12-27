@@ -238,7 +238,7 @@ pub async fn start_pair_admitting(
         admit_origin,
         &[],
         false,
-        (false, false),
+        true,
     )
     .await
 }
@@ -259,15 +259,14 @@ pub async fn start_pair_for_push(origin_sync_roots: &[&str]) -> Result<Pair> {
         true,
         origin_sync_roots,
         true,
-        (false, false),
+        true,
     )
     .await
 }
 
-/// A push pair where `origin_ui` and `hosted_ui` say which node has the
-/// ryeos UI bundle installed (it adds the view, view set and Surface roots to
-/// that node's sync table).
-pub async fn start_pair_for_push_with_ui(origin_ui: bool, hosted_ui: bool) -> Result<Pair> {
+/// A push pair whose receiver has the ryeos UI bundle (the standard profile
+/// does) or, with `hosted_has_ui` false, only the core and knowledge bundles.
+pub async fn start_pair_for_push_with_receiver_ui(hosted_has_ui: bool) -> Result<Pair> {
     start_pair_configured(
         None,
         &[
@@ -279,7 +278,7 @@ pub async fn start_pair_for_push_with_ui(origin_ui: bool, hosted_ui: bool) -> Re
         true,
         &[],
         true,
-        (origin_ui, hosted_ui),
+        hosted_has_ui,
     )
     .await
 }
@@ -290,7 +289,7 @@ async fn start_pair_configured(
     admit_origin: bool,
     origin_sync_roots: &[&str],
     push_ready: bool,
-    (origin_ui, hosted_ui): (bool, bool),
+    hosted_has_ui: bool,
 ) -> Result<Pair> {
     let origin_node = common::fast_fixture::node_signing_key();
     let u1 = common::fast_fixture::user_signing_key();
@@ -335,9 +334,6 @@ async fn start_pair_configured(
                 &[&added_key()],
             )
             .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
-            if origin_ui {
-                common::fast_fixture::register_ryeos_ui_bundle(state_path, fixture)?;
-            }
             if !origin_sync_roots.is_empty() {
                 common::fast_fixture::register_fixture_bundle_with_sync_roots(
                     state_path,
@@ -352,10 +348,8 @@ async fn start_pair_configured(
         |_| {},
     )
     .await?;
-    let (hosted, hosted_fixture) = DaemonHarness::start_fast_with_node_and_user_keys(
-        hosted_node_key(),
-        hosted_operator_key(),
-        |state_path, _, fixture| {
+    let plant_hosted =
+        |state_path: &Path, _: &Path, fixture: &common::fast_fixture::FastFixture| {
             if admit_origin {
                 authorize_remote_node(state_path, fixture, &origin_node, &origin_site)?;
             }
@@ -369,14 +363,24 @@ async fn start_pair_configured(
                 |_| Ok(()),
             )?;
             authorize_remote_principal(state_path, &u2, &origin_site, &[THREADS_LIST, VAULT_LIST])?;
-            if hosted_ui {
-                common::fast_fixture::register_ryeos_ui_bundle(state_path, fixture)?;
-            }
             Ok(())
-        },
-        |_| {},
-    )
-    .await?;
+        };
+    let (hosted, hosted_fixture) = if hosted_has_ui {
+        DaemonHarness::start_fast_with_node_and_user_keys(
+            hosted_node_key(),
+            hosted_operator_key(),
+            plant_hosted,
+            |_| {},
+        )
+        .await?
+    } else {
+        DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
+            hosted_node_key(),
+            hosted_operator_key(),
+            plant_hosted,
+        )
+        .await?
+    };
     let project_bindings = match bound_project {
         Some(local) => {
             let canonical = ryeos_api::remote::config::canonical_local_project_path(local)?;

@@ -16,7 +16,9 @@ use ryeos_node::offline_operation::BareHost;
 use ryeos_node::offline_operation::apply::{LocalDraft, apply_local};
 use serde_json::{Value, json};
 
-use crate::remote_pair::{HOSTED_REMOTE, Pair, start_pair_for_push, start_pair_for_push_with_ui};
+use crate::remote_pair::{
+    HOSTED_REMOTE, Pair, start_pair_for_push, start_pair_for_push_with_receiver_ui,
+};
 
 const PROJECT_NAME: &str = "sync-table-project";
 const ORIGIN_ROOT: &str = ".ryeos/origin-demo";
@@ -214,10 +216,10 @@ fn ui_checkout() -> Result<tempfile::TempDir> {
     Ok(dir)
 }
 
-/// The answers of a non-strict and a strict push of the UI project from
-/// ORIGIN to HOSTED, with the UI bundle installed where the flags say.
-async fn push_ui_project(origin_ui: bool, hosted_ui: bool) -> Result<((u16, Value), (u16, Value))> {
-    let mut pair = start_pair_for_push_with_ui(origin_ui, hosted_ui).await?;
+/// The answers of a strict and a non-strict push of the UI project from
+/// ORIGIN to HOSTED, which has the UI bundle unless `hosted_has_ui` is false.
+async fn push_ui_project(hosted_has_ui: bool) -> Result<((u16, Value), (u16, Value))> {
+    let mut pair = start_pair_for_push_with_receiver_ui(hosted_has_ui).await?;
     let operator = user_signing_key();
     let project = ui_checkout()?;
     register(&mut pair, &operator, project.path()).await?;
@@ -243,7 +245,7 @@ async fn push_ui_project(origin_ui: bool, hosted_ui: bool) -> Result<((u16, Valu
 async fn a_projects_own_views_travel_to_a_receiver_that_has_the_ui_bundle() -> Result<()> {
     // Both nodes have the UI bundle: a strict push, which refuses any root the
     // receiver lacks, is taken, and nothing of the three UI roots is left out.
-    let ((strict_status, strict), (status, body)) = push_ui_project(true, true).await?;
+    let ((strict_status, strict), (status, body)) = push_ui_project(true).await?;
     ensure!(
         (200..300).contains(&strict_status) && (200..300).contains(&status),
         "a receiver with the UI bundle takes the project: {strict_status} {strict}; {status} {body}"
@@ -267,7 +269,7 @@ async fn a_projects_own_views_travel_to_a_receiver_that_has_the_ui_bundle() -> R
 
     // HOSTED has no UI bundle: a strict push is refused naming each UI root,
     // and the other push leaves each out, reported.
-    let ((strict_status, strict), (status, body)) = push_ui_project(true, false).await?;
+    let ((strict_status, strict), (status, body)) = push_ui_project(false).await?;
     ensure!(
         strict_status >= 400 && strict.to_string().contains("remote_sync_root_missing"),
         "a strict push to a receiver without the UI bundle is refused: {strict_status} {strict}"
