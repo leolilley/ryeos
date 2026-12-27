@@ -89,12 +89,15 @@ async fn x7_discovery() -> Result<()> {
             "round {round} scopes={scopes:?} fs={fs_mode} net={net_mode}\n  -> {code} {}",
             body.to_string().chars().take(900).collect::<String>()
         ));
-        let required = body
-            .pointer("/remote/body/required_capability")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let text = body.to_string();
+        let required = text
+            .split("need one of: ")
+            .nth(1)
+            .and_then(|rest| rest.split([')', ',']).next())
+            .map(|word| word.trim().to_owned())
+            .filter(|word| word.starts_with("ryeos."));
         match required {
-            Some(capability) if !scopes.iter().any(|s| capability.contains(s.as_str())) => {
+            Some(capability) if !scopes.contains(&capability) => {
                 let bare = capability
                     .split_whitespace()
                     .find(|word| word.starts_with("ryeos."))
