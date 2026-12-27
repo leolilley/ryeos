@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::launch_authority::{LaunchInputs, LaunchRefusal, admit_launch};
 use crate::state::AppState;
-use crate::state_store::NewEventRecord;
+use crate::state_store::{NewEventRecord, StateStore};
 
 /// Serializes judging and the outcome append, so a queued act gets one outcome
 /// even when two boundaries reach it together.
@@ -129,7 +129,7 @@ fn outcome_payload(queued_chain_seq: i64, act: QueuedActKind, judgement: &Judgem
 
 /// The queued acts of a chain with their outcome, if any, oldest first.
 fn read_chain(
-    state: &AppState,
+    store: &StateStore,
     chain_root_id: &str,
 ) -> Result<Vec<(i64, QueuedAct, Option<Value>)>> {
     let wanted = [
@@ -140,8 +140,7 @@ fn read_chain(
     let mut outcomes: Vec<(i64, Value)> = Vec::new();
     let mut after = None;
     loop {
-        let page = state
-            .state_store
+        let page = store
             .replay_events_of_types(chain_root_id, None, after, 200, 1 << 20, Some(&wanted))
             .context("read the chain's queued acts")?;
         if page.events.is_empty() {
@@ -171,13 +170,13 @@ fn read_chain(
 }
 
 fn append(
-    state: &AppState,
+    store: &StateStore,
     chain_root_id: &str,
     thread_id: &str,
     event_type: &str,
     payload: Value,
 ) -> Result<i64> {
-    let persisted = state.state_store.append_events(
+    let persisted = store.append_events(
         chain_root_id,
         thread_id,
         &[NewEventRecord {
@@ -222,7 +221,7 @@ pub fn record_queued(
         owner_at_queue: owner,
     };
     append(
-        state,
+        &state.state_store,
         chain_root_id,
         thread_id,
         ryeos_state::event_types::ACT_QUEUED,
@@ -291,7 +290,7 @@ pub fn deliver_queued_act(
     let _one_at_a_time = JUDGING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let chain = read_chain(state, chain_root_id)?;
+    let chain = read_chain(&state.state_store, chain_root_id)?;
     let (_, queued, outcome) = chain
         .into_iter()
         .find(|entry| entry.0 == queued_chain_seq)
@@ -331,7 +330,7 @@ pub fn deliver_queued_act(
     // The outcome is appended before the act is handed on: a failed append is
     // an error, never a delivery.
     append(
-        state,
+        &state.state_store,
         chain_root_id,
         thread_id,
         ryeos_state::event_types::ACT_OUTCOME,
@@ -353,10 +352,10 @@ pub fn refuse_unstaged(
     let _one_at_a_time = JUDGING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    for (seq, queued, outcome) in read_chain(state, chain_root_id)? {
+    for (seq, queued, outcome) in read_chain(&state.state_store, chain_root_id)? {
         if seq == queued_chain_seq && outcome.is_none() {
             append(
-                state,
+                &state.state_store,
                 chain_root_id,
                 thread_id,
                 ryeos_state::event_types::ACT_OUTCOME,
@@ -371,17 +370,17 @@ pub fn refuse_unstaged(
 /// `act_queue_lost` refusal: the staging that would deliver it is gone (the
 /// thread ended, or the node restarted). Nothing is delivered. Returns how many
 /// acts were closed.
-pub fn close_unjudged(state: &AppState, chain_root_id: &str, thread_id: &str) -> Result<usize> {
+pub fn close_unjudged(store: &StateStore, chain_root_id: &str, thread_id: &str) -> Result<usize> {
     let _one_at_a_time = JUDGING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut closed = 0;
-    for (seq, queued, outcome) in read_chain(state, chain_root_id)? {
+    for (seq, queued, outcome) in read_chain(store, chain_root_id)? {
         if outcome.is_some() {
             continue;
         }
         append(
-            state,
+            store,
             chain_root_id,
             thread_id,
             ryeos_state::event_types::ACT_OUTCOME,
