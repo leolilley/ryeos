@@ -306,3 +306,13 @@ fn a_launch_that_finds_the_queue_full_is_refused_naming_the_field() {
         [refuse(3, CapacityRefusal::WaitEnded)]
     );
 }
+
+#[test]
+fn an_abandoned_wait_leaves_the_queue_and_the_next_waiter_gets_its_turn() {
+    let mut queue = CapacityQueue::new();
+    arrive(&mut queue, 0, CapacityWait::Forever);
+    arrive(&mut queue, 1, CapacityWait::Forever);
+    assert_eq!(queue.step(Event::Abandon { ticket: 0 }), [retry(1, 0)]);
+    assert_eq!(queue.waiters().len(), 1);
+    assert!(queue.step(Event::Abandon { ticket: 0 }).is_empty());
+}

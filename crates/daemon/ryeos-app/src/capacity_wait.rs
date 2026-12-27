@@ -115,6 +115,9 @@ pub enum Event {
     },
     /// A timer the caller set for `ticket` is due.
     TimerDue { ticket: u64, now_ms: u64 },
+    /// A waiting launch leaves the queue without being admitted or refused
+    /// by it (its retry failed for another reason).
+    Abandon { ticket: u64 },
     /// The node is stopping.
     Stop,
 }
@@ -215,6 +218,13 @@ impl CapacityQueue {
                 // The head may have changed; it deserves its turn.
                 effects.extend(self.retry_head());
                 effects
+            }
+            Event::Abandon { ticket } => {
+                if self.remove(ticket) {
+                    self.retry_head()
+                } else {
+                    Vec::new()
+                }
             }
             Event::Stop => std::mem::take(&mut self.waiters)
                 .into_iter()
