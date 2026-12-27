@@ -23,12 +23,12 @@ fn yaml(path: &std::path::Path) -> serde_yaml::Value {
 }
 
 /// The bundle that ships each caller role: the UI's no-key role ships with
-/// the UI, whose routes it opens.
+/// the UI, whose routes it opens, and the public page's with the page.
 fn bundle_of(name: &str) -> &'static str {
-    if name == "no-key-ui" {
-        "ryeos-ui"
-    } else {
-        "core"
+    match name {
+        "no-key-ui" => "ryeos-ui",
+        "no-key-public" => "ryeos-public",
+        _ => "core",
     }
 }
 
@@ -65,6 +65,39 @@ const KEYLESS_UI: [&str; 3] = [
     "ryeos.serve.route.ui/assets",
 ];
 
+const KEYLESS_PUBLIC: [&str; 1] = ["ryeos.serve.route.public/front"];
+
+/// The public page's no-key role is the core no-key role and the page's front
+/// route, capability for capability, scope and condition: a capability added
+/// to the core role fails here until the page's role follows.
+#[test]
+fn the_public_page_no_key_role_is_the_core_role_and_the_front_route_only() {
+    let core = core_role("no-key");
+    let public = core_role("no-key-public");
+    let mut held: Vec<_> = public
+        .capabilities
+        .iter()
+        .filter(|c| !KEYLESS_PUBLIC.contains(&c.name.as_str()))
+        .collect();
+    let mut expected: Vec<_> = core.capabilities.iter().collect();
+    held.sort_by(|a, b| a.name.cmp(&b.name));
+    expected.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(held, expected, "the core no-key capabilities, unchanged");
+    let front: Vec<_> = public
+        .capabilities
+        .iter()
+        .filter(|c| KEYLESS_PUBLIC.contains(&c.name.as_str()))
+        .collect();
+    assert_eq!(front.len(), KEYLESS_PUBLIC.len());
+    assert!(front.iter().all(|c| {
+        matches!(c.scope, ryeos_node_runtime::grant_body::GrantScope::Any)
+            && !c.pass_on
+            && c.conditions.is_empty()
+    }));
+    assert_eq!(public.capabilities.len(), core.capabilities.len() + 1);
+    assert!(!public.expiry_required);
+}
+
 #[test]
 fn the_no_key_roles_hold_exactly_what_the_keyless_routes_reach() {
     let core: BTreeSet<String> = KEYLESS_SERVICES
@@ -80,7 +113,7 @@ fn the_no_key_roles_hold_exactly_what_the_keyless_routes_reach() {
         .map(str::to_owned)
         .collect();
     assert_eq!(names(&core_role("no-key-ui")), ui);
-    for role in ["no-key", "no-key-ui"].map(core_role) {
+    for role in ["no-key", "no-key-ui", "no-key-public"].map(core_role) {
         assert!(!role.expiry_required);
         for capability in &role.capabilities {
             assert!(

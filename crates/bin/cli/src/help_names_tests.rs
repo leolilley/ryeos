@@ -104,24 +104,71 @@ fn helps_own_words_stay_fixed_rows_with_a_package_that_does_not_verify() {
     );
 }
 
-/// `help`, `help --all` and `commands` name no item and no lifecycle verb:
-/// nothing in the shipped package answers to them, and they are not in the
-/// lifecycle list.
+/// `help` and `commands` are items of the shipped package, and
+/// each word list reaches its own screen.
 #[test]
-fn helps_own_words_dispatch_nothing_but_help() {
+fn helps_own_words_are_shipped_items() {
+    use crate::help_screens::{Form, form_for};
     let help = shipped_help();
-    let lifecycle = listed(&build_quick_help(&help), "lifecycle");
-    for words in [&["help"][..], &["help", "--all"], &["commands"]] {
-        let joined = words.join(" ");
-        assert!(!lifecycle.contains(&joined), "{joined} is listed as a verb");
+    for (words, form) in [(&["help"][..], Form::Help), (&["commands"], Form::Commands)] {
         assert!(
-            !help.commands.iter().any(|command| command
+            help.commands.iter().any(|command| command
                 .tokens
                 .iter()
                 .map(String::as_str)
                 .eq(words.iter().copied())),
-            "an item answers to {joined}"
+            "no shipped item answers to {words:?}"
         );
+        if words == ["help"] {
+            let all = ["help".to_owned(), "--all".to_owned()];
+            assert_eq!(form_for(&all, &help), Some(Form::Help));
+        }
+        let rest: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+        assert_eq!(form_for(&rest, &help), Some(form), "{words:?}");
+    }
+}
+
+/// An install that cannot supply the items still answers the same words, and
+/// names the fault and the next step.
+#[test]
+fn help_answers_when_the_package_cannot_be_read() {
+    use crate::help_screens::{Form, form_for};
+    let help = crate::help_source::HelpCommands {
+        commands: Vec::new(),
+        refused: Vec::new(),
+        source: crate::help_source::HelpSource::Unreadable {
+            share: std::path::PathBuf::from("share/ryeos"),
+            fault: "planted fault".into(),
+        },
+    };
+    for (words, form) in [(&["help"][..], Form::Help), (&["commands"], Form::Commands)] {
+        let rest: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+        assert_eq!(form_for(&rest, &help), Some(form), "{words:?}");
+    }
+    let document = build_quick_help(&help);
+    assert!(
+        document
+            .hints
+            .iter()
+            .any(|hint| hint.0.contains("planted fault") && hint.0.contains("Reinstall")),
+        "{:?}",
+        document.hints
+    );
+}
+
+/// An installed, readable package with no help item gives help no words: the
+/// verb is refused like any the package lacks, and no built-in list answers.
+#[test]
+fn an_installed_package_without_a_help_item_leaves_help_unanswered() {
+    use crate::help_screens::form_for;
+    let help = crate::help_source::HelpCommands {
+        commands: Vec::new(),
+        refused: Vec::new(),
+        source: crate::help_source::HelpSource::Installed(std::path::PathBuf::from("share/ryeos")),
+    };
+    for words in [&["help"][..], &["help", "--all"], &["commands"]] {
+        let rest: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+        assert_eq!(form_for(&rest, &help), None, "{words:?}");
     }
 }
 
