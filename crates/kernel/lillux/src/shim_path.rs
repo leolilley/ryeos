@@ -164,8 +164,16 @@ fn resolve_shim_directory(
             .filter_map(Result::ok)
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect(),
-        // A shim directory that is not there stands for nothing to resolve.
-        Err(_) => return Vec::new(),
+        // The directory is left out of the PATH either way; say why, so the
+        // person setting the service up can act on it.
+        Err(error) => {
+            notes.push(PathNote::UnresolvedShim {
+                manager: manager.name(),
+                shim: shims.to_string_lossy().into_owned(),
+                reason: format!("the shim directory cannot be read: {error}"),
+            });
+            return Vec::new();
+        }
     };
     names.sort();
     let global = global_versions(manager, environment);

@@ -244,3 +244,19 @@ fn a_shim_name_that_could_leave_its_directory_is_never_followed() {
     assert!(!plain_name("a/b"));
     assert!(plain_name("node"));
 }
+
+#[test]
+fn a_shim_directory_that_cannot_be_read_is_left_out_and_named() {
+    let host = Host::new();
+    let env = host.environment();
+    let shims = host.home().join(".proto/shims");
+    // Planted as a file, so listing it as a directory fails.
+    host.write(&shims, "not a directory", false);
+    let captured = capture_path(&format!("{}:/usr/bin", shims.display()), &env);
+    assert_eq!(captured.path, "/usr/bin");
+    assert!(captured.notes.iter().any(|note| matches!(
+        note,
+        PathNote::UnresolvedShim { manager: "proto", shim, reason }
+            if shim == &shims.display().to_string() && reason.contains("cannot be read")
+    )));
+}
