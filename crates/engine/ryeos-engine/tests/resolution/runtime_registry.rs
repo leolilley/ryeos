@@ -315,11 +315,24 @@ fn ref_binding_continuation_rebind_defaults_to_never_and_is_closed() {
         yaml.launch_contract.ref_bindings["context"].continuation_rebind,
         ContinuationRebind::Never,
     );
-    let yaml = parse_via_registry(&stated("operator")).expect("operator parses");
+    let yaml = parse_via_registry(&stated("by_capability")).expect("by_capability parses");
     assert_eq!(
         yaml.launch_contract.ref_bindings["context"].continuation_rebind,
-        ContinuationRebind::Operator,
+        ContinuationRebind::ByCapability,
     );
+    // The word read before `by_capability` is read only from a contract a
+    // thread has already sealed; a runtime loaded now that states it is
+    // refused, naming the binding.
+    match parse_via_registry(&stated("operator")).unwrap_err() {
+        EngineError::RuntimeYamlInvalid { reason, .. } => {
+            assert!(
+                reason.starts_with("runtime_continuation_rebind_old_word:")
+                    && reason.contains("`context`"),
+                "{reason}"
+            );
+        }
+        other => panic!("expected the old word refused at load, got {other:?}"),
+    }
     assert!(parse_via_registry(&stated("machine")).is_err());
     assert!(parse_via_registry(&stated("true")).is_err());
 }

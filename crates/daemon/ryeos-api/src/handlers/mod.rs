@@ -15,12 +15,14 @@ use crate::registry::ServiceDescriptor;
 pub mod accounting_summary;
 pub mod admission_attestations_for_subject;
 pub mod admission_claim;
+mod admission_claim_act;
 pub mod admission_status;
 pub mod admission_submit;
 pub mod admission_token;
 pub mod authority_log_read;
 pub mod authorize_client;
 pub mod authorize_key;
+pub mod blob_diff;
 pub mod blob_read;
 pub mod bundle_catalog;
 pub mod bundle_catalog_publish;
@@ -200,6 +202,7 @@ pub mod threads_tree;
 pub mod tool_env_check;
 pub mod trace_branch;
 pub mod trace_inspect;
+pub mod tree_diff;
 pub mod tree_list;
 pub mod trust_list;
 pub mod usage_summary;
@@ -234,6 +237,8 @@ const DECLARED_LIMITS: &[(&str, &[&str])] = &[
         models_set_routing::LIMITS,
     ),
     (tree_list::DESCRIPTOR.service_ref, tree_list::LIMITS),
+    (tree_diff::DESCRIPTOR.service_ref, tree_diff::LIMITS),
+    (blob_diff::DESCRIPTOR.service_ref, blob_diff::LIMITS),
     (blob_read::DESCRIPTOR.service_ref, blob_read::LIMITS),
     #[cfg(feature = "scheduling")]
     (
@@ -286,7 +291,9 @@ pub const ALL: &[ServiceDescriptor] = &[
     objects_put::DESCRIPTOR,
     objects_get::DESCRIPTOR,
     tree_list::DESCRIPTOR,
+    tree_diff::DESCRIPTOR,
     blob_read::DESCRIPTOR,
+    blob_diff::DESCRIPTOR,
     objects_get::ANY_DESCRIPTOR,
     objects_stage_chunk::DESCRIPTOR,
     objects_closure_describe::DESCRIPTOR,

@@ -301,6 +301,19 @@ fn handler_parser(handler: &str) -> clap::Command {
         "lifecycle_external_content_product_publish" => crate::product_publish::Args::command(),
         "lifecycle_codex_login_device" => crate::codex_device_login::Args::command(),
         "lifecycle_node_rename" => crate::node_rename_command::Args::command(),
+        // The help screens read their few flags by hand; these name them.
+        "help_screen" => clap::Command::new("help")
+            .disable_help_flag(true)
+            .arg_required_else_help(true)
+            .arg(clap::Arg::new("plain").long("plain").action(clap::ArgAction::SetTrue))
+            .arg(clap::Arg::new("all").long("all").action(clap::ArgAction::SetTrue))
+            .arg(clap::Arg::new("app-root").long("app-root")),
+        "commands_screen" => {
+            clap::Command::new("help")
+                .disable_help_flag(true)
+                .arg_required_else_help(true)
+                .arg(clap::Arg::new("app-root").long("app-root"))
+        }
         other => panic!("package handler {other} has no parser named in this test"),
     }
 }
@@ -641,4 +654,55 @@ fn on_a_terminal_the_plan_asks_and_only_a_yes_goes_on() {
             _ => panic!("{reply:?} initialises the node as planned"),
         }
     }
+}
+
+/// The long flags the shipped init item lists under `help.options`.
+fn init_item_flags() -> std::collections::BTreeSet<String> {
+    let path = workspace().join("bundles/core/.ryeos/node/commands/init.yaml");
+    let item: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    item["help"]["options"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(|option| option["flag"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_shipped_init_item_and_the_init_arguments_name_the_same_flags() {
+    use clap::CommandFactory;
+    let parsed: std::collections::BTreeSet<String> = InitArgs::command()
+        .get_arguments()
+        .filter_map(|arg| arg.get_long().map(|long| format!("--{long}")))
+        .collect();
+    let listed = init_item_flags();
+    assert_eq!(
+        listed.difference(&parsed).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "the item lists a flag the init arguments do not parse"
+    );
+    assert_eq!(
+        parsed.difference(&listed).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "the init arguments parse a flag the item does not list"
+    );
+}
+
+#[test]
+fn the_node_name_flag_is_listed_public_and_reaches_the_init_arguments() {
+    let path = workspace().join("bundles/core/.ryeos/node/commands/init.yaml");
+    let item: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let summary = item["help"]["options"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .find(|option| option["flag"] == "--node-name")
+        .expect("the item lists --node-name")["summary"]
+        .as_str()
+        .unwrap();
+    assert!(summary.contains("Public to anyone who can reach the node"));
+    let args = InitArgs::try_parse_from(["--node-name", "kitchen"]).unwrap();
+    assert_eq!(args.node_name.as_deref(), Some("kitchen"));
 }

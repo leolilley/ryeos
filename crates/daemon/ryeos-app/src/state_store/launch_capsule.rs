@@ -437,7 +437,7 @@ fn continuation_capsule_admitted(
 ) -> Result<bool> {
     match kind {
         crate::launch_metadata::ContinuationAuthorityTransitionKind::OperatorRebind { names } => {
-            require_operator_rebindable(source, names)?;
+            require_rebindable(source, names)?;
             source.same_rebound_continuation_admission(successor, names)
         }
         crate::launch_metadata::ContinuationAuthorityTransitionKind::Inherit
@@ -469,11 +469,17 @@ fn expected_continuation_successor_realization(
     Ok(expected)
 }
 
-/// Require that the runtime contract admitted with `source` lets an operator
-/// rebind every name. The contract is read from the signed descriptor sealed
-/// in the source capsule, never from the runtime registry current now, so a
-/// thread admitted under a contract that seals a binding stays sealed.
-pub fn require_operator_rebindable(
+/// The refusal of a rebind of a name the thread's sealed contract states with
+/// the old word: the thread goes on without a rebind, or is launched afresh.
+pub const CONTINUATION_REBIND_OLD_WORD: &str = "continuation_rebind_old_word";
+
+/// Require that the runtime contract admitted with `source` lets a rebind
+/// replace every name (`by_capability`). The contract is read from the signed
+/// descriptor sealed in the source capsule, never from the runtime registry
+/// current now, so a thread admitted under a contract that seals a binding
+/// stays sealed. Who may rebind is judged before this, by the service the
+/// rebind arrives through.
+pub fn require_rebindable(
     source: &ryeos_state::objects::AdmittedLaunchCapsule,
     names: &std::collections::BTreeSet<String>,
 ) -> Result<()> {
@@ -491,20 +497,25 @@ pub fn require_operator_rebindable(
     )
     .context("decode admitted runtime descriptor")?;
     if names.is_empty() {
-        bail!("an operator rebind continuation names no ref binding");
+        bail!("a rebind continuation names no ref binding");
     }
     for name in names {
-        let rebindable =
-            runtime
-                .launch_contract
-                .ref_bindings
-                .get(name)
-                .is_some_and(|declaration| {
-                    declaration.continuation_rebind
-                        == ryeos_engine::runtime_registry::ContinuationRebind::Operator
-                });
-        if !rebindable {
-            bail!("the admitted runtime contract does not let an operator rebind `{name}`");
+        use ryeos_engine::runtime_registry::ContinuationRebind;
+        match runtime
+            .launch_contract
+            .ref_bindings
+            .get(name)
+            .map(|declaration| declaration.continuation_rebind)
+        {
+            Some(ContinuationRebind::ByCapability) => {}
+            Some(ContinuationRebind::SealedOldWord) => bail!(
+                "{CONTINUATION_REBIND_OLD_WORD}: this thread was admitted under a runtime contract \
+                 that states `{name}` with a word no longer read for a rebind; continue it \
+                 without a rebind, or launch it afresh"
+            ),
+            Some(ContinuationRebind::Never) | None => {
+                bail!("the admitted runtime contract does not let a continuation rebind `{name}`")
+            }
         }
     }
     Ok(())
@@ -868,22 +879,52 @@ mod rebind_tests {
     #[test]
     fn rebind_permission_is_read_from_the_admitted_runtime_descriptor() {
         let rebindable = capsule(REBINDABLE_RUNTIME, "first");
-        require_operator_rebindable(&rebindable, &names(&["model"])).unwrap();
+        require_rebindable(&rebindable, &names(&["model"])).unwrap();
 
         // A name the admitted contract does not declare, or names nothing.
         for refused in [&["absent"][..], &["model", "absent"][..], &[][..]] {
             assert!(
-                require_operator_rebindable(&rebindable, &names(refused)).is_err(),
+                require_rebindable(&rebindable, &names(refused)).is_err(),
                 "{refused:?}"
             );
         }
         // A declared binding the admitted contract seals.
         let sealed = capsule(SEALED_RUNTIME, "first");
-        let error = require_operator_rebindable(&sealed, &names(&["product_recipe"]))
+        let error = require_rebindable(&sealed, &names(&["product_recipe"]))
             .unwrap_err()
             .to_string();
-        assert!(error.contains("does not let an operator rebind"), "{error}");
-        assert!(require_operator_rebindable(&sealed, &names(&["model"])).is_err());
+        assert!(
+            error.contains("does not let a continuation rebind"),
+            "{error}"
+        );
+        assert!(require_rebindable(&sealed, &names(&["model"])).is_err());
+    }
+
+    /// A capsule sealed before `by_capability` states the old word. Its
+    /// contract still decodes, so every reader of it other than a rebind goes
+    /// on; a rebind of that name is refused, typed, naming the step.
+    #[test]
+    fn a_rebind_of_a_name_sealed_with_the_old_word_is_refused_typed() {
+        let old = REBINDABLE_RUNTIME.replace(
+            "continuation_rebind: by_capability",
+            "continuation_rebind: operator",
+        );
+        assert_ne!(
+            old, REBINDABLE_RUNTIME,
+            "the shipped runtime states the word"
+        );
+        let runtime: ryeos_engine::runtime_registry::RuntimeYaml =
+            serde_yaml::from_str(&lillux::signature::strip_signature_lines(&old))
+                .expect("a contract sealed with the old word still decodes");
+        assert_eq!(
+            runtime.launch_contract.ref_bindings["model"].continuation_rebind,
+            ryeos_engine::runtime_registry::ContinuationRebind::SealedOldWord
+        );
+        let error = require_rebindable(&capsule(&old, "first"), &names(&["model"]))
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with(CONTINUATION_REBIND_OLD_WORD), "{error}");
+        assert!(error.contains("without a rebind"), "{error}");
     }
 
     /// A capsule that validates, binding `model` to the given item.
@@ -923,7 +964,10 @@ mod rebind_tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(error.contains("does not let an operator rebind"), "{error}");
+        assert!(
+            error.contains("does not let a continuation rebind"),
+            "{error}"
+        );
         // A name the contract does not declare at all is refused the same way.
         assert!(
             continuation_capsule_admitted(
