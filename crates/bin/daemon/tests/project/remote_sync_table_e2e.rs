@@ -16,7 +16,7 @@ use ryeos_node::offline_operation::BareHost;
 use ryeos_node::offline_operation::apply::{LocalDraft, apply_local};
 use serde_json::{Value, json};
 
-use crate::remote_pair::{HOSTED_REMOTE, Pair, start_pair_for_push};
+use crate::remote_pair::{HOSTED_REMOTE, Pair, start_pair_for_push, start_pair_for_push_with_ui};
 
 const PROJECT_NAME: &str = "sync-table-project";
 const ORIGIN_ROOT: &str = ".ryeos/origin-demo";
@@ -187,5 +187,83 @@ async fn a_root_the_table_has_since_lost_is_refused_at_push_head_naming_it() -> 
     std::fs::remove_dir_all(project.path().join(".ryeos/project-claimed"))?;
     let kept = crate::project_push::capture_ai_only_snapshot(project.path(), None)?;
     crate::project_push::push_snapshot(&pair.hosted, live, &kept).await?;
+    Ok(())
+}
+
+const UI_ROOTS: [&str; 3] = [".ryeos/views", ".ryeos/view_sets", ".ryeos/surfaces"];
+const NEVER_DECLARED: [&str; 2] = [".ryeos/services", ".ryeos/config/ryeos/ui"];
+
+/// A checkout holding a view, a view set and a Surface of its own, plus a
+/// service and a UI config file that no node's table declares.
+fn ui_checkout() -> Result<tempfile::TempDir> {
+    let dir = tempfile::tempdir()?;
+    let ai = dir.path().join(".ryeos");
+    std::fs::create_dir_all(&ai)?;
+    std::fs::write(ai.join("manifest.yaml"), format!("name: {PROJECT_NAME}\n"))?;
+    for (relative, text) in [
+        ("views/own.yaml", "a view of the project\n"),
+        ("view_sets/own.yaml", "a view set of the project\n"),
+        ("surfaces/own.yaml", "a surface of the project\n"),
+        ("services/own.yaml", "a service of the project\n"),
+        ("config/ryeos/ui/own.yaml", "a UI config of the project\n"),
+    ] {
+        let path = ai.join(relative);
+        std::fs::create_dir_all(path.parent().context("a parent")?)?;
+        std::fs::write(path, text)?;
+    }
+    Ok(dir)
+}
+
+async fn push_ui_project(origin_ui: bool, hosted_ui: bool) -> Result<Value> {
+    let mut pair = start_pair_for_push_with_ui(origin_ui, hosted_ui).await?;
+    let operator = user_signing_key();
+    let project = ui_checkout()?;
+    register(&mut pair, &operator, project.path()).await?;
+    pair.delegate(
+        &operator,
+        &[
+            "ryeos.execute.service.objects/put",
+            "ryeos.execute.service.objects/has",
+            "ryeos.execute.service.system/push-head",
+            "ryeos.execute.service.system/sync-table",
+        ],
+    )
+    .await?;
+    let (status, body) = push(&pair, &operator, project.path(), false).await?;
+    ensure!(
+        (200..300).contains(&status),
+        "the push the receiver can take: {status} {body}"
+    );
+    Ok(body)
+}
+
+/// A project's own views, view sets and Surfaces go to a receiver that has the
+/// UI bundle and are left out, each reported, by one that has not. Services and
+/// UI config are carried by neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_projects_own_views_travel_to_a_receiver_that_has_the_ui_bundle() -> Result<()> {
+    let with_ui = left_out(&push_ui_project(true, true).await?);
+    for root in UI_ROOTS {
+        assert!(
+            !with_ui.iter().any(|(path, _)| path.starts_with(root)),
+            "{root} should travel to a receiver with the UI bundle: {with_ui:?}"
+        );
+    }
+    for root in NEVER_DECLARED {
+        assert!(
+            with_ui.iter().any(|(path, reason)| {
+                path.starts_with(root) && reason == "not_in_sync_include"
+            }),
+            "{root} is outside every table: {with_ui:?}"
+        );
+    }
+
+    let without_ui = left_out(&push_ui_project(true, false).await?);
+    for root in UI_ROOTS {
+        assert!(
+            without_ui.contains(&(root.to_owned(), "receiver_lacks_root".to_owned())),
+            "{root} is reported against a receiver without the UI bundle: {without_ui:?}"
+        );
+    }
     Ok(())
 }
