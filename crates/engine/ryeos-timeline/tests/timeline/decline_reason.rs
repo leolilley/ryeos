@@ -48,7 +48,7 @@ fn a_decline_with_a_reason_folds_the_reason_and_who_decided() {
     }));
     assert_eq!(ask.state.as_deref(), Some("declined"));
     assert_eq!(ask.slots["reason"], "use the other file");
-    assert_eq!(ask.slots["decided_by_owner"], true);
+    assert_eq!(ask.slots["decided_by_owner"], "true");
 }
 
 #[test]
@@ -57,5 +57,5 @@ fn a_decline_without_a_reason_folds_none() {
         "approval_id": "ap-1", "decision": "decline", "decider_is_owner": false
     }));
     assert_eq!(ask.state.as_deref(), Some("declined"));
-    assert!(ask.slots.get("reason").is_none_or(|v| v.is_null()));
+    assert!(!ask.slots.contains_key("reason"));
 }
