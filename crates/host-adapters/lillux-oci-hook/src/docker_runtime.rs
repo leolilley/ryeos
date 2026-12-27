@@ -344,7 +344,7 @@ mod tests {
         let path = PathBuf::from(path);
         let file = lillux::open_pinned_regular_file_no_follow(&path).unwrap();
         let other = path.with_extension("other");
-        std::fs::write(&other, b"#!/bin/sh\necho swapped\n").unwrap();
+        std::fs::write(&other, b"#!/bin/sh\necho bytes-after-the-swap\n").unwrap();
         std::fs::rename(&other, &path).unwrap();
         let error = start_held(file, &path, &[]);
         panic!("the held start returned: {error:#}");
@@ -356,7 +356,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oci-hook-start-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("runtime");
-        std::fs::write(&path, b"#!/bin/sh\necho held\n").unwrap();
+        std::fs::write(&path, b"#!/bin/sh\necho bytes-that-were-held\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -368,12 +368,17 @@ mod tests {
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&output.stdout);
+        let errors = String::from_utf8_lossy(&output.stderr);
         assert!(
-            text.contains("held"),
-            "{text} {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.status.success(),
+            "{:?}: {text} {errors}",
+            output.status
         );
-        assert!(!text.contains("swapped"), "{text}");
+        assert!(
+            text.lines().any(|line| line == "bytes-that-were-held"),
+            "{text} {errors}"
+        );
+        assert!(!text.contains("bytes-after-the-swap"), "{text}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
