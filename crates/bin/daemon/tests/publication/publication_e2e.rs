@@ -299,7 +299,23 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     assert_eq!(live[0]["id"], json!(id), "{live:#}");
     assert_eq!(live[0]["manifest_hash"], json!(frozen.manifest_hash));
     let facts = report(&h);
-    assert_eq!(facts["per_address_limits"], false);
+    assert_eq!(facts["per_address_limits"], true);
+    let limits = &facts["address_limits"];
+    for field in [
+        "keyless_in_flight_max",
+        "per_address_capacity",
+        "per_address_refill_millis",
+        "per_address_tracked_max",
+    ] {
+        assert!(limits[field].as_u64().unwrap() > 0, "{field}: {limits:#}");
+    }
+    assert!(
+        limits["keyless_routes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("health/status")),
+        "{limits:#}"
+    );
     assert!(facts["daily_byte_cap"].as_u64().unwrap() > 0);
     assert!(
         facts["node_key_rotation_note"]

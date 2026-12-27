@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-25T03:57:14Z:c6600053717d55dbc59a051ce18746baa2e128a77753969650e4d48b3efa5e88:ed25519.MJBvdrj5aFXFY+PckP0N1dAF2ij3ySBevLYM43ab9lAHJ3e8C7nkeKHe8jsGQXl9tKEVcfupd9/0nfxhAiILAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T08:49:37Z:94fdd6988f4d2e5b83277b7b789695f37093fc376002bbbcf61bcd0ed148a4c4:ed25519.6Eec4rhdpg9Kq2Z6az+61yzIVHBj2NQk/xb4ljJ/NEWrg5kM+K2URYlmlMoK/N1KwhPWXNqrHUuEMQivOeurAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - central-auth
@@ -214,7 +214,16 @@ policies:
       listed: null
       open: null
   public_routes:
-    schema: 2
+    schema: 3
+    # Requests on keyless routes the node works on at once, across all of
+    # them: here the sum of the routes' own concurrent_max, so it binds only
+    # as a backstop if a route is added.
+    keyless_in_flight_max: 592
+    # Per source address: the most requests in a burst, the milliseconds to
+    # add one request back, and how many addresses are remembered at once.
+    per_address_capacity: 20
+    per_address_refill_millis: 500
+    per_address_tracked_max: 4096
     # Every keyless route this node serves, by route id, with the bytes each
     # may send in a rolling 24 hours (null: no limit) and the requests it may
     # work on at once. A keyless route not named here is not served. These
