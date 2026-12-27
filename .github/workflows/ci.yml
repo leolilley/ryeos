@@ -4075,7 +4075,7 @@ jobs:
           {
             sed -n '1,/^profile /p' "$profile" | sed '$d'
             printf 'profile ryeos-userns-enforce %s {\n' "$smoke"
-            printf '  capability,\n  network,\n  file,\n  mount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  userns,\n  /** ux,\n}\n'
+            printf '  capability,\n  network,\n  /** rwlkm,\n  mount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  userns,\n  /** ux,\n}\n'
           } > /tmp/enforce.profile
           cat /tmp/enforce.profile
           sudo -n /usr/sbin/apparmor_parser -R "$profile"
