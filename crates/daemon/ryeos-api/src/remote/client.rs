@@ -557,27 +557,13 @@ impl RemoteClient {
             .await
             .with_context(|| format!("failed to connect to {}", url))?;
         let body = read_json_checked("GET", &url, resp).await?;
+        use super::public_key_answer::text_field;
         Ok(PublicKeyResponse {
-            principal_id: body["principal_id"]
-                .as_str()
-                .context("missing principal_id in /public-key response")?
-                .to_string(),
-            fingerprint: body["fingerprint"]
-                .as_str()
-                .context("missing fingerprint in /public-key response")?
-                .to_string(),
-            signing_key: body["signing_key"]
-                .as_str()
-                .context("missing signing_key in /public-key response; re-run remote configure against an updated remote daemon")?
-                .to_string(),
-            vault_fingerprint: body["vault_fingerprint"]
-                .as_str()
-                .context("missing vault_fingerprint in /public-key response")?
-                .to_string(),
-            site_id: body["site_id"]
-                .as_str()
-                .context("missing site_id in /public-key response; re-run remote configure against an updated remote daemon")?
-                .to_string(),
+            principal_id: text_field(&body, "principal_id")?,
+            fingerprint: text_field(&body, "fingerprint")?,
+            signing_key: text_field(&body, "signing_key")?,
+            vault_fingerprint: text_field(&body, "vault_fingerprint")?,
+            site_id: text_field(&body, "site_id")?,
         })
     }
 
@@ -2563,28 +2549,30 @@ pub struct PublicKeyResponse {
 
 impl PublicKeyResponse {
     pub fn validate_identity_binding(&self) -> Result<lillux::crypto::PublicKey> {
+        use super::public_key_answer::invalid;
         let key = super::config::decode_signing_key(&self.signing_key)
-            .context("invalid remote signing_key from /public-key")?;
+            .map_err(|error| invalid("signing_key", format!("{error:#}")))?;
         let actual_fingerprint = lillux::crypto::fingerprint(&key);
         if self.fingerprint != actual_fingerprint {
-            anyhow::bail!(
-                "remote /public-key fingerprint mismatch: response fingerprint {}, signing_key fingerprint {}",
-                self.fingerprint,
-                actual_fingerprint,
-            );
+            return Err(invalid(
+                "fingerprint",
+                format!(
+                    "response fingerprint {}, signing_key fingerprint {actual_fingerprint}",
+                    self.fingerprint
+                ),
+            ));
         }
         let expected_principal = format!("fp:{actual_fingerprint}");
         if self.principal_id != expected_principal {
-            anyhow::bail!(
-                "remote /public-key principal_id mismatch: expected {}, got {}",
-                expected_principal,
-                self.principal_id,
-            );
+            return Err(invalid(
+                "principal_id",
+                format!("expected {expected_principal}, got {}", self.principal_id),
+            ));
         }
         ryeos_node_runtime::identity::validate_canonical_site_id(&self.site_id)
-            .context("remote /public-key site_id is not canonical")?;
+            .map_err(|error| invalid("site_id", format!("{error:#}")))?;
         if self.vault_fingerprint.trim().is_empty() {
-            anyhow::bail!("remote /public-key vault_fingerprint must not be empty");
+            return Err(invalid("vault_fingerprint", "must not be empty"));
         }
         Ok(key)
     }

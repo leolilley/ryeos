@@ -63,6 +63,15 @@ fn interval_registration(schedule_id: &str, interval_secs: u64) -> Value {
     })
 }
 
+/// How long a wait for the daemon's own record may take before the test gives
+/// up. A wait returns the moment its record appears, so a long budget costs
+/// nothing when the node is quick; it is the failure budget on a runner that is
+/// starved of CPU (a fire that takes 80 s there is slow, not wrong).
+fn settled_by(base: Duration) -> tokio::time::Instant {
+    const STARVED_RUNNER_FACTOR: u32 = 4;
+    tokio::time::Instant::now() + base * STARVED_RUNNER_FACTOR
+}
+
 /// Poll `scheduler.explain` until `done` accepts it.
 async fn explain_until(
     h: &DaemonHarness,
@@ -70,7 +79,7 @@ async fn explain_until(
     timeout: Duration,
     done: impl Fn(&Value) -> bool,
 ) -> Value {
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = settled_by(timeout);
     loop {
         let (status, body) = exec(
             h,
@@ -306,7 +315,7 @@ async fn journal_records(h: &DaemonHarness, schedule_id: &str, outcome: &str) {
         .join(schedule_id)
         .join("fires.jsonl");
     let needle = format!("\"outcome\":\"{outcome}\"");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+    let deadline = settled_by(Duration::from_secs(45));
     loop {
         if std::fs::read_to_string(&journal).is_ok_and(|journal| journal.contains(&needle)) {
             return;
@@ -491,7 +500,7 @@ async fn rewritten_grant_then_reauthorize_restores_fires() {
 /// went out is a record whose `status` is `dispatched` and later `completed`,
 /// so the owner reads the history the schedule service itself reports.
 async fn await_dispatched_fire(h: &DaemonHarness, owner: &SecondPrincipal, schedule_id: &str) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+    let deadline = settled_by(Duration::from_secs(45));
     loop {
         let (status, body) = owner
             .exec(
@@ -818,7 +827,7 @@ async fn explain_as(
     schedule_id: &str,
     done: impl Fn(&Value) -> bool,
 ) -> Value {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let deadline = settled_by(Duration::from_secs(30));
     loop {
         let (status, body) = owner
             .exec(
@@ -993,7 +1002,7 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
 
     // Poll until a fire with a new id has gone out (dispatched or completed,
     // and not an authority refusal), so a slow runner is not a false failure.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let deadline = settled_by(Duration::from_secs(60));
     loop {
         let (status, body) = owner
             .exec(
