@@ -4057,7 +4057,11 @@ jobs:
           ls -l /etc/apparmor.d/ryeos-userns-*
           cat /etc/apparmor.d/ryeos-userns-*
           echo "== the profiled image, profile as written: a forked child, and an image it execs"
+          mark="$(date '+%Y-%m-%d %H:%M:%S')"
           "$smoke" check "$twin" | tee /tmp/with.txt
+          sleep 2
+          echo "AppArmor audit lines for that check:"
+          sudo -n journalctl -k --no-pager --since "$mark" | grep 'apparmor=' || true
           grep -q '^self label: ryeos-userns-.* (enforce)$' /tmp/with.txt
           grep -q '^forked child: created a user namespace' /tmp/with.txt
           # Every program the image starts is unconfined and so refused a
