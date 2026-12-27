@@ -90,6 +90,7 @@ pub fn signed_report(
         floor,
         established_residency: None,
         publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+        active_bundle_set: None,
         secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         in_place_roots: BTreeMap::new(),
     }

@@ -389,6 +389,66 @@ fn assert_selection_pinned(b: &DaemonHarness) {
     assert!(load().expect("the restored record loads").is_some());
 }
 
+/// The node's two surfaces for the applied set, `ryeos node doctor`'s
+/// `active_bundle_set` row and the signed capability report, must name the
+/// selection the node's own active-selection record holds, or `none` before
+/// any update. Returns the hash, if any.
+fn assert_surfaces_name_the_set(b: &DaemonHarness) -> Option<String> {
+    let app_root = &b.state_path;
+    let record = ryeos_app::bundle_set_transaction::active_selection_path(app_root);
+    let held: Option<String> = std::fs::read(&record).ok().map(|bytes| {
+        serde_json::from_slice::<serde_json::Value>(&bytes).expect("the record is JSON")
+            ["selection_hash"]
+            .as_str()
+            .expect("a selection hash")
+            .to_owned()
+    });
+    let signed = ryeos_node::capability_report::SignedNodeCapabilityReport::read_verified(app_root)
+        .expect("read the signed report")
+        .expect("the node wrote a report at its start");
+    assert_eq!(
+        signed
+            .report
+            .active_bundle_set
+            .as_ref()
+            .map(|set| set.selection_hash.clone()),
+        held,
+        "the capability report names the set the node holds"
+    );
+    let doctor = std::process::Command::new(common::ryeos_binary())
+        .args(["node", "doctor", "--app-root"])
+        .arg(app_root)
+        .arg("--json")
+        .env("RYEOS_APP_ROOT", app_root)
+        .env("HOME", b.user_space.path())
+        .env("NO_COLOR", "1")
+        .env_remove("RYEOS_CLIENT_KEY")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run doctor");
+    let rows: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap_or_else(|error| {
+        panic!(
+            "doctor printed no JSON ({error}): {}",
+            String::from_utf8_lossy(&doctor.stderr)
+        )
+    });
+    let row = rows["checks"]
+        .as_array()
+        .and_then(|checks| {
+            checks
+                .iter()
+                .find(|check| check["name"] == "active_bundle_set")
+        })
+        .unwrap_or_else(|| panic!("no active_bundle_set row: {rows}"));
+    assert_eq!(row["status"], "ok", "{row}");
+    assert_eq!(
+        row["detail"]["selection_hash"],
+        serde_json::json!(held),
+        "doctor names the set the node holds: {row}"
+    );
+    held
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_and_boots_twice_more()
 {
@@ -402,8 +462,14 @@ async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_an
     let tree_one = extra_tree(scratch.path(), &fixture, "1.0.0");
     let one = publish(&b.state_path, &tree_one, 0, None);
     assert_genesis_entry(&b);
+    assert_eq!(
+        assert_surfaces_name_the_set(&b),
+        None,
+        "before any update no set is named"
+    );
     let first = update(&mut b, &one, &tree_one, scratch.path()).await;
     assert_applied(&b, "1.0.0");
+    let first_set = assert_surfaces_name_the_set(&b).expect("the update's set is named");
     for _ in 0..2 {
         b.stop_gracefully().await.expect("stop");
         b.respawn_with(|_| {})
@@ -429,6 +495,11 @@ async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_an
     );
     update(&mut b, &two, &tree_two, scratch.path()).await;
     assert_applied(&b, "1.1.0");
+    assert_ne!(
+        assert_surfaces_name_the_set(&b).expect("the second set is named"),
+        first_set,
+        "the second update moved the named set"
+    );
     b.stop_gracefully().await.expect("stop to read the record");
     assert_selection_pinned(&b);
 }
