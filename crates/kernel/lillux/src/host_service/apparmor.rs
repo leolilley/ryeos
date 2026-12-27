@@ -7,6 +7,7 @@
 //! changes. The profile is named from a digest of that path, a name and
 //! nothing more: AppArmor attaches by path, so the digest pins no content.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::Sha256Digest;
@@ -55,6 +56,7 @@ impl std::error::Error for UsernsProfileRefusal {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsernsProfile {
     name: String,
+    path: String,
     text: String,
 }
 
@@ -76,10 +78,23 @@ impl UsernsProfile {
         }
         let path_digest = Sha256Digest::of(path.as_bytes()).to_bare_hex();
         let name = format!("ryeos-userns-{}", &path_digest[..16]);
-        let text = format!(
-            "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile {name} {path} flags=(unconfined) {{\n  userns,\n}}\n"
-        );
-        Ok(Self { name, text })
+        let text = render(&name, path, &BTreeSet::new());
+        Ok(Self {
+            name,
+            path: path.to_owned(),
+            text,
+        })
+    }
+
+    /// The path the profile attaches to.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The text with one record line for each host service that relies on the
+    /// profile, sorted and unique. With no service it is [`Self::text`].
+    pub fn render_for(&self, services: &BTreeSet<String>) -> String {
+        render(&self.name, &self.path, services)
     }
 
     /// The profile's name, which is also its file name under
@@ -92,6 +107,23 @@ impl UsernsProfile {
     pub fn text(&self) -> &str {
         &self.text
     }
+}
+
+/// The prefix of the record line a host service adds to the profile it relies
+/// on.
+pub(super) const SERVICE_LINE_PREFIX: &str = "# ryeos-host-service: ";
+
+fn render(name: &str, path: &str, services: &BTreeSet<String>) -> String {
+    let mut text = String::from("abi <abi/4.0>,\n");
+    for service in services {
+        text.push_str(SERVICE_LINE_PREFIX);
+        text.push_str(service);
+        text.push('\n');
+    }
+    text.push_str(&format!(
+        "include <tunables/global>\n\nprofile {name} {path} flags=(unconfined) {{\n  userns,\n}}\n"
+    ));
+    text
 }
 
 /// What the host's user namespace policy leaves the daemon able to do.
@@ -127,5 +159,14 @@ pub fn userns_verdict(
     }
 }
 
+mod install;
+
+pub use install::{
+    POLICY_DIRECTORY, ProfileLoader, ProfilePolicyRefusal, install_userns_profile, mediates_userns,
+    remove_userns_profile, root_profile_loader,
+};
+
+#[cfg(test)]
+mod install_tests;
 #[cfg(test)]
 mod tests;
