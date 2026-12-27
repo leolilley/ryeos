@@ -1340,7 +1340,11 @@ fn run_init_under_lock_on_storage(
         let confirm = ceremony
             .as_ref()
             .and_then(|ceremony| ceremony.confirm_first_holder_scope_additions.as_deref());
-        return second_holder_off_volume::run(opts, state_lock, holder_key, confirm);
+        // What the report needs is read before the top-up writes.
+        let (node_key, mut report) = second_holder_off_volume::read_report(opts)?;
+        report.first_holder_scope_additions =
+            first_holder_top_up::run(&opts.app_root, state_lock, &node_key, holder_key, confirm)?;
+        return Ok(report);
     }
     let node_key_path = opts
         .app_root
