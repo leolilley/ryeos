@@ -134,7 +134,8 @@ pub struct CompiledUiArt {
 #[serde(deny_unknown_fields)]
 pub struct CompiledUiBinding {
     pub contract_revision: String,
-    pub principal_id: String,
+    /// Who the binding is for; read only through [`Principal::named`].
+    pub principal: crate::binding_principal::Principal,
     /// The project identity the binding's items were judged against at
     /// mint. Revalidation judges against the same identity, re-checking
     /// signer standing against the current trust store.
@@ -150,6 +151,10 @@ pub struct CompiledUiBinding {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub view_sets: BTreeMap<String, EmbeddedViewIdentity>,
     pub sources: BTreeMap<String, BTreeMap<String, CompiledUiSource>>,
+    /// The publication reads of a binding compiled for a caller with no key,
+    /// by owner and channel; empty in every other binding.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub published_sources: BTreeMap<String, BTreeMap<String, ryeos_api::published::PublishedRead>>,
     pub affordances: BTreeMap<String, BTreeMap<String, CompiledUiAffordance>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub surface_route: Option<CompiledUiRoute>,
@@ -183,6 +188,12 @@ pub fn project_source_ceiling_digest(sources: &[String]) -> Result<String> {
 }
 
 impl CompiledUiBinding {
+    /// The principal the binding was compiled for, or the typed refusal when
+    /// it has none. The one reader of [`Self::principal`].
+    pub fn named_principal(&self) -> Result<&str, crate::binding_principal::BindingHasNoPrincipal> {
+        self.principal.named()
+    }
+
     /// Every item ref this binding was compiled from: the surface, each view
     /// and view set it names, and the members of each one's extends chain. A
     /// view or view set that failed to resolve is still named, because the
@@ -252,6 +263,9 @@ pub const REFUSAL_PROJECT_SOURCE_OUTSIDE_CEILING: &str = "project_authored_sourc
 pub const REFUSAL_PROJECT_EXECUTING_AFFORDANCE: &str = "project_authored_executing_affordance";
 /// Name of the refusal for an input route on a project-authored surface.
 pub const REFUSAL_PROJECT_SURFACE_ROUTE: &str = "project_authored_surface_route";
+/// A `published:` source is a keyless source only: a compile for a caller with
+/// a key attenuates it with this code and never resolves it as a service.
+pub const REFUSAL_PUBLISHED_SOURCE_KEYLESS_ONLY: &str = "published_source_keyless_only";
 /// Name of the refusal for a target outside the composing surface's lane.
 pub const REFUSAL_TARGET_OUTSIDE_SURFACE_CEILING: &str = "target_outside_surface_ceiling";
 
@@ -910,7 +924,7 @@ impl SessionCompiledUiBinding {
         let binding = CompiledUiBinding {
             project_source_ceiling_digest,
             contract_revision: context.contract_revision.to_string(),
-            principal_id: context.principal_id.to_string(),
+            principal: crate::binding_principal::Principal::Named(context.principal_id.to_string()),
             signer_project: context.signer_project.clone(),
             project_root: context.project_root.map(str::to_string),
             request_engine_generation_identity: context
@@ -922,6 +936,7 @@ impl SessionCompiledUiBinding {
             views: context.identities.views,
             view_sets: context.identities.view_sets,
             sources,
+            published_sources: BTreeMap::new(),
             affordances,
             surface_route,
             attenuated,
@@ -1209,6 +1224,15 @@ fn compile_sources(
             bail!("UI item {owner_ref} repeats presentation source role `{role}`");
         }
         let item_ref = authored.item_ref.as_str();
+        if item_ref.starts_with(crate::keyless_binding::PUBLISHED_FORM_PREFIX) {
+            attenuated.push(AttenuatedUiBinding {
+                coordinate,
+                reason: format!(
+                    "{REFUSAL_PUBLISHED_SOURCE_KEYLESS_ONLY}: a publication read is a source only of a binding compiled for a caller with no key"
+                ),
+            });
+            continue;
+        }
         let mut dynamic_parameters = BTreeSet::new();
         for name in &authored.dynamic_parameters {
             if !valid_parameter_name(name) {
@@ -1900,6 +1924,40 @@ mod tests {
                 "params":{}
             }}
         })
+    }
+
+    #[test]
+    fn a_publication_source_is_refused_in_a_compile_for_a_caller_with_a_key() {
+        let mut value = surface(serde_json::json!([]));
+        value["sources"]["public"] = serde_json::json!({"ref":"published:list"});
+        value["views"]["view:test/input"]["sources"]["listing"] =
+            serde_json::json!({"ref":"published:describe","params":{"id":"x"}});
+        let compiled = compile(value);
+        let coordinates: Vec<(&str, bool)> = compiled
+            .binding
+            .attenuated
+            .iter()
+            .filter(|entry| {
+                entry.coordinate.ends_with(":public") || entry.coordinate.ends_with(":listing")
+            })
+            .map(|entry| {
+                (
+                    entry.coordinate.as_str(),
+                    entry
+                        .reason
+                        .starts_with(REFUSAL_PUBLISHED_SOURCE_KEYLESS_ONLY),
+                )
+            })
+            .collect();
+        assert_eq!(coordinates.len(), 2, "{coordinates:?}");
+        assert!(
+            coordinates.iter().all(|(_, typed)| *typed),
+            "{coordinates:?}"
+        );
+        assert!(compiled.binding.published_sources.is_empty());
+        for sources in compiled.binding.sources.values() {
+            assert!(!sources.contains_key("public") && !sources.contains_key("listing"));
+        }
     }
 
     #[test]

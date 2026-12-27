@@ -466,6 +466,7 @@ mod tests {
 
     #[tokio::test]
     async fn delegating_for_an_outbound_pin_returns_the_signing_facts() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_tmp, _store, state) = crate::test_support::build_test_state_with_bundles();
         // The caller's grant is on this node and names the full role, whose
         // item states the longest delegation.
@@ -589,6 +590,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_delegation_longer_than_the_roles_named_limit_is_refused_naming_it() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_tmp, _store, state) = crate::test_support::build_test_state_with_bundles();
         let (key, fp, caller) = delegator(&state, 93, &["full"]);
         pin(&state);
@@ -624,6 +626,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_role_that_gives_the_capability_without_the_limit_refuses_a_delegation() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_tmp, _store, state) = crate::test_support::build_test_state_with_bundles();
         crate::test_support::start_authority_log(&state);
         let body = format!(

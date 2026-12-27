@@ -562,12 +562,6 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/models_options.rs
-  function: can_execute
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/product_qualification_launch.rs
   function: handle_source
   term: .authorize(

@@ -907,10 +907,6 @@ fn local_detail(tokens: &str, description: &str) -> String {
             "ryeos node rename <NAME> [--app-root <DIR>]",
             "<NAME>            the new name: 1 to 32 lowercase letters, digits or hyphens, starting with a letter; public to anyone who can reach the node\n--app-root <DIR>  application root",
         ),
-        "node reissue-registrations" => (
-            "ryeos node reissue-registrations [--dry-run | --confirm] [--app-root <DIR>]",
-            "--dry-run         report without writing\n--confirm         confirm the registrations are re-signed\n--app-root <DIR>  application root",
-        ),
         "node reset external-content-bindings" => (
             "ryeos node reset external-content-bindings [--dry-run | --confirm] [--app-root <DIR>]",
             "--dry-run         report without mutation\n--confirm         confirm binding retirement\n--app-root <DIR>  application root",
@@ -987,18 +983,10 @@ fn resolution_detail(result: &ResolutionResult) -> String {
     }
 }
 
-/// The built-in commands, the installed package's verified items that resolve
+/// The installed package's verified items that resolve
 /// from it, and one line for each refused item, naming its refusal.
 fn local_entries(help: &crate::help_source::HelpCommands) -> Vec<HelpEntry> {
-    let mut entries = crate::lifecycle_commands::local_command_descriptors()
-        .iter()
-        .filter(|descriptor| descriptor.tokens != ["help", "--all"])
-        .map(|descriptor| HelpEntry::Local {
-            tokens: descriptor.tokens.join(" "),
-            description: descriptor.summary.to_string(),
-            category: descriptor.category.to_string(),
-        })
-        .collect::<Vec<_>>();
+    let mut entries = Vec::new();
     let package = crate::help::package_commands(help)
         .into_iter()
         .cloned()

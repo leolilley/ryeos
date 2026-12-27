@@ -100,6 +100,7 @@ fn open_grants(state: &AppState) -> usize {
 
 #[tokio::test]
 async fn an_unlisted_key_gets_the_open_role_through_the_applier() {
+    ryeos_engine::skip_without_live_bundles!();
     let node = open_node();
     let stranger = key(120);
     let before = lillux::time::unix_secs_now();
@@ -154,6 +155,7 @@ async fn an_unlisted_key_gets_the_open_role_through_the_applier() {
 
 #[tokio::test]
 async fn past_the_bound_the_open_path_is_refused_and_writes_nothing() {
+    ryeos_engine::skip_without_live_bundles!();
     let node = open_node();
     for seed in [121, 122] {
         let stranger = key(seed);
@@ -181,6 +183,7 @@ async fn past_the_bound_the_open_path_is_refused_and_writes_nothing() {
 
 #[tokio::test]
 async fn the_open_count_is_read_from_the_log_so_a_restart_keeps_it() {
+    ryeos_engine::skip_without_live_bundles!();
     let Node {
         state,
         _store,
@@ -211,6 +214,7 @@ async fn the_open_count_is_read_from_the_log_so_a_restart_keeps_it() {
 
 #[tokio::test]
 async fn a_revoked_open_grant_leaves_the_key_refused_like_any_grantless_key() {
+    ryeos_engine::skip_without_live_bundles!();
     let node = open_node();
     let stranger = key(127);
     let never = key(128);
