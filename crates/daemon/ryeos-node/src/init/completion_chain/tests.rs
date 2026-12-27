@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::init::update_proof::{PREPARED_SCHEMA, PreparedAttestationBody, sign_prepared};
 use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody};
+use crate::offline_operation::facts::FACT_INIT_COMPLETION;
 
 fn key(seed: u8) -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[seed; 32])
@@ -32,6 +33,33 @@ fn keys() -> Keys {
 }
 
 impl Keys {
+    /// Who stands behind a root: the one operator, for a key-signed root or a
+    /// request signed by that key.
+    fn root_signer(
+        &self,
+    ) -> impl Fn(
+        &Authority,
+        Option<&SignedRequest>,
+        Option<&super::super::root_judgement::RotationRecord>,
+    ) -> Result<Option<PublicKey>>
+    + '_ {
+        move |authority, request, _| {
+            let signer = match (authority, request) {
+                (
+                    Authority::Key {
+                        key_fingerprint, ..
+                    },
+                    _,
+                ) => key_fingerprint.clone(),
+                (Authority::NodeUnderRequest { .. }, Some(request)) => {
+                    request.body.signer_fingerprint.clone()
+                }
+                _ => return Ok(None),
+            };
+            self.operator_key()(&signer).map(Some)
+        }
+    }
+
     fn operator_key(&self) -> impl Fn(&str) -> Result<PublicKey> + '_ {
         move |wanted: &str| {
             if wanted == fingerprint(&self.operator) {
@@ -198,12 +226,16 @@ fn successor(k: &Keys, pred: &Link, regs: &BTreeMap<String, String>, shape: Shap
 fn verifier<'a>(
     k: &'a Keys,
     node: &'a PublicKey,
-    operator: &'a dyn Fn(&str) -> Result<PublicKey>,
+    operator: &'a dyn Fn(
+        &Authority,
+        Option<&SignedRequest>,
+        Option<&super::super::root_judgement::RotationRecord>,
+    ) -> Result<Option<PublicKey>>,
 ) -> Verifier<'a> {
     let _ = k;
     Verifier {
         node_key: node,
-        operator_key: operator,
+        root_signer: operator,
         root_operations: &["node.policy-apply"],
         position: &position_holds,
     }
@@ -310,7 +342,7 @@ fn a_written_chain_reads_back_from_its_root_to_its_head() {
     assert_eq!(disk.head_bytes(), next.bytes);
 
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let chain = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -348,7 +380,7 @@ fn a_chain_whose_key_signed_root_carries_no_node_seal_is_refused() {
     write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
 
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let refused = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -373,7 +405,7 @@ fn boot_refuses_a_broken_chain_and_names_why() {
     let next = successor(&k, &pred, &after, Shape::good());
     write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let verifier = verifier(&k, &node, &operator);
     let read = || {
         read_chain(disk.onboarding(), &disk.head_bytes(), &verifier)
@@ -430,7 +462,7 @@ fn a_chain_that_does_not_begin_at_a_root_is_refused() {
     }
     std::fs::write(disk.head(), &tip.bytes).unwrap();
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let error = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -468,7 +500,7 @@ fn a_link_written_after_the_head_is_an_unpublished_tail() {
     .unwrap();
 
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let chain = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -543,7 +575,7 @@ fn a_new_root_ends_the_chain_and_a_leftover_chain_never_stands_for_it() {
     let fresh = root(&k, &registrations(&[("core", 'a'), ("docs", 'c')]));
     disk.publish_root(&fresh);
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let chain = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -580,6 +612,10 @@ struct Update {
     node_signer: Option<Ed25519SigningKey>,
     prepared_set: Option<String>,
     registrations_in_proof: Option<BTreeMap<String, String>>,
+    /// The key the proof records for the signer, when not the signer's own.
+    embedded_key: Option<Ed25519SigningKey>,
+    /// The key that signs the request, when not the named signer's.
+    request_signed_by: Option<Ed25519SigningKey>,
 }
 
 impl Update {
@@ -592,6 +628,8 @@ impl Update {
             node_signer: None,
             prepared_set: None,
             registrations_in_proof: None,
+            embedded_key: None,
+            request_signed_by: None,
         }
     }
 }
@@ -623,7 +661,7 @@ fn update_successor(
             issued_at: "2026-12-24T00:00:00Z".to_owned(),
             not_after: "2026-12-24T01:00:00Z".to_owned(),
         },
-        person,
+        shape.request_signed_by.as_ref().unwrap_or(person),
     )
     .unwrap();
     let prepared = sign_prepared(
@@ -641,7 +679,12 @@ fn update_successor(
     )
     .unwrap();
     let proof = UpdateProof {
-        signer_public_key: person.public_key().to_tagged_string(),
+        signer_public_key: shape
+            .embedded_key
+            .as_ref()
+            .unwrap_or(person)
+            .public_key()
+            .to_tagged_string(),
         grant_position: GrantPosition {
             seq: 3,
             envelope_hash: hex('h'),
@@ -682,14 +725,14 @@ fn judged_with(
     link: &Link,
     position: &dyn Fn(&GrantPosition, &str) -> std::result::Result<(), PositionRefusal>,
 ) -> std::result::Result<(), ChainRefusal> {
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let node = k.node.public_key();
     judge_link(
         pred,
         link,
         &Verifier {
             node_key: &node,
-            operator_key: &operator,
+            root_signer: &operator,
             root_operations: &["node.policy-apply"],
             position,
         },
@@ -756,6 +799,21 @@ fn the_typed_refusals_for_the_proof_and_its_digest() {
         }),
         "completion_successor_request_invalid"
     );
+    // The person's own signature is what the proof stands on: a request that
+    // does not verify under the embedded key, and an embedded key that is not
+    // the named signer's, are each refused as an invalid request.
+    for shape in [
+        Update {
+            request_signed_by: Some(key(8)),
+            ..Update::good()
+        },
+        Update {
+            embedded_key: Some(key(8)),
+            ..Update::good()
+        },
+    ] {
+        assert_eq!(code_of(shape), "completion_successor_request_invalid");
+    }
     assert_eq!(
         code_of(Update {
             prepared_set: Some(hex('z')),
@@ -832,10 +890,7 @@ fn an_operation_off_the_list_cannot_authorize_a_successor_and_the_list_is_one() 
     let refused = judged_with(&k, &pred, &link, &position_holds).unwrap_err();
     assert_eq!(refused.code(), "completion_successor_request_invalid");
     let operations: Vec<&str> = SUCCESSORS.iter().map(|entry| entry.operation).collect();
-    assert_eq!(
-        operations,
-        [applied_update::UPDATE_OPERATION, REISSUE_OPERATION]
-    );
+    assert_eq!(operations, [applied_update::UPDATE_OPERATION]);
 }
 
 #[test]
@@ -855,7 +910,7 @@ const GOLDEN_ROOT: &str = "3d7231972e79c77dd78c44fc58a4b8b5a5f4cea20bdc0f3d183a3
 
 mod pin;
 mod publish;
-mod reissue;
+mod read_back;
 
 #[test]
 fn a_chain_that_does_not_hold_refuses_the_start_through_the_boot_check() {
@@ -864,15 +919,15 @@ fn a_chain_that_does_not_hold_refuses_the_start_through_the_boot_check() {
     let pred = root(&k, &registrations(&[("core", 'a')]));
     disk.publish_root(&pred);
     let node = k.node.public_key();
-    let operator = k.operator_key();
     let app_root = disk.onboarding().to_path_buf();
     let error = verify_head_chain(
         &app_root,
         &disk.head(),
         b"not a completion link",
         &node,
-        &operator,
         &["node.policy-apply"],
+        None,
+        true,
     )
     .unwrap_err();
     let refused = ryeos_node_runtime::startup_refusal::StartupRefused::find(&error)
@@ -896,14 +951,14 @@ fn a_chain_that_cannot_be_read_does_not_refuse_the_start() {
     // Skipped where the process reads a closed directory anyway, as root does.
     if std::fs::read_dir(&directory).is_err() {
         let node = k.node.public_key();
-        let operator = k.operator_key();
         let error = verify_head_chain(
             disk.onboarding(),
             &disk.head(),
             &disk.head_bytes(),
             &node,
-            &operator,
             &["node.policy-apply"],
+            None,
+            true,
         )
         .unwrap_err();
         assert!(
@@ -921,14 +976,14 @@ fn a_chain_refusal_shows_text_that_begins_with_its_code_through_any_context() {
     let pred = root(&k, &registrations(&[("core", 'a')]));
     disk.publish_root(&pred);
     let node = k.node.public_key();
-    let operator = k.operator_key();
     let error = verify_head_chain(
         disk.onboarding(),
         &disk.head(),
         b"not a completion link",
         &node,
-        &operator,
         &["node.policy-apply"],
+        None,
+        true,
     )
     .unwrap_err()
     .context("settle authority acts");

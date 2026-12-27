@@ -336,17 +336,6 @@ fn the_bundle_set_update_scope_is_kept_by_the_first_holder_and_never_passed_on()
 }
 
 #[test]
-fn the_registration_reissue_scope_is_kept_by_the_first_holder_and_never_passed_on() {
-    use ryeos_node_runtime::condition::Condition;
-    let entry = super::first_holder_offline_capabilities()
-        .into_iter()
-        .find(|capability| capability.name == "ryeos.offline.node.registrations.reissue")
-        .expect("a first holder holds the registration re-issue");
-    assert!(!entry.pass_on, "the entry is kept: it cannot be passed on");
-    assert_eq!(entry.conditions, vec![Condition::LocalSocket {}]);
-}
-
-#[test]
 fn the_rename_scope_is_held_by_the_first_holder_and_may_be_passed_on() {
     let entry = super::first_holder_offline_capabilities()
         .into_iter()

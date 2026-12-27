@@ -23,13 +23,6 @@ use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node::bundle_install::lane_update;
 
-/// The most entries the read answers. A longer index is refused, never cut
-/// short: a list that stops part way reads as a complete one.
-const MAX_ENTRIES: usize = 512;
-
-/// The code of an index that lists more than [`MAX_ENTRIES`].
-pub const INDEX_TOO_LARGE: &str = "registry_index_too_large";
-
 #[derive(serde::Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Request {
@@ -188,20 +181,6 @@ pub(super) fn entry_view(
     }))
 }
 
-/// An index that lists more than [`MAX_ENTRIES`] is refused, never cut short.
-pub(super) fn refuse_too_large(registry: &str, listed: usize) -> HandlerResult<()> {
-    if listed > MAX_ENTRIES {
-        return Err(super::coded(
-            INDEX_TOO_LARGE,
-            422,
-            format!(
-                "the registry `{registry}` lists {listed} bundles; the read answers at most {MAX_ENTRIES}"
-            ),
-        ));
-    }
-    Ok(())
-}
-
 pub async fn handle(
     req: Request,
     _ctx: HandlerContext,
@@ -217,7 +196,6 @@ pub async fn handle(
     let http = super::PublicHttp::new(req.allow_internal).map_err(refuse)?;
     let verified = fetch_verified_index(&http, &state, &registry, req.allow_internal).await?;
     let entries = &verified.index.body.entries;
-    refuse_too_large(&registry, entries.len())?;
     // The comparison the pull makes, with nothing written.
     let admission = crate::registry_pin::check_index(
         &state.config.app_root,

@@ -22,13 +22,8 @@ use std::path::{Path, PathBuf};
 /// The only files that may spell the old name: the module that refuses it,
 /// and this guard.
 const EXEMPT: &[&str] = &[
-    // The one operation that moves a node's registrations from the old name to
-    // the new one, so it must say what it reads and what it writes.
-    "crates/daemon/ryeos-node/src/registrations_reissue.rs",
-    "crates/daemon/ryeos-node/src/registrations_reissue_tests.rs",
-    "crates/bin/cli/src/reissue_registrations_command.rs",
     // Its end-to-end test sets up a node renamed by hand.
-    "crates/bin/daemon/tests/node_misc/reissue_registrations_e2e.rs",
+    "crates/bin/daemon/tests/node_misc/renamed_node_e2e.rs",
     // Its note tells an owner to rename the old directory by hand.
     "release-notes/pending/X-71.md",
     "crates/engine/ryeos-engine/src/control_directory.rs",
