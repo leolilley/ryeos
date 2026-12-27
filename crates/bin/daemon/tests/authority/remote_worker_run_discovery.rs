@@ -64,6 +64,12 @@ fn plant(project: &Path, fs_mode: &Value, net_mode: &Value) -> Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 async fn x7_discovery() -> Result<()> {
     let project = tempfile::tempdir()?;
+    // The checkout declares its name before the pair binds it.
+    std::fs::create_dir_all(project.path().join(".ryeos"))?;
+    std::fs::write(
+        project.path().join(".ryeos/manifest.yaml"),
+        "name: remote-worker-run\n",
+    )?;
     let mut scopes: Vec<String> = vec![NODE_STATUS.to_owned()];
     let mut log = Vec::new();
     for round in 0..14 {
