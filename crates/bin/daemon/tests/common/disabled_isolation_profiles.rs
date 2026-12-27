@@ -1,5 +1,6 @@
 //! Support for the end-to-end proof that every shipped profile selecting
-//! isolation `mode: disabled` launches without running a command by its path. The profiles are the files that
+//! isolation `mode: disabled` launches without running a command by its
+//! path. The profiles are the files that
 //! `git grep -ln 'mode: disabled' -- bundles/.ryeos/node/init/profiles`
 //! lists, read here from the same directory with the same match. Each one
 //! starts a node under a host class whose mode is disabled and runs three
@@ -8,8 +9,9 @@
 //! * a Python tool on the core script runtime, whose script is verified code;
 //! * a tool whose command is spelled on the system runtime surface
 //!   (`/bin/echo`), which runs from its resolved file;
-//! * a tool whose command is the project's own program, which runs from a
-//!   sealed copy of the bytes read.
+//! * a tool whose command is the project's own program, which must run from
+//!   a sealed copy: the program prints the path it started from, and that is
+//!   an anonymous descriptor, never the project's file.
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -139,7 +141,13 @@ fn project(h: &DaemonHarness, fixture: &FastFixture, profile: &str) -> PathBuf {
     );
     let program = project.join("bin/own-program");
     std::fs::create_dir_all(program.parent().expect("bin dir")).expect("create bin dir");
-    std::fs::write(&program, "#!/bin/sh\necho sealed-launch-ran\n").expect("write program");
+    // The program prints the path it was started from: a sealed copy is an
+    // anonymous descriptor, never the project's file.
+    std::fs::write(
+        &program,
+        "#!/bin/sh\necho \"sealed-launch-ran from=$0 end\"\n",
+    )
+    .expect("write program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("make program executable");
     plant(
@@ -156,7 +164,7 @@ async fn run(
     project: &Path,
     item_ref: &str,
     marker: &str,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let (status, body) = h
         .post_execute(
             item_ref,
@@ -168,7 +176,14 @@ async fn run(
     if !status.is_success() || !body.to_string().contains(marker) {
         return Err(format!("{item_ref}: {status}: {body}"));
     }
-    Ok(())
+    Ok(body.to_string())
+}
+
+/// The path the project's own program reports it ran from.
+fn reported_origin(body: &str) -> Option<&str> {
+    let start = body.find("sealed-launch-ran from=")? + "sealed-launch-ran from=".len();
+    let rest = &body[start..];
+    Some(&rest[..rest.find(" end")?])
 }
 
 pub async fn prove(profile: &'static str, class: &'static str) -> Result<(), String> {
@@ -191,8 +206,20 @@ pub async fn prove(profile: &'static str, class: &'static str) -> Result<(), Str
         "surface-launch-ran",
     )
     .await?;
-    run(&h, &project, "tool:offprofile/sealed", "sealed-launch-ran").await?;
-    Ok(())
+    let body = run(&h, &project, "tool:offprofile/sealed", "sealed-launch-ran").await?;
+    let program = project.join("bin/own-program");
+    match reported_origin(&body) {
+        Some(origin)
+            if Path::new(origin) != program
+                && (origin.starts_with("/dev/fd/") || origin.starts_with("/proc/self/fd/")) =>
+        {
+            Ok(())
+        }
+        origin => Err(format!(
+            "the project's program ran from {origin:?}, not from a sealed copy (its file is {}): {body}",
+            program.display()
+        )),
+    }
 }
 
 /// The bundles a profile selects: its `exact_bundles`.
