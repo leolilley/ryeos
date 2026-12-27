@@ -3533,6 +3533,25 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_act_whose_grant_was_narrowed_since_is_refused_and_not_delivered() {
+        use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-narrowed";
+        let (_key, chain, seq) = queued_followup(&state, 0x55, thread_id);
+        // The same key's grant is replaced by one that no longer gives the act.
+        ryeos_app::test_support_grants::register_granted_key(
+            &state,
+            0x55,
+            &["ryeos.act.thread.interrupt".to_owned()],
+        );
+        let judged = deliver_queued_act(&state, &chain, thread_id, seq).unwrap();
+        assert!(matches!(judged, Judgement::Refused(_)), "{judged:?}");
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "refused");
+    }
+
+    #[test]
     fn a_queued_act_with_no_staging_left_gets_one_queue_lost_outcome_and_is_never_delivered() {
         use ryeos_app::queued_acts::{
             ACT_QUEUE_LOST, Judgement, close_unjudged, deliver_queued_act,
