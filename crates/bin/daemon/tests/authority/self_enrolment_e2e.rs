@@ -158,14 +158,21 @@ fn plant_old_authorization(state_path: &Path, fixture: &FastFixture) -> anyhow::
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_holding_the_old_authorization_section_refuses_to_start() {
     let error = refused_start(plant_old_authorization).await;
-    assert!(error.contains("authorization"), "{error}");
-    assert!(error.contains("max_lifetime_secs"), "{error}");
+    assert!(
+        error.contains("node_policy_section_schema_stale"),
+        "{error}"
+    );
+    assert!(
+        error.contains("`authorization` section at schema 3"),
+        "{error}"
+    );
+    assert!(error.contains("reset policy-generation"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_owners_signed_edit_to_the_new_section_brings_the_node_back_keeping_its_other_value() {
-    // The same section, edited by the owner's signature to the new schema with
-    // its `warn_before_secs` kept: the node starts.
+async fn a_node_whose_authorization_section_is_at_the_new_schema_keeps_its_value_and_starts() {
+    // The section at the new schema with the owner's `warn_before_secs`: the
+    // node starts.
     let started = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             sign_section(
