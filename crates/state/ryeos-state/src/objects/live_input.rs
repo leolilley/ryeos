@@ -64,6 +64,10 @@ pub struct LiveInput {
     pub content: String,
     #[serde(default)]
     pub intent: LiveInputIntent,
+    /// The chain sequence of this input's `act_queued` record. The daemon
+    /// hands the input on only after the record is judged again at delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_chain_seq: Option<i64>,
 }
 
 impl LiveInput {
@@ -71,7 +75,14 @@ impl LiveInput {
         Self {
             content: content.into(),
             intent,
+            queued_chain_seq: None,
         }
+    }
+
+    /// The same input, tied to its `act_queued` record.
+    pub fn with_queued_chain_seq(mut self, chain_seq: i64) -> Self {
+        self.queued_chain_seq = Some(chain_seq);
+        self
     }
 }
 

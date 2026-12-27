@@ -2523,7 +2523,10 @@ async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
                 )?;
                 Ok(())
             },
-        )
+        )?;
+        // The caller's grant is in the authority log, as a first run leaves
+        // it: a live input pins the grant it is admitted on.
+        common::fast_fixture::log_genesis_for_holders(state_path, &[&fixture.user])
     };
     let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
         cmd.env(
