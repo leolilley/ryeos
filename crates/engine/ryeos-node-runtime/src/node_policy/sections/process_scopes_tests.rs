@@ -13,7 +13,8 @@ fn shipped() -> Value {
         "schema": 1,
         "oom_group_kill": false,
         "swap_bytes": 0,
-        "capacity_wait_seconds": 0
+        "capacity_wait_seconds": 0,
+        "capacity_waiters_max": 8
     })
 }
 
@@ -32,6 +33,14 @@ fn the_shipped_values_load() {
     assert!(!policy.oom_group_kill);
     assert_eq!(policy.swap_bytes, 0);
     assert_eq!(policy.capacity_wait_seconds, Some(0));
+    assert_eq!(policy.capacity_waiters_max, 8);
+}
+
+#[test]
+fn a_waiters_bound_below_one_refuses_to_load() {
+    let mut body = shipped();
+    body["capacity_waiters_max"] = 0.into();
+    assert!(parsed(&body).is_err());
 }
 
 #[test]

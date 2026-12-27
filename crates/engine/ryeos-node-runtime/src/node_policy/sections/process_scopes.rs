@@ -2,6 +2,9 @@
 //! runs out of memory, how much swap it may use, and how long a launch that
 //! cannot get capacity waits.
 //!
+//! A launch waiting for capacity holds a thread while it waits;
+//! `capacity_waiters_max` bounds how many may wait.
+//!
 //! The section is required. Lillux keeps no default for any field: the
 //! values here are what it writes into a job's scope, and a policy missing
 //! one refuses to load.
@@ -31,6 +34,11 @@ pub struct ProcessScopesPolicy {
     /// it is refused: 0 never waits, `null` waits without end.
     #[serde(deserialize_with = "Option::deserialize")]
     pub capacity_wait_seconds: Option<u64>,
+    /// The most launches that may wait for capacity at once (at least 1). A
+    /// waiting launch holds a thread while it waits, so this bounds the
+    /// threads capacity waits can hold; one that finds the queue full is
+    /// refused.
+    pub capacity_waiters_max: u64,
 }
 
 impl ProcessScopesPolicy {
@@ -38,6 +46,10 @@ impl ProcessScopesPolicy {
         anyhow::ensure!(
             self.schema == POLICY_SCHEMA,
             "node process_scopes policy schema is not current"
+        );
+        anyhow::ensure!(
+            self.capacity_waiters_max >= 1,
+            "node process_scopes capacity_waiters_max must be at least 1"
         );
         Ok(())
     }
