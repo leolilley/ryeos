@@ -298,7 +298,19 @@ async fn a_reason_over_the_threads_sealed_limit_is_refused_and_at_it_is_taken() 
             "a reason at the limit was refused: {error:#}"
         );
     }
-    assert!(decision_events(&seed) > before, "{answer:?}");
+    // The decision the route wrote carries the reason, in the field the
+    // timeline reads.
+    let wanted = ["hosted_approval.decision_reserved".to_owned()];
+    let events = seed
+        .state
+        .state_store
+        .replay_events_of_types(seed.root, None, None, 50, 1 << 20, Some(&wanted))
+        .unwrap()
+        .events;
+    assert_eq!(events.len(), 1, "{answer:?}");
+    assert_eq!(events[0].payload["decision"], "decline");
+    assert_eq!(events[0].payload["reason"], "x".repeat(LIMIT));
+    assert_eq!(events[0].payload["decider_is_owner"], true);
 }
 
 #[tokio::test]
