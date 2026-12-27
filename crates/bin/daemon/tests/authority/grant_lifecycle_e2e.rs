@@ -177,9 +177,10 @@ fn plant_issuer_grant(
         &GrantTerms {
             expires_at,
             authorized_by: AuthorizedBy::principal_request(&granter, None),
-            issued: ryeos_node_runtime::identity::Issuance::passed_on(
-                identity_of(&fingerprint(&fixture.user)),
-                &granter,
+            // A grant that names a role is admitted, never passed on.
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "admission:lifecycle-fixture",
             ),
         },
         &fixture.node,
