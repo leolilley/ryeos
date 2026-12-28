@@ -98,7 +98,7 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
         )?;
     }
 
-    let mut prior: Option<(Value, RuntimeDispatchEvidence)> = None;
+    let mut prior: Option<(Value, RuntimeDispatchEvidence, String)> = None;
     for pass in 0..2 {
         let launch_id = [
             "L-f87889391aeb628e19d2cf0ab3444301",
@@ -209,7 +209,21 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
         assert_eq!(dispatch.effect_class, RuntimeDispatchEffectClass::Recorded);
         assert!(dispatch.effect_identity.is_some());
         assert!(dispatch.record_hash.is_some());
-        if let Some((first_detail, first_dispatch)) = &prior {
+        let listing = project_listing(project.path());
+        if let Some((first_detail, first_dispatch, first_listing)) = &prior {
+            let first_authority: ryeos_state::objects::ExecutionProjectAuthority =
+                serde_json::from_value(first_detail["thread"]["project_authority"].clone())?;
+            let ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
+                base_snapshot_hash: first_base,
+                ..
+            } = first_authority
+            else {
+                anyhow::bail!("original probe lost its pinned generation")
+            };
+            assert_eq!(
+                base_snapshot_hash, first_base,
+                "the project changed between the two launches.\nfirst: {first_listing}\nsecond: {listing}"
+            );
             assert_eq!(dispatch.source, RuntimeDispatchSource::EffectRecord);
             assert_eq!(
                 dispatch.publication,
@@ -225,16 +239,6 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
                     .pointer("/result/result/result")
                     .context("original graph return")?
             );
-            let first_authority: ryeos_state::objects::ExecutionProjectAuthority =
-                serde_json::from_value(first_detail["thread"]["project_authority"].clone())?;
-            let ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
-                base_snapshot_hash: first_base,
-                ..
-            } = first_authority
-            else {
-                anyhow::bail!("original probe lost its pinned generation")
-            };
-            assert_eq!(base_snapshot_hash, first_base);
             assert!(
                 linked_children.is_empty(),
                 "effect replay launched a managed child"
@@ -273,11 +277,38 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
             // The daemon was restarted above, after confirmed completion, with
             // all node state and the unchanged source kept; the next pass is a
             // new equivalent action, not retry of uncertain work.
-            prior = Some((detail, dispatch));
+            prior = Some((detail, dispatch, listing));
         }
     }
     harness.kill_daemon().await?;
     harness.retain_evidence_on_drop(false);
     project.disable_cleanup(false);
     Ok(())
+}
+
+/// Every file under the project with its size, to show what changed when the
+/// project's pinned snapshot differs between two launches.
+fn project_listing(root: &Path) -> String {
+    fn walk(directory: &Path, root: &Path, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            match entry.metadata() {
+                Ok(metadata) if metadata.is_dir() => walk(&path, root, out),
+                Ok(metadata) => out.push(format!("{relative} {}", metadata.len())),
+                Err(_) => out.push(format!("{relative} unreadable")),
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(root, root, &mut files);
+    files.sort();
+    files.join(", ")
 }
