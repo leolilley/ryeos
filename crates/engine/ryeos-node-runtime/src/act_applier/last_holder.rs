@@ -41,6 +41,28 @@ pub const LAST_HOLDER_CODE: &str = "authority_last_holder";
 /// judged as the policy's answer.
 pub const POLICY_UNAVAILABLE_CODE: &str = "authority_change_policy_unavailable";
 
+/// The refusal of an act the check cannot judge, because what it reads (the
+/// node's signer registry, the service items that carry a power, a grant
+/// file or a role a grant names) did not read. A read error is never judged
+/// as content: it is not [`LAST_HOLDER_CODE`].
+pub const HOLDERS_UNAVAILABLE_CODE: &str = "authority_holders_unavailable";
+
+/// The refusal of an act that asks to seal the node on a node whose policy
+/// does not allow it.
+pub const SEAL_NOT_ALLOWED_CODE: &str = "authority_seal_not_allowed";
+
+/// The refusal of an act that asks to seal the node but leaves every power
+/// with a live holder, so no seal would be recorded on an act that sealed
+/// nothing.
+pub const SEAL_NOT_NEEDED_CODE: &str = "authority_seal_not_needed";
+
+/// The field an act's entry carries, `true`, when the act asks to seal.
+pub const SEAL_FIELD: &str = "seal";
+
+/// The field the applier adds to a sealing act's entry: the powers it left
+/// with no holder.
+pub const SEALED_FIELD: &str = "sealed";
+
 /// A power the node must keep a live holder of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Power {
@@ -121,6 +143,9 @@ struct Holdings {
     /// Grant files by name (fingerprint): the verified grant, or none for a
     /// file that is not a live grant of this node.
     grants: BTreeMap<String, Option<VerifiedAuthorizedKeyGrant>>,
+    /// Grant files that did not read, by name, with why: whether they hold a
+    /// power is not known.
+    unreadable: BTreeMap<String, String>,
     /// Digests of the grants the revocation ledger names.
     revoked: BTreeSet<String>,
     /// Node-space roles the acts write, by name; none: removed or unreadable.
@@ -164,10 +189,23 @@ fn role_from_bytes(name: &str, bytes: &[u8]) -> Option<Role> {
 
 fn read_holdings(auth_dir: &Path, node: &NodeIdentity) -> Result<Holdings, ActRefusal> {
     let mut grants = BTreeMap::new();
-    for inspection in crate::identity::inspect_authorized_keys(auth_dir, node)? {
+    let mut unreadable = BTreeMap::new();
+    let inspections =
+        crate::identity::inspect_authorized_keys(auth_dir, node).map_err(|error| {
+            unavailable(format!(
+                "the grant directory {} did not read: {error:#}",
+                auth_dir.display()
+            ))
+        })?;
+    for inspection in inspections {
         let grant = match inspection.state {
             GrantFileState::Current(grant) => Some(*grant),
-            GrantFileState::Stale(_) | GrantFileState::Invalid(_) => None,
+            // A retired schema or class, or a revoked grant: it holds nothing.
+            GrantFileState::Stale(_) => None,
+            GrantFileState::Invalid(cause) => {
+                unreadable.insert(inspection.name.clone(), cause);
+                None
+            }
         };
         grants.insert(inspection.name, grant);
     }
@@ -175,6 +213,7 @@ fn read_holdings(auth_dir: &Path, node: &NodeIdentity) -> Result<Holdings, ActRe
     // for what the acts add to it.
     Ok(Holdings {
         grants,
+        unreadable,
         revoked: BTreeSet::new(),
         written_roles: BTreeMap::new(),
     })
@@ -202,6 +241,7 @@ impl Holdings {
                     let grant = bytes.and_then(|bytes| {
                         crate::grant_file::grant_from_bytes(&name, bytes, node).ok()
                     });
+                    self.unreadable.remove(&name);
                     self.grants.insert(name, grant);
                 }
                 Touch::Revocation(digest) => {
@@ -217,16 +257,24 @@ impl Holdings {
         }
     }
 
-    /// The live grants that hold `power`, by name.
+    /// The live grants that hold `power`, and those whose standing did not
+    /// read (a grant file, or a role a grant names), by name with why.
     fn holders(
         &self,
         power: Power,
         capabilities: &PowerCapabilities,
         now: u64,
-        read_role: &mut dyn FnMut(&str) -> Option<Role>,
-    ) -> Vec<String> {
+        read_role: &mut dyn FnMut(&str) -> RoleRead,
+    ) -> Standing {
         let wanted = capabilities.of(power);
-        let mut holders = Vec::new();
+        let mut standing = Standing {
+            holders: Vec::new(),
+            unknown: self
+                .unreadable
+                .iter()
+                .map(|(name, cause)| (name.clone(), cause.clone()))
+                .collect(),
+        };
         for (name, grant) in &self.grants {
             let Some(grant) = grant else { continue };
             if self.revoked.contains(&grant.source_file_hash) || !live(grant, now) {
@@ -241,60 +289,113 @@ impl Holdings {
                 })
                 .map(|capability| capability.name.clone())
                 .collect();
+            let mut unread = None;
             for role_name in &grant.content.roles {
-                if let Some(role) = self.role(role_name, read_role) {
-                    held.extend(
+                match self.role(role_name, read_role) {
+                    RoleRead::Role(role) => held.extend(
                         role.capabilities
                             .iter()
                             .filter(|capability| capability.scope == GrantScope::Any)
                             .map(|capability| capability.name.clone()),
-                    );
+                    ),
+                    RoleRead::Absent => {}
+                    RoleRead::Failed(cause) => {
+                        unread.get_or_insert(format!("its role `{role_name}`: {cause}"));
+                    }
                 }
             }
             if held
                 .iter()
                 .any(|held| wanted.iter().any(|wanted| cap_matches(held, wanted)))
             {
-                holders.push(name.clone());
+                standing.holders.push(name.clone());
+            } else if let Some(cause) = unread {
+                standing.unknown.push((name.clone(), cause));
             }
         }
-        holders
+        standing
     }
 
     /// Role `name` as the acts leave it: a node-space role file they write
-    /// is read from its bytes, any other from the node.
-    fn role(&self, name: &str, read_role: &mut dyn FnMut(&str) -> Option<Role>) -> Option<Role> {
+    /// is read from its bytes (one that does not parse holds nothing), any
+    /// other from the node.
+    fn role(&self, name: &str, read_role: &mut dyn FnMut(&str) -> RoleRead) -> RoleRead {
         match self
             .written_roles
             .iter()
             .find(|(file, _)| Path::new(file).file_stem().is_some_and(|stem| stem == name))
         {
-            Some((_, written)) => written.clone(),
+            Some((_, Some(written))) => RoleRead::Role(written.clone()),
+            Some((_, None)) => RoleRead::Absent,
             None => read_role(name),
         }
     }
 }
 
-/// Each power that had a live holder in `before` and has none in `after`,
-/// with the grants that held it.
-fn emptied(
+/// A role as the check reads it.
+#[derive(Debug, Clone)]
+enum RoleRead {
+    Role(Role),
+    /// No such role: it holds nothing.
+    Absent,
+    /// The role did not read; what it holds is not known.
+    Failed(String),
+}
+
+/// Who holds a power, as far as the check can read.
+#[derive(Debug, Default)]
+struct Standing {
+    holders: Vec<String>,
+    /// Grants whose standing did not read, with why.
+    unknown: Vec<(String, String)>,
+}
+
+/// What the acts do to one power.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    /// It had a live holder and has none after.
+    Emptied(Vec<String>),
+    /// Whether it keeps a holder turns on grants that did not read.
+    Unknown(Vec<(String, String)>),
+}
+
+/// What the acts do to each power that had a known live holder before them
+/// and has none after: emptied, or unknown where a grant left standing did
+/// not read. A grant that does not read is not honoured at the gate, so it
+/// holds nothing live; taking one away takes no power.
+fn outcomes(
     before: &Holdings,
     after: &Holdings,
     capabilities: &PowerCapabilities,
     now: u64,
-    read_role: &mut dyn FnMut(&str) -> Option<Role>,
-) -> Vec<(Power, Vec<String>)> {
+    read_role: &mut dyn FnMut(&str) -> RoleRead,
+) -> Vec<(Power, Outcome)> {
     Power::ALL
         .into_iter()
         .filter_map(|power| {
             let had = before.holders(power, capabilities, now, read_role);
-            (!had.is_empty()
-                && after
-                    .holders(power, capabilities, now, read_role)
-                    .is_empty())
-            .then_some((power, had))
+            if had.holders.is_empty() {
+                return None;
+            }
+            let has = after.holders(power, capabilities, now, read_role);
+            if !has.holders.is_empty() {
+                return None;
+            }
+            let outcome = if has.unknown.is_empty() {
+                Outcome::Emptied(had.holders)
+            } else {
+                Outcome::Unknown(has.unknown)
+            };
+            Some((power, outcome))
         })
         .collect()
+}
+
+fn unavailable(detail: String) -> ActRefusal {
+    ActRefusal::Refused {
+        code: HOLDERS_UNAVAILABLE_CODE,
+        detail,
+    }
 }
 
 /// Whether `grant` can hold a power at `now`: no recorded end, not past its
@@ -319,20 +420,30 @@ fn touches_authority(app_root: &Path, auth_dir: &Path, writes: &[&FileWrite]) ->
         })
 }
 
-/// Refuse the writes of acts if, applied in order, they would leave a power with no live
-/// holder that had one before them.
+/// Judge the writes of acts, applied in order: refuse them if they would
+/// leave a power with no live holder that had one, unless `seal` asks for
+/// exactly that on a node whose policy allows it. Returns the powers a
+/// sealing act leaves with no holder, for its entry to record; an act that
+/// does not seal returns none.
 pub(super) fn judge(
     app_root: &Path,
     auth_dir: &Path,
     node: &NodeIdentity,
     now: u64,
     writes: &[&FileWrite],
-) -> Result<(), ActRefusal> {
-    let auth_dir = auth_dir.to_path_buf();
-    if !touches_authority(app_root, &auth_dir, writes) {
-        return Ok(());
+    seal: bool,
+) -> Result<Vec<Power>, ActRefusal> {
+    let not_needed = || {
+        Err(ActRefusal::Refused {
+            code: SEAL_NOT_NEEDED_CODE,
+            detail: "the act asks to seal the node, but it leaves every power with a live holder, so there is nothing to seal".to_owned(),
+        })
+    };
+    let nothing = |seal: bool| if seal { not_needed() } else { Ok(Vec::new()) };
+    if !touches_authority(app_root, auth_dir, writes) {
+        return nothing(seal);
     }
-    let before = read_holdings(&auth_dir, node)?;
+    let before = read_holdings(auth_dir, node)?;
     if !before
         .grants
         .values()
@@ -341,33 +452,65 @@ pub(super) fn judge(
     {
         // No live grant holds anything before the act, so it can take no
         // power from one.
-        return Ok(());
+        return nothing(seal);
     }
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
-        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root).map_err(|error| {
+        unavailable(format!("the node's signer registry did not read: {error}"))
+    })?;
     let sources = crate::offline_admission::OfflineRoles::load(app_root, node, trust);
     let capabilities = PowerCapabilities::read(&sources).map_err(|error| {
-        ActRefusal::Failed(anyhow::anyhow!(
-            "the capabilities that carry the node's powers could not be read: {error}"
+        unavailable(format!(
+            "the service items that carry the node's powers did not read: {error}"
         ))
     })?;
-    let mut after = read_holdings(&auth_dir, node)?;
-    after.apply(app_root, &auth_dir, node, writes);
-    // A role that does not read holds nothing.
-    let mut roles: BTreeMap<String, Option<Role>> = BTreeMap::new();
+    let mut after = read_holdings(auth_dir, node)?;
+    after.apply(app_root, auth_dir, node, writes);
+    let mut roles: BTreeMap<String, RoleRead> = BTreeMap::new();
     let mut read_role = |name: &str| {
         roles
             .entry(name.to_owned())
-            .or_insert_with(|| sources.try_read(name).ok())
+            .or_insert_with(|| match sources.try_read(name) {
+                Ok(role) => RoleRead::Role(role),
+                Err((code, _)) if code == "role_unknown" => RoleRead::Absent,
+                Err((code, cause)) => RoleRead::Failed(format!("{code}: {cause}")),
+            })
             .clone()
     };
-    let emptied = emptied(&before, &after, &capabilities, now, &mut read_role);
+    let outcomes = outcomes(&before, &after, &capabilities, now, &mut read_role);
+    let unknown: Vec<String> = outcomes
+        .iter()
+        .filter_map(|(power, outcome)| match outcome {
+            Outcome::Unknown(grants) => Some(format!(
+                "{}: {}",
+                power.as_str(),
+                grants
+                    .iter()
+                    .map(|(name, cause)| format!("{name} ({cause})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            Outcome::Emptied(_) => None,
+        })
+        .collect();
+    if !unknown.is_empty() {
+        return Err(unavailable(format!(
+            "whether the act leaves a live grant holding each power turns on grants whose standing did not read: {}",
+            unknown.join("; ")
+        )));
+    }
+    let emptied: Vec<(Power, Vec<String>)> = outcomes
+        .into_iter()
+        .filter_map(|(power, outcome)| match outcome {
+            Outcome::Emptied(had) => Some((power, had)),
+            Outcome::Unknown(_) => None,
+        })
+        .collect();
     if emptied.is_empty() {
-        return Ok(());
+        return nothing(seal);
     }
     let changed = writes
         .iter()
-        .filter(|write| touch(app_root, &auth_dir, &write.target).is_some())
+        .filter(|write| touch(app_root, auth_dir, &write.target).is_some())
         .map(|write| write.target.display().to_string())
         .collect::<Vec<_>>()
         .join(", ");
@@ -376,18 +519,31 @@ pub(super) fn judge(
         .map(|(power, had)| format!("{} (held now by {})", power.as_str(), had.join(", ")))
         .collect::<Vec<_>>()
         .join("; ");
-    if let Err(error) = AuthorityChangePolicy::load_offline(app_root, node) {
-        return Err(ActRefusal::Refused {
+    let policy = AuthorityChangePolicy::load_offline(app_root, node).map_err(|error| {
+        ActRefusal::Refused {
             code: POLICY_UNAVAILABLE_CODE,
             detail: format!(
                 "the act would leave no live grant holding {names}, and the node's authority_change policy does not load, so whether the node may be sealed cannot be read: {error:#}"
             ),
+        }
+    })?;
+    if !seal {
+        return Err(ActRefusal::Refused {
+            code: LAST_HOLDER_CODE,
+            detail: format!(
+                "the act would leave no live grant holding {names}; it changes {changed}"
+            ),
         });
     }
-    Err(ActRefusal::Refused {
-        code: LAST_HOLDER_CODE,
-        detail: format!("the act would leave no live grant holding {names}; it changes {changed}"),
-    })
+    if !policy.node_may_be_sealed {
+        return Err(ActRefusal::Refused {
+            code: SEAL_NOT_ALLOWED_CODE,
+            detail: format!(
+                "the act asks to seal the node, leaving no live grant holding {names}, but the node's authority_change policy states node_may_be_sealed: false"
+            ),
+        });
+    }
+    Ok(emptied.into_iter().map(|(power, _)| power).collect())
 }
 
 #[cfg(test)]

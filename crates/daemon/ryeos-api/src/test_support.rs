@@ -849,6 +849,24 @@ pub fn authority_log_kinds(state: &AppState) -> Vec<String> {
     .collect()
 }
 
+/// The act of each entry in the node's authority log that keeps its body,
+/// oldest first.
+pub fn authority_log_acts(state: &AppState) -> Vec<serde_json::Value> {
+    ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: Some(&state.config.authorized_keys_dir),
+        app_root: &state.config.app_root,
+        held: state.controller_lifetime.as_ref(),
+        node_key: state.identity.signing_key(),
+        retention: None,
+        now: lillux::time::unix_secs_now(),
+    }
+    .entries()
+    .expect("read the authority log")
+    .into_iter()
+    .filter_map(|entry| entry.body.map(|body| body.act))
+    .collect()
+}
+
 pub fn start_authority_log(state: &AppState) {
     const RETENTION: ryeos_node_runtime::authority_log::trim::Retention =
         ryeos_node_runtime::authority_log::trim::Retention {

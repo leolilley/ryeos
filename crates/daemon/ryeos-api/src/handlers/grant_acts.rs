@@ -245,9 +245,11 @@ fn refusal(refusal: ActRefusal) -> HandlerError {
             let status = match code {
                 "grant_changed_since_gate"
                 | "admission_claim_minter_changed"
-                | ryeos_node_runtime::act_applier::LAST_HOLDER_CODE => 409,
+                | ryeos_node_runtime::act_applier::LAST_HOLDER_CODE
+                | ryeos_node_runtime::act_applier::SEAL_NOT_NEEDED_CODE => 409,
                 "authority_unavailable"
-                | ryeos_node_runtime::act_applier::POLICY_UNAVAILABLE_CODE => 503,
+                | ryeos_node_runtime::act_applier::POLICY_UNAVAILABLE_CODE
+                | ryeos_node_runtime::act_applier::HOLDERS_UNAVAILABLE_CODE => 503,
                 _ => 403,
             };
             HandlerError::Structured {

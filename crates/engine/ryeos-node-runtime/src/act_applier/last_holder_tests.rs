@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::act_applier::Act;
+use crate::act_applier::{Act, FileWrite};
 use crate::grant_body::{GrantCapability, GrantContent, Issuance, PrincipalId};
 use crate::identity::{GrantExpiry, GrantTerms, WildcardPolicy};
 
@@ -153,19 +153,34 @@ impl Node {
         )])
     }
 
-    /// The powers `acts` would empty, roles read from `roles`.
-    fn emptied_by(&self, acts: &[Act], roles: &[(&str, Role)]) -> Vec<(Power, Vec<String>)> {
+    /// What `acts` do to each power, roles read from `roles` (a name listed
+    /// with `None` fails to read).
+    fn outcomes_of(&self, acts: &[Act], roles: &[(&str, Option<Role>)]) -> Vec<(Power, Outcome)> {
         let before = read_holdings(&self.auth, &self.node).unwrap();
         let mut after = read_holdings(&self.auth, &self.node).unwrap();
         let writes: Vec<&FileWrite> = acts.iter().flat_map(|act| &act.writes).collect();
         after.apply(&self.root, &self.auth, &self.node, &writes);
-        let mut read_role = |name: &str| {
-            roles
-                .iter()
-                .find(|(role, _)| *role == name)
-                .map(|(_, role)| role.clone())
+        let mut read_role = |name: &str| match roles.iter().find(|(role, _)| *role == name) {
+            Some((_, Some(role))) => RoleRead::Role(role.clone()),
+            Some((_, None)) => RoleRead::Failed("role_unavailable: disk error".to_owned()),
+            None => RoleRead::Absent,
         };
-        emptied(&before, &after, &capabilities(), NOW, &mut read_role)
+        outcomes(&before, &after, &capabilities(), NOW, &mut read_role)
+    }
+
+    /// The powers `acts` would empty, roles read from `roles`.
+    fn emptied_by(&self, acts: &[Act], roles: &[(&str, Role)]) -> Vec<(Power, Vec<String>)> {
+        let roles: Vec<(&str, Option<Role>)> = roles
+            .iter()
+            .map(|(name, role)| (*name, Some(role.clone())))
+            .collect();
+        self.outcomes_of(acts, &roles)
+            .into_iter()
+            .map(|(power, outcome)| match outcome {
+                Outcome::Emptied(had) => (power, had),
+                Outcome::Unknown(unknown) => panic!("{power:?} unknown: {unknown:?}"),
+            })
+            .collect()
     }
 
     fn powers(&self, acts: &[Act], roles: &[(&str, Role)]) -> Vec<Power> {
@@ -328,4 +343,151 @@ fn last_holder_a_new_grant_file_never_runs_the_check() {
         &node.auth,
         &[&remove.writes[0]]
     ));
+}
+
+#[test]
+fn last_holder_a_role_that_does_not_read_makes_the_outcome_unknown_not_emptied() {
+    let node = node();
+    let operator = node.plant(Grant::direct(1, &[ISSUE]));
+    let admin = node.plant(Grant::under_role(2, "admin"));
+    let outcomes = node.outcomes_of(&[node.remove(&operator)], &[("admin", None)]);
+    assert_eq!(outcomes.len(), 1, "{outcomes:?}");
+    let (power, Outcome::Unknown(unknown)) = &outcomes[0] else {
+        panic!("{outcomes:?}");
+    };
+    assert_eq!(*power, Power::IssueGrants);
+    assert_eq!(unknown[0].0, admin);
+    assert!(unknown[0].1.contains("role_unavailable"), "{unknown:?}");
+}
+
+#[test]
+fn last_holder_a_grant_file_that_does_not_read_makes_the_outcome_unknown() {
+    let node = node();
+    let operator = node.plant(Grant::direct(1, &[ISSUE]));
+    std::fs::write(
+        node.auth.join(format!("{}.toml", "cd".repeat(32))),
+        b"not a grant",
+    )
+    .unwrap();
+    let outcomes = node.outcomes_of(&[node.remove(&operator)], &[]);
+    assert!(
+        matches!(&outcomes[..], [(Power::IssueGrants, Outcome::Unknown(unknown))] if unknown[0].0 == "cd".repeat(32)),
+        "{outcomes:?}"
+    );
+}
+
+#[test]
+fn last_holder_an_unreadable_grant_the_act_leaves_alone_changes_nothing_for_a_power_with_no_holder()
+{
+    let node = node();
+    let other = node.plant(Grant::direct(1, &[OTHER]));
+    std::fs::write(
+        node.auth.join(format!("{}.toml", "cd".repeat(32))),
+        b"not a grant",
+    )
+    .unwrap();
+    assert!(node.outcomes_of(&[node.remove(&other)], &[]).is_empty());
+}
+
+impl Node {
+    /// Give the node what the whole check reads: its public identity (the
+    /// signer registry's root) and an `authority_change` policy.
+    fn with_policy(self, sealable: bool) -> Self {
+        self.node
+            .write_public_identity(&ryeos_engine::trust::node_public_identity_path(&self.root))
+            .unwrap();
+        let policies = std::collections::BTreeMap::from([(
+            "authority_change".to_owned(),
+            serde_json::json!({
+                "schema": 1,
+                "run_on_grant_narrowing": "next_step",
+                "node_may_be_sealed": sealable,
+                "one_key_change_delay_secs": 0,
+            }),
+        )]);
+        crate::node_policy::generation::test_support::install_signed_generation(
+            &self.root, &self.node, &policies, None,
+        );
+        self
+    }
+
+    fn judged(&self, acts: &[Act], seal: bool) -> Result<Vec<Power>, ActRefusal> {
+        let writes: Vec<&FileWrite> = acts.iter().flat_map(|act| &act.writes).collect();
+        judge(&self.root, &self.auth, &self.node, NOW, &writes, seal)
+    }
+}
+
+fn code(result: Result<Vec<Power>, ActRefusal>) -> &'static str {
+    match result {
+        Err(ActRefusal::Refused { code, .. }) => code,
+        other => panic!("expected a typed refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn last_holder_emptying_a_power_unsealed_is_refused_even_where_sealing_is_allowed() {
+    let node = node().with_policy(true);
+    let holder = node.plant(Grant::direct(1, &[ROLE_CHANGE]));
+    assert_eq!(
+        code(node.judged(&[node.remove(&holder)], false)),
+        LAST_HOLDER_CODE
+    );
+}
+
+#[test]
+fn last_holder_a_seal_where_the_policy_allows_it_is_admitted_and_names_the_powers() {
+    let node = node().with_policy(true);
+    let holder = node.plant(Grant::direct(1, &[ROLE_CHANGE]));
+    assert_eq!(
+        node.judged(&[node.remove(&holder)], true).unwrap(),
+        vec![Power::ChangeRoles]
+    );
+}
+
+#[test]
+fn last_holder_a_seal_where_the_policy_forbids_it_is_refused() {
+    let node = node().with_policy(false);
+    let holder = node.plant(Grant::direct(1, &[ROLE_CHANGE]));
+    assert_eq!(
+        code(node.judged(&[node.remove(&holder)], true)),
+        SEAL_NOT_ALLOWED_CODE
+    );
+}
+
+#[test]
+fn last_holder_a_seal_on_an_act_that_empties_nothing_is_refused() {
+    let node = node().with_policy(true);
+    let holder = node.plant(Grant::direct(1, &[ROLE_CHANGE]));
+    node.plant(Grant::direct(2, &[ROLE_CHANGE]));
+    assert_eq!(
+        code(node.judged(&[node.remove(&holder)], true)),
+        SEAL_NOT_NEEDED_CODE
+    );
+    let unrelated = node.act(vec![FileWrite::put(
+        node.file(&"ab".repeat(32)),
+        b"grant".to_vec(),
+        None,
+    )]);
+    assert_eq!(
+        code(node.judged(&[unrelated], true)),
+        SEAL_NOT_NEEDED_CODE,
+        "an act the check never reads seals nothing either"
+    );
+}
+
+#[test]
+fn last_holder_service_items_that_do_not_read_answer_typed_unavailable() {
+    let node = node().with_policy(false);
+    let holder = node.plant(Grant::direct(1, &[ROLE_CHANGE]));
+    // A registration directory that holds something other than a
+    // registration: the bundles do not read, unlike a node with none.
+    let registrations = node.root.join(".ryeos/node/bundles");
+    std::fs::create_dir_all(&registrations).unwrap();
+    std::fs::write(registrations.join("broken.yaml"), b"not a registration").unwrap();
+    let refused = node.judged(&[node.remove(&holder)], false).unwrap_err();
+    let ActRefusal::Refused { code, detail } = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(code, HOLDERS_UNAVAILABLE_CODE);
+    assert!(detail.contains("service items"), "{detail}");
 }

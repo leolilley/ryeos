@@ -2,8 +2,10 @@
 //! able to issue grants (here a key other than the operator, whose grant
 //! is revoked only offline) is refused typed and changes nothing; with a second
 //! holder the same act is admitted; a node whose `authority_change` policy
-//! does not load refuses such an act with its own code; and a policy body
-//! that omits `node_may_be_sealed` is refused at load.
+//! does not load refuses such an act with its own code; a policy body that
+//! omits `node_may_be_sealed` is refused at load; and `seal` admits the act
+//! only where the policy allows it and the act empties a power, recording
+//! what it sealed.
 
 use ryeos_api::test_support as test_state;
 
@@ -101,9 +103,17 @@ fn caller(state: &AppState, cap: &str, request: &[u8]) -> HandlerContext {
 }
 
 async fn revoke(state: &Arc<AppState>, fingerprint: &str) -> anyhow::Result<Value> {
+    revoke_with(
+        state,
+        json!({"fingerprint": fingerprint, "reason": "key compromised"}),
+    )
+    .await
+}
+
+async fn revoke_with(state: &Arc<AppState>, params: Value) -> anyhow::Result<Value> {
     test_state::call_endpoint(
         "identity.revoke-key",
-        json!({"fingerprint": fingerprint, "reason": "key compromised"}),
+        params,
         caller(state, REVOKE_CAP, b"revoke the issuer"),
         state.clone(),
     )
@@ -111,10 +121,18 @@ async fn revoke(state: &Arc<AppState>, fingerprint: &str) -> anyhow::Result<Valu
 }
 
 async fn end(state: &Arc<AppState>, fingerprint: &str) -> anyhow::Result<Value> {
+    end_sealing(state, fingerprint, false).await
+}
+
+async fn end_sealing(
+    state: &Arc<AppState>,
+    fingerprint: &str,
+    seal: bool,
+) -> anyhow::Result<Value> {
     let ends_at = lillux::time::iso8601_from_unix_secs(lillux::time::unix_secs_now() + 86_400);
     test_state::call_endpoint(
         "identity.end-grant",
-        json!({"fingerprint": fingerprint, "ends_at": ends_at}),
+        json!({"fingerprint": fingerprint, "ends_at": ends_at, "seal": seal}),
         caller(state, END_CAP, b"end the issuer"),
         state.clone(),
     )
@@ -142,6 +160,11 @@ fn grant_bytes(state: &AppState, fingerprint: &str) -> Vec<u8> {
 
 fn log_len(state: &AppState) -> usize {
     test_state::authority_log_kinds(state).len()
+}
+
+/// The acts of the log's entries, oldest first.
+fn logged_acts(state: &AppState) -> Vec<Value> {
+    test_state::authority_log_acts(state)
 }
 
 #[tokio::test]
@@ -239,4 +262,75 @@ fn last_holder_a_policy_without_node_may_be_sealed_refuses_to_load() {
         format!("{error:#}").contains("authority_change_field_missing: node_may_be_sealed"),
         "{error:#}"
     );
+}
+
+#[tokio::test]
+async fn last_holder_a_sealing_revoke_where_the_policy_allows_it_is_admitted_and_recorded() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = node();
+    install_policy(&state, &[("authority_change", authority_change(true))]);
+    let issuer = issuer();
+
+    // Without the flag the same act is refused, sealable or not.
+    let error = revoke(&state, &issuer).await.unwrap_err();
+    assert_eq!(refusal(&error).0, "authority_last_holder", "{error:#}");
+
+    revoke_with(
+        &state,
+        json!({"fingerprint": issuer, "reason": "seal the node", "seal": true}),
+    )
+    .await
+    .unwrap();
+    let acts = logged_acts(&state);
+    let sealing = acts
+        .iter()
+        .rev()
+        .find(|act| act["key"] == format!("fp:{issuer}"))
+        .expect("the revoke is logged");
+    assert_eq!(sealing["seal"], json!(true), "{sealing}");
+    assert_eq!(sealing["sealed"], json!(["change_roles"]), "{sealing}");
+}
+
+#[tokio::test]
+async fn last_holder_a_sealing_end_where_the_policy_forbids_it_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = node();
+    let issuer = issuer();
+    let before = grant_bytes(&state, &issuer);
+
+    let error = end_sealing(&state, &issuer, true).await.unwrap_err();
+    assert_eq!(
+        refusal(&error),
+        ("authority_seal_not_allowed".to_owned(), 403),
+        "{error:#}"
+    );
+    assert_eq!(grant_bytes(&state, &issuer), before);
+}
+
+#[tokio::test]
+async fn last_holder_a_seal_on_a_revoke_that_empties_nothing_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = node();
+    install_policy(&state, &[("authority_change", authority_change(true))]);
+    let second = Ed25519SigningKey::from_seed(&[62; 32]);
+    test_state::admit_key(
+        &state,
+        &second,
+        &[ISSUE_CAP, "ryeos.offline.node.role-change"],
+    );
+    let issuer = issuer();
+    let entries = log_len(&state);
+
+    let error = revoke_with(
+        &state,
+        json!({"fingerprint": issuer, "reason": "nothing to seal", "seal": true}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        refusal(&error),
+        ("authority_seal_not_needed".to_owned(), 409),
+        "{error:#}"
+    );
+    assert_eq!(log_len(&state), entries, "nothing is logged");
 }

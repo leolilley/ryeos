@@ -50,8 +50,9 @@ mod top_up;
 
 pub use enrolment::{EnrolmentAct, EnrolmentFacts, EnrolmentJudge, EnrolmentRefusal, OwnerGrant};
 pub use last_holder::{
-    GRANT_ISSUING_OPERATIONS, GRANT_ISSUING_SERVICES, LAST_HOLDER_CODE, POLICY_UNAVAILABLE_CODE,
-    Power, ROLE_CHANGE_OPERATION,
+    GRANT_ISSUING_OPERATIONS, GRANT_ISSUING_SERVICES, HOLDERS_UNAVAILABLE_CODE, LAST_HOLDER_CODE,
+    POLICY_UNAVAILABLE_CODE, Power, ROLE_CHANGE_OPERATION, SEAL_FIELD, SEAL_NOT_ALLOWED_CODE,
+    SEAL_NOT_NEEDED_CODE, SEALED_FIELD,
 };
 pub use live::{LiveAct, LiveHolding, LiveHoldings};
 pub use log_repair::LogRepairRefusal;
@@ -95,7 +96,12 @@ pub fn judge_last_holder_alone(
         Some(dir) => dir.to_path_buf(),
         None => crate::config::Config::stored_authorized_keys_dir(app_root)?,
     };
-    last_holder::judge(app_root, &auth_dir, node, now, writes)
+    last_holder::judge(app_root, &auth_dir, node, now, writes, false).map(|_| ())
+}
+
+/// Whether `act` asks to seal the node: its entry carries `seal: true`.
+fn asks_to_seal(act: &Act) -> bool {
+    act.act.get(last_holder::SEAL_FIELD) == Some(&Value::Bool(true))
 }
 
 /// The file a node's first run completes by writing; genesis is admitted
@@ -325,7 +331,7 @@ impl Applier<'_> {
         let _held = act_lock::take(self.app_root).map_err(ActRefusal::Failed)?;
         let mut acts = acts;
         self.judge(&admission, &mut acts)?;
-        self.judge_last_holder(&acts)?;
+        self.judge_last_holder(&mut acts)?;
         let mut log = self.open_settled()?;
         acts.into_iter()
             .map(|act| self.write(&mut log, act).map_err(ActRefusal::Failed))
@@ -333,17 +339,34 @@ impl Applier<'_> {
     }
 
     /// Refuse `acts` if they would leave a power with no live holder
-    /// ([`last_holder`]). Every act that writes grants or roles passes here.
-    fn judge_last_holder(&self, acts: &[Act]) -> Result<(), ActRefusal> {
+    /// ([`last_holder`]), unless one of them seals the node as its policy
+    /// allows: then each act that asked to seal records the powers it left
+    /// with no holder. Every act that writes grants or roles passes here.
+    fn judge_last_holder(&self, acts: &mut [Act]) -> Result<(), ActRefusal> {
         let node = NodeIdentity::from_signing_key(self.node_key.clone())?;
+        let seal = acts.iter().any(asks_to_seal);
         let writes: Vec<&FileWrite> = acts.iter().flat_map(|act| &act.writes).collect();
-        judge_last_holder_alone(
-            self.app_root,
-            self.authorized_keys_dir,
-            &node,
-            self.now,
-            &writes,
-        )
+        let auth_dir = self.grants_dir()?;
+        let sealed = last_holder::judge(self.app_root, &auth_dir, &node, self.now, &writes, seal)?;
+        if !sealed.is_empty() {
+            let names: Vec<&str> = sealed.iter().map(|power| power.as_str()).collect();
+            for act in acts.iter_mut().filter(|act| asks_to_seal(act)) {
+                if let Some(entry) = act.act.as_object_mut() {
+                    entry.insert(
+                        last_holder::SEALED_FIELD.to_owned(),
+                        serde_json::json!(names),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn grants_dir(&self) -> Result<PathBuf> {
+        match self.authorized_keys_dir {
+            Some(dir) => Ok(dir.to_path_buf()),
+            None => crate::config::Config::stored_authorized_keys_dir(self.app_root),
+        }
     }
 
     fn judge(&self, admission: &Admission<'_>, acts: &mut [Act]) -> Result<(), ActRefusal> {
