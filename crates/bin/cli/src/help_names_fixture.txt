@@ -60,6 +60,7 @@ trust succession-statement
 trust principal pin
 trust principal unpin
 binaries record
+binaries verify
 bundle resign
 bundle seal
 project register

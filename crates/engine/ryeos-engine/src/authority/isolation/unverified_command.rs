@@ -144,8 +144,21 @@ pub(super) fn inspect_system_command(
     })
 }
 
-fn not_captured(step: CommandCaptureStep, detail: String) -> EngineError {
+pub(super) fn not_captured(step: CommandCaptureStep, detail: String) -> EngineError {
     EngineError::CommandNotCaptured { step, detail }
+}
+
+/// Refuse a command that is not an absolute path. A bare name would be found
+/// through `PATH` at spawn with nothing checked; both isolation modes refuse
+/// it here, with one code.
+pub(super) fn require_absolute_command(lexical: &Path) -> Result<(), EngineError> {
+    if lexical.is_absolute() {
+        return Ok(());
+    }
+    Err(not_captured(
+        CommandCaptureStep::NotAbsolute,
+        format!("command path must be absolute: {}", lexical.display()),
+    ))
 }
 
 /// Resolve an absolute command path to the file it names.

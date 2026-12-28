@@ -427,7 +427,7 @@ async fn usage_observes_only_signed_subjects_owned_by_projectless_caller() {
     for (thread_id, principal) in [
         (
             "T-visible",
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
         ),
         (
             "T-private",
@@ -506,7 +506,7 @@ async fn activity_returns_only_signed_subjects_owned_by_projectless_caller() {
     for (thread_id, principal) in [
         (
             "T-visible",
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
         ),
         (
             "T-private",
@@ -759,12 +759,12 @@ async fn activity_reports_windowed_usage_for_seat_attributed_launches() {
     for (thread_id, principal, subject) in [
         (
             "T-seat",
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             Some(attributed.clone()),
         ),
         (
             "T-unattributed",
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             None,
         ),
         (

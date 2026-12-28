@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T09:57:11Z:ae3da580bfe29b7858d298a47d62d2ceb38a0eeef781ca724e539e30674563d2:ed25519.qPnGmTq5JFkroB4QNtax3f8aWcwr3qSWgTZM8bukr3oe/pyMT85UUEiBC0HRV1jNJkrKUWT0MmpSzUKH+Ka+Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T17:34:43Z:7d2d7aea874337f6134c7bd5397563b386bd507de60b3dd10e6d1f868036f3b5:ed25519.MnPGgtVeUGRAQTiviWpjmeHilDiDNaCOqyzGb/me5SIx7eo3WaGZsUKcrDq1Ad+V05f5wRn1OiPDMLS+3hlNDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -242,6 +242,20 @@ policies:
     max_node_stages: 64
     max_owner_bytes: 536870912
     max_owner_stages: 16
+  process_scopes:
+    schema: 1
+    # What a job's process scope is written with. `oom_group_kill: false` lets
+    # the kernel kill only the task that ran the job out of memory (normally
+    # the compiler), not the worker that started it. `swap_bytes: 0` gives a
+    # job no swap. `capacity_wait_seconds` is how long a launch that cannot
+    # get capacity waits before it is refused: 0 never waits, null waits
+    # without end. `capacity_waiters_max` is the most launches that may wait at
+    # once: a waiting launch holds a thread, and one that finds the queue full
+    # is refused.
+    oom_group_kill: false
+    swap_bytes: 0
+    capacity_wait_seconds: 0
+    capacity_waiters_max: 8
   thread_history:
     schema: 1
     default_retention: durable

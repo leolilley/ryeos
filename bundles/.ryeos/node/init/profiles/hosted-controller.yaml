@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T09:57:11Z:c5eb7ac9c677a650fb34179580e36ba13cb9d07ccb7f4345a564d3cb1c8797de:ed25519.SRjLhrKCL4f1MuI1CR8OtLFtzndqCEp7ZU3TCwI8EMHEX357ZBdb7Ze42/2fl6JIF0+cTYRV2hSs43+kMn/8AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T17:34:44Z:24e1fcfbead0a3deacd33622771e2b71c2842503470327abf38082551175f2ad:ed25519.nwE04+np1LBQ9QdGJHxZvaKukt0ENgXIsuT3CAzfeg61OeE/tXXTU2/w9fMCjYgalm4QXjjWmTzZw2YigxEDCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -201,6 +201,20 @@ policies:
     max_node_stages: 64
     max_owner_bytes: 536870912
     max_owner_stages: 16
+  process_scopes:
+    schema: 1
+    # What a job's process scope is written with. `oom_group_kill: false` lets
+    # the kernel kill only the task that ran the job out of memory (normally
+    # the compiler), not the worker that started it. `swap_bytes: 0` gives a
+    # job no swap. `capacity_wait_seconds` is how long a launch that cannot
+    # get capacity waits before it is refused: 0 never waits, null waits
+    # without end. `capacity_waiters_max` is the most launches that may wait at
+    # once: a waiting launch holds a thread, and one that finds the queue full
+    # is refused.
+    oom_group_kill: false
+    swap_bytes: 0
+    capacity_wait_seconds: 0
+    capacity_waiters_max: 8
   thread_history:
     schema: 1
     default_retention: durable
