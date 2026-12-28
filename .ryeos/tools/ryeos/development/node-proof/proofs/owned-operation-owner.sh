@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-28T06:55:40Z:cea7408603bfe0b9d655406bffad64f881f0579ba5a9b3df9af6d87ef3f9d045:ed25519.ctc/XCif/D7a1Zn41homoCVe4PtZvc8uUJjcTTbKAg5vq+Jq+/sksF1eHDVTG02VMTPiqLt33fMOHKupXePYCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T07:51:36Z:c342837018d084b785bc868bc5fc1dff257f557c3654a094a54a510ef1aba1cc:ed25519.AM4e2I3iccGPXan0bfR6VGP4Uy8jFLdIr/NpHyLCD/0IrJA8ziD1l895qxpBnBI2wUSAkQYg8BBXx2TCMDNOBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -15,16 +15,22 @@
 # launch-product-qualification, launch-content-qualification, product,
 # capture-product, bootstrap-runtime-source):
 #   (i)   role `member` is rewritten on the running node to carry only that
-#         service's capability; the holder's call passes the gate and the
-#         owner check. Its answer is the action's own typed refusal of an
-#         input this node does not hold, quoted with its code, and is none of
+#         service's capability; the holder's call passes the gate. Its answer
+#         is the action's own typed refusal of an input this node does not
+#         hold, quoted with its code. The inputs name nothing the node holds,
+#         so in most kinds the action refuses before its owner check runs:
+#         the owner check on the live grant is shown by the in-process tests
+#         (ryeos-api external_content owned_operation_owner and ryeos-app
+#         owned_operation). The answer is none of
 #         missing_required_capability, operator_key_required or
 #         owner_authority_unavailable. An untyped answer or a 5xx is named as
 #         a gap, not passed.
 #   (ii)  the outsider is refused missing_required_capability.
 #   (iii) role `member` is rewritten again without the capability, with no
 #         restart; the holder's next call is refused with a typed 403 that is
-#         not operator_key_required.
+#         not operator_key_required, and the transcript names its code
+#         (normally the gate's missing_required_capability, which shows the
+#         live grant is read).
 #   (iv)  the operator's call is answered without operator_key_required.
 # operator_key_required appears in no answer.
 #
@@ -150,13 +156,13 @@ for service in \
     code="$(code_of "$got")"
     note "(i) holder answer: ${got:0:400}"
     if is_owner_code "$code"; then
-        fail_check "(i) $service: the holder is refused by the gate or the owner check ($code)"
+        fail_check "(i) $service: the holder is refused by the gate or an owner code ($code)"
     elif [[ "${got%% *}" == 5* ]]; then
         gap "(i) $service: the holder's answer is a ${got%% *}, not the action's own typed refusal"
     elif [[ -z "$code" && "${got%% *}" != 200 ]]; then
         gap "(i) $service: the holder's answer carries no typed code"
     else
-        pass "(i) $service: the holder passes the gate and the owner check; answer code '${code:-none, status 200}'"
+        pass "(i) $service: the holder passes the gate; the action's own refusal '${code:-none, status 200}'"
     fi
     holder_code="$code"
 
@@ -173,7 +179,7 @@ for service in \
     got="$(call holder "$service" "$(input_for "$service")")"
     code="$(code_of "$got")"
     if [[ "${got%% *}" == 403 && -n "$code" && "$code" != operator_key_required ]]; then
-        pass "(iii) $service: the narrowed holder is refused typed ($code) at the next call: ${got:0:240}"
+        pass "(iii) $service: the narrowed holder is refused with code $code at the next call, with no restart: ${got:0:240}"
     else
         fail_check "(iii) $service: the narrowed holder got '${got:0:400}', want a typed 403 that is not operator_key_required"
     fi
