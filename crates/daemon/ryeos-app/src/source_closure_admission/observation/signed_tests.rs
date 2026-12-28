@@ -98,6 +98,7 @@ impl Fixture {
             r#"category: fixture
 version: "1.0.0"
 description: signed generic session source fixture
+workload_profile: "worker:claude-code/portable"
 executor_id: "@subprocess"
 execution_protocol: protocol:ryeos/core/trusted_structured_session
 recording_depths:
