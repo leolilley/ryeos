@@ -41,9 +41,7 @@ seconds:
   ryeos-browser-tools: 1.0
   ryeos-bundle: 3.7
   ryeos-bundle-publication-contract: 0.1
-  ryeos-bundle::worker_route_acts: 0.0
-  ryeos-bundle::worker_thread_acts: 0.0
-  ryeos-bundle::yaml_golden_bytes: 0.0
+  ryeos-bundle::contracts: 0.0
   ryeos-chat-stub::stub: 1.3
   ryeos-claude-code-adapter::bin/claude-code-adapter: 15.3
   ryeos-cli: 735.7
