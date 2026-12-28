@@ -308,21 +308,34 @@ fn doctor_registration(h: &DaemonHarness, schedule_id: &str, project: &std::path
 
 /// Wait until the schedule's fire journal records `outcome`. The owner cannot
 /// ask the daemon while its grant is revoked, so the test reads the journal.
-async fn journal_records(h: &DaemonHarness, schedule_id: &str, outcome: &str) {
+async fn journal_records(h: &DaemonHarness, schedule_id: &str, outcome: &'static str) {
+    journal_records_one_of(h, schedule_id, &[outcome]).await;
+}
+
+/// Wait until the schedule's fire journal records one of `outcomes`, and
+/// return the one it recorded. The journal is printed when none arrives.
+async fn journal_records_one_of(
+    h: &DaemonHarness,
+    schedule_id: &str,
+    outcomes: &[&'static str],
+) -> &'static str {
     let journal = h
         .state_path
         .join(".ryeos/state/schedules")
         .join(schedule_id)
         .join("fires.jsonl");
-    let needle = format!("\"outcome\":\"{outcome}\"");
     let deadline = settled_by(Duration::from_secs(45));
     loop {
-        if std::fs::read_to_string(&journal).is_ok_and(|journal| journal.contains(&needle)) {
-            return;
+        let text = std::fs::read_to_string(&journal).unwrap_or_default();
+        if let Some(outcome) = outcomes
+            .iter()
+            .find(|outcome| text.contains(&format!("\"outcome\":\"{outcome}\"")))
+        {
+            return outcome;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "schedule {schedule_id} never recorded a fire with outcome {outcome}"
+            "schedule {schedule_id} never recorded a fire with outcome {outcomes:?}; journal:\n{text}"
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -904,7 +917,18 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
         .filter(|scope| *scope != "ryeos.read.project.live")
         .collect();
     owner.grant(&h, &narrowed).await;
-    journal_records(&h, "narrowed-resume", "authority_changed").await;
+    // The grant file is absent from the revoke until the narrowed grant is
+    // written: an online replacement is refused, and two grants in one second
+    // would be one generation. A boundary that falls in that gap, as it can on
+    // a slow runner, is refused as revoked; one after it is refused as changed.
+    // Either pauses the schedule, and what this test judges is the reauthorize
+    // and resume that follow, which see the narrowed grant either way.
+    journal_records_one_of(
+        &h,
+        "narrowed-resume",
+        &["authority_changed", "authority_revoked"],
+    )
+    .await;
     explain_as(&h, &owner, "narrowed-resume", |e| e["enabled"] == false).await;
 
     // Reauthorize under the narrowed grant: refused for coverage, typed.
