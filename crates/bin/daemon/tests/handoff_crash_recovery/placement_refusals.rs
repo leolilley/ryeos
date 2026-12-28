@@ -126,6 +126,14 @@ fn target_records(handoff: &RealPortableHandoff) -> Result<(CasEntrySnapshot, bo
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn each_placement_verb_refuses_a_source_node_without_its_own_capability() -> Result<()> {
+    settled_or_host_unqualified(
+        each_placement_verb_refuses_a_source_node_without_its_own_capability_on_qualified_host()
+            .await,
+    )
+}
+
+async fn each_placement_verb_refuses_a_source_node_without_its_own_capability_on_qualified_host()
+-> Result<()> {
     let mut handoff = start_real_portable_handoff().await?;
     for verb in PLACEMENT_VERBS {
         restart_target_with_node_scopes(&mut handoff, &node_scopes_without(Some(verb))).await?;
@@ -184,6 +192,13 @@ async fn each_placement_verb_refuses_a_source_node_without_its_own_capability() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn an_adopted_placement_is_recorded_against_the_placing_person() -> Result<()> {
+    settled_or_host_unqualified(
+        an_adopted_placement_is_recorded_against_the_placing_person_on_qualified_host().await,
+    )
+}
+
+async fn an_adopted_placement_is_recorded_against_the_placing_person_on_qualified_host()
+-> Result<()> {
     let mut handoff = start_real_portable_handoff().await?;
     let (preflight_id, successor_id) = handoff.preflight().await?;
     handoff.target.kill_daemon().await?;
