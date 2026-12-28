@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-27T17:03:11Z:aea85390e81459c66f344b12ea7048047d7b76d8bafb30d8fb27d43fd1c5e4c4:ed25519.k7Cl9tIhb2Bytmer/+UcB/3QXctLYwmAR7ilv3cHXzUJxTy66+F0QEAZ2aKmq66J9jiiPAY/eUnRuTp6kK3XBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T09:57:12Z:3ed6353bb273da0bc653e107625c57bc27c88ef13d504c99f42e4baf84c82ef4:ed25519.0XZSkhF1ODpE4YH9xmVFd3VuvNKW7KjuE4vX4KSPZAHJIMi52bO/rSFrY6zZVL38QKb+U5HmSxqQyAW2sVw/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -518,17 +518,11 @@ policies:
   host_resources:
     schema: 1
     recorded: null
-  # Longest lifetime of an authorized-key grant per principal class, in
-  # seconds (365, 90 and 30 days). A grant request that names no lifetime
-  # receives its class maximum; the configured operator's own grant is the
-  # only one issued without an expiry. warn_before_secs (14 days) is how
-  # early `ryeos node doctor` reports a grant as expiring.
+  # How early `ryeos node doctor` reports an authorized-key grant as
+  # expiring (warn_before_secs, 14 days). How long a grant may live is the
+  # issuing role's own named limit, not a table here.
   authorization:
-    schema: 3
-    max_lifetime_secs:
-      local_client: 31536000
-      remote_node: 7776000
-      remote_principal: 2592000
+    schema: 4
     warn_before_secs: 1209600
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).

@@ -307,10 +307,12 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
     // redeemed is the authority that lets the claim through. The grant takes
     // the token's class, and lives for the token's requested lifetime or the
     // class maximum, whichever the node's authorization policy allows.
+    // The token's lifetime is a request under the role's own lifetime: capped
+    // here when the role has narrowed since the token was minted.
+    let limit = super::grant_terms::role_lifetime_limit(&role)?;
     let terms = super::grant_terms::issuance_terms(
-        &state,
-        token.class,
-        token.grant_lifetime_secs,
+        &limit,
+        token.grant_lifetime_secs.map(|asked| asked.min(limit.secs)),
         ryeos_node_runtime::identity::AuthorizedBy::principal_request(
             &fingerprint,
             Some(claim_digest.clone()),

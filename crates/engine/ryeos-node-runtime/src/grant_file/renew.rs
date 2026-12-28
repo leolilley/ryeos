@@ -24,14 +24,14 @@ pub struct RenewedAuthorizedKey {
 /// Re-sign one existing grant with new `terms` (a new expiry and the
 /// renewer's provenance), keeping its key, class, origin, scopes, label,
 /// granting authority and creation time. Only the principal that granted it
-/// (`renewer`, as `fp:<hex>`) or the node operator (`renewer_is_operator`) may
+/// (`renewer`, as `fp:<hex>`) or a holder of `ryeos.key.renew` at scope any (`renewer_holds_capability`) may
 /// renew: the grantee cannot extend its own grant. The configured operator's
 /// grant never lapses and is not renewed. A lapsed grant can be renewed.
 pub fn renew_authorized_key_toml(
     auth_dir: &Path,
     fingerprint: &str,
     renewer: &str,
-    renewer_is_operator: bool,
+    renewer_holds_capability: bool,
     terms: &GrantTerms,
     node_identity: &NodeIdentity,
 ) -> Result<RenewedAuthorizedKey> {
@@ -39,7 +39,7 @@ pub fn renew_authorized_key_toml(
         auth_dir,
         fingerprint,
         renewer,
-        renewer_is_operator,
+        renewer_holds_capability,
         terms,
         node_identity,
     )?;
@@ -81,7 +81,7 @@ pub fn plan_renew_authorized_key_toml(
     auth_dir: &Path,
     fingerprint: &str,
     renewer: &str,
-    renewer_is_operator: bool,
+    renewer_holds_capability: bool,
     terms: &GrantTerms,
     node_identity: &NodeIdentity,
 ) -> Result<PlannedGrant<RenewedAuthorizedKey>> {
@@ -115,8 +115,8 @@ pub fn plan_renew_authorized_key_toml(
         }
         .into());
     }
-    if !renewer_is_operator && !existing.was_granted_by(renewer) {
-        return Err(AuthorizedKeyRenewError::NotGranterOrOperator {
+    if !renewer_holds_capability && !existing.was_granted_by(renewer) {
+        return Err(AuthorizedKeyRenewError::NotGranterOrHolder {
             fingerprint: fingerprint.to_owned(),
         }
         .into());

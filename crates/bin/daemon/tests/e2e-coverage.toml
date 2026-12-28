@@ -249,7 +249,7 @@ authority = true
 [tests.epoch_cut_survival_e2e]
 
 [tests.external_adapter_restart_e2e]
-paths = ["tests/e2e/external-execution/support/admitted_worker_evidence.rs", "tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/codex_runtime_producer.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/independent_verifier_race.rs", "tests/e2e/external-execution/support/independent_verifier_scenario.rs", "tests/e2e/external-execution/support/native_evaluation.rs", "tests/e2e/external-execution/support/offline_runtime_input.rs", "tests/e2e/external-execution/support/ordinary_direct.rs", "tests/e2e/external-execution/support/ordinary_evidence.rs", "tests/e2e/external-execution/support/ordinary_fixture.rs", "tests/e2e/external-execution/support/public_enrollment.rs", "tests/e2e/external-execution/support/public_enrollment_flow.rs", "tests/e2e/external-execution/support/public_launch.rs", "tests/e2e/external-execution/support/public_native_evaluation_flow.rs", "tests/e2e/external-execution/support/public_native_mechanism_flow.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/public_verifier_input_flow.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/retained_runtime_producer.rs", "tests/e2e/external-execution/support/runtime_qualification.rs", "tests/e2e/external-execution/support/signed_bundle.rs"]
+paths = ["tests/e2e/external-execution/support/admitted_worker_evidence.rs", "tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/codex_runtime_producer.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/independent_verifier_race.rs", "tests/e2e/external-execution/support/independent_verifier_scenario.rs", "tests/e2e/external-execution/support/native_evaluation.rs", "tests/e2e/external-execution/support/offline_runtime_input.rs", "tests/e2e/external-execution/support/ordinary_direct.rs", "tests/e2e/external-execution/support/ordinary_fixture.rs", "tests/e2e/external-execution/support/public_enrollment.rs", "tests/e2e/external-execution/support/public_enrollment_flow.rs", "tests/e2e/external-execution/support/public_launch.rs", "tests/e2e/external-execution/support/public_native_evaluation_flow.rs", "tests/e2e/external-execution/support/public_native_mechanism_flow.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/public_verifier_input_flow.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/retained_runtime_producer.rs", "tests/e2e/external-execution/support/runtime_qualification.rs", "tests/e2e/external-execution/support/signed_bundle.rs"]
 
 [tests.external_guest_qualification_e2e]
 paths = ["tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/runtime_qualification.rs"]
@@ -416,6 +416,9 @@ authority = true
 [tests.init_card_pty_e2e]
 
 [tests.init_rerun_e2e]
+authority = true
+
+[tests.init_superseded_root_e2e]
 authority = true
 
 [tests.init_plan_prompt_pty_e2e]
@@ -638,6 +641,8 @@ authority = true
 
 [tests.ui_live_rebind_e2e]
 
+[tests.ui_project_travel_e2e]
+
 [tests.ui_session_auth_e2e]
 
 [tests.ui_operator_seat_e2e]
@@ -746,6 +751,7 @@ paths = [
     "crates/engine/ryeos-engine/src/authority/isolation.rs",
     "crates/engine/ryeos-engine/src/authority/isolation/**",
     "crates/engine/ryeos-engine/tests/project_mount_native.rs",
+    "crates/engine/ryeos-external-execution/src/guest_owner_start.rs",
     "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
     "crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs",
     "crates/engine/ryeos-isolation-protocol/**",
@@ -757,7 +763,10 @@ paths = [
     "crates/kernel/lillux/src/root_enclosure.rs",
     "crates/kernel/lillux/tests/private_source_owner.rs",
     "crates/kernel/lillux/tests/root_overlay_native.rs",
-    "crates/tools/guest-wire-verifier/tests/native.rs",
+    "crates/tools/external-candidate-launcher/**",
+    "crates/tools/external-candidate-supervisor/**",
+    "crates/tools/external-guest-occurrence-owner/**",
+    "crates/tools/guest-wire-verifier/**",
     "crates/tools/lillux-isolation-adapter/**",
 ]
 

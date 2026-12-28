@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:32:06Z:8d5cb4e1512176df035a987a02eb77016a748e9ef3ab9684a45c7cf617aa1cf7:ed25519.N6lGtMtUaYAVfKaD5u9CD1ogGFQ6biCATUI+KIxcDGhgXWXHaKUFgWlU83teJyl67lyuHRBHA6M3MQqKcPx/Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T20:23:35Z:0bbfe2e7c2b86386215f835bf683e2b2cb72f8a19b48aac5e0159d30a8c18635:ed25519.NpL+1G26xWNP+nFR30OzmBnCeztm3eLFYA5bbxk2d8i61QhFQpdC7ZQfYEfot0eMER5cpfYP6NkAFVYXHjJBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured seconds of each handoff_crash_recovery_e2e test other than the
 # acceptance matrix test, each run alone under real process scopes, read by
 # handoff-matrix-shards.py tests-plan to split them across two shards: ci.yml
@@ -6,6 +6,8 @@
 # here, or named here but gone from the binary, fails the plan. Refresh from a
 # report job's tests-merge table when the tests change.
 seconds:
+  placement_refusals::each_placement_verb_refuses_a_source_node_without_its_own_capability: 300.0
+  placement_refusals::an_adopted_placement_is_recorded_against_the_placing_person: 140.0
   durable_stop_cut_on_created_remote_adoption_settles_before_target_recovery: 139.8
   real_portable_worker_completes_cross_site_handoff: 131.9
   target_operator_grant_change_after_source_cut_fences_then_exact_restore_recovers: 122.1

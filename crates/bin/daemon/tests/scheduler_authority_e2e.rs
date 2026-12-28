@@ -63,6 +63,15 @@ fn interval_registration(schedule_id: &str, interval_secs: u64) -> Value {
     })
 }
 
+/// How long a wait for the daemon's own record may take before the test gives
+/// up. A wait returns the moment its record appears, so a long budget costs
+/// nothing when the node is quick; it is the failure budget on a runner that is
+/// starved of CPU (a fire that takes 80 s there is slow, not wrong).
+fn settled_by(base: Duration) -> tokio::time::Instant {
+    const STARVED_RUNNER_FACTOR: u32 = 4;
+    tokio::time::Instant::now() + base * STARVED_RUNNER_FACTOR
+}
+
 /// Poll `scheduler.explain` until `done` accepts it.
 async fn explain_until(
     h: &DaemonHarness,
@@ -70,7 +79,7 @@ async fn explain_until(
     timeout: Duration,
     done: impl Fn(&Value) -> bool,
 ) -> Value {
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = settled_by(timeout);
     loop {
         let (status, body) = exec(
             h,
@@ -299,21 +308,34 @@ fn doctor_registration(h: &DaemonHarness, schedule_id: &str, project: &std::path
 
 /// Wait until the schedule's fire journal records `outcome`. The owner cannot
 /// ask the daemon while its grant is revoked, so the test reads the journal.
-async fn journal_records(h: &DaemonHarness, schedule_id: &str, outcome: &str) {
+async fn journal_records(h: &DaemonHarness, schedule_id: &str, outcome: &'static str) {
+    journal_records_one_of(h, schedule_id, &[outcome]).await;
+}
+
+/// Wait until the schedule's fire journal records one of `outcomes`, and
+/// return the one it recorded. The journal is printed when none arrives.
+async fn journal_records_one_of(
+    h: &DaemonHarness,
+    schedule_id: &str,
+    outcomes: &[&'static str],
+) -> &'static str {
     let journal = h
         .state_path
         .join(".ryeos/state/schedules")
         .join(schedule_id)
         .join("fires.jsonl");
-    let needle = format!("\"outcome\":\"{outcome}\"");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+    let deadline = settled_by(Duration::from_secs(45));
     loop {
-        if std::fs::read_to_string(&journal).is_ok_and(|journal| journal.contains(&needle)) {
-            return;
+        let text = std::fs::read_to_string(&journal).unwrap_or_default();
+        if let Some(outcome) = outcomes
+            .iter()
+            .find(|outcome| text.contains(&format!("\"outcome\":\"{outcome}\"")))
+        {
+            return outcome;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "schedule {schedule_id} never recorded a fire with outcome {outcome}"
+            "schedule {schedule_id} never recorded a fire with outcome {outcomes:?}; journal:\n{text}"
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -397,12 +419,16 @@ async fn rewritten_grant_then_reauthorize_restores_fires() {
     let project = doctor_project(&h);
     h.register_checkout_for_key(&owner.key, &project, "authority-schedule-project")
         .expect("register the owner's checkout");
+    // The grant file is absent from the revoke below until the re-issued grant
+    // is written (an online replacement is refused, and two grants in one
+    // second would be one generation). A boundary in that gap would be refused
+    // as revoked, never as changed, which is this test's subject. A 30 s
+    // interval puts the first boundary past the gap unless the runner stalls
+    // for most of half a minute.
+    let mut registration = doctor_registration(&h, "reauthorized-owner", &project);
+    registration["expression"] = json!("30");
     let (status, body) = owner
-        .exec(
-            &h,
-            "service:scheduler/register",
-            doctor_registration(&h, "reauthorized-owner", &project),
-        )
+        .exec(&h, "service:scheduler/register", registration)
         .await;
     result(status, &body, "owner registers the schedule");
 
@@ -491,7 +517,7 @@ async fn rewritten_grant_then_reauthorize_restores_fires() {
 /// went out is a record whose `status` is `dispatched` and later `completed`,
 /// so the owner reads the history the schedule service itself reports.
 async fn await_dispatched_fire(h: &DaemonHarness, owner: &SecondPrincipal, schedule_id: &str) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+    let deadline = settled_by(Duration::from_secs(45));
     loop {
         let (status, body) = owner
             .exec(
@@ -818,7 +844,7 @@ async fn explain_as(
     schedule_id: &str,
     done: impl Fn(&Value) -> bool,
 ) -> Value {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let deadline = settled_by(Duration::from_secs(30));
     loop {
         let (status, body) = owner
             .exec(
@@ -895,7 +921,19 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
         .filter(|scope| *scope != "ryeos.read.project.live")
         .collect();
     owner.grant(&h, &narrowed).await;
-    journal_records(&h, "narrowed-resume", "authority_changed").await;
+    // The grant file is absent from the revoke until the narrowed grant is
+    // written: an online replacement is refused, and two grants in one second
+    // would be one generation. A boundary that falls in that gap, as it can on
+    // a slow runner, is refused as revoked; one after it is refused as changed.
+    // Either pauses the schedule, and what this test judges is the reauthorize
+    // and resume that follow, which see the narrowed grant either way.
+    let paused_as = journal_records_one_of(
+        &h,
+        "narrowed-resume",
+        &["authority_changed", "authority_revoked"],
+    )
+    .await;
+    println!("narrowed-resume paused with fire outcome {paused_as}");
     explain_as(&h, &owner, "narrowed-resume", |e| e["enabled"] == false).await;
 
     // Reauthorize under the narrowed grant: refused for coverage, typed.
@@ -993,7 +1031,7 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
 
     // Poll until a fire with a new id has gone out (dispatched or completed,
     // and not an authority refusal), so a slow runner is not a false failure.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let deadline = settled_by(Duration::from_secs(60));
     loop {
         let (status, body) = owner
             .exec(

@@ -2244,11 +2244,14 @@ fn grant_arguments(key: &Ed25519SigningKey, scopes: &[&str], class: &str, merge:
         "class": class,
         "origin_site_id": SITE,
         "merge_scopes": merge,
+        "lifetime_secs": STATED_LIFETIME_SECS,
     })
 }
 
-/// The signed `authorization` policy member a grant operation reads: the
-/// shipped standard lifetimes, signed by the node.
+/// The lifetime a stopped node's grant request states: the request says how
+/// long it lives, since no role is read there.
+const STATED_LIFETIME_SECS: u64 = 2_592_000;
+
 /// The node's authorization and authority-log policy members, planted once:
 /// a second grant finds them as the node published them, so the start sees
 /// no policy file the log does not record.
@@ -2258,8 +2261,7 @@ fn plant_authorization_policy(fx: &Fixture) {
         return;
     }
     std::fs::create_dir_all(&directory).unwrap();
-    let body = "schema: 3\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
-                remote_principal: 2592000\nwarn_before_secs: 1209600\n";
+    let body = "schema: 4\nwarn_before_secs: 1209600\n";
     std::fs::write(
         directory.join("authorization.yaml"),
         lillux::signature::sign_content(body, fx.node.signing_key(), "#", None),
@@ -2338,7 +2340,7 @@ fn authorize_client_operation_bounds_the_lifetime_and_records_who_asked() {
 }
 
 #[test]
-fn authorize_client_operation_refuses_a_lifetime_above_the_class_maximum() {
+fn authorize_client_operation_without_a_stated_lifetime_is_refused() {
     let fx = fixture();
     let peer = lillux::crypto::generate_signing_key();
     let mut arguments = grant_arguments(
@@ -2347,9 +2349,13 @@ fn authorize_client_operation_refuses_a_lifetime_above_the_class_maximum() {
         "remote_principal",
         false,
     );
-    arguments["lifetime_secs"] = json!(2_592_000 + 1);
+    arguments.as_object_mut().unwrap().remove("lifetime_secs");
     let report = apply_grant(&fx, arguments);
     assert!(grant_failed(&report), "{:?}", report.stopped);
+    let Some(StopReason::HandlerFailed { error, .. }) = &report.stopped else {
+        panic!("expected a handler failure");
+    };
+    assert!(error.contains("offline_grant_lifetime_required"), "{error}");
     assert!(
         ryeos_node_runtime::identity::load_verified_authorized_key(
             &fingerprint(&peer),
@@ -2359,6 +2365,42 @@ fn authorize_client_operation_refuses_a_lifetime_above_the_class_maximum() {
         .unwrap()
         .is_none()
     );
+}
+
+#[test]
+fn authorize_client_operation_with_a_zero_lifetime_is_refused() {
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let mut arguments = grant_arguments(
+        &peer,
+        &["ryeos.execute.service.objects/get"],
+        "remote_principal",
+        false,
+    );
+    arguments["lifetime_secs"] = json!(0);
+    let report = apply_grant(&fx, arguments);
+    assert!(grant_failed(&report), "{:?}", report.stopped);
+}
+
+#[test]
+fn authorize_client_operation_issues_without_reading_any_role() {
+    let fx = fixture();
+    let roles = fx.path().join(".ryeos/node/roles");
+    std::fs::create_dir_all(&roles).unwrap();
+    // A role directory that cannot be read: an issue that read a role would
+    // fail; this one states its lifetime and reads none.
+    std::fs::write(roles.join("unreadable.yaml"), b"not a role").unwrap();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(
+            &peer,
+            &["ryeos.execute.service.objects/get"],
+            "remote_principal",
+            false,
+        ),
+    );
+    assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
 }
 
 #[test]
