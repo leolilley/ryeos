@@ -40,18 +40,21 @@ fn text(path: &Path) -> &str {
 }
 
 fn init(app_root: &Path, home: &Path, confirm: Option<&str>) -> Output {
-    init_selecting(true, app_root, home, confirm)
+    init_selecting(true, None, app_root, home, confirm)
 }
 
 /// `init`: the first run, naming profile, host class and substrate image, or a
 /// plain rerun that names none of them.
 fn init_selecting(
     with_profile: bool,
+    source: Option<&Path>,
     app_root: &Path,
     home: &Path,
     confirm: Option<&str>,
 ) -> Output {
-    let bundles = common::workspace_root().join("bundles");
+    let bundles = source
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| common::workspace_root().join("bundles"));
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
     // The node is started below, so it records the digest of the binaries
     // that start it, as the node's own start computes it.
@@ -459,6 +462,30 @@ fn pin_registrations_in_completion(app_root: &Path) {
         .expect("write the completion");
 }
 
+/// A source directory holding only the bundle the `core` profile selects. A
+/// plain rerun installs every bundle its source holds, so it is given the
+/// bundle the first init installed and no other.
+fn core_only_source(dir: &Path) -> std::path::PathBuf {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    }
+    let source = dir.join("core-only-source");
+    copy(
+        &common::workspace_root().join("bundles/core"),
+        &source.join("core"),
+    );
+    source
+}
+
 /// The registration file's body: every line after its signature line.
 fn registration_body(path: &Path) -> String {
     let text = std::fs::read_to_string(path).expect("registration");
@@ -501,8 +528,15 @@ fn a_bundle_installed_after_genesis_is_re_pointed_by_a_confirmed_init_without_a_
     let new = root.join(".ryeos/bundles/later");
 
     // A bare init lists the move and changes nothing.
+    let source = core_only_source(dir.path());
     let before = file_digests(&app_root);
-    let shown = report(&init_selecting(false, &app_root, &home, None));
+    let shown = report(&init_selecting(
+        false,
+        Some(&source),
+        &app_root,
+        &home,
+        None,
+    ));
     assert_eq!(
         shown["registrations_re_pointed"],
         serde_json::json!([{
@@ -527,7 +561,13 @@ fn a_bundle_installed_after_genesis_is_re_pointed_by_a_confirmed_init_without_a_
     // The confirmed init moves only the path, signed by the node's own key.
     let body_before = registration_body(&registration);
     let digest = list["confirmation"].as_str().unwrap().to_owned();
-    let added = report(&init_selecting(false, &app_root, &home, Some(&digest)));
+    let added = report(&init_selecting(
+        false,
+        Some(&source),
+        &app_root,
+        &home,
+        Some(&digest),
+    ));
     assert_eq!(
         added["first_holder_scope_additions"]["applied"], true,
         "{added}"
