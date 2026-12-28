@@ -205,10 +205,12 @@ fn a_handoff_operation_follows_the_stamp_of_its_placement_thread_here() {
             ..root_thread(stamped, &key)
         })
         .unwrap();
-    state
-        .state_store
-        .create_thread_for_test(&root_thread(unstamped, &key))
-        .unwrap();
+    ryeos_app::state_store::with_legacy_unstamped_roots(|| {
+        state
+            .state_store
+            .create_thread_for_test(&root_thread(unstamped, &key))
+            .unwrap()
+    });
 
     // The source node holds the source placement, the target node the
     // successor; either way the owner is that thread's stamp, through its

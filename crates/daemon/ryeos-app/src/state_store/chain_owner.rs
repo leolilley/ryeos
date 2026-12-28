@@ -67,6 +67,8 @@ pub(super) fn inherited_owner_locked(
         )
     })?;
     match &thread.owner {
+        #[cfg(any(test, feature = "test-support"))]
+        Some(named) if named != &root && mixed_owners_allowed() => Ok(Some(named.clone())),
         Some(named) if named != &root => bail!(
             "thread {} names owner {} but chain {} is stamped {}",
             thread.thread_id,
@@ -121,40 +123,74 @@ pub(super) fn adoption_owner_matches(
     Ok(())
 }
 
-/// ryeos-app's own unit tests only (never a feature other crates build with): how a root that names no owner is met. Production always
-/// refuses it. `Fixture` (the default) gives it the shared test owner so that
-/// fixtures that are not about ownership need no edit; `Strict` is production's
-/// refusal; `Legacy` writes the root unstamped, as a chain born before
-/// stamping, so the refusal at its children can be shown.
-#[cfg(test)]
+/// How a root that names no owner is met. Production always refuses it
+/// (`Strict`). ryeos-app's own unit tests default to `Fixture`, which gives it
+/// the shared test owner so fixtures that are not about ownership need no
+/// edit; no other crate's tests have that default. `Legacy` writes the root
+/// unstamped, as a chain born before stamping, and is set only by a test that
+/// is about such a chain (`with_legacy_unstamped_roots`).
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OwnerMode {
     Fixture,
     Strict,
     Legacy,
+    /// A chain whose children name owners other than the root's, as an old
+    /// node could write: for a test about readers of such history.
+    MixedOwners,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    static OWNER_MODE: std::cell::Cell<OwnerMode> = const { std::cell::Cell::new(OwnerMode::Fixture) };
+    static OWNER_MODE: std::cell::Cell<OwnerMode> = const {
+        std::cell::Cell::new(if cfg!(test) { OwnerMode::Fixture } else { OwnerMode::Strict })
+    };
 }
 
 /// Set how the current test thread meets a root that names no owner.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn set_owner_mode_on_this_thread(mode: OwnerMode) {
     OWNER_MODE.with(|cell| cell.set(mode));
 }
 
-#[cfg(test)]
+/// Run `body` with roots that name no owner written unstamped, as a chain
+/// born before stamping, for a test about such a chain.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_legacy_unstamped_roots<R>(body: impl FnOnce() -> R) -> R {
+    let previous = OWNER_MODE.with(std::cell::Cell::get);
+    set_owner_mode_on_this_thread(OwnerMode::Legacy);
+    let result = body();
+    set_owner_mode_on_this_thread(previous);
+    result
+}
+
+/// Run `body` with children allowed to name an owner other than their chain
+/// root's, as an old node could write, for a test about readers of that
+/// history. Production never allows it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_legacy_mixed_owner_chains<R>(body: impl FnOnce() -> R) -> R {
+    let previous = OWNER_MODE.with(std::cell::Cell::get);
+    set_owner_mode_on_this_thread(OwnerMode::MixedOwners);
+    let result = body();
+    set_owner_mode_on_this_thread(previous);
+    result
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn mixed_owners_allowed() -> bool {
+    OWNER_MODE.with(std::cell::Cell::get) == OwnerMode::MixedOwners
+}
+
+#[cfg(any(test, feature = "test-support"))]
 fn unnamed_root_owner() -> Result<Option<PrincipalId>, ()> {
     match OWNER_MODE.with(std::cell::Cell::get) {
         OwnerMode::Fixture => Ok(Some(fixture_owner())),
         OwnerMode::Legacy => Ok(None),
-        OwnerMode::Strict => Err(()),
+        OwnerMode::Strict | OwnerMode::MixedOwners => Err(()),
     }
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn unnamed_root_owner() -> Result<Option<PrincipalId>, ()> {
     Err(())
 }

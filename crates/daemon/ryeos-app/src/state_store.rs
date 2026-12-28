@@ -111,7 +111,7 @@ mod remote_adoption;
 pub use remote_adoption::*;
 pub mod chain_owner;
 #[cfg(any(test, feature = "test-support"))]
-pub use chain_owner::fixture_owner;
+pub use chain_owner::{fixture_owner, with_legacy_mixed_owner_chains, with_legacy_unstamped_roots};
 mod thread_create;
 use thread_create::*;
 mod thread_finalize;
