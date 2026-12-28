@@ -72,6 +72,7 @@ impl Node {
         static RETENTION: std::sync::OnceLock<ryeos_node_runtime::authority_log::trim::Retention> =
             std::sync::OnceLock::new();
         Applier {
+            authorized_keys_dir: None,
             app_root: self.path(),
             held: lock,
             node_key: &self.key,
@@ -176,6 +177,7 @@ impl Node {
             max_bytes: 1 << 30,
         };
         Applier {
+            authorized_keys_dir: None,
             app_root: self.path(),
             held: &lock,
             node_key: &self.key,

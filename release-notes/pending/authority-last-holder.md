@@ -1,0 +1,7 @@
+## An act that would leave nobody able to issue grants or change roles is refused
+
+Every authority act now passes one more check where acts are applied. If the act, applied, would leave no live grant able to issue grants, or none able to change roles, it is refused with `authority_last_holder` (409 on a live call), and nothing changes. This holds when either power had a holder before the act. Issuing grants means holding, at scope any, a capability that issuing a key, issuing a client, minting an admission token or authorizing a client on a stopped node requires; each service's capability is read from its signed item. Changing roles means holding `ryeos.offline.node.role-change`. A self-enrolled grant does not count, and neither does a grant reaching only named owners. A grant counts while it is not revoked, not expired and carries no recorded end. An end is judged when it is recorded, so `identity/end-grant` on the last holder is refused at once. A grant that is only due to expire still counts, so a node can still reach no holder when its last holder expires. If such an act is made on a node whose `authority_change` policy section does not load, it is refused with `authority_change_policy_unavailable` (503), naming the load error. A node cannot yet be sealed: that comes with the act's `seal` flag.
+
+Detector: none: no stored record changes
+Operator steps:
+- Before you revoke or end the operator's grant, issue another grant that can issue grants and change roles.

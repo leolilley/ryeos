@@ -72,6 +72,7 @@ pub(super) fn repair_authority_log(ctx: &HandlerContext<'_>) -> Result<Value> {
         None => format!("fp:{}", ctx.request.signer_fingerprint),
     };
     let envelope = Applier {
+        authorized_keys_dir: None,
         app_root: ctx.app_root,
         held: ctx.state_lock,
         node_key: ctx.node.signing_key(),

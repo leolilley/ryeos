@@ -49,6 +49,7 @@ impl Node {
 
     fn applier(&self) -> Applier<'_> {
         Applier {
+            authorized_keys_dir: None,
             app_root: &self.root,
             held: &self.lock,
             node_key: &self.key,

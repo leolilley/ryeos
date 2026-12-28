@@ -420,6 +420,7 @@ fn a_statement_signed_by_a_key_other_than_the_grants_is_refused() {
     .unwrap();
     let lock = node.lock();
     let refused = Applier {
+        authorized_keys_dir: None,
         app_root: &node.root,
         held: &lock,
         node_key: &node.node_key,

@@ -161,6 +161,7 @@ mod install {
     impl Node {
         fn admit(&self, installer: &Installer, bundle: &Path) -> Result<Envelope, ActRefusal> {
             let applier = Applier {
+                authorized_keys_dir: None,
                 app_root: self.dir.path(),
                 held: &self.lock,
                 node_key: &self.key,

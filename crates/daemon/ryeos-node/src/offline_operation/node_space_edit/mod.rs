@@ -156,6 +156,7 @@ pub(crate) fn settle_edits(
         .map(|policy| policy.retention());
     let now = lillux::time::unix_secs_now();
     let applier = Applier {
+        authorized_keys_dir: None,
         app_root,
         held,
         node_key: node.signing_key(),

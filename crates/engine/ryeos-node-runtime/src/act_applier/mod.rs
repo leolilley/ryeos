@@ -40,6 +40,7 @@ mod act_lock;
 mod enrolment;
 #[cfg(feature = "test-support")]
 mod fixture;
+mod last_holder;
 mod live;
 mod log_repair;
 mod recover;
@@ -48,6 +49,10 @@ mod token_claim;
 mod top_up;
 
 pub use enrolment::{EnrolmentAct, EnrolmentFacts, EnrolmentJudge, EnrolmentRefusal, OwnerGrant};
+pub use last_holder::{
+    GRANT_ISSUING_OPERATIONS, GRANT_ISSUING_SERVICES, LAST_HOLDER_CODE, POLICY_UNAVAILABLE_CODE,
+    Power, ROLE_CHANGE_OPERATION,
+};
 pub use live::{LiveAct, LiveHolding, LiveHoldings};
 pub use log_repair::LogRepairRefusal;
 pub use recover::RecoverReport;
@@ -218,6 +223,10 @@ pub enum ActRefusal {
 /// so an act still applies on a node whose policy does not load.
 pub struct Applier<'a> {
     pub app_root: &'a Path,
+    /// The directory the node's grant files are in, as the daemon was started
+    /// with it; none: the node's stored one, as a stopped node and a daemon
+    /// started without one read it. The last-holder check reads it.
+    pub authorized_keys_dir: Option<&'a Path>,
     pub held: &'a dyn HeldStateLock,
     pub node_key: &'a Ed25519SigningKey,
     pub retention: Option<&'a Retention>,
@@ -297,10 +306,22 @@ impl Applier<'_> {
         let _held = act_lock::take(self.app_root).map_err(ActRefusal::Failed)?;
         let mut acts = acts;
         self.judge(&admission, &mut acts)?;
+        self.judge_last_holder(&acts)?;
         let mut log = self.open_settled()?;
         acts.into_iter()
             .map(|act| self.write(&mut log, act).map_err(ActRefusal::Failed))
             .collect()
+    }
+
+    /// Refuse `acts` if they would leave a power with no live holder
+    /// ([`last_holder`]). Every act that writes grants or roles passes here.
+    fn judge_last_holder(&self, acts: &[Act]) -> Result<(), ActRefusal> {
+        let node = NodeIdentity::from_signing_key(self.node_key.clone())?;
+        let auth_dir = match self.authorized_keys_dir {
+            Some(dir) => dir.to_path_buf(),
+            None => crate::config::Config::stored_authorized_keys_dir(self.app_root)?,
+        };
+        last_holder::judge(self.app_root, &auth_dir, &node, self.now, acts)
     }
 
     fn judge(&self, admission: &Admission<'_>, acts: &mut [Act]) -> Result<(), ActRefusal> {

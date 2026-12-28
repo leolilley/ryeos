@@ -168,6 +168,7 @@ impl Applier<'_> {
                 Some(grant.source_file_hash.clone()),
             )],
         };
+        self.judge_last_holder(std::slice::from_ref(&act))?;
         self.write(&mut log, act).map_err(ActRefusal::Failed)
     }
 

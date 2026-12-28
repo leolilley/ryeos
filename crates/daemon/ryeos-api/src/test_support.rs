@@ -835,6 +835,7 @@ fn write_key_grant(
 /// The kinds of the node's authority log entries, oldest first.
 pub fn authority_log_kinds(state: &AppState) -> Vec<String> {
     ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: Some(&state.config.authorized_keys_dir),
         app_root: &state.config.app_root,
         held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),
@@ -856,6 +857,7 @@ pub fn start_authority_log(state: &AppState) {
             max_bytes: 1 << 30,
         };
     let applier = ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: Some(&state.config.authorized_keys_dir),
         app_root: &state.config.app_root,
         held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),
@@ -894,6 +896,7 @@ pub fn plant_node_role(state: &AppState, name: &str, text: &str) {
         .ok()
         .map(|bytes| lillux::cas::sha256_hex(&bytes));
     ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: Some(&state.config.authorized_keys_dir),
         app_root: &state.config.app_root,
         held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),
