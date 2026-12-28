@@ -399,6 +399,11 @@ pub(super) fn render_unit(
     // runit, for the next start to settle, so the manager must not sweep the
     // cgroup.
     unit.push_str("KillMode=process\n");
+    // A job's scope sits inside this unit's cgroup, and the kernel counts a
+    // job's out-of-memory kill in the unit's own events. With systemd's
+    // default for a service (`stop`) one job that runs out of memory would
+    // stop the whole node; the kill belongs to the job's scope alone.
+    unit.push_str("OOMPolicy=continue\n");
     unit.push_str("Restart=on-failure\n");
     if !policy.restart_prevent_exit_statuses.is_empty() {
         let statuses = policy
@@ -1132,6 +1137,7 @@ mod tests {
              MemorySwapMax=0\n\
              TasksMax=512\n\
              KillMode=process\n\
+             OOMPolicy=continue\n\
              Restart=on-failure\n\
              RestartPreventExitStatus=70 76\n\
              StandardOutput=journal\n\

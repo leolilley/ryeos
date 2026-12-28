@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T23:11:48Z:a3ef0d7f5f63b4abf57b24c9c63415282aab48905e56d359f0386af634a0aa9b:ed25519.6fZcLzEG7fpQ2wK5QPaC7JMXCsDDHuvI8ZfQMw2G0bAtK5gsbGWEdas6R2xLwd21Tcui6aoHTXYRevVQzu2bAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T20:15:03Z:a7396c63b3d5e3273aa407a2e708e0c460cd366cac55bcaa3bc8cb7713863d26:ed25519.6yMg+s7MnpDc/eZ5mz2JYVKv/2XOkkAWAI9BNXkpjbp0u8r0lkg/QQtT5BqGY4E797oua7lKEF2dZnAhGGwpAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/registry-production
 #   version: "1.0.4"
@@ -35,7 +35,7 @@
 #       mount: registry-inputs
 
 """Offline production only; no acquisition transport, Cargo or worker grant."""
-# registry-inputs lock_sha256: 7f20207939a39cc1321f471ed9316b10fb95417740d5df96ba158126b473f5a9
+# registry-inputs lock_sha256: f899d4884514eaa3ac31fd3073aa5b44b7690c096bcb7fdf1cf751bc31e4a522
 import hashlib
 import json
 from pathlib import Path, PurePosixPath

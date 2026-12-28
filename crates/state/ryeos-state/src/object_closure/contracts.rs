@@ -2453,6 +2453,7 @@ mod tests {
                 declared_bounds: bounds(),
                 effective_bounds: bounds(),
                 effective_blob_file_bytes: 32 * 1024 * 1024,
+                effective_manifest_bytes: 1024 * 1024,
             })
             .collect(),
             products: Vec::new(),

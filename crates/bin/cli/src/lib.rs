@@ -35,6 +35,7 @@ mod help_screens;
 pub mod help_source;
 pub mod host_profile_admin;
 mod lifecycle_binaries_record;
+mod lifecycle_binaries_verify;
 mod lifecycle_bundle_resign;
 mod lifecycle_bundle_seal;
 mod lifecycle_bundle_staging;

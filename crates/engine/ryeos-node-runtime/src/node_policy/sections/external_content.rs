@@ -270,6 +270,7 @@ impl ExternalContentImportPolicyRecord {
                     .max_total_bytes
                     .min(self.content_tier.max_total_bytes),
                 max_blob_file_bytes: self.content_tier.max_file_bytes,
+                max_manifest_bytes: self.content_tier.max_manifest_bytes as u64,
             },
             ProductStorage::LargeContent => ryeos_state::LargeContentCaptureBounds {
                 max_depth: limits.max_depth,
@@ -277,6 +278,7 @@ impl ExternalContentImportPolicyRecord {
                 max_file_bytes: limits.max_file_bytes,
                 max_total_bytes: limits.max_total_bytes,
                 max_blob_file_bytes: self.content_tier.max_file_bytes,
+                max_manifest_bytes: ryeos_state::MAX_CAPTURE_MANIFEST_BYTES,
             },
         }
     }
@@ -1016,5 +1018,31 @@ mod tests {
                 "{field} above the format must refuse"
             );
         }
+    }
+
+    #[test]
+    fn the_ordinary_tier_seals_the_manifest_figure_and_large_content_the_format_ceiling() {
+        use ryeos_state::external_content::products::ProductStorage;
+        let mut record = ExternalContentImportPolicyRecord::test_record();
+        record.content_tier.max_manifest_bytes = 4096;
+        assert_eq!(
+            record
+                .capture_bounds(ProductStorage::Content)
+                .max_manifest_bytes,
+            4096
+        );
+        assert_eq!(
+            record
+                .capture_bounds(ProductStorage::LargeContent)
+                .max_manifest_bytes,
+            ryeos_state::MAX_CAPTURE_MANIFEST_BYTES
+        );
+        record.content_tier.max_manifest_bytes = 0;
+        assert_eq!(
+            record
+                .capture_bounds(ProductStorage::Content)
+                .max_manifest_bytes,
+            0
+        );
     }
 }

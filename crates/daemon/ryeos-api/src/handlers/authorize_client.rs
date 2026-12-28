@@ -52,6 +52,7 @@ pub async fn handle(
         "ryeos.execute.service.identity/authorize-client",
         &ryeos_node_runtime::grant_body::GrantScope::Any,
     )?;
+    super::grant_terms::require_issue_room(&state, &context, &limit)?;
     let terms = super::grant_terms::issuance_terms(
         &limit,
         lifetime_secs,

@@ -196,6 +196,7 @@ fn a_grant_passed_on_without_the_entrys_condition_no_longer_holds_the_name() {
         conditions,
         pass_on: true,
         max_hops: None,
+        hops: 0,
     };
     let holdings = [held];
     assert!(issuer_holds(
