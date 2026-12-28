@@ -5,6 +5,11 @@
 //!
 //! `# ryeos:edit-signed:<time>:<head>:<content digest>:<signature>:<fp>`
 //!
+//! An edit that asks to seal the node (to leave no live grant able to change
+//! roles, where the node's policy allows it) carries the mark
+//! `ryeos:edit-signed-seal:` instead, and its signature covers a last `seal`
+//! field, so the ask cannot be added to or taken off a signed edit.
+//!
 //! The signature covers the edit domain, the time, the head, the content
 //! digest and the signer's fingerprint. `<head>` is `<seq>-<envelope hash>`
 //! of the log's node-signed head, so an edit is valid only while the log stands where it stood when the edit was
@@ -22,6 +27,12 @@ pub const COMMENT_PREFIX: &str = "#";
 /// The marker after the comment prefix.
 pub const EDIT_MARK: &str = "ryeos:edit-signed:";
 
+/// The marker of an edit line that asks to seal the node.
+pub const SEALING_EDIT_MARK: &str = "ryeos:edit-signed-seal:";
+
+/// The last field a sealing edit line's signature covers.
+const SEAL_FIELD: &str = "seal";
+
 /// The signature field's algorithm tag, written `<tag>.<base64>` so the
 /// field holds no `:`.
 const ED25519_TAG: &str = "ed25519";
@@ -34,6 +45,8 @@ pub struct EditLine {
     pub content: String,
     pub signature: String,
     pub fingerprint: String,
+    /// The edit asks to seal the node.
+    pub seal: bool,
 }
 
 /// The head token of `head`, as an edit line names it.
@@ -46,11 +59,13 @@ pub fn content_digest(body: &str) -> String {
     lillux::signature::content_hash(body)
 }
 
-fn message(time: &str, head: &str, content: &str, fingerprint: &str) -> Vec<u8> {
+fn message(time: &str, head: &str, content: &str, fingerprint: &str, seal: bool) -> Vec<u8> {
     let mut message = lillux::signature::domains::NODE_SPACE_EDIT_DOMAIN
         .as_bytes()
         .to_vec();
-    for field in [time, head, content, fingerprint] {
+    let fields = [time, head, content, fingerprint];
+    let seal_field = seal.then_some(SEAL_FIELD);
+    for field in fields.into_iter().chain(seal_field) {
         message.push(b'\n');
         message.extend_from_slice(field.as_bytes());
     }
@@ -59,25 +74,41 @@ fn message(time: &str, head: &str, content: &str, fingerprint: &str) -> Vec<u8> 
 
 /// `body` with an edit line signed by `key` at `time` against `head`.
 pub fn sign(body: &str, key: &Ed25519SigningKey, head: &str, time: &str) -> String {
+    sign_with(body, key, head, time, false)
+}
+
+/// `body` with an edit line signed by `key` at `time` against `head`, one
+/// that asks to seal the node when `seal` is set.
+pub fn sign_with(
+    body: &str,
+    key: &Ed25519SigningKey,
+    head: &str,
+    time: &str,
+    seal: bool,
+) -> String {
     let content = content_digest(body);
     let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
-    let signature = key.sign(&message(time, head, &content, &fingerprint));
+    let signature = key.sign(&message(time, head, &content, &fingerprint, seal));
     let field = format!(
         "{ED25519_TAG}.{}",
         base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
     );
-    format!("{COMMENT_PREFIX} {EDIT_MARK}{time}:{head}:{content}:{field}:{fingerprint}\n{body}")
+    let mark = if seal { SEALING_EDIT_MARK } else { EDIT_MARK };
+    format!("{COMMENT_PREFIX} {mark}{time}:{head}:{content}:{field}:{fingerprint}\n{body}")
 }
 
 /// The edit line `text` starts with and the body after it; `None` when the
 /// first line is not an edit line.
 pub fn split(text: &str) -> Option<(EditLine, &str)> {
     let (first, body) = text.split_once('\n')?;
-    let payload = first
+    let marked = first
         .trim_end_matches('\r')
         .strip_prefix(COMMENT_PREFIX)?
-        .trim_start()
-        .strip_prefix(EDIT_MARK)?;
+        .trim_start();
+    let (payload, seal) = match marked.strip_prefix(SEALING_EDIT_MARK) {
+        Some(payload) => (payload, true),
+        None => (marked.strip_prefix(EDIT_MARK)?, false),
+    };
     let parts: Vec<&str> = payload.rsplitn(5, ':').collect();
     let [fingerprint, signature, content, head, time] = parts.as_slice() else {
         return None;
@@ -89,6 +120,7 @@ pub fn split(text: &str) -> Option<(EditLine, &str)> {
             content: (*content).to_owned(),
             signature: (*signature).to_owned(),
             fingerprint: (*fingerprint).to_owned(),
+            seal,
         },
         body,
     ))
@@ -113,7 +145,13 @@ impl EditLine {
             lillux::crypto::TaggedSignature::parse_ed25519(&format!("{ED25519_TAG}:{encoded}"))
                 .map_err(|error| format!("the signature does not parse: {error}"))?;
         key.verify(
-            &message(&self.time, &self.head, &self.content, &self.fingerprint),
+            &message(
+                &self.time,
+                &self.head,
+                &self.content,
+                &self.fingerprint,
+                self.seal,
+            ),
             &signature,
         )
         .map_err(|_| "the signature does not verify".to_owned())
