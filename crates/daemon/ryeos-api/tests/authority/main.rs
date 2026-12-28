@@ -30,6 +30,7 @@ mod node_secret_recipients;
 mod offline_stop_scope;
 mod operator_key_standing;
 mod pass_on_hops_and_cap;
+mod pass_on_owned_scope;
 mod path_services_admission;
 mod placement_read_floor;
 mod record_keys;

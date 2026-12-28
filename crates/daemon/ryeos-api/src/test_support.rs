@@ -916,3 +916,62 @@ pub fn plant_node_role(state: &AppState, name: &str, text: &str) {
     )
     .expect("put the role file as a logged act");
 }
+
+/// Whether the service gate admits a call needing `capability` from `key`
+/// at an object `owner` owns (`resource` when it names one): `key` signs one
+/// request, admission verifies it and builds the grant it presents (a passed-on
+/// grant judged live against its issuers), and the gate's own decision judges
+/// that grant at the target. A request admission refuses panics.
+pub fn gate_admits(
+    state: &AppState,
+    key: &lillux::crypto::Ed25519SigningKey,
+    capability: &str,
+    owner: &ryeos_state::principal_id::PrincipalId,
+    resource: Option<&str>,
+) -> bool {
+    let uri: axum::http::Uri = "/execute".parse().expect("a path");
+    let mut headers = axum::http::HeaderMap::new();
+    for (name, value) in signed_request_headers(
+        key,
+        &state.identity.principal_id(),
+        "POST",
+        "/execute",
+        b"{}",
+    ) {
+        headers.insert(
+            axum::http::HeaderName::from_bytes(name.as_bytes()).expect("a header name"),
+            value.parse().expect("a header value"),
+        );
+    }
+    let principal = crate::auth::verify_request_arriving(
+        state,
+        crate::auth::Arrival::Network,
+        "POST",
+        &uri,
+        &headers,
+        b"{}",
+    )
+    .unwrap_or_else(|error| panic!("the request is not admitted: {error}"));
+    let at_gate = ryeos_runtime::grant_check::CallerGrant::at_gate(
+        principal.caller_grant.as_ref(),
+        &principal.scopes,
+    );
+    let terms = ryeos_app::service_gate::GateTerms {
+        required_caps: vec![capability.to_owned()],
+        exact: false,
+        named: Vec::new(),
+        requires_fresh_act: false,
+    };
+    let target = ryeos_runtime::grant_check::Target {
+        owner: ryeos_runtime::grant_check::Owner::Known(owner.clone()),
+        resource: resource.map(str::to_owned),
+    };
+    ryeos_app::service_gate::decide(
+        &ryeos_runtime::authorizer::Authorizer::new(),
+        &at_gate,
+        false,
+        &terms,
+        &target,
+    )
+    .is_ok()
+}

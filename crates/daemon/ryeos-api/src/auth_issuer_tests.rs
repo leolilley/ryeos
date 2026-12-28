@@ -694,39 +694,16 @@ fn a_first_holder_admitted_at_genesis_acts_on_a_grant_that_never_expires() {
     }
 }
 
-/// Whether the service gate admits `READ` for `key` at an object `owner` owns
-/// (`resource` when it names one), judging the grant its request presents.
+/// Whether the service gate admits `READ` for `key` at an object `owner`
+/// owns (`resource` when it names one).
 fn gate_admits(
     state: &AppState,
     key: &Ed25519SigningKey,
-    nonce: &str,
+    _nonce: &str,
     owner: &PrincipalId,
     resource: Option<&str>,
 ) -> bool {
-    let principal = admit(state, key, nonce)
-        .unwrap_or_else(|error| panic!("{nonce}: the request is not admitted: {error}"));
-    let at_gate = ryeos_runtime::grant_check::CallerGrant::at_gate(
-        principal.caller_grant.as_ref(),
-        &principal.scopes,
-    );
-    let terms = ryeos_app::service_gate::GateTerms {
-        required_caps: vec![READ.to_owned()],
-        exact: false,
-        named: Vec::new(),
-        requires_fresh_act: false,
-    };
-    let target = ryeos_runtime::grant_check::Target {
-        owner: ryeos_runtime::grant_check::Owner::Known(owner.clone()),
-        resource: resource.map(str::to_owned),
-    };
-    ryeos_app::service_gate::decide(
-        &ryeos_runtime::authorizer::Authorizer::new(),
-        &at_gate,
-        false,
-        &terms,
-        &target,
-    )
-    .is_ok()
+    crate::test_support::gate_admits(state, key, READ, owner, resource)
 }
 
 #[test]
