@@ -1205,6 +1205,8 @@ fn build_app_state(
         qualification_workspace_custody: Arc::new(Default::default()),
     };
     admit_test_member(&state);
+    grant_fixture_operator(&state);
+    grant_fixture_minter(&state);
 
     (tmpdir, store_owner, state)
 }
@@ -1221,6 +1223,25 @@ pub fn test_member_principal() -> String {
         "fp:{}",
         lillux::signature::compute_fingerprint(&test_member_key().public_key())
     )
+}
+
+/// Give the fixture operator the live grant a node's first holder has, so a
+/// session the operator mints stands on it.
+fn grant_fixture_operator(state: &AppState) {
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .expect("load fixture operator");
+    let bare = operator.principal_id();
+    let bare = bare.strip_prefix("fp:").unwrap_or(&bare).to_owned();
+    if state
+        .config
+        .authorized_keys_dir
+        .join(format!("{bare}.toml"))
+        .exists()
+    {
+        return;
+    }
+    ryeos_api::test_support::admit_key(state, operator.signing_key(), &["*"]);
 }
 
 fn admit_test_member(state: &AppState) {
