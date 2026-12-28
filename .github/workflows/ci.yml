@@ -4128,9 +4128,9 @@ jobs:
           # a read it denies, must show up as a DENIED line.
           audit_lines() { sudo -n journalctl -k --no-pager --since "$1" 2>/dev/null | grep 'apparmor="DENIED"' || true; }
           mark="$(date '+%Y-%m-%d %H:%M:%S')"
-          sudo -n sh -c 'printf "abi <abi/4.0>,\ninclude <tunables/global>\nprofile ryeos-ci-planted-denial /bin/cat flags=(attach_disconnected) {\n  /** rwlkm,\n  audit deny /etc/hostname r,\n}\n" > /tmp/ryeos-planted.profile'
+          sudo -n sh -c 'printf "abi <abi/4.0>,\ninclude <tunables/global>\nprofile ryeos-ci-planted-denial /usr/bin/cat flags=(attach_disconnected) {\n  /** rwlkm,\n  audit deny /etc/hostname r,\n}\n" > /tmp/ryeos-planted.profile'
           sudo -n /usr/sbin/apparmor_parser -r -W /tmp/ryeos-planted.profile
-          /bin/cat /etc/hostname >/dev/null 2>&1 || true
+          /usr/bin/cat /etc/hostname >/dev/null 2>&1 || true
           sleep 2
           planted="$(audit_lines "$mark")"
           sudo -n /usr/sbin/apparmor_parser -R /tmp/ryeos-planted.profile
