@@ -327,7 +327,18 @@ assert_composition_pair() {
             exit 1
         }
     done
-    if grep -E '^COPY --from=' <<<"$final_stage" | grep -Ev "^COPY --from=($pair|composition-publication) " >/dev/null; then
+    # The image also carries the signed record of that same daemon, made from
+    # the pair in the stage named for it.
+    record="${pair%-pair}-record"
+    [[ "$(grep -Ec "^COPY --from=$record /build/target/$bundle_set/binaries.yaml /usr/local/share/ryeos/binaries.yaml$" <<<"$final_stage")" -eq 1 ]] || {
+        echo "Dockerfile.release target $stage must take the record of its daemon from $record" >&2
+        exit 1
+    }
+    grep -Eq "^FROM $pair AS $record$" "$root/Dockerfile.release" || {
+        echo "Dockerfile.release stage $record must be made from $pair" >&2
+        exit 1
+    }
+    if grep -E '^COPY --from=' <<<"$final_stage" | grep -Ev "^COPY --from=($pair|$record|composition-publication) " >/dev/null; then
         echo "Dockerfile.release target $stage copies from outside its pair and the composition publication" >&2
         exit 1
     fi
