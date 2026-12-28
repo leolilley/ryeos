@@ -5529,6 +5529,14 @@ async fn run(
                     ));
                     ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
                     ext.insert(Arc::new(ryeos_api::value_resolvers::registry()));
+                    {
+                        let launch_ui = ui_state.clone();
+                        ext.insert(Arc::new(
+                            ryeos_app::launch_token_minter::LaunchTokenMinterReader::new(
+                                move |token| launch_ui.browser_sessions.peek_launch_minter(token),
+                            ),
+                        ));
+                    }
                     ext.insert(ui_state);
                     ext.insert(route_diagnostics);
                     ext.insert(prospective_node_config_validator);

@@ -219,6 +219,24 @@ impl CompiledRouteInvocation for CompiledServiceInvocation {
                 } else {
                     None
                 };
+                // A typed refusal raised while the run was admitted (a caller
+                // that acts for no identity) keeps its own status and code;
+                // nothing was stored for it.
+                if let Some(ryeos_app::handler_error::HandlerError::Structured {
+                    status,
+                    code,
+                    body,
+                }) = ryeos_app::handler_error::extract_handler_error(&error).as_ref()
+                    && durable_thread_id.is_none()
+                    && code == "route_principal_has_no_identity"
+                {
+                    return Err(RouteDispatchError::Structured {
+                        code: code.clone(),
+                        status: *status,
+                        body: body.clone(),
+                        thread_id: None,
+                    });
+                }
                 let dispatch_error = error
                     .downcast::<ryeos_executor::dispatch_error::DispatchError>()
                     .unwrap_or_else(ryeos_executor::dispatch_error::DispatchError::Internal);
