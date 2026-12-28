@@ -1542,6 +1542,23 @@ mod tests {
     }
 
     #[test]
+    fn a_service_path_is_one_explicit_unit_variable_and_an_empty_one_lists_none() {
+        let with_path = launch(serde_json::json!({"PATH": "/opt/node/bin:/usr/bin"}));
+        let rendered =
+            String::from_utf8(render_unit("ryeos-x", &with_path, &policy()).unwrap()).unwrap();
+        let listed: Vec<&str> = rendered
+            .lines()
+            .filter(|line| line.starts_with("Environment="))
+            .collect();
+        assert_eq!(listed, ["Environment=\"PATH=/opt/node/bin:/usr/bin\""]);
+        let without = launch(serde_json::json!({}));
+        let rendered =
+            String::from_utf8(render_unit("ryeos-x", &without, &policy()).unwrap()).unwrap();
+        assert!(!rendered.contains("Environment="), "{rendered}");
+        assert!(!rendered.contains("PassEnvironment="), "{rendered}");
+    }
+
+    #[test]
     fn a_records_directory_over_the_listing_bound_is_refused_not_cut_short() {
         let fixture = fixture("systemd 255 (255.4)", "inactive");
         for name in ["ryeos-a", "ryeos-b", "ryeos-c"] {
