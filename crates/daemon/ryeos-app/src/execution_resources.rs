@@ -150,7 +150,7 @@ pub fn prepare_thread_scope_only(
     }
     reservation.scope_recovery = Some(recovery);
     let scope = match state.isolation.job_scope_limits() {
-        Some(limits) => match limit_job_scope(scope, limits) {
+        Some(limits) => match limit_job_scope(state, scope, limits) {
             Ok(scope) => scope,
             Err(refusal) => {
                 // The bound scope never ran anything: terminate and clear it
@@ -339,15 +339,36 @@ pub fn require_job_scope(state: &crate::state::AppState, error: anyhow::Error) -
     })
 }
 
-/// Install the node's per-job limits on an unused scope (memory.max, swap 0,
-/// pids.max and the whole-scope OOM kill, each read back) before anything
-/// runs in it.
+/// What the node's `process_scopes` policy has a job's scope written with:
+/// whether the kernel kills the whole scope or only the allocating task at the
+/// ceiling, and the swap it may use.
+pub fn job_memory_policy(
+    state: &crate::state::AppState,
+) -> anyhow::Result<lillux::ProcessScopeMemoryPolicy> {
+    let policy = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::process_scopes::ProcessScopesPolicy>(
+    )?;
+    Ok(lillux::ProcessScopeMemoryPolicy {
+        oom_group_kill: policy.oom_group_kill,
+        swap_bytes: policy.swap_bytes,
+    })
+}
+
+/// Install the node's per-job limits on an unused scope (memory.max, the
+/// policy's swap, pids.max and the policy's out-of-memory kill scope, each
+/// read back) before anything runs in it.
 pub fn limit_job_scope(
+    state: &crate::state::AppState,
     scope: lillux::ProcessScope,
     limits: lillux::ProcessScopeResourceLimits,
 ) -> Result<lillux::ProcessScope, JobMemoryLimitUnavailable> {
+    let memory_policy = job_memory_policy(state).map_err(|error| JobMemoryLimitUnavailable {
+        limit_bytes: limits.maximum_memory_bytes,
+        reason: format!("{error:#}"),
+    })?;
     scope
-        .into_resource_limited(limits)
+        .into_resource_limited(limits, memory_policy)
         .map(lillux::ResourceLimitedProcessScope::into_process_scope)
         .map_err(|(_, reason)| JobMemoryLimitUnavailable {
             limit_bytes: limits.maximum_memory_bytes,
@@ -736,7 +757,7 @@ pub fn prepare_process_resource_scope(
     }
     reservation.launch_authority.bind_local_scope(&recovery)?;
     let scope = match state.isolation.job_scope_limits() {
-        Some(limits) => match limit_job_scope(scope, limits) {
+        Some(limits) => match limit_job_scope(state, scope, limits) {
             Ok(scope) => scope,
             Err(refusal) => {
                 return Err(
