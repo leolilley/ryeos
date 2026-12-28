@@ -4128,9 +4128,10 @@ jobs:
           # a read it denies, must show up as a DENIED line.
           audit_lines() { sudo -n journalctl -k --no-pager --since "$1" 2>/dev/null | grep 'apparmor="DENIED"' || true; }
           mark="$(date '+%Y-%m-%d %H:%M:%S')"
-          sudo -n sh -c 'printf "abi <abi/4.0>,\ninclude <tunables/global>\nprofile ryeos-ci-planted-denial /usr/bin/cat flags=(attach_disconnected) {\n  /** rwlkm,\n  audit deny /etc/hostname r,\n}\n" > /tmp/ryeos-planted.profile'
+          cat_real="$(readlink -f /usr/bin/cat)"
+          sudo -n sh -c 'printf "abi <abi/4.0>,\ninclude <tunables/global>\nprofile ryeos-ci-planted-denial '"$cat_real"' flags=(attach_disconnected) {\n  /** rwlkm,\n  audit deny /etc/hostname r,\n}\n" > /tmp/ryeos-planted.profile'
           sudo -n /usr/sbin/apparmor_parser -r -W /tmp/ryeos-planted.profile
-          /usr/bin/cat /etc/hostname >/dev/null 2>&1 || true
+          "$cat_real" /etc/hostname >/dev/null 2>&1 || true
           sleep 2
           planted="$(audit_lines "$mark")"
           sudo -n /usr/sbin/apparmor_parser -R /tmp/ryeos-planted.profile
@@ -4142,7 +4143,13 @@ jobs:
           # recorded this service in it.
           grep -h '^# ryeos-host-service: ryeos-' /etc/apparmor.d/ryeos-userns-*
           stat -c '%n %U:%G %a' /var/log/lillux-host-service /var/log/lillux-host-service/*
-          timeout 60 ryeos start
+          if ! timeout 60 ryeos start; then
+            echo "ryeos start failed or timed out; denials since setup:" >&2
+            audit_lines "$mark" >&2
+            sudo -n ls -la /var/log/lillux-host-service/* >&2 || true
+            sudo -n tail -n 40 /var/log/lillux-host-service/*/* >&2 || true
+            exit 1
+          fi
           deadline=$((SECONDS + 60))
           until timeout 5 ryeos node status --json 2>/dev/null | grep -Fq '"Running"'; do
             (( SECONDS < deadline )) || { echo "node did not become ready" >&2; exit 1; }
