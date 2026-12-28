@@ -36,7 +36,12 @@ pub async fn handle(
     }
     // The grant carries the conditions of the caller's entries it passes on,
     // and the receiving key's custody as stated.
-    params.conditions = super::grant_terms::require_caller_holds(&state, &context, &params.scopes)
+    params.conditions = super::grant_terms::require_caller_holds(
+        &state,
+        &context,
+        &params.scopes,
+        params.resources.as_deref(),
+    )
         .map_err(anyhow::Error::from)?;
     let receiver = lillux::crypto::fingerprint(&params.public_key);
     let custody =
@@ -83,6 +88,7 @@ pub async fn handle(
     // authority log entry as the caller's act. A semantic conversion needs
     // the stopped node.
     let scopes = params.scopes.clone();
+    let resources = params.resources.clone();
     let planned = ryeos_core_tools::actions::authorize::plan_authorize_client(
         params,
         &terms,
@@ -103,6 +109,7 @@ pub async fn handle(
             "service": "identity/authorize-client",
             "key": format!("fp:{}", result.fingerprint),
             "scopes": scopes,
+            "resources": resources,
             "merged": result.merged,
             "dropped_scopes": result.dropped_scopes,
             "expires_at": super::grant_acts::expiry_value(terms.expires_at),

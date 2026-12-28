@@ -366,10 +366,12 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         &ryeos_node_runtime::identity::GrantContent {
             roles: vec![token.role.clone()],
             conditions: passed_conditions,
-            ..ryeos_node_runtime::identity::GrantContent::direct_any(
+            ..ryeos_node_runtime::identity::GrantContent::given(
                 holder.clone(),
                 label.as_str(),
                 &scopes,
+                &terms.issued,
+                None,
             )
         },
         &created_at,

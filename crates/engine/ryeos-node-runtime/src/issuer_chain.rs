@@ -301,6 +301,8 @@ pub fn conditions_passed_on(issuer_holdings: &[Holding], name: &str) -> Vec<Cond
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PassOnRefused {
     pub name: String,
+    /// The resources the pass-on asked to be narrowed to, when it asked.
+    pub resources: Option<Vec<String>>,
     /// The smallest cap along the issuer's chain that already used up its
     /// hops, when that is what refused.
     pub hop_cap: Option<u64>,
@@ -324,11 +326,19 @@ impl PassOnRefused {
                  passing it on; {issuer} holds it at that depth",
                 self.name
             ),
-            None => format!(
-                "{} cannot be passed on: {issuer} does not hold it now at scope any, or \
-                 may not pass it on",
-                self.name
-            ),
+            None => match &self.resources {
+                Some(resources) => format!(
+                    "{} cannot be passed on for resources {}: {issuer} does not hold it now \
+                     for all of them, or may not pass it on",
+                    self.name,
+                    resources.join(", ")
+                ),
+                None => format!(
+                    "{} cannot be passed on: {issuer} does not hold it now at scope any, or \
+                     may not pass it on",
+                    self.name
+                ),
+            },
         }
     }
 }
@@ -344,6 +354,36 @@ pub fn pass_on_bound(
     issuer_holdings: &[Holding],
     names: &[String],
 ) -> Result<Vec<Condition>, PassOnRefused> {
+    pass_on_bound_at(issuer, issuer_holdings, names, &Scope::Any, None)
+}
+
+/// [`pass_on_bound`] for a grant that passes `names` on at the objects the
+/// issuer owns, narrowed to `resources` when given: what a passed-on grant
+/// gives. The issuer must hold each name covering that scope and those
+/// resources, so a pass-on only ever narrows. A handler that issues such a
+/// grant and the act applier that writes it judge it by this one function.
+pub fn pass_on_bound_owned(
+    issuer: &PrincipalId,
+    issuer_holdings: &[Holding],
+    names: &[String],
+    resources: Option<&[String]>,
+) -> Result<Vec<Condition>, PassOnRefused> {
+    pass_on_bound_at(
+        issuer,
+        issuer_holdings,
+        names,
+        &Scope::NamedOwners(vec![issuer.clone()]),
+        resources,
+    )
+}
+
+fn pass_on_bound_at(
+    issuer: &PrincipalId,
+    issuer_holdings: &[Holding],
+    names: &[String],
+    scope: &Scope,
+    resources: Option<&[String]>,
+) -> Result<Vec<Condition>, PassOnRefused> {
     let mut carried: Vec<Condition> = Vec::new();
     for name in names {
         for condition in conditions_passed_on(issuer_holdings, name) {
@@ -355,8 +395,8 @@ pub fn pass_on_bound(
     for name in names {
         let passed = Holding {
             capability: name.clone(),
-            scope: Scope::Any,
-            resources: None,
+            scope: scope.clone(),
+            resources: resources.map(<[String]>::to_vec),
             conditions: carried.clone(),
             pass_on: true,
             max_hops: None,
@@ -365,6 +405,7 @@ pub fn pass_on_bound(
         if !issuer_holds(issuer, issuer_holdings, &passed) {
             return Err(PassOnRefused {
                 name: name.clone(),
+                resources: resources.map(<[String]>::to_vec),
                 hop_cap: hop_cap_bite(issuer, issuer_holdings, &passed).map(|(_, cap)| cap),
             });
         }

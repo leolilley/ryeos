@@ -181,7 +181,12 @@ pub(super) fn judge(
     let minter_grant = match &minter {
         Some(facts) => {
             if let Err(not_passable) =
-                crate::issuer_chain::pass_on_bound(&facts.identity, &facts.holdings, &scopes)
+                crate::issuer_chain::pass_on_bound_owned(
+                    &facts.identity,
+                    &facts.holdings,
+                    &scopes,
+                    None,
+                )
             {
                 let name = &not_passable.name;
                 return Err(refused(

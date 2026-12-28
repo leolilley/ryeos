@@ -408,7 +408,7 @@ pub fn unreadable_grant_roles(
     Ok(unreadable)
 }
 
-/// The conditions a grant passing each of `names` on at scope any through
+/// The conditions a grant passing each of `names` on at the objects the issuer owns through
 /// the key `issuer_key` carries, once the issuer's identity is proved to
 /// hold each of them now with leave to pass it on: the live rule, over the
 /// issuer's grants and roles read as the live engine reads them. A role that
@@ -455,7 +455,7 @@ pub fn offline_pass_on_conditions(
     for name in names {
         let passed = Holding {
             capability: name.clone(),
-            scope: Scope::Any,
+            scope: Scope::NamedOwners(vec![issuer.clone()]),
             resources: None,
             conditions: carried.clone(),
             pass_on: true,
@@ -464,8 +464,8 @@ pub fn offline_pass_on_conditions(
         };
         if !issuer_holds(&issuer, &held, &passed) {
             let mut detail = format!(
-                "{name} cannot be passed on: {issuer} does not hold it now at scope any, \
-                 or may not pass it on"
+                "{name} cannot be passed on: {issuer} does not hold it now for the objects it \
+                 owns, or may not pass it on"
             );
             if let Some(refusal) = roles.refusal.borrow().as_ref() {
                 detail.push_str(&format!(

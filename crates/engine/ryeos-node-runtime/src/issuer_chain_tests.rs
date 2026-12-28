@@ -404,3 +404,40 @@ fn a_refusal_for_a_missing_capability_is_not_a_hop_cap() {
     assert_eq!(refused.code(), "issuer_not_holding");
     assert_eq!(refused.hop_cap, None);
 }
+
+#[test]
+fn a_pass_on_is_judged_at_the_issuers_own_objects_and_the_resources_it_names() {
+    let (a, other) = (id('1'), id('2'));
+    let names = [READ.to_owned()];
+    for held in [Scope::Any, Scope::Own, Scope::NamedOwners(vec![a.clone()])] {
+        assert!(
+            pass_on_bound_owned(&a, &[holding(READ, held)], &names, None).is_ok(),
+            "an issuer holding it for its own objects passes it on"
+        );
+    }
+    assert!(
+        pass_on_bound_owned(
+            &a,
+            &[holding(READ, Scope::NamedOwners(vec![other]))],
+            &names,
+            None
+        )
+        .is_err(),
+        "an issuer holding it only for another identity's objects passes nothing"
+    );
+    let narrowed = Holding {
+        resources: Some(vec!["p1".to_owned()]),
+        ..holding(READ, Scope::Any)
+    };
+    let held = [narrowed];
+    assert!(pass_on_bound_owned(&a, &held, &names, Some(&["p1".to_owned()])).is_ok());
+    let wider = pass_on_bound_owned(&a, &held, &names, Some(&["p1".to_owned(), "p2".to_owned()]))
+        .unwrap_err();
+    assert_eq!(wider.code(), "issuer_not_holding");
+    assert!(
+        wider.message(&a).contains("p1, p2"),
+        "{}",
+        wider.message(&a)
+    );
+    assert!(pass_on_bound_owned(&a, &held, &names, None).is_err());
+}

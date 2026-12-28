@@ -48,16 +48,19 @@ pub(crate) fn caller_passed_on(
 /// A grant the caller passes on is judged live against what the caller holds
 /// (the issuer chain the check walks at use), so one it could not hold is
 /// refused here, typed, rather than written and dead on arrival. Each of
-/// `names` is passed on at scope any with no narrowing, carrying every
-/// condition of the caller's entry that gives it; the conditions are returned
-/// for the grant to carry, and the receiver meets them with its own facts.
+/// `names` is passed on at the objects the caller owns, narrowed to
+/// `resources` when given, carrying every condition of the caller's entry
+/// that gives it; a pass-on only narrows, so the caller must hold each name
+/// covering that scope and those resources. The conditions are returned for
+/// the grant to carry, and the receiver meets them with its own facts.
 pub(crate) fn require_caller_holds(
     state: &AppState,
     context: &HandlerContext,
     names: &[String],
+    resources: Option<&[String]>,
 ) -> Result<Vec<ryeos_node_runtime::condition::Condition>, HandlerError> {
     let (issuer, held) = caller_live_holdings(state, context)?;
-    ryeos_node_runtime::issuer_chain::pass_on_bound(&issuer, &held, names)
+    ryeos_node_runtime::issuer_chain::pass_on_bound_owned(&issuer, &held, names, resources)
         .map_err(|refused| pass_on_refused(&issuer, &refused))
 }
 
@@ -95,10 +98,19 @@ pub(crate) fn pass_on_refused(
     issuer: &PrincipalId,
     refused: &ryeos_node_runtime::issuer_chain::PassOnRefused,
 ) -> HandlerError {
-    if refused.hop_cap.is_none() {
-        return issuer_not_holding(issuer, &refused.name);
-    }
     let code = refused.code();
+    if refused.hop_cap.is_none() {
+        return HandlerError::Structured {
+            code: code.to_owned(),
+            status: 403,
+            body: serde_json::json!({
+                "error": refused.message(issuer),
+                "error_code": code,
+                "capability": refused.name,
+                "resources": refused.resources,
+            }),
+        };
+    }
     HandlerError::Structured {
         code: code.to_owned(),
         status: 403,

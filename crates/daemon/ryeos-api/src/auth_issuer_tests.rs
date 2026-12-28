@@ -467,6 +467,17 @@ fn pass_read_on(
     receiver: &Ed25519SigningKey,
     custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 ) -> crate::handler_error::HandlerResult<serde_json::Value> {
+    pass_read_on_for(state, issuer, receiver, custody, None)
+}
+
+/// [`pass_read_on`], narrowed to `resources` when given.
+fn pass_read_on_for(
+    state: &std::sync::Arc<AppState>,
+    issuer: &Ed25519SigningKey,
+    receiver: &Ed25519SigningKey,
+    custody: Option<ryeos_node_runtime::condition::KeyCustody>,
+    resources: Option<Vec<String>>,
+) -> crate::handler_error::HandlerResult<serde_json::Value> {
     let context = crate::test_support::gated(
         state,
         // The gate names a key caller by its canonical `fp:` id.
@@ -487,6 +498,7 @@ fn pass_read_on(
         scopes: vec![READ.to_owned()],
         lifetime_secs: None,
         custody,
+        resources,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -680,4 +692,180 @@ fn a_first_holder_admitted_at_genesis_acts_on_a_grant_that_never_expires() {
         Err(RequestAuthError::Grant(AuthorizedKeyError::NeverExpiresNotOperator { .. })) => {}
         other => panic!("expected grant_never_expires_not_operator, got {other:?}"),
     }
+}
+
+/// Whether the service gate admits `READ` for `key` at an object `owner` owns
+/// (`resource` when it names one), judging the grant its request presents.
+fn gate_admits(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    nonce: &str,
+    owner: &PrincipalId,
+    resource: Option<&str>,
+) -> bool {
+    let principal = admit(state, key, nonce)
+        .unwrap_or_else(|error| panic!("{nonce}: the request is not admitted: {error}"));
+    let at_gate = ryeos_runtime::grant_check::CallerGrant::at_gate(
+        principal.caller_grant.as_ref(),
+        &principal.scopes,
+    );
+    let terms = ryeos_app::service_gate::GateTerms {
+        required_caps: vec![READ.to_owned()],
+        exact: false,
+        named: Vec::new(),
+        requires_fresh_act: false,
+    };
+    let target = ryeos_runtime::grant_check::Target {
+        owner: ryeos_runtime::grant_check::Owner::Known(owner.clone()),
+        resource: resource.map(str::to_owned),
+    };
+    ryeos_app::service_gate::decide(
+        &ryeos_runtime::authorizer::Authorizer::new(),
+        &at_gate,
+        false,
+        &terms,
+        &target,
+    )
+    .is_ok()
+}
+
+#[test]
+fn a_capability_given_by_name_reaches_what_the_giver_owns_and_nothing_another_identity_owns() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (issuer, receiver, stranger) = (
+        Ed25519SigningKey::from_seed(&[163u8; 32]),
+        Ed25519SigningKey::from_seed(&[164u8; 32]),
+        Ed25519SigningKey::from_seed(&[165u8; 32]),
+    );
+    let (_tmp, _store_owner, state) = node(&[&issuer, &receiver, &stranger]);
+    // The giver holds `READ` for everyone's objects; what it gives by name
+    // reaches only its own.
+    grant_requiring(
+        &state,
+        &issuer,
+        admitted(&state, &issuer),
+        &[("*", GrantScope::Any)],
+        Vec::new(),
+    );
+    let state = std::sync::Arc::new(state);
+    pass_read_on(&state, &issuer, &receiver, None).unwrap();
+
+    let written = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &fingerprint(&receiver),
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        written.content.capabilities[0].scope,
+        GrantScope::NamedOwners(vec![identity(&state, &issuer)])
+    );
+    let giver = identity(&state, &issuer);
+    let other = identity(&state, &stranger);
+    assert!(gate_admits(&state, &receiver, "own-giver", &giver, None));
+    assert!(!gate_admits(&state, &receiver, "own-other", &other, None));
+}
+
+#[test]
+fn a_giver_holding_the_capability_only_for_its_own_objects_passes_it_on_for_those() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (issuer, receiver, stranger) = (
+        Ed25519SigningKey::from_seed(&[166u8; 32]),
+        Ed25519SigningKey::from_seed(&[167u8; 32]),
+        Ed25519SigningKey::from_seed(&[168u8; 32]),
+    );
+    let (_tmp, _store_owner, state) = node(&[&issuer, &receiver, &stranger]);
+    grant_requiring(
+        &state,
+        &issuer,
+        admitted(&state, &issuer),
+        &[("*", GrantScope::Own)],
+        Vec::new(),
+    );
+    let state = std::sync::Arc::new(state);
+    pass_read_on(&state, &issuer, &receiver, None).unwrap();
+    let giver = identity(&state, &issuer);
+    let other = identity(&state, &stranger);
+    assert!(gate_admits(&state, &receiver, "own-giver-2", &giver, None));
+    assert!(!gate_admits(&state, &receiver, "own-other-2", &other, None));
+}
+
+#[test]
+fn a_pass_on_narrowed_to_a_resource_reaches_that_resource_and_not_another() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (issuer, receiver) = (
+        Ed25519SigningKey::from_seed(&[169u8; 32]),
+        Ed25519SigningKey::from_seed(&[170u8; 32]),
+    );
+    let (_tmp, _store_owner, state) = node(&[&issuer, &receiver]);
+    grant_requiring(
+        &state,
+        &issuer,
+        admitted(&state, &issuer),
+        &[("*", GrantScope::Any)],
+        Vec::new(),
+    );
+    let state = std::sync::Arc::new(state);
+    pass_read_on_for(
+        &state,
+        &issuer,
+        &receiver,
+        None,
+        Some(vec!["p1".to_owned()]),
+    )
+    .unwrap();
+    let giver = identity(&state, &issuer);
+    assert!(gate_admits(&state, &receiver, "res-1", &giver, Some("p1")));
+    assert!(!gate_admits(&state, &receiver, "res-2", &giver, Some("p2")));
+}
+
+#[test]
+fn a_pass_on_wider_than_the_givers_resources_is_refused_naming_the_resource() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (issuer, receiver) = (
+        Ed25519SigningKey::from_seed(&[171u8; 32]),
+        Ed25519SigningKey::from_seed(&[172u8; 32]),
+    );
+    let (_tmp, _store_owner, state) = node(&[&issuer, &receiver]);
+    // The giver itself holds `READ` for the one resource `p1`.
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint(&issuer),
+        &base64::engine::general_purpose::STANDARD.encode(issuer.public_key().raw_bytes()),
+        &GrantContent {
+            capabilities: vec![GrantCapability {
+                resources: Some(vec!["p1".to_owned()]),
+                ..GrantCapability::any("*")
+            }],
+            ..GrantContent::direct_any(identity(&state, &issuer), "narrow-giver", &[])
+        },
+        "2026-01-01T00:00:00Z",
+        &GrantTerms {
+            issued: admitted(&state, &issuer),
+            ..GrantTerms::for_tests()
+        },
+        state.identity.signing_key(),
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+    )
+    .unwrap();
+    let state = std::sync::Arc::new(state);
+    for asked in [None, Some(vec!["p1".to_owned(), "p2".to_owned()])] {
+        match pass_read_on_for(&state, &issuer, &receiver, None, asked.clone()).unwrap_err() {
+            crate::handler_error::HandlerError::Structured { code, body, .. } => {
+                assert_eq!(code, "issuer_not_holding");
+                assert_eq!(body["capability"], READ);
+                assert_eq!(body["resources"], serde_json::json!(asked));
+            }
+            other => panic!("expected a typed refusal, got {other:?}"),
+        }
+    }
+    pass_read_on_for(
+        &state,
+        &issuer,
+        &receiver,
+        None,
+        Some(vec!["p1".to_owned()]),
+    )
+    .unwrap();
 }

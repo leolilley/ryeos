@@ -1516,6 +1516,7 @@ fn run_authorize_client(
         allow_semantic_conversion,
         lifetime_secs,
         custody: None,
+        resources: None,
     }
     .into_params(app_root)?;
     if lillux::crypto::fingerprint(&params.public_key) == operator.fingerprint() {

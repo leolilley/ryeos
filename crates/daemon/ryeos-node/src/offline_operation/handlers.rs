@@ -1900,10 +1900,12 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     };
     // The signer passes on only what it holds now with leave to pass it on,
     // and the grant carries the conditions of the entries that give it.
-    let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
+    let mut content = ryeos_node_runtime::identity::GrantContent::given(
         ryeos_node_runtime::identity::identity_of_key(&trust, &fingerprint)?,
         arguments.label.as_str(),
         &arguments.scopes,
+        &terms.issued,
+        None,
     );
     content.conditions = ryeos_node_runtime::offline_admission::offline_pass_on_conditions(
         ctx.app_root,

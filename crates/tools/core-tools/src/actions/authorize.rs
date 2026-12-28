@@ -55,6 +55,11 @@ pub struct AuthorizeClientRequest {
     /// holder's key is held, and records it on the grant.
     #[serde(default)]
     pub custody: Option<ryeos_node_runtime::condition::KeyCustody>,
+    /// Comma-separated resources a passed-on grant is narrowed to, in the
+    /// form the capability's service names its owned things. Absent: not
+    /// narrowed. A grant passed on may only narrow what its giver holds.
+    #[serde(default)]
+    pub resources: Option<String>,
 }
 
 fn default_authorize_client_label() -> String {
@@ -100,8 +105,25 @@ impl AuthorizeClientRequest {
             (None, None) => AuthorizeClientSubject::LocalClient,
             (Some(_), Some(_)) => unreachable!("mutual exclusion checked above"),
         };
+        let resources = self
+            .resources
+            .as_deref()
+            .map(|list| {
+                let resources: Vec<String> = list
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|resource| !resource.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if resources.is_empty() {
+                    bail!("resources must name at least one resource when given");
+                }
+                Ok(resources)
+            })
+            .transpose()?;
         Ok(AuthorizeClientParams {
             app_root,
+            resources,
             public_key,
             scopes,
             label: self.label,
@@ -154,6 +176,8 @@ pub struct AuthorizeClientParams {
     /// The conditions the grant carries: those of the issuer's entries it
     /// passes on.
     pub conditions: Vec<ryeos_node_runtime::identity::GrantCondition>,
+    /// What a passed-on grant is narrowed to; `None`: not narrowed.
+    pub resources: Option<Vec<String>>,
 }
 
 impl AuthorizeClientParams {
@@ -505,10 +529,12 @@ fn reconcile_client_grant(
     let holder = ryeos_node_runtime::identity::identity_of_key(&trust, &fp)?;
     let content = ryeos_node_runtime::identity::GrantContent {
         conditions: params.conditions.clone(),
-        ..ryeos_node_runtime::identity::GrantContent::direct_any(
+        ..ryeos_node_runtime::identity::GrantContent::given(
             holder.clone(),
             params.label.as_str(),
             &params.scopes,
+            &terms.issued,
+            params.resources.as_deref(),
         )
     };
 
@@ -921,6 +947,7 @@ admission_enabled: {admission_enabled}
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
                 conditions: Vec::new(),
+                resources: None,
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -949,6 +976,7 @@ admission_enabled: {admission_enabled}
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
                 conditions: Vec::new(),
+                resources: None,
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -970,6 +998,7 @@ admission_enabled: {admission_enabled}
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
                 conditions: Vec::new(),
+                resources: None,
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -993,6 +1022,7 @@ admission_enabled: {admission_enabled}
                 allow_semantic_conversion: true,
                 issued_at: lillux::time::unix_secs_now(),
                 conditions: Vec::new(),
+                resources: None,
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1020,6 +1050,7 @@ admission_enabled: {admission_enabled}
                 allow_semantic_conversion: true,
                 issued_at: lillux::time::unix_secs_now(),
                 conditions: Vec::new(),
+                resources: None,
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1050,6 +1081,7 @@ admission_enabled: {admission_enabled}
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
                 conditions: Vec::new(),
+                resources: None,
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1068,6 +1100,7 @@ admission_enabled: {admission_enabled}
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
                 conditions: Vec::new(),
+                resources: None,
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1097,6 +1130,7 @@ admission_enabled: {admission_enabled}
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
                 conditions: Vec::new(),
+                resources: None,
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1167,6 +1201,7 @@ admission_enabled: {admission_enabled}
             allow_semantic_conversion: false,
             lifetime_secs: None,
             custody: None,
+            resources: None,
         }
     }
 

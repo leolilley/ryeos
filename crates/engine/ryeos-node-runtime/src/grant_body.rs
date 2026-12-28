@@ -86,6 +86,20 @@ impl GrantCapability {
         }
     }
 
+    /// `name` at the objects `owner` owns, narrowed to `resources` when given:
+    /// what a holder passes on, which reaches no further than the giver's own.
+    pub fn owned_by(
+        name: impl Into<String>,
+        owner: PrincipalId,
+        resources: Option<Vec<String>>,
+    ) -> Self {
+        Self {
+            scope: GrantScope::NamedOwners(vec![owner]),
+            resources,
+            ..Self::any(name)
+        }
+    }
+
     /// This capability, counting only for a request that shows `condition`.
     pub fn when(mut self, condition: GrantCondition) -> Self {
         self.conditions.push(condition);
@@ -395,6 +409,35 @@ impl GrantContent {
             roles: Vec::new(),
             capabilities: names.iter().cloned().map(GrantCapability::any).collect(),
             conditions: Vec::new(),
+        }
+    }
+
+    /// A grant held by `identity` that gives each of `names` directly as
+    /// `issued` says: a passed-on grant gives them at the objects its giver
+    /// owns, narrowed to `resources` when given; any other grant at scope
+    /// any. It names no role and requires no condition.
+    pub fn given(
+        identity: PrincipalId,
+        label: impl Into<String>,
+        names: &[String],
+        issued: &Issuance,
+        resources: Option<&[String]>,
+    ) -> Self {
+        if issued.kind != IssueKind::PassedOn {
+            return Self::direct_any(identity, label, names);
+        }
+        Self {
+            capabilities: names
+                .iter()
+                .map(|name| {
+                    GrantCapability::owned_by(
+                        name.clone(),
+                        issued.issuer.clone(),
+                        resources.map(<[String]>::to_vec),
+                    )
+                })
+                .collect(),
+            ..Self::direct_any(identity, label, &[])
         }
     }
 

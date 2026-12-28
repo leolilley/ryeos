@@ -61,7 +61,7 @@ pub async fn handle(
     }
     // The token's direct scopes are passed on by the minter too: one it could
     // not pass on is refused here, typed, rather than claimed dead.
-    super::grant_terms::require_caller_holds(&state, &context, &params.scopes)
+    super::grant_terms::require_caller_holds(&state, &context, &params.scopes, None)
         .map_err(anyhow::Error::new)?;
     let policy = state
         .node_policy

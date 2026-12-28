@@ -206,9 +206,42 @@ fn judge_pass_on(holding: &LiveHolding, act: &Act) -> Result<(), ActRefusal> {
                 act.kind
             ))
         })?;
-    crate::issuer_chain::pass_on_bound(&holding.identity, &holding.holdings, &scopes).map_err(
-        |not_passable| refused(not_passable.code(), not_passable.message(&holding.identity)),
-    )?;
+    // An issue passes the names on at what the issuer owns, narrowed to the
+    // resources the act states; a renewal keeps the grant it renews and is
+    // judged as before, at scope any.
+    let bound = if act.kind == GRANT_ISSUE_KIND {
+        let resources = match act.act.get("resources") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(list)) => Some(
+                list.iter()
+                    .map(|resource| resource.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<String>>>()
+                    .ok_or_else(|| {
+                        ActRefusal::Failed(anyhow::anyhow!(
+                            "a live {} names its resources as text",
+                            act.kind
+                        ))
+                    })?,
+            ),
+            Some(_) => {
+                return Err(ActRefusal::Failed(anyhow::anyhow!(
+                    "a live {} names its resources as a list",
+                    act.kind
+                )));
+            }
+        };
+        crate::issuer_chain::pass_on_bound_owned(
+            &holding.identity,
+            &holding.holdings,
+            &scopes,
+            resources.as_deref(),
+        )
+    } else {
+        crate::issuer_chain::pass_on_bound(&holding.identity, &holding.holdings, &scopes)
+    };
+    bound.map_err(|not_passable| {
+        refused(not_passable.code(), not_passable.message(&holding.identity))
+    })?;
     let expires_at = act.act.get("expires_at").and_then(Value::as_u64);
     if let Some(issuer_expires) = holding.expires_at {
         match expires_at {

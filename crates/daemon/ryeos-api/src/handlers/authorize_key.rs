@@ -40,6 +40,11 @@ pub struct Request {
     /// is held; recorded on the grant.
     #[serde(default)]
     pub custody: Option<ryeos_node_runtime::condition::KeyCustody>,
+    /// Narrow the grant to these resources (ids of the kind the capability's
+    /// service owns). Absent: everything the caller owns. The caller must
+    /// hold each capability for all of them.
+    #[serde(default)]
+    pub resources: Option<Vec<String>>,
 }
 
 #[derive(serde::Serialize)]
@@ -158,7 +163,12 @@ pub async fn handle(
     // 7b. The grant is passed on: the caller must hold each scope now as the
     //     check will judge it at use. The grant carries the conditions of the
     //     caller's entries, and the receiving key's custody as stated.
-    let carried = super::grant_terms::require_caller_holds(&state, &ctx, &normalized)?;
+    let carried = super::grant_terms::require_caller_holds(
+        &state,
+        &ctx,
+        &normalized,
+        req.resources.as_deref(),
+    )?;
     let custody =
         super::grant_terms::receiver_custody(&state, &fingerprint, &carried, req.custody)?;
 
@@ -211,10 +221,12 @@ pub async fn handle(
         &key_b64,
         &ryeos_node_runtime::identity::GrantContent {
             conditions: carried,
-            ..ryeos_node_runtime::identity::GrantContent::direct_any(
+            ..ryeos_node_runtime::identity::GrantContent::given(
                 holder.clone(),
                 req.label.as_str(),
                 &normalized,
+                &terms.issued,
+                req.resources.as_deref(),
             )
         },
         &now,
@@ -232,6 +244,7 @@ pub async fn handle(
             "service": "identity/authorize-key",
             "key": format!("fp:{fingerprint}"),
             "scopes": normalized,
+            "resources": req.resources,
             "expires_at": super::grant_acts::expiry_value(terms.expires_at),
             "grant_digest": lillux::cas::sha256_hex(signed.as_bytes()),
         }),
@@ -387,6 +400,7 @@ mod tests {
                 scopes: vec![scope],
                 lifetime_secs: None,
                 custody: None,
+                resources: None,
             },
             ctx,
             state.clone(),
@@ -422,6 +436,7 @@ mod tests {
                 scopes: vec![scope.to_string()],
                 lifetime_secs,
                 custody: None,
+                resources: None,
             },
             fingerprint,
         )
@@ -472,6 +487,7 @@ mod tests {
             scopes: request.scopes.clone(),
             lifetime_secs: request.lifetime_secs,
             custody: None,
+            resources: None,
         };
         drop(handle(request, first, state.clone()).await);
         let refused = handle(again, retry, state.clone()).await.unwrap_err();
@@ -568,6 +584,7 @@ mod tests {
             scopes: vec![scope.to_string()],
             lifetime_secs: None,
             custody: None,
+            resources: None,
         };
         match handle(request, caller(&state, scope), state.clone())
             .await

@@ -38,7 +38,7 @@ fn live(state: &ryeos_app::state::AppState, names: &[&str]) -> Answer {
         None,
     );
     let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
-    match require_caller_holds(state, &context, &names) {
+    match require_caller_holds(state, &context, &names, None) {
         Ok(conditions) => Answer::Passes(conditions),
         Err(HandlerError::Structured { code, .. }) => Answer::Refused(code),
         Err(other) => panic!("unexpected refusal {other:?}"),
