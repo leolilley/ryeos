@@ -6,7 +6,7 @@
 // cannot be added open: it either calls the floor or is listed with a reason.
 //
 // The production text of a file is the part before its top-level test module,
-// the same cut crates/daemon/ryeos-ui/tests/live_path_sites_guard.rs uses (the
+// the same cut crates/daemon/ryeos-ui/tests/guards/live_path_sites_guard.rs uses (the
 // shared source-text helper is not on this branch).
 
 use std::path::{Path, PathBuf};

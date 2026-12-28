@@ -5,9 +5,6 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
-
 /// What marks a file as choosing a live filesystem project.
 const LIVE_MARKERS: &[&str] = &[
     "ProjectSource::LiveFs",
@@ -309,7 +306,7 @@ fn workspace_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
 /// sweep asserts that many files lose text, so a cut that stops matching fails
 /// the guard instead of passing silently.
 fn non_test_text(label: &str, text: &str) -> String {
-    rust_source_text::production_text(label, text)
+    crate::rust_source_text::production_text(label, text)
 }
 
 #[test]

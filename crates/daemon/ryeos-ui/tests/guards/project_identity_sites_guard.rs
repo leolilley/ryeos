@@ -6,9 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
-
 fn workspace_file(relative: &str) -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     std::fs::read_to_string(Path::new(&root).join(relative))
@@ -50,7 +47,7 @@ fn the_revised_item_event_names_an_identity_and_carries_no_path() {
 #[test]
 fn the_fan_out_matches_by_identity_and_asks_the_node_at_every_delivery() {
     let source = workspace_file("crates/daemon/ryeos-ui/src/item_hints.rs");
-    let production = rust_source_text::production_text("item_hints.rs", &source);
+    let production = crate::rust_source_text::production_text("item_hints.rs", &source);
     for required in [
         "authority.may_read(&key, event.project.as_ref())",
         "authority.checkout_identity(Path::new(&checkout)).as_ref() == project",
@@ -98,7 +95,7 @@ fn the_items_revised_handler_admits_the_checkout_path_before_using_it() {
 /// Production source with all test-only items removed.
 fn production(relative: &str) -> String {
     let source = workspace_file(relative);
-    rust_source_text::production_text(relative, &source)
+    crate::rust_source_text::production_text(relative, &source)
 }
 
 #[test]
@@ -242,7 +239,7 @@ fn the_operator_key_comparison_has_one_home_in_the_workspace() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let exempt = [
         "crates/engine/ryeos-node-runtime/src/operator_identity.rs",
-        "crates/daemon/ryeos-ui/tests/project_identity_sites_guard.rs",
+        "crates/daemon/ryeos-ui/tests/guards/project_identity_sites_guard.rs",
     ];
     let mut files = Vec::new();
     rust_sources(&root.join("crates"), &mut files);

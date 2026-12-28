@@ -148,14 +148,10 @@ seconds:
   ryeos-ui::authority_remote: 56.3
   ryeos-ui::authority_witnesses: 16.8
   ryeos-ui::authority_gate_table: 35.8
-  ryeos-ui::item_titles_retired_guard: 3.3
-  ryeos-ui::live_path_sites_guard: 23.1
+  ryeos-ui::guards: 43.7
   ryeos-ui::project: 122.7
-  ryeos-ui::project_identity_sites_guard: 10.3
   ryeos-ui::seat: 238.7
   ryeos-ui::session: 130.9
-  ryeos-ui::shipped_bindings_no_free_path: 0.1
-  ryeos-ui::signature_wording_guard: 6.9
   ryeos-ui::view: 183.8
   ryeos-vault: 0.2
   ryeos-web-tools: 0.3
