@@ -192,6 +192,46 @@ struct Eligible {
     /// When the grant of the owner's key that bounds the enrolment stops
     /// authenticating; none: it does not.
     owner_expires: Option<u64>,
+    /// The listed role's own lifetime, in seconds, read now.
+    lifetime_secs: u64,
+    /// The listed role's renewal lead, in seconds, read now.
+    renew_before_secs: u64,
+}
+
+/// What the listed role says about an enrolled grant, read live now: its
+/// lifetime and its renewal lead. A role with no lifetime in seconds, or no
+/// renewal lead, enrols nobody: there is no default.
+pub(super) fn role_enrolment_terms(
+    state: &AppState,
+    role: &str,
+) -> Result<(u64, u64), HandlerError> {
+    let live = ryeos_node_runtime::role::Role::read_live(
+        &state.engine,
+        role,
+        state.identity.fingerprint(),
+    )
+    .map_err(|refusal| {
+        tracing::warn!(%refusal, "the listed role cannot be read");
+        refuse("the listed role cannot be read")
+    })?;
+    let lifetime = super::grant_terms::role_lifetime_limit(&live)?;
+    let lead = live
+        .limits
+        .get(ryeos_node_runtime::node_policy::sections::self_enrolment::RENEW_BEFORE_LIMIT)
+        .copied()
+        .ok_or_else(|| HandlerError::Structured {
+            code: "self_enrolment_renew_before_missing".to_owned(),
+            status: 400,
+            body: serde_json::json!({
+                "error": format!(
+                    "role `{role}` sets no `{}`; the node's owner sets it in the role",
+                    ryeos_node_runtime::node_policy::sections::self_enrolment::RENEW_BEFORE_LIMIT
+                ),
+                "error_code": "self_enrolment_renew_before_missing",
+                "role": role,
+            }),
+        })?;
+    Ok((lifetime.secs, lead))
 }
 
 fn via_text(via: &ryeos_engine::trust::OwnerVia) -> String {
@@ -297,7 +337,6 @@ pub(crate) fn recheck_role(
         operator_scopes(state, now).ok_or_else(|| refuse("the operator's grant is not current"))?;
     let facts = AdmissionFacts {
         operator_scopes: &operator_scopes,
-        host_class: &state.isolation.inspection().host_class,
     };
     role.recheck(&facts)
         .map_err(|refusal| refuse(refusal.code()))
@@ -352,7 +391,10 @@ fn listed_eligibility(state: &AppState, presented: Presented) -> Result<Eligible
         GrantExpiry::None => None,
     });
 
+    let (lifetime_secs, renew_before_secs) = role_enrolment_terms(state, admitted.role().role())?;
     Ok(Eligible {
+        lifetime_secs,
+        renew_before_secs,
         owner_expires,
         owner: owner.principal.clone(),
         fingerprint,
@@ -373,7 +415,7 @@ fn terms(eligible: &Eligible, ctx: &HandlerContext, now: u64) -> Result<GrantTer
     Ok(GrantTerms {
         // Never later than the owner's own grant, which bounds it.
         expires_at: GrantExpiry::At({
-            let lifetime = now + eligible.admitted.policy().grant_lifetime_secs;
+            let lifetime = now + eligible.lifetime_secs;
             eligible
                 .owner_expires
                 .map_or(lifetime, |bound| lifetime.min(bound))
@@ -567,7 +609,6 @@ pub async fn handle_renew(
     admit_attempt(&ctx.fingerprint)?;
     let eligible = eligibility(&state, &ctx, &req)?;
     let now = lillux::time::unix_secs_now();
-    let policy = eligible.admitted.policy();
 
     // Only an enrolled grant renews, only for the owner it was written for,
     // and only once it is near its end.
@@ -586,7 +627,7 @@ pub async fn handle_renew(
     let GrantExpiry::At(expires) = existing.expires_at else {
         return Err(not_eligible());
     };
-    if now.saturating_add(policy.renew_before_secs) < expires {
+    if now.saturating_add(eligible.renew_before_secs) < expires {
         return Err(not_eligible());
     }
 
@@ -778,7 +819,7 @@ pub fn admit_policy_at_startup(state: &AppState) -> anyhow::Result<bool> {
                 role: name,
                 capabilities: &capabilities,
             },
-            &facts(state, &operator_scopes),
+            &facts(&operator_scopes),
             &|scope| classify_scope(state, scope),
         )
         .map_err(|refusal| anyhow::Error::new(refusal).context("load the open role"))?;
@@ -790,11 +831,8 @@ pub fn admit_policy_at_startup(state: &AppState) -> anyhow::Result<bool> {
     Ok(on)
 }
 
-fn facts<'a>(state: &'a AppState, operator_scopes: &'a [String]) -> AdmissionFacts<'a> {
-    AdmissionFacts {
-        operator_scopes,
-        host_class: &state.isolation.inspection().host_class,
-    }
+fn facts(operator_scopes: &[String]) -> AdmissionFacts<'_> {
+    AdmissionFacts { operator_scopes }
 }
 
 /// Judge the record and its listed role against the node's facts, keeping
@@ -806,7 +844,7 @@ fn admit_policy(
     operator_scopes: &[String],
 ) -> anyhow::Result<bool> {
     let admitted = record
-        .admit(listed, &facts(state, operator_scopes), &|scope| {
+        .admit(listed, &facts(operator_scopes), &|scope| {
             classify_scope(state, scope)
         })
         .map_err(|refusal| anyhow::Error::new(refusal).context("load the listed role"))?;

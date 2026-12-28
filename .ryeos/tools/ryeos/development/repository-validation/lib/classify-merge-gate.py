@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-26T23:03:57Z:eec554a8d7e62b44d7ad2ef011ad97ee29b189f37c43099dfc8d7a4017e37c77:ed25519.12AulWcxKVwe/EWnDjNnEIRMsC9g8K806CDipVslPDInBQuUbZPAGS5SmWUKzy7+6UNCmPwY6jJOzFJr2Fb1CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T22:31:17Z:ef41020bfd8a62e4d5cb25d3ebb3df281acf0e54d0537d6736d9459ed0037656:ed25519.shXji1J/Y2u9eCpAoogK1XTqA7McZeNSFzAgHrK+l1GA7PVx/fRXG/+XS0vJFTAG564WJG3EFaYGz//sjFafCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1059,18 +1059,19 @@ ALWAYS_JOB_ROOTS = {
     "browser_policy": ("ryeos-client-runtime", "ryeos-client-base"),
     "ui_assets": ("ryeos-ui",),
     "dockerfile_apt": (),
+    "socket_authority": ("ryeos-app", "ryeos-codex-runtime-verifier", "ryeos-external-candidate-connector"),
 }
 ALWAYS_JOB_DEPENDENCY_TABLES = ("dependencies", "build-dependencies", "dev-dependencies")
 
 
 def select_always_jobs(root: str, paths: list[str]) -> dict[str, tuple[bool, str]]:
-    """Return {job: (runs, reason)} for the three jobs a Rust-only change cannot break.
+    """Return {job: (runs, reason)} for the four jobs a Rust-only change cannot break.
 
-    The browser renderer job, the browser asset registry job and the Dockerfile
-    apt-retry job run on a merge gate only when they can fail. A job is left out
+    The browser renderer job, the browser asset registry job, the Dockerfile
+    apt-retry job and the ignored socket-authority tests run on a merge gate only when they can fail. A job is left out
     only when every changed path is a file of a root-workspace package that is
     not the job's own package and not one it is built from (normal, build and
-    dev dependencies). Anything else turns all three on: no changed path, a
+    dev dependencies). Anything else turns all four on: no changed path, a
     path under .github/, the gate's own wiring (this classifier, the helpers,
     Dockerfiles), Cargo.lock and the other shared build inputs, a path outside
     crates/, a package of another workspace (the browser renderer), and any path

@@ -9,6 +9,8 @@ pub mod requirements;
 pub mod runtime_authority;
 pub mod service_namespaces;
 pub mod signer_standing;
+#[cfg(test)]
+mod ui_sync_tests;
 pub mod update;
 
 /// The item namespace a release build's per-release recipes are written
