@@ -683,6 +683,9 @@ impl DaemonSelectedComposition {
                     .get::<ryeos_scheduler_service::SchedulerService>()
             });
             if let Some(service) = service {
+                if let Some(app) = self.app_state_custody.as_ref() {
+                    ryeosd::scheduler_impl::require_no_live_dispatch(app)?;
+                }
                 service.close_after_shutdown_drain()?;
             }
             self.retain_scheduler_terminals_after_close()?;
@@ -6375,7 +6378,8 @@ async fn run(
                     .extensions
                     .get::<ryeos_scheduler_service::SchedulerService>();
                 let close_result = match &scheduler_service {
-                    Some(service) => service.close_after_shutdown_drain(),
+                    Some(service) => ryeosd::scheduler_impl::require_no_live_dispatch(&state)
+                        .and_then(|()| service.close_after_shutdown_drain()),
                     None if composition.has_scheduler_custody() => Err(anyhow::anyhow!(
                         "selected scheduler database has no retained service close owner"
                     )),

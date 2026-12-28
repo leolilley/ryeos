@@ -39,7 +39,7 @@ fn principal_launch_context(user_principal_id: String) -> ryeos_ui::browser_sess
     );
     Arc::make_mut(&mut context.compiled_binding)
         .binding
-        .principal_id = user_principal_id;
+        .principal = ryeos_ui::binding_principal::Principal::Named((user_principal_id).to_string());
     context
 }
 

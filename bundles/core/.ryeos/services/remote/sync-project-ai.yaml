@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:58Z:5bf3716edbdfffdd75b7ba1f64f044f9b26844f7f9d79ec646e2fb4c47ffaf55:ed25519.SVBzPjYJuUHOjrocG1PIrA83M2D+vw58l2zYyjHKiTArt++459iZTdoorINrBaPVACkPUmreRhRQyA6uIJrKCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T06:02:22Z:300a46fbcb8a2dadf6f1ddf390ba1c6569c427a29e5a5d9e7e296ddfdb8faff0:ed25519.v+oW2+vtSI3ts00FIWc1m6/sQZuPNoUaEO9MdqEYBoRoNhRm4o7N3nYZjgVdON2RcZ34UnMr62FvDm21QcFQBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.sync-project-ai
 owner:
@@ -19,6 +19,8 @@ disclosure:
     - "/push/tree_entries"
     - "/push/blobs_uploaded"
     - "/push/blobs_skipped"
+    - "/push/objects_uploaded"
+    - "/push/objects_skipped"
     - "/expected_deployed_hash"
     - "/apply/project_hash"
     - "/apply/snapshot_hash"

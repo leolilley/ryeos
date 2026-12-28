@@ -354,6 +354,84 @@ killed_daemon_check() {
   wait_ready
 }
 
+# Under systemd: a daemon ended by a fatal signal leaves its cause. The signal
+# is sent through the unit's own kill verb; the daemon's recorder writes the
+# line to its cause file, systemd's journal for the unit holds how the main
+# process ended, and after the restart `ryeos node doctor` shows the cause the
+# stopped run left. (SIGKILL leaves no in-process line, so it does not count.)
+fatal_signal_cause_check() {
+  [[ "$EXPECT_MANAGER" == systemd ]] || return 0
+  local unit old_pid new_pid deadline down_since=""
+  unit="$(basename "$(ls /etc/systemd/system/ryeos-*.service)")"
+  old_pid="$(node_daemon_pid)"
+  [[ -n "$old_pid" ]] || {
+    ryeos_term_fail "ryeos node status named no daemon pid before the fatal signal"
+    return 1
+  }
+  systemctl --no-ask-password kill --kill-whom=main --signal=SIGSEGV "$unit"
+  deadline=$((SECONDS + 30))
+  while [[ -n "$(proc_identity "$old_pid")" ]] && ((SECONDS < deadline)); do
+    sleep 0.2
+  done
+  [[ -z "$(proc_identity "$old_pid")" ]] || {
+    ryeos_term_fail "the daemon $old_pid did not end after SIGSEGV"
+    return 1
+  }
+  # The unit restarts on failure; if it stays down, start it as an operator
+  # would.
+  deadline=$((SECONDS + 90))
+  while true; do
+    new_pid="$(node_daemon_pid)"
+    if [[ -n "$new_pid" && "$new_pid" != "$old_pid" ]]; then
+      break
+    fi
+    case "$(systemctl show -p ActiveState --value "$unit")" in
+      inactive | failed)
+        down_since="${down_since:-$SECONDS}"
+        if ((SECONDS - down_since >= 10)); then
+          bounded ryeos start
+          down_since=""
+        fi
+        ;;
+      *) down_since="" ;;
+    esac
+    ((SECONDS < deadline)) || {
+      ryeos_term_fail "no new daemon after SIGSEGV within 90s"
+      return 1
+    }
+    sleep 1
+  done
+  wait_ready
+  sudo -n journalctl --no-pager -u "$unit" | grep -Eq 'status=11/SEGV|SIGSEGV|Segmentation' || {
+    ryeos_term_fail "the unit's journal does not show the main process ended by SIGSEGV"
+    sudo -n journalctl --no-pager -n 60 -u "$unit" >&2 || true
+    return 1
+  }
+  local cause=""
+  deadline=$((SECONDS + 60))
+  while [[ "$cause" != "fatal signal SIGSEGV (11)" ]] && ((SECONDS < deadline)); do
+    cause="$(timeout 60 ryeos node doctor --no-bundles --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    doctor = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+for check in doctor.get("checks", []):
+    if check.get("name") == "node_journal":
+        detail = check.get("detail", check)
+        stop = detail.get("last_stop") or {}
+        print(stop.get("cause") or "")
+' || true)"
+    [[ "$cause" == "fatal signal SIGSEGV (11)" ]] || sleep 2
+  done
+  [[ "$cause" == "fatal signal SIGSEGV (11)" ]] || {
+    ryeos_term_fail "ryeos node doctor does not show the cause of the last stop after SIGSEGV: ${cause:-none}"
+    timeout 60 ryeos node doctor --no-bundles --json 2>&1 | head -n 80 >&2 || true
+    return 1
+  }
+  echo "fatal signal: the unit's journal shows the main process ended by SIGSEGV; doctor shows last stop cause: $cause"
+}
+
 # Under systemd: the account runs exactly start, stop and kill on its own unit
 # and nothing else, and cannot raise the node's ceilings.
 systemd_control_checks() {
@@ -843,6 +921,7 @@ fi
 if [[ "$HOST_SERVICE" == "1" ]]; then
   killed_daemon_check
 fi
+fatal_signal_cause_check
 systemd_control_checks
 systemd_retire_checks
 

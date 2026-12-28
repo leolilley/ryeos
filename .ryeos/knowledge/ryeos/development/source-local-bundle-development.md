@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-23T20:00:59Z:db1263e686b2eb4ed9b615253dc24b7a2229df846ee2ecf100f22b0fc71f955a:ed25519.fxQRpEx3iLcX2vz36YzI2TGqCsD5Zmj478zBEjb70/32XQWHZBoZuF3Q0msFSv9ROxsR6BQ7RXe/LenZ4IZNBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:49:00Z:d561ff76bef9dfb9b293cda2f933a9dc2936c154ff21ecc08f71ac7ff120df65:ed25519.P0f3B2iGrZP+0khIhVwKxTm806mwUOzC5lgUFxUPxQrBxvi71235QlFBaLzHuC5g3pb6dNNVuPJQE2gpcogMBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -265,7 +265,7 @@ corrected bundle-set mapping and installer preflight the publisher executable
 before administrator authorization or node shutdown. Focused tests check that
 release-authority refuses a missing candidate while ordinary sets do not
 require it. A bounded architecture review confirms that the executable is
-excluded from `native_substrate_digest`: node substrate identity covers
+excluded from the node substrate digest: node substrate identity covers
 `ryeosd` and the CLI, while publication policy separately pins publisher
 bytes. Fresh operator evidence confirms the installed CLI, daemon, and
 publisher paths are byte-identical to their retained release candidates; the

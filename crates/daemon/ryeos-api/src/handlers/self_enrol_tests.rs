@@ -251,6 +251,7 @@ pub(crate) fn grant_of(
 
 #[tokio::test]
 async fn self_enrol_writes_the_listed_role_and_expiry_for_a_key_added_to_the_owners_record() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(81);
     add_to_record(&mut node, &laptop);
@@ -299,6 +300,7 @@ async fn self_enrol_writes_the_listed_role_and_expiry_for_a_key_added_to_the_own
 /// key still passes the same judge.
 #[tokio::test]
 async fn self_enrol_an_operator_owned_key_is_not_judged_as_the_operator() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 
     let mut node = node();
@@ -362,6 +364,7 @@ async fn self_enrol_an_operator_owned_key_is_not_judged_as_the_operator() {
 
 #[tokio::test]
 async fn self_enrol_refuses_every_ineligible_key_with_the_one_code() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     // A key of another principal: it resolves to its own solo principal.
     let stranger = key(82);
@@ -391,6 +394,7 @@ async fn self_enrol_refuses_every_ineligible_key_with_the_one_code() {
 
 #[tokio::test]
 async fn self_enrol_refuses_an_authoring_key_and_a_retired_key() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let authoring = key(84);
     let retired = key(85);
@@ -435,6 +439,7 @@ async fn self_enrol_refuses_an_authoring_key_and_a_retired_key() {
 
 #[tokio::test]
 async fn self_enrol_refuses_when_the_operators_grant_is_gone() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(86);
     add_to_record(&mut node, &laptop);
@@ -453,6 +458,7 @@ async fn self_enrol_refuses_when_the_operators_grant_is_gone() {
 
 #[tokio::test]
 async fn self_enrol_is_off_when_the_policy_was_never_admitted() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(87);
     add_to_record(&mut node, &laptop);
@@ -466,6 +472,7 @@ async fn self_enrol_is_off_when_the_policy_was_never_admitted() {
 
 #[tokio::test]
 async fn self_enrol_renew_rechecks_eligibility_and_waits_for_the_window() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(88);
     add_to_record(&mut node, &laptop);
@@ -549,6 +556,7 @@ async fn self_enrol_renew_rechecks_eligibility_and_waits_for_the_window() {
 
 #[tokio::test]
 async fn self_enrol_an_enrolled_key_cannot_enrol_another_key() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(89);
     let phone = key(90);
@@ -599,6 +607,7 @@ fn self_enrol_attempts_are_bounded_per_key_and_the_table_is_bounded() {
 
 #[tokio::test]
 async fn self_enrol_over_the_attempt_bound_is_refused_with_its_own_code() {
+    ryeos_engine::skip_without_live_bundles!();
     let node = node();
     let spammer = key(91);
     let mut last = None;
@@ -617,6 +626,7 @@ async fn self_enrol_over_the_attempt_bound_is_refused_with_its_own_code() {
 /// and the role.
 #[test]
 fn self_enrol_the_node_admits_no_listed_capability_the_caps_refuse() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_node_runtime::node_policy::sections::self_enrolment::{
         RoleRefusal, SELF_ENROLMENT_SCOPE_NOT_ENROLLABLE, SELF_ENROLMENT_SCOPE_UNKNOWN,
     };
