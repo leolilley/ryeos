@@ -26,7 +26,7 @@ crates/kernel/lillux/src/process_control/pid_namespace.rs	1	native Linux namespa
 crates/kernel/lillux/src/process_control/scope.rs	1	installed administrator qualification: requires root; never grants live project files	needs isolation or a host	job:process-scope-native:1
 crates/kernel/lillux/src/process_control/scope.rs	3	native Linux namespace qualification; uses host util-linux only as a test fixture	needs isolation or a host	job:process-scope-native:3
 crates/kernel/lillux/src/process_control/scope.rs	1	requires administrator credential transition in a disposable child process	needs isolation or a host	job:process-scope-native:1
-crates/kernel/lillux/src/process_control/scope.rs	6	requires explicitly delegated disposable host scope; no node or installed-state mutation	needs isolation or a host	job:process-scope-native:6
+crates/kernel/lillux/src/process_control/scope.rs	7	requires explicitly delegated disposable host scope; no node or installed-state mutation	needs isolation or a host	job:process-scope-native:7
 crates/kernel/lillux/src/sandbox.rs	1	executes the test harness in real Linux namespaces	native-authority	needs:native-authority
 crates/kernel/lillux/src/sandbox.rs	1	native namespace component control; explicitly opt in on a supported host	native-authority	needs:native-authority
 crates/kernel/lillux/src/sandbox.rs	1	qualifies kernel mount locks in disposable nested user/mount namespaces	native-authority	needs:native-authority
