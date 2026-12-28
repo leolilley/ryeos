@@ -462,24 +462,26 @@ fn pin_registrations_in_completion(app_root: &Path) {
         .expect("write the completion");
 }
 
+/// Copy a directory tree, files and directories alone.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
 /// A source directory holding only the bundle the `core` profile selects. A
 /// plain rerun installs every bundle its source holds, so it is given the
 /// bundle the first init installed and no other.
 fn core_only_source(dir: &Path) -> std::path::PathBuf {
-    fn copy(from: &Path, to: &Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            let target = to.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                copy(&entry.path(), &target);
-            } else {
-                std::fs::copy(entry.path(), &target).unwrap();
-            }
-        }
-    }
     let source = dir.join("core-only-source");
-    copy(
+    copy_tree(
         &common::workspace_root().join("bundles/core"),
         &source.join("core"),
     );
@@ -507,13 +509,16 @@ fn a_bundle_installed_after_genesis_is_re_pointed_by_a_confirmed_init_without_a_
     // under `.ryeos/bundles` and a registration the node signed that still
     // names the old `.ai` directory. The completion records it as it stands.
     let root = std::fs::canonicalize(&app_root).expect("app root");
-    std::fs::create_dir_all(root.join(".ryeos/bundles/later")).unwrap();
+    copy_tree(
+        &common::workspace_root().join("bundles/knowledge"),
+        &root.join(".ryeos/bundles/knowledge"),
+    );
     let node = ryeos_node_runtime::identity::NodeIdentity::load(
         &app_root.join(".ryeos/node/identity/private_key.pem"),
     )
     .expect("the node's identity");
-    let old = root.join(".ai/bundles/later");
-    let registration = app_root.join(".ryeos/node/bundles/later.yaml");
+    let old = root.join(".ai/bundles/knowledge");
+    let registration = app_root.join(".ryeos/node/bundles/knowledge.yaml");
     std::fs::write(
         &registration,
         lillux::signature::sign_content(
@@ -525,7 +530,7 @@ fn a_bundle_installed_after_genesis_is_re_pointed_by_a_confirmed_init_without_a_
     )
     .unwrap();
     pin_registrations_in_completion(&app_root);
-    let new = root.join(".ryeos/bundles/later");
+    let new = root.join(".ryeos/bundles/knowledge");
 
     // A bare init lists the move and changes nothing.
     let source = core_only_source(dir.path());
@@ -540,7 +545,7 @@ fn a_bundle_installed_after_genesis_is_re_pointed_by_a_confirmed_init_without_a_
     assert_eq!(
         shown["registrations_re_pointed"],
         serde_json::json!([{
-            "name": "later",
+            "name": "knowledge",
             "from": old.to_str().unwrap(),
             "to": new.to_str().unwrap(),
         }]),
