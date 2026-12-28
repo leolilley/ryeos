@@ -319,6 +319,13 @@ impl ActiveBundleSelectionStore {
     }
 }
 
+/// The active bundle-selection record of the node at `app_root`: `None` when
+/// no set was ever applied, an error when the file cannot be read as the
+/// current schema.
+pub fn read_active_selection(app_root: &Path) -> anyhow::Result<Option<ActiveBundleSelection>> {
+    load_active_selection_file(&active_selection_path(app_root))
+}
+
 fn load_active_selection_file(path: &Path) -> anyhow::Result<Option<ActiveBundleSelection>> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

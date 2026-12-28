@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-24T05:52:23Z:060393fefe5f5127504c14c79dcd140b9ae44496d9e35f1ff8ae23d68ce38799:ed25519.7w2+h6pMiTvejq8NiE1Xi4qjOeP7CkRb2/mj11d9vxyR140h5AcqLi9i77PEpSK041G9hNrJx+oc4YJjiVuqBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:19:06Z:fbcd855678364d1f1b14821511af17bb4a8225b850c60a88d64ac63acf21fdbb:ed25519.txrTAWL9IguAA7a5HgMW19rXExGykFZ1EArMOnbK6GsIxlkidABa24GnRi95SjbJGD3JRikyO+Vu98noyY/3AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -255,11 +255,15 @@ grant admits less than it says and never more.
 | `ryeos init` and daemon start repair | the configured operator | absent: init is not a signed request |
 | `node reset authorization` | the signer of the offline request | the offline request digest |
 
-The node-policy `authorization` section sets the longest lifetime per class
-(`local_client`, `remote_node`, `remote_principal`) and `warn_before_secs`, in
-signed data. The shipped profiles allow 365, 90 and 30 days. A request that
-names no lifetime receives the class maximum; one above it is refused with
-`grant_lifetime_exceeds_policy` (HTTP 400), which names the maximum.
+The node-policy `authorization` section holds only `warn_before_secs`, in
+signed data. How long a grant may live is the issuing role's own limit,
+`issued_grant_lifetime_secs`: the largest value among the caller's roles that
+give the issuing capability (the shipped `full` role allows 365 days). A
+request that names no lifetime receives that limit; one above it is refused
+with `grant_lifetime_exceeds_policy` (HTTP 400), which names the limit and the
+role. A caller whose roles give the capability with no such limit is refused
+`issued_grant_lifetime_limit_missing`. A grant made through a token or a
+self-enrolment lasts the role's `lifetime_secs`.
 
 An expired grant authenticates nothing. The holder of its key, once its
 signature verifies, receives HTTP 401 `grant_expired` naming the cure; anyone
