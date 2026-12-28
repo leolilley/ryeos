@@ -586,6 +586,7 @@ config_schema:
     let worker = format!(
         r#"category: test
 version: "1.0.0"
+workload_profile: "worker:claude-code/portable"
 executor_id: "@subprocess"
 description: Joined external candidate structured-session fixture
 execution_protocol: protocol:ryeos/core/trusted_structured_session
