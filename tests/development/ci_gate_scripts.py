@@ -1081,7 +1081,7 @@ class WorkflowWiring(unittest.TestCase):
 
         jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
         job = jobs["process-scope-e2e"]
-        self.assertIn("[1, 2, 3, 4, 5, 6, 7]", job["strategy"]["matrix"]["shard"])
+        self.assertIn("[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]", job["strategy"]["matrix"]["shard"])
         steps = {step.get("name"): step for step in job["steps"]}
         matrix = steps["Handoff acceptance matrix cases of this shard (real isolation)"]
         self.assertIn("matrix.shard != 1 && matrix.shard != 7", matrix["if"])
