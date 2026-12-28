@@ -157,20 +157,18 @@ seconds:
   ryeosd::bundle_runtime: 1799.8
   ryeosd::capacity_rollover_e2e: 107.9
   ryeosd::claude_code_worker_follow_e2e: 645.1
-  ryeosd::compiled_service_handlers_guard: 0.2
+  ryeosd::external_adapter: 152.8
+  ryeosd::guards: 3.1
   ryeosd::directive_context: 1780.5
   ryeosd::directive_provider: 2845.6
   ryeosd::directive_runs: 4854.0
   ryeosd::epoch_cut_survival_e2e: 128.7
   ryeosd::execution_history_reset_scheduler_e2e: 271.2
-  ryeosd::external_adapter_restart_e2e: 6.8
   ryeosd::graph: 1595.4
   ryeosd::graph_crash_recovery_e2e: 487.3
-  ryeosd::install_boundary_guard: 2.9
   ryeosd::launch: 2092.4
   ryeosd::launch_thread_acts_e2e: 227.5
   ryeosd::launch_trust_scheduler_e2e: 60.0
-  ryeosd::leased_session_startup_e2e: 146.0
   ryeosd::node_misc: 6694.6
   ryeosd::project: 1154.6
   ryeosd::project_schedule_deploy_e2e: 125.4
