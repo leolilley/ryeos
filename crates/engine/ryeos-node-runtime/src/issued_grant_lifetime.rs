@@ -21,7 +21,7 @@ pub struct IssuedGrantLimit {
     pub role: String,
     /// How many live grants the holder may have issued at once: the largest
     /// `issued_grants_cap` among the roles that give it the capability, with
-    /// the role that carries it. `None` when no such role declares one.
+    /// the role that carries it. `None` when any such role declares none.
     pub grants_cap: Option<(u64, String)>,
 }
 
@@ -53,13 +53,19 @@ pub fn issued_grant_limit(
             })
         })
     };
-    let grants_cap = giving()
-        .filter_map(|role| {
-            role.limits
-                .get(ISSUED_GRANTS_CAP_LIMIT)
-                .map(|cap| (*cap, role.name.clone()))
-        })
-        .max_by_key(|(cap, _)| *cap);
+    // The best of the holder's roles: one that gives the capability with no
+    // cap leaves the holder uncapped; otherwise the largest cap among them.
+    let grants_cap = if giving().any(|role| !role.limits.contains_key(ISSUED_GRANTS_CAP_LIMIT)) {
+        None
+    } else {
+        giving()
+            .filter_map(|role| {
+                role.limits
+                    .get(ISSUED_GRANTS_CAP_LIMIT)
+                    .map(|cap| (*cap, role.name.clone()))
+            })
+            .max_by_key(|(cap, _)| *cap)
+    };
     giving()
         .filter_map(|role| {
             role.limits
