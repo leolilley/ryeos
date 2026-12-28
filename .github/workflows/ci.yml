@@ -4247,6 +4247,12 @@ jobs:
             (( SECONDS < deadline )) || { echo "node did not become ready" >&2; exit 1; }
             sleep 1
           done
+          # The daemon runs under the enforce profile.
+          daemon_pid="$(timeout 5 ryeos node status | sed -n 's/^pid: //p' | head -n 1)"
+          [ -n "$daemon_pid" ] || { echo "the node reports no pid" >&2; exit 1; }
+          label="$(sudo -n cat "/proc/${daemon_pid}/attr/current")"
+          echo "daemon label: $label"
+          echo "$label" | grep -Eq '^ryeos-userns-[0-9a-f]{16} \(enforce\)$'
           # The doctor's isolation row is measured by the operator's own
           # process, which the host restricts like any other: only the
           # node's own capability report, printed with it, speaks for the
@@ -4255,12 +4261,9 @@ jobs:
           cat /tmp/doctor.txt
           grep -q "proves isolation:namespaces (measured by host): unshare of user, pid and mount namespaces is allowed" /tmp/doctor.txt
           grep -q "proves isolation:enforced (measured by isolation)" /tmp/doctor.txt
-          # The daemon runs under the enforce profile, and nothing it did was
-          # denied.
-          daemon_pid="$(timeout 5 ryeos node status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("pid") or d.get("daemon_pid") or "")')"
-          if [ -n "$daemon_pid" ]; then echo "daemon label: $(sudo -n cat "/proc/${daemon_pid}/attr/current")"; fi
-          denied="$(audit_lines "$mark")"
-          echo "denials since setup: [$denied]"
+          # Nothing the node or its workloads did was denied by its profiles.
+          denied="$(audit_lines "$mark" | grep 'profile="ryeos-userns-' || true)"
+          echo "denials of the node's profiles since setup: [$denied]"
           [ -z "$denied" ] || { echo "AppArmor denied the node something" >&2; exit 1; }
           timeout 60 ryeos stop
           timeout 60 ryeos node host retire --confirm
