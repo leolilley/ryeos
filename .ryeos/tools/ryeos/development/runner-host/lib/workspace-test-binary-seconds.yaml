@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-26T10:17:14Z:61bcd6db454303f0061de6e92b65ccb9faedff3cccc397c4310f2bd5a5a42b71:ed25519.xSpkTAFLVJYwmhpnVPTIsujjM03yfNTDU0MGlV9SJ4neM/cb7ynjXqCxmytxlvDz+QrS3LL1j6AscXK2dHSPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T00:01:29Z:cbea32679739f136ae655fc56a9b21668c0bda9ff0df2daac29bd702e5ba7825:ed25519.7DxPUjWTtY06BOsXekLB7ik4/O7YRkiBTrvX3UwdhtgaBGFSC5iWz794EqezxvDUAjgBFiBefzlekV08hTC2AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from. Last refreshed from the eight shard logs
@@ -105,9 +105,7 @@ seconds:
   ryeos-modal-sandbox-lifecycle-adapter: 0.4
   ryeos-node: 6600.4
   ryeos-node-runtime: 6.1
-  ryeos-node-runtime::authority_act_writers_guard: 3.6
-  ryeos-node-runtime::authority_log_writers_guard: 0.5
-  ryeos-node-runtime::shipped_disclosure_guard: 0.1
+  ryeos-node-runtime::guards: 4.2
   ryeos-node::contracts: 15.5
   ryeos-parser-bins: 0.1
   ryeos-project-capture: 4.2
