@@ -254,6 +254,20 @@ jobs:
           # installer reads from bundles/ that is not tracked source).
           ./scripts/ci/pack-bundle-state.sh "$stage/bundle-state.tar.zst"
 
+          # The signed record of the staged ryeosd, made with the development
+          # key that signed the bundles, laid out as an install prefix holds it
+          # (share/ryeos/binaries.yaml) so the install only copies it.
+          record_prefix="$(mktemp -d)"
+          mkdir -p "$record_prefix/bin"
+          install -m755 "$stage/target/release/ryeosd" "$record_prefix/bin/ryeosd"
+          install -m600 .dev-keys/PUBLISHER_DEV.pem "$record_prefix/signing-key.pem"
+          record_fp="$(python3 -c 'import tomllib; print(tomllib.load(open("bundles/.ryeos/PUBLISHER_TRUST.toml", "rb"))["fingerprint"])')"
+          "$CARGO_TARGET_DIR/release/ryeos" binaries record --prefix "$record_prefix" \
+            --signing-key "$record_prefix/signing-key.pem" --fingerprint "$record_fp"
+          mkdir -p "$stage/share/ryeos"
+          install -m644 "$record_prefix/share/ryeos/binaries.yaml" "$stage/share/ryeos/binaries.yaml"
+          rm -rf "$record_prefix"
+
           (cd "$stage/target/release" && sha256sum -- *) > "$stage/binaries.sha256"
           jq -n --arg sha "$sha" --arg set "$BUNDLE_SET" --arg ref "$GITHUB_REF_NAME" \
             --arg run "$GITHUB_RUN_ID" --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -270,7 +284,7 @@ jobs:
           cat "$stage/manifest.json"
 
           tar -C "$stage" --zstd -cf "$RUNNER_TEMP/node-out/$name.tar.zst" \
-            manifest.json target bundle-state.tar.zst
+            manifest.json target share bundle-state.tar.zst
           ls -l "$RUNNER_TEMP/node-out"
           {
             echo "name=$name"

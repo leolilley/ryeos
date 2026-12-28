@@ -16,6 +16,7 @@ item_handler!(run_node_operator_rotate_item, sync crate::lifecycle_key_rotation:
 item_handler!(run_node_authoring_rotate_item, sync crate::lifecycle_key_rotation::run_authoring);
 item_handler!(run_bundle_resign_item, sync crate::lifecycle_bundle_resign::run);
 item_handler!(run_binaries_record_item, sync crate::lifecycle_binaries_record::run);
+item_handler!(run_binaries_verify_item, sync crate::lifecycle_binaries_verify::run);
 
 /// `bundle seal`'s settings: the owner label a trust document takes when the
 /// command names none.

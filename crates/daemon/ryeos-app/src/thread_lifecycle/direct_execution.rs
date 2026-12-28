@@ -2141,6 +2141,9 @@ impl PreparedItemPlan {
                         &selected_resources,
                         resource_owner_kind,
                         resource_owner_coordinate,
+                        // Not shown to run off the async runtime, so a full
+                        // delegation refuses this launch at once.
+                        crate::execution_resources::CapacityWaitSite::Immediate,
                     )?;
                     prepared_scope
                         .as_ref()
@@ -4398,6 +4401,8 @@ pub fn spawn_item(
         &selected_resources,
         "thread",
         thread_id,
+        // `spawn_item` is entered only inside `spawn_blocking`.
+        crate::execution_resources::CapacityWaitSite::Blocking,
     )
     .map_err(SpawnItemFailure::before_contact)?;
     let spawned_result = match (

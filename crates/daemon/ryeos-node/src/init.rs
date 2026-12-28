@@ -4272,7 +4272,7 @@ use ryeos_bundle::plan::{BundlePlanMode, BundleSource, PlanInput, build_plan};
 
 /// Decode the hardcoded official publisher public key into a `PublicKey`,
 /// guaranteeing the fingerprint matches [`OFFICIAL_PUBLISHER_FP`].
-fn decode_official_publisher_pubkey() -> Result<PublicKey> {
+pub(crate) fn decode_official_publisher_pubkey() -> Result<PublicKey> {
     let vk = PublicKey::from_raw(
         lillux::crypto::KeyAlgorithm::Ed25519,
         &OFFICIAL_PUBLISHER_PUBKEY,

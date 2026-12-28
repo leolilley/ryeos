@@ -23,6 +23,7 @@ pub mod maintenance;
 pub mod native_capacity;
 pub mod object_closure;
 pub mod persistent_sessions;
+pub mod process_scopes;
 pub mod provider_environment;
 pub mod public_routes;
 pub mod publication;

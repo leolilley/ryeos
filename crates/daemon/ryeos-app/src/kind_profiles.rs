@@ -287,6 +287,7 @@ mod tests {
             interrupt: interrupt.to_string(),
             followup: followup.to_string(),
             decline: "none".to_string(),
+            decline_max_chars: None,
         }
     }
 
