@@ -194,9 +194,9 @@ impl FastFixtureProfile {
     pub(super) fn exact_bundles(self) -> Result<Vec<String>> {
         let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         match self {
-            Self::Core => Ok(owned(&["core"])),
-            Self::CoreScheduling => Ok(owned(&["core", "scheduling"])),
-            Self::CoreKnowledge => Ok(owned(&["core", "knowledge"])),
+            Self::Core => Ok(owned(&["core", "node-profiles"])),
+            Self::CoreScheduling => Ok(owned(&["core", "node-profiles", "scheduling"])),
+            Self::CoreKnowledge => Ok(owned(&["core", "knowledge", "node-profiles"])),
             Self::Standard
             | Self::StandardLocal
             | Self::StandardCentralAuth
@@ -855,6 +855,9 @@ pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join("core.yaml"), signed)?;
     admit_fixture_bundle(state_path, "core", &abs, &fixture.node)?;
+    // Every shipped profile selects the data-only `node-profiles` member
+    // right after Core, so its record is registered with Core's.
+    register_bundle_record(state_path, fixture, "node-profiles")?;
     Ok(())
 }
 
