@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-26T10:17:14Z:61bcd6db454303f0061de6e92b65ccb9faedff3cccc397c4310f2bd5a5a42b71:ed25519.xSpkTAFLVJYwmhpnVPTIsujjM03yfNTDU0MGlV9SJ4neM/cb7ynjXqCxmytxlvDz+QrS3LL1j6AscXK2dHSPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T01:16:40Z:b0b694601aca2c76d308c34e0497dc34521713c83fa133d4a7b1df00204f9a5a:ed25519.VMULmqtwa6aNQHVI23tTxSzXjX15pdBF/GLsU0uceNzOkImCiDf6c8sqSVBCrCRFbOZ8NkPB4p+2e4G2EOoPDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from. Last refreshed from the eight shard logs
@@ -11,9 +11,8 @@ seconds:
   lillux::attachment_mapping_floor: 0.0
   lillux::attachment_process: 2.1
   lillux::command_piped_stdio: 0.6
-  lillux::elf_linkage: 0.1
   lillux::exec_inherits_no_secrets: 0.1
-  lillux::library_search: 0.0
+  lillux::linkage: 0.1
   lillux::poll_wakeups: 2.5
   lillux::process_non_dumpable: 0.0
   lillux::process_primitives: 25.7
