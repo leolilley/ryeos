@@ -160,6 +160,31 @@ impl NodePolicyTable {
     }
 }
 
+/// The one rule for which absent sections refuse a generation: among the
+/// `candidates` a release names, those `held` does not hold and that are
+/// mandatory under `table`. A section the table registers with a value for its
+/// own absence is optional; one the table does not register is mandatory,
+/// since only a release that registers a section can say its absence is
+/// harmless. The loader judges the generation against its own table's names
+/// with this, and a consumer's update judges a shipped profile's names with
+/// it, so both refuse the same absence the same way.
+pub fn mandatory_sections_absent<'a>(
+    table: &NodePolicyTable,
+    candidates: impl IntoIterator<Item = &'a str>,
+    held: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    candidates
+        .into_iter()
+        .filter(|name| !held(name))
+        .filter(|name| {
+            table
+                .get(name)
+                .is_none_or(|section| section.when_absent().is_none())
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 impl Default for NodePolicyTable {
     fn default() -> Self {
         Self::new()
