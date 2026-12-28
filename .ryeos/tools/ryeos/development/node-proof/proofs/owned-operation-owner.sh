@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-28T14:32:19Z:540f1f56cc6622d15a656cd89e9372a0646718096c76c0800e745140656a8590:ed25519.GoqI5HmyWhrIhpsRxUijsuYFzEgLA9Egi2hppQGTxobCM74H/QkdWJEFVdcbNOzwRVbTy1k7ieqSD/Yth7YQAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T16:30:19Z:ceb6c59b444cc9c408dfd49dc4d8d3b82edc17fbf9d54d447ace9dc23f612ee1:ed25519.zovY6Q51Zoerkh6hluAwf6zIZOzAzYAzkWd/ra1eJ7lX8Z2mYJ+DSWWR5NgRU4QRh3qhHEzHNyceMAWCkuKaCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -161,7 +161,31 @@ for service in \
 
     # (i) the holder holds only this capability.
     make_key "$holder"
-    admit_member "$holder" "$cap"
+    # admit_member's steps run past a failure here, so the claim's answer
+    # says whether the holder was admitted.
+    admit_member "$holder" "$cap" 2>"$work/$holder.admit.err" || true
+    if ! python3 -I -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("fingerprint") else 1)' \
+        "$work/$holder.claim.json" 2>/dev/null; then
+        # An exact-grant capability is not reached by the operator's wildcard,
+        # so the operator cannot mint a token passing it on: no holder exists
+        # to judge, and only the outsider and the operator are judged.
+        if [[ " $exact_grant_services " == *" $service "* ]]; then
+            gap "(i)-(iii) $service: no holder can be admitted, since the operator cannot pass on an exact-grant capability: $(tail -c 240 "$work/$holder.admit.err")"
+            got="$(call outsider "$service" "$(input_for "$service" "$holder")")"
+            code="$(code_of "$got")"
+            [[ "$code" == missing_required_capability ]] \
+                && pass "(ii) $service: the outsider is refused missing_required_capability: ${got:0:240}" \
+                || fail_check "(ii) $service: the outsider got '${got:0:400}', want missing_required_capability"
+            got="$(call operator "$service" "$(input_for "$service" "$holder")")"
+            code="$(code_of "$got")"
+            [[ "$code" == missing_required_capability ]] \
+                && pass "(iv) $service: the service declares exact_grant, so the operator's wildcard does not reach it: ${got:0:240}" \
+                || fail_check "(iv) $service: the operator got '${got:0:400}', want missing_required_capability"
+            continue
+        fi
+        fail_check "(i) $service: the holder could not be admitted: $(tail -c 400 "$work/$holder.admit.err")"
+        continue
+    fi
     got="$(call "$holder" "$service" "$(input_for "$service" "$holder")")"
     code="$(code_of "$got")"
     note "(i) holder answer: ${got:0:400}"
