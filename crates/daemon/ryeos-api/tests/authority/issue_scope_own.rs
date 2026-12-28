@@ -152,3 +152,44 @@ async fn at_scope_any_a_grant_is_issued_for_another_identity() {
     authorize(&state, &stranger).await.unwrap();
     assert!(grant_exists(&state, &stranger));
 }
+
+/// No issuing service takes a record from the request: one that arrives with
+/// a record naming the stranger as the caller's own key is refused as an
+/// unknown field and writes nothing, and the same request without it is
+/// judged on the node's stored record alone, which does not list the stranger.
+#[tokio::test]
+async fn a_carried_record_is_never_trusted_the_stored_one_decides() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, state, _added) = node_with("own");
+    let stranger = Ed25519SigningKey::from_seed(&[63; 32]);
+    let owner = caller(&state);
+    let carried = json!({
+        "principal": format!("fp:{}", bare(&owner)),
+        "events": [{"kind": "add_key", "subject": format!("fp:{}", bare(&stranger))}],
+    });
+    for service in ["identity.authorize-key"] {
+        let refused = test_state::call_endpoint(
+            service,
+            json!({
+                "public_key": base64::engine::general_purpose::STANDARD
+                    .encode(stranger.public_key().raw_bytes()),
+                "label": "carried",
+                "scopes": [HELD],
+                "record": carried,
+            }),
+            call(&state),
+            state.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("unknown field"),
+            "{service}: {refused:#}"
+        );
+        assert!(!grant_exists(&state, &stranger));
+    }
+    // Without the carried record the stored one decides, and it does not list
+    // the stranger.
+    authorize(&state, &stranger).await.unwrap_err();
+    assert!(!grant_exists(&state, &stranger));
+}
