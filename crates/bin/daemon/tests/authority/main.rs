@@ -30,6 +30,7 @@ mod remote_offline_operation_delivery_e2e;
 #[path = "../common/remote_pair.rs"]
 mod remote_pair;
 mod remote_principal_operator_key_e2e;
+mod remote_worker_child_result_e2e;
 mod remote_worker_run_discovery;
 mod remote_worker_run_refusals_e2e;
 mod remote_worker_stub;

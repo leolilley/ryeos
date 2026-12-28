@@ -537,6 +537,9 @@ authority = true
 
 [tests.remote_sync_table_e2e]
 
+[tests.remote_worker_child_result_e2e]
+authority = true
+
 [tests.remote_worker_run_refusals_e2e]
 authority = true
 

@@ -8,6 +8,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use serde_json::Value;
+
+use super::remote_delegation_e2e::Pair;
+use super::remote_worker_run_refusals_e2e::write_signed;
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::runtime_db::NewCredentialProfile;
 use ryeos_app::state_store::NodeIdentitySigner;
@@ -202,4 +206,98 @@ fn plant_stub_environment(state_path: &Path, fixture: &FastFixture) -> Result<()
         &bundle_root,
         fixture,
     )
+}
+
+pub async fn hosted_status(pair: &Pair) -> Result<Value> {
+    let body = json!({
+        "item_ref": "service:node/status",
+        "ref_bindings": {},
+        "parameters": {},
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    });
+    let bytes = serde_json::to_vec(&body)?;
+    let mut request = pair
+        .http
+        .post(format!("http://{}/execute", pair.hosted.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in common::build_signed_headers_for_bytes(
+        &super::remote_delegation_e2e::hosted_operator_key(),
+        &pair.hosted_fixture.node,
+        "POST",
+        "/execute",
+        &bytes,
+    ) {
+        request = request.header(name, value);
+    }
+    Ok(request.send().await?.json().await?)
+}
+
+/// The shipped workflow graph's shape over the stub worker: one bounded turn,
+/// then the signed return naming that turn's terminal thread.
+pub fn stub_workflow_graph() -> String {
+    format!(
+        r#"category: ryeos/development
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.worker_execution.claude-code/bounded-turn
+      - ryeos.execute.config.claude-code-stub-environment-fixture/environments/trusted-lane
+      - ryeos.runtime.dedicated_session.start
+      - ryeos.runtime.dedicated_session.command
+      - ryeos.runtime.dedicated_session.terminate
+config:
+  start: run
+  max_steps: 2
+  on_error: fail
+  nodes:
+    run:
+      node_type: action
+      effects: live
+      cache_result: false
+      follow: true
+      action:
+        item_id: {item}
+        ref_bindings:
+          environment: {environment}
+        product_selections: "${{inputs.target_product_selections}}"
+        params:
+          goal: "${{inputs.goal}}"
+          credential_profile_id: "${{inputs.credential_profile_id}}"
+      assign:
+        candidate_terminal_thread_id: "${{dispatch.child_thread_id}}"
+      next: {{type: unconditional, to: done}}
+    done:
+      node_type: return
+      output:
+        schema: ryeos.remote_worker_workflow_graph_result.v1
+        candidate_terminal_thread_id: "${{state.candidate_terminal_thread_id}}"
+"#,
+        item = remote_worker_stub::TURN_ITEM,
+        environment = remote_worker_stub::ENVIRONMENT_REF,
+    )
+}
+
+pub fn plant_project(project: &Path, fs_mode: &Value, net_mode: &Value) -> Result<()> {
+    let publisher = common::fast_fixture::publisher_signing_key();
+    let ai = project.join(".ryeos");
+    std::fs::create_dir_all(&ai)?;
+    std::fs::write(ai.join("manifest.yaml"), "name: remote-worker-run\n")?;
+    let config = format!(
+        "category: development/ryeos\nschema: ryeos.remote_worker_workflow.v3\ndriver: graph:ryeos/development/remote-worker\ntarget_requirements:\n  process_control: ordinary_subprocess\n  cleanup_authority: not_required\n  filesystem_mode: {fs_mode}\n  network_mode: {net_mode}\nref_bindings: {{}}\nparameters:\n  goal: \"${{inputs.task}}\"\n  credential_profile_id: \"${{inputs.credential_profile_id}}\"\n  target_product_selections: \"${{inputs.target_product_selections}}\"\n"
+    );
+    write_signed(
+        &ai.join("config/development/ryeos/remote-worker.yaml"),
+        &config,
+        &publisher,
+    )?;
+    write_signed(
+        &ai.join("graphs/ryeos/development/remote-worker.yaml"),
+        &stub_workflow_graph(),
+        &publisher,
+    )?;
+    Ok(())
 }
