@@ -8,9 +8,7 @@ use lillux::library_search::{
     HostFile, LibraryVerdict, LoaderConfig, LoaderHost, MissingKind, parse_loader_cache,
 };
 
-#[path = "support/elf_builder.rs"]
-mod elf_builder;
-use elf_builder::Builder;
+use crate::elf_builder::Builder;
 
 struct Owned(Vec<u8>);
 

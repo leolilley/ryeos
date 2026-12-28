@@ -3,9 +3,7 @@
 
 use lillux::elf_linkage::{ElfLinkage, MAX_NEEDED, read_linkage};
 
-#[path = "support/elf_builder.rs"]
-mod elf_builder;
-use elf_builder::Builder;
+use crate::elf_builder::Builder;
 
 #[test]
 fn a_dynamic_program_reads_its_interpreter_libraries_and_paths() {
