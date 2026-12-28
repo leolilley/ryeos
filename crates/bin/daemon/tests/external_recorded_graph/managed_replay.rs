@@ -106,7 +106,7 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
         ][pass];
         let (status, accepted) = tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            harness.post_json("/execute", json!({
+            harness.post_json("/execute/launch", json!({
                 "launch_id": launch_id,
                 "item_ref": "graph:test/recorded-producer",
                 "ref_bindings": {}, "project_path": project.path(), "parameters": {},
