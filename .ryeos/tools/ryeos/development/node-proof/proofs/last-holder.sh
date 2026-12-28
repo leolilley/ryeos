@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-28T20:51:43Z:c7bdedb7a14c536bac66017214ba8299077999c89fcd126fb6c4ce77f0a52803:ed25519.lvuKrmMA3TG87fKZe7xhxfuYVF3IP7V8vPP8D8PixhWDAwRp7Bp04sL/sQ5xYwwIHqAKw/W5zlho7gmgmJfDCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T22:18:12Z:89a9831a5e7563e358dac23a8a0c6b72cb8a67c5ec0b604e631d25a1cbe7f7c9:ed25519.the/NvLAl85FMsRphzZVXwtWj49uDKJ3qaSYdQnDXOew/N0Pip9/oRKTaKaTNX9n1D+kUx52J2/PlZEomV9iDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -135,14 +135,20 @@ expect_refusal() {
     fi
 }
 
-# Setup: role `member` gives role-change only, logged by the operator's
-# signed edit at a restart; `holder` is admitted with it.
-member_role "$role_change"
+# Setup: `holder` is admitted with role `member`, then the operator's signed
+# edit of the role, logged at a restart, makes it give role-change only. A
+# token cannot pass a stopped-node capability on, so the role carries it:
+# the node reads the role live.
+member_role "ryeos.execute.service.node/status"
 stopped true || exit 1
 make_key holder
 admit_member holder "ryeos.execute.service.node/status" \
     || { note "FAIL admitting the holder: $(tail -c 400 "$work/holder.claim.json" 2>/dev/null)"; exit 1; }
 holder_fp="$(openssl pkey -in "$work/holder.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | sha256sum | cut -c1-64)"
+[[ -n "$(read_root "$app_root/.ryeos/node/auth/authorized_keys/$holder_fp.toml" 2>/dev/null)" ]] \
+    || { note "FAIL no grant for the holder after its claim"; exit 1; }
+member_role "$role_change"
+stopped true || exit 1
 note "holder: $holder_fp, role member ($role_change)"
 
 # 1. The last issuer ending its own grant.
