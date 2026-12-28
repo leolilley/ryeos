@@ -330,12 +330,15 @@ pub fn write_guest_runtime_sources(
         bundle_root,
         "config/fixtures/guest_runtime_recipe.yaml",
         identity,
-        &guest_runtime_recipe(
-            guest_runtime_manifest_hash,
-            required_claims,
-            product,
-            with_slot_consumer,
-        ),
+        &if with_slot_consumer {
+            guest_runtime_recipe_source_with_slot_consumer(
+                guest_runtime_manifest_hash,
+                required_claims,
+                product,
+            )
+        } else {
+            guest_runtime_recipe_source(guest_runtime_manifest_hash, required_claims, product)
+        },
     );
     if with_slot_consumer {
         write_signed(
