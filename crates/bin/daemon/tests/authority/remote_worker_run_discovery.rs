@@ -195,6 +195,7 @@ async fn x7_discovery() -> Result<()> {
                         })
                         .collect();
                     let start = causes.len().saturating_sub(25);
+                    let _ = std::fs::create_dir_all(target.path().join(".ryeos"));
                     if let Ok((lc, lb)) = pair
                         .hosted
                         .post_execute(
