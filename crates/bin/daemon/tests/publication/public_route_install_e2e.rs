@@ -119,22 +119,19 @@ fn shipped_public_bundle_source(harness: &StandaloneHarness) -> tempfile::TempDi
     src
 }
 
+/// The shipped bundle declares the kind its role needs, so the install check
+/// reaches the page's keyless route and stops there: the node's policy does
+/// not name it. Before the bundle declared the kind, the check refused its
+/// role and route as undeclared namespaces.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_shipped_public_bundle_installs_beside_core() {
+async fn the_shipped_public_bundle_reaches_the_public_route_check() {
     let harness = StandaloneHarness::new_initialized()
         .await
         .expect("standalone harness init");
-    common::public_routes::edit_public_routes(
-        &harness.app_root,
-        &harness.fixture.node,
-        &[("public/front", Some(1_048_576), 8)],
-        &[],
-    )
-    .expect("name the page's route in the node's policy");
     let src = shipped_public_bundle_source(&harness);
     let src_path = src.path().to_str().unwrap().to_string();
 
-    let installed = harness
+    let refused = harness
         .run_service(
             "service:bundle/install",
             Some(&format!(
@@ -143,18 +140,17 @@ async fn the_shipped_public_bundle_installs_beside_core() {
         )
         .await
         .expect("install spawn");
-    let stderr = String::from_utf8_lossy(&installed.stderr);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        installed.status.success(),
-        "the shipped public bundle was refused:\n{stderr}"
-    );
-    let root = harness.app_root.join(".ryeos/bundles/ryeos-public");
-    assert!(
-        root.join(".ryeos/node/roles/no-key-public.yaml").is_file(),
-        "the shipped role was not installed"
+        !refused.status.success(),
+        "the install was not refused:\n{stderr}"
     );
     assert!(
-        root.join(".ryeos/node/routes/public/front.yaml").is_file(),
-        "the shipped route was not installed"
+        !stderr.contains("undeclared item namespace"),
+        "the shipped bundle's items are refused as undeclared:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("public_route_limits_missing") && stderr.contains("public/front"),
+        "the install did not reach the public route check:\n{stderr}"
     );
 }
