@@ -226,8 +226,11 @@ async fn x7_discovery() -> Result<()> {
                                 .await
                             {
                                 log.push(format!(
-                                    "  hosted thread {id} {gc} {}",
-                                    gb.to_string().chars().take(1500).collect::<String>()
+                                    "  hosted thread {id} {gc} item={} authority={}",
+                                    gb.pointer("/result/thread/item_ref")
+                                        .unwrap_or(&Value::Null),
+                                    gb.pointer("/result/thread/project_authority")
+                                        .unwrap_or(&Value::Null)
                                 ));
                             }
                         }
