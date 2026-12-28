@@ -242,6 +242,43 @@ product_relationships:
     source
 }
 
+/// The product-slot tool the second relationship names as consumer: one
+/// pinned tree of its own and one product slot on the guest product, through
+/// the guest recipe's slot relationship.
+pub fn product_slot_reader_tool_source(own_tree_manifest_hash: &str) -> String {
+    format!(
+        r#"category: test
+name: product-slot-reader
+version: "1.0.0"
+description: Reads the guest product the node binds into its slot
+executor_id: "@subprocess"
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: node_policy
+network_authority: isolated
+external_content:
+  - id: own
+    kind: tree
+    mode: pinned
+    digest: {own_tree_manifest_hash}
+    mount_root: execution_runtime
+    mount: slot-reader/own
+external_product_slots:
+  - id: {GUEST_RUNTIME_SLOT_ID}
+    relationship_ref: config:fixtures/guest_runtime_recipe
+    relationship: {GUEST_RUNTIME_SLOT_RELATIONSHIP}
+    kind: tree
+    mount_root: execution_runtime
+    mount: slot-reader/guest
+config:
+  command: /bin/true
+  args: []
+  env: {{}}
+  timeout_secs: 30
+"#
+    )
+}
+
 /// Write the guest-runtime recipe, policy and verifier into a signed authoring
 /// bundle, before its node starts, for a guest runtime stored as `product`.
 /// `required_claims` is the relationship's selection and must be a sorted
@@ -300,6 +337,14 @@ pub fn write_guest_runtime_sources(
             with_slot_consumer,
         ),
     );
+    if with_slot_consumer {
+        write_signed(
+            bundle_root,
+            "tools/test/product-slot-reader.yaml",
+            identity,
+            &product_slot_reader_tool_source(verifier_runtime_manifest_hash),
+        );
+    }
     write_signed(
         bundle_root,
         "config/fixtures/guest-runtime-qualification.yaml",
