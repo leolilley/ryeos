@@ -54,10 +54,14 @@ export PATH="$tmp/host:$PATH"
 version=1.2.3
 node="ryeos-node-${version}-x86_64-unknown-linux-gnu"
 bundles="ryeos-bundles-${version}-x86_64"
-mkdir -p "$tmp/src/$node/bin" "$tmp/src/$node/share/ryeos" "$tmp/src/$bundles/.ryeos/node" "$tmp/release"
+mkdir -p "$tmp/src/$node/bin" "$tmp/src/$node/share/ryeos" "$tmp/src/$node/controller/bin" "$tmp/src/$node/controller/share/ryeos" "$tmp/src/$bundles/.ryeos/node" "$tmp/release"
 printf '#!/bin/sh\necho ryeos\n' > "$tmp/src/$node/bin/ryeos"
 printf '#!/bin/sh\necho ryeosd\n' > "$tmp/src/$node/bin/ryeosd"
 printf 'record\n' > "$tmp/src/$node/share/ryeos/binaries.yaml"
+# The release's node archive also carries the controller image's daemon and its
+# record; a host installs neither.
+printf '#!/bin/sh\necho controller\n' > "$tmp/src/$node/controller/bin/ryeosd"
+printf 'controller record\n' > "$tmp/src/$node/controller/share/ryeos/binaries.yaml"
 printf 'schema: 1\n' > "$tmp/src/$bundles/.ryeos/node/marker.yaml"
 tar -czf "$tmp/release/$node.tar.gz" -C "$tmp/src" "$node"
 tar -czf "$tmp/release/$bundles.tar.gz" -C "$tmp/src" "$bundles"
@@ -94,6 +98,8 @@ cmp <(block "$root/.ryeos/tools/ryeos/development/release-manifest/lib/release-m
 "$installer" --version "$version" --prefix "$tmp/prefix" --base-url "file://$tmp/release" "${rh[@]}" > "$tmp/out.log"
 [[ "$(stat -c %a "$tmp/prefix/bin/ryeos")" == 755 && "$(stat -c %a "$tmp/prefix/bin/ryeosd")" == 755 ]]
 [[ -f "$tmp/prefix/share/ryeos/.ryeos/node/marker.yaml" ]]
+[[ ! -e "$tmp/prefix/controller" && ! -e "$tmp/prefix/share/ryeos/controller" && ! -e "$tmp/prefix/bin/controller" ]]
+[[ "$(cat "$tmp/prefix/bin/ryeosd")" != *controller* ]]
 [[ "$(cat "$tmp/prefix/share/ryeos/binaries.yaml")" == record && "$(stat -c %a "$tmp/prefix/share/ryeos/binaries.yaml")" == 644 ]]
 [[ "$(stat -c %a "$tmp/prefix/share/ryeos/.ryeos/node/marker.yaml")" == 644 ]]
 grep -Fq "init --non-interactive --confirm-plan --source $tmp/prefix/share/ryeos --node-profile standard" "$tmp/out.log"

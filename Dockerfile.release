@@ -595,6 +595,10 @@ COPY --from=published /workload-out/ /
 # resolves it. The archive is produced from the same compiled pair that
 # the standard image copies, never from a second build.
 FROM standard-pair AS node-binaries-package
+# The remote-authoring controller image is built from released bytes with no
+# signing key, so the release carries its daemon, with its own record, under
+# `controller/` in this archive.
+COPY --from=controller-pair /build/target/hosted-controller/ryeosd /controller-stage/ryeosd
 ARG VERSION
 ARG SOURCE_DATE_EPOCH
 ARG VCS_REF=unknown
@@ -620,6 +624,13 @@ RUN --mount=type=secret,id=publisher-key,required=true \
       --signing-key /run/secrets/publisher-key \
       --fingerprint "$publisher_fp" && \
     test -s "/node-stage/$name/share/ryeos/binaries.yaml" && \
+    mkdir -p "/node-stage/$name/controller/bin" && \
+    install -m 0755 /controller-stage/ryeosd "/node-stage/$name/controller/bin/ryeosd" && \
+    /build/target/standard/ryeos binaries record \
+      --prefix "/node-stage/$name/controller" \
+      --signing-key /run/secrets/publisher-key \
+      --fingerprint "$publisher_fp" && \
+    test -s "/node-stage/$name/controller/share/ryeos/binaries.yaml" && \
     tar -C /node-stage --sort=name --mtime="@${SOURCE_DATE_EPOCH}" \
       --owner=0 --group=0 --numeric-owner -cf - "$name" \
       | gzip -n -9 > "/node-out/${name}.tar.gz" && \
@@ -641,6 +652,8 @@ RUN name="ryeos-node-${VERSION}-x86_64-unknown-linux-gnu" && \
     mkdir /verify && tar -C /verify -xzf "/node-out/${name}.tar.gz" && \
     test "$("/verify/$name/bin/ryeosd" build-info --revision)" = "$VCS_REF" && \
     test -s "/verify/$name/share/ryeos/binaries.yaml" && \
+    test -s "/verify/$name/controller/share/ryeos/binaries.yaml" && \
+    test -x "/verify/$name/controller/bin/ryeosd" && \
     "/verify/$name/bin/ryeos" --version >/dev/null
 
 FROM scratch AS node-binaries-artifact
@@ -1196,9 +1209,11 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # The remote-authoring controller built from the already-published, officially
 # signed release bundles. The build context `released-bundles` is a directory
 # laid out as `.ryeos` plus one directory per controller bundle. This stage chain
-# never runs the publication step and holds no publisher key: only the node
-# binaries are compiled here, from the tagged source and lockfile, with the
-# controller's exact native features. The bundles are the released bytes.
+# never runs the publication step and holds no publisher key. The bundles are
+# the released bytes, and so is the daemon: the build context `released-node`
+# holds the release's own `ryeosd` and its record, checked before the build.
+# Only `ryeos` and the core tools are compiled here, from the tagged source and
+# lockfile, with the controller's exact native features.
 FROM rust:1.95-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS controller-release-binaries
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 RUN set -e; \
@@ -1236,26 +1251,33 @@ RUN --mount=type=cache,id=ryeos-release-cargo-registry,target=/usr/local/cargo/r
     source scripts/pkg/bundle-sets.sh && \
     source scripts/pkg/composition-features.sh && \
     features=() && \
-    for package in ryeosd ryeos-cli; do \
-      selected="$(ryeos_bundle_set_cargo_features hosted-controller "$package")" || exit 1; \
-      if [ -n "$selected" ]; then features+=("$selected"); fi; \
-    done && \
+    selected="$(ryeos_bundle_set_cargo_features hosted-controller ryeos-cli)" || exit 1 && \
+    if [ -n "$selected" ]; then features+=("$selected"); fi && \
     case "$BUNDLE_BUILD_PROFILE" in \
-      release) ;; \
-      latency-profiling) features+=(ryeosd/latency-profiling) ;; \
+      release|latency-profiling) ;; \
       *) exit 2 ;; \
     esac && \
-    ryeos_build_daemon_pair hosted-controller-pair && \
+    mapfile -t cli_args < <(ryeos_pair_feature_args ryeos-cli) && \
+    echo "hosted-controller-pair: cargo build -p ryeos-cli ${cli_args[*]:-<no features>}" && \
+    RYEOS_EXACT_BUILD_PROVENANCE=1 CARGO_TARGET_DIR=/build/target-cache \
+    cargo build --release --locked --no-default-features -p ryeos-cli "${cli_args[@]}" && \
     RYEOS_EXACT_BUILD_PROVENANCE=1 CARGO_TARGET_DIR=/build/target-cache \
     cargo build --release --locked -p ryeos-core-tools && \
     mkdir -p /build/target/hosted-controller && \
-    cp /build/target-cache/release/ryeosd /build/target/hosted-controller/ryeosd && \
-    ryeos_assert_compiled_features hosted-controller-pair /build/target/hosted-controller/ryeosd && \
     cp /build/target-cache/release/ryeos /build/target/hosted-controller/ryeos && \
     cp /build/target-cache/release/ryeos-core-tools /build/target/hosted-controller/ryeos-core-tools
 
+# The release's own daemon and record, checked here with the `ryeos` just
+# built, under the official publisher's key alone, before either reaches the
+# image: the record must be signed by that key and name the daemon's digest.
+COPY --from=released-node / /released-node/
+RUN test -f /released-node/bin/ryeosd && test ! -L /released-node/bin/ryeosd && \
+    test -f /released-node/share/ryeos/binaries.yaml && test ! -L /released-node/share/ryeos/binaries.yaml && \
+    /build/target/hosted-controller/ryeos binaries verify --prefix /released-node
+
 FROM workflow-runtime AS ryeos-hosted-controller-released
-COPY --from=controller-release-binaries /build/target/hosted-controller/ryeosd /usr/local/bin/ryeosd
+COPY --from=controller-release-binaries /released-node/bin/ryeosd /usr/local/bin/ryeosd
+COPY --from=controller-release-binaries /released-node/share/ryeos/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=controller-release-binaries /build/target/hosted-controller/ryeos /usr/local/bin/ryeos
 COPY --from=controller-release-binaries /build/target/hosted-controller/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=released-bundles / /opt/ryeos/

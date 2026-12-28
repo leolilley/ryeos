@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-28T06:55:24Z:3f280d37932bd68b85eb825253dd9225b4e99582b6f2afd95f22193ef930affb:ed25519.xqRYx/91yVWq7x0EAnXLifGPvtF7wTAY5x3JQXNHARMTOs4XX2aLwi4X/JaFocWCI/fHUFVnFZ1JQ8tsGPNsBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-28T08:06:01Z:6801947ac19cecd52d0a7cf02bbab3e24e1701839143d9d5ea8601f2695c3192:ed25519.YJl4uSlxEI7QGijHy6BRy2ghhvBse5yCcFgcgdF749Z50YughKisso5Ezevz+LVKjJO5Hx8TIXVND7pzRI99BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -118,6 +118,10 @@ those stages and their exact retained evidence during operational integration.
   `ryeosd` (`ryeos binaries record`, run in that stage with the publisher key
   that signed the bundles); the build fails without it and `ryeos-install.sh`
   copies it beside the bundles.
+  Under `controller/` it also holds the hosted-controller `ryeosd` and its own
+  record, recorded in the same stage: `build-controller-from-release` takes both
+  from the release, never compiling `ryeosd`, and verifies the record with
+  `ryeos binaries verify` before they enter the image.
 - One release uses one BuildKit Bake solve. Its internal, non-installable
   `release-artifacts` publication set compiles and signs the union required by
   the native archive and all release images exactly once. The archive,
