@@ -931,10 +931,21 @@ fn read_launch_failure_in(
     directory: &PinnedDirectory,
     binding_digest: &str,
 ) -> Result<Option<HostLaunchFailure>> {
+    read_launch_failure_owned_by(directory, binding_digest, 0)
+}
+
+/// [`read_launch_failure_in`] for a record owned by `owner`: a launcher's record
+/// is always the administrator's (0), and tests that cannot be the administrator
+/// name their own account.
+fn read_launch_failure_owned_by(
+    directory: &PinnedDirectory,
+    binding_digest: &str,
+    owner: u32,
+) -> Result<Option<HostLaunchFailure>> {
     let Some(file) = directory.open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)? else {
         return Ok(None);
     };
-    file.require_owner(0)?;
+    file.require_owner(owner)?;
     // An empty record is what a launch that has not failed leaves; anything else
     // that does not parse below is an invalid record, never a pass.
     if file.observation()?.size() == 0 {

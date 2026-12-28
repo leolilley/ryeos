@@ -9,6 +9,13 @@ fn failure_document(error: &str) -> HostLaunchFailure {
     launch_failure_document(&"a".repeat(64), "2026-12-28T00:00:00Z", error)
 }
 
+fn read_owned(
+    directory: &PinnedDirectory,
+    binding_digest: &str,
+) -> Result<Option<HostLaunchFailure>> {
+    read_launch_failure_owned_by(directory, binding_digest, unsafe { libc::geteuid() })
+}
+
 fn open_test_slot(directory: &PinnedDirectory) -> crate::launch_failure_slot::FailureSlot {
     let owner = unsafe { libc::geteuid() };
     FailureSlot::open_owned_by(directory, OsStr::new(LAUNCH_FAILURE), owner).unwrap()
@@ -19,16 +26,10 @@ fn a_failure_recorded_through_the_open_slot_is_read_back() {
     let tmp = tempfile::tempdir().unwrap();
     let directory = PinnedDirectory::open(tmp.path()).unwrap().unwrap();
     let slot = open_test_slot(&directory);
-    assert!(
-        read_launch_failure_in(&directory, &"a".repeat(64))
-            .unwrap()
-            .is_none()
-    );
+    assert!(read_owned(&directory, &"a".repeat(64)).unwrap().is_none());
     slot.record(&failure_document("exec failed after the drop"))
         .unwrap();
-    let read = read_launch_failure_in(&directory, &"a".repeat(64))
-        .unwrap()
-        .unwrap();
+    let read = read_owned(&directory, &"a".repeat(64)).unwrap().unwrap();
     assert_eq!(read.error, "exec failed after the drop");
     assert_eq!(read.pid, std::process::id());
 }
@@ -40,18 +41,10 @@ fn a_launch_after_a_recorded_failure_reads_as_no_failure() {
     open_test_slot(&directory)
         .record(&failure_document("first launch failed"))
         .unwrap();
-    assert!(
-        read_launch_failure_in(&directory, &"a".repeat(64))
-            .unwrap()
-            .is_some()
-    );
+    assert!(read_owned(&directory, &"a".repeat(64)).unwrap().is_some());
     // The next launch opens the slot again and leaves it empty when it succeeds.
     let _next = open_test_slot(&directory);
-    assert!(
-        read_launch_failure_in(&directory, &"a".repeat(64))
-            .unwrap()
-            .is_none()
-    );
+    assert!(read_owned(&directory, &"a".repeat(64)).unwrap().is_none());
 }
 
 #[test]
@@ -59,7 +52,7 @@ fn a_record_that_does_not_parse_is_invalid_never_no_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let directory = PinnedDirectory::open(tmp.path()).unwrap().unwrap();
     std::fs::write(tmp.path().join(LAUNCH_FAILURE), b"{ torn").unwrap();
-    assert!(read_launch_failure_in(&directory, &"a".repeat(64)).is_err());
+    assert!(read_owned(&directory, &"a".repeat(64)).is_err());
     // Another association's record, and an empty error, are invalid too.
     let slot = open_test_slot(&directory);
     slot.record(&launch_failure_document(
@@ -68,7 +61,7 @@ fn a_record_that_does_not_parse_is_invalid_never_no_failure() {
         "other",
     ))
     .unwrap();
-    assert!(read_launch_failure_in(&directory, &"a".repeat(64)).is_err());
+    assert!(read_owned(&directory, &"a".repeat(64)).is_err());
 }
 
 #[test]
@@ -143,8 +136,6 @@ fn a_failure_after_the_credential_drop_is_recorded_by_the_dropped_account() {
         0,
         "child step failed (2 drop, 3 still administrator, 4 write)"
     );
-    let read = read_launch_failure_in(&directory, &"a".repeat(64))
-        .unwrap()
-        .unwrap();
+    let read = read_owned(&directory, &"a".repeat(64)).unwrap().unwrap();
     assert_eq!(read.error, "exec failed after the drop");
 }
