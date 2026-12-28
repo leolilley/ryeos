@@ -59,3 +59,103 @@ fn a_continuation_successor_of_a_chain_whose_root_has_no_stamp_is_refused() {
     refused(error);
     assert!(store.get_thread("T-legacy-successor").unwrap().is_none());
 }
+
+#[test]
+fn a_trace_branch_of_a_chain_whose_root_has_no_stamp_is_refused() {
+    let store = test_store();
+    legacy_root(&store, "T-legacy-traced");
+    let error = store
+        .create_trace_branch(
+            &thread_record("T-legacy-branch", "T-legacy-traced"),
+            json!({
+                "relation": "trace_branch",
+                "child_thread_id": "T-legacy-branch",
+                "parent_event_ref": {"chain_root_id": "T-legacy-traced"},
+                "state_anchor_ref": {"chain_root_id": "T-legacy-traced"}
+            }),
+        )
+        .expect_err("a branch of a legacy root");
+    refused(error);
+    assert!(store.get_thread("T-legacy-branch").unwrap().is_none());
+}
+
+#[test]
+fn a_finalize_successor_of_a_chain_whose_root_has_no_stamp_is_refused() {
+    let store = test_store();
+    legacy_root(&store, "T-legacy-finalized");
+    let error = store
+        .create_continuation_for_test(
+            &thread_record("T-legacy-finalized-next", "T-legacy-finalized"),
+            "T-legacy-finalized",
+            "T-legacy-finalized",
+            Some("follow"),
+        )
+        .expect_err("a finalize successor of a legacy root");
+    refused(error);
+    assert!(
+        store
+            .get_thread("T-legacy-finalized-next")
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// A running continuation (a machine cut-off, an adoption, a graph resume share
+/// this one birth site).
+#[test]
+fn a_running_continuation_successor_of_a_chain_whose_root_has_no_stamp_is_refused() {
+    let store = test_store();
+    let resume = continuation_resume_context(ProjectContext::LocalPath {
+        path: PathBuf::from("/work/project"),
+    });
+    let launch_metadata = crate::launch_metadata::RuntimeLaunchMetadata::default()
+        .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
+        .with_resume_context(resume.clone());
+    set_owner_mode_on_this_thread(OwnerMode::Legacy);
+    store
+        .create_root_thread_with_events_and_launch_metadata(
+            &thread_record("T-legacy-running", "T-legacy-running"),
+            Vec::new(),
+            Some(&launch_metadata),
+        )
+        .expect("a legacy running root");
+    set_owner_mode_on_this_thread(OwnerMode::Fixture);
+    store
+        .mark_thread_running("T-legacy-running", None)
+        .expect("running");
+    let mut successor = thread_record("T-legacy-running-next", "T-legacy-running");
+    successor.project_root = Some(PathBuf::from("/work/project"));
+    successor.base_project_snapshot_hash = Some("a".repeat(64));
+    successor.project_authority = resume.project_authority.clone();
+    let error = store
+        .create_machine_continuation(
+            &successor,
+            "T-legacy-running",
+            "T-legacy-running",
+            Some("limit"),
+        )
+        .expect_err("a running continuation of a legacy root");
+    refused(error);
+    assert!(store.get_thread("T-legacy-running-next").unwrap().is_none());
+}
+
+#[test]
+fn an_in_process_child_of_a_chain_whose_root_has_no_stamp_is_refused() {
+    let store = test_store();
+    legacy_root(&store, "T-legacy-parent");
+    let child_id = "T-legacy-in-process-child";
+    let owner = store
+        .register_in_process_handler(child_id)
+        .expect("register in-process child owner");
+    let error = store
+        .create_in_process_child_with_events_and_launch_metadata(
+            &in_process_child_record(child_id, "T-legacy-parent"),
+            in_process_child_birth_events(),
+            &in_process_launch_metadata(),
+            &owner,
+            json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
+        )
+        .expect_err("an in-process child of a legacy root");
+    refused(error);
+    assert!(store.get_thread(child_id).unwrap().is_none());
+}
