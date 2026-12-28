@@ -6276,6 +6276,11 @@ mod tests {
             &source.join("central-auth"),
         )
         .expect("copy central-auth bundle");
+        copy_dir_recursive(
+            &workspace_root().join("bundles/node-profiles"),
+            &source.join("node-profiles"),
+        )
+        .expect("copy node-profiles bundle");
         copy_source_seed(&source);
 
         let state = tmp.path().join("state");
@@ -6305,7 +6310,10 @@ mod tests {
         };
 
         let report = run_init(&opts).expect("init hosted-node profile");
-        assert_eq!(report.bundles_installed, vec!["core".to_string()]);
+        assert_eq!(
+            report.bundles_installed,
+            vec!["core".to_string(), "node-profiles".to_string()]
+        );
         assert!(state.join(".ryeos/bundles/core/.ryeos").is_dir());
         assert!(state.join(".ryeos/node/bundles/core.yaml").exists());
         for name in ["knowledge", "directive", "graph", "ryeos-docs"] {
