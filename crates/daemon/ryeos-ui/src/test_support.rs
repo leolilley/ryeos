@@ -541,7 +541,7 @@ pub async fn live_presentation_with_surface_in_project(
 
 /// The key fixture seats are minted for and fixture threads are launched by.
 /// It has no registry record, so it acts for its own solo principal.
-pub const FIXTURE_KEY: &str = "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57";
+pub const FIXTURE_KEY: &str = "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7";
 
 /// The project identity a fixture checkout at `root` states for
 /// [`FIXTURE_KEY`]'s principal, named after the checkout's directory.
@@ -641,10 +641,41 @@ pub fn launch_context(
     }
 }
 
+/// Give [`FIXTURE_KEY`] the live grant a session's minting key stands on: a
+/// session acts with its minter's authority, so a fixture session is only as
+/// live as this grant. Idempotent.
+pub fn grant_fixture_minter(state: &AppState) {
+    use base64::Engine as _;
+    let bare = FIXTURE_KEY
+        .strip_prefix("fp:")
+        .expect("fixture key is a fingerprint");
+    let path = state
+        .config
+        .authorized_keys_dir
+        .join(format!("{bare}.toml"));
+    if path.exists() {
+        return;
+    }
+    // The grant file names the fingerprint and carries some public key; the
+    // fixture key has no private half, so any key stands in.
+    let stand_in = lillux::crypto::Ed25519SigningKey::from_seed(&[0x7e; 32]);
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        bare,
+        &base64::engine::general_purpose::STANDARD.encode(stand_in.public_key().raw_bytes()),
+        &ryeos_node_runtime::identity::GrantContent::for_tests("fixture-minter", &[]),
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .expect("the fixture minter's grant");
+}
+
 pub fn mint_launch(
     state: &AppState,
     mut context: crate::browser_session::LaunchContext,
 ) -> (String, String) {
+    grant_fixture_minter(state);
     let identity = state
         .engine
         .with_checked_bundle_generation(|generation| -> anyhow::Result<String> {
