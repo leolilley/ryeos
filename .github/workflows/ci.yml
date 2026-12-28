@@ -236,6 +236,7 @@ jobs:
       browser_policy: ${{ steps.classify.outputs.browser_policy || 'ERROR' }}
       ui_assets: ${{ steps.classify.outputs.ui_assets || 'ERROR' }}
       dockerfile_apt: ${{ steps.classify.outputs.dockerfile_apt || 'ERROR' }}
+      socket_authority: ${{ steps.classify.outputs.socket_authority || 'ERROR' }}
     steps:
       # The checkout takes 40 s (median of 62 gates on 25 Dec, slowest 73 s) and once hung
       # for the job's whole 10 minutes (run 51848719809), which ended the gate. Each try is
@@ -284,7 +285,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt|socket_authority)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -2556,6 +2557,67 @@ jobs:
           echo "::error::classification failed (e2e_routed or e2e_routed_all is ERROR): the routed daemon tests did not run"
           exit 1
 
+  # The ignored tests that need only local loopback and Unix-socket authority (a stock runner has it, a tool
+  # sandbox may not) ran nowhere. This runs them with `--ignored` on a stock runner and fails unless exactly the
+  # counted tests pass: `expect_ignored N cargo test ...` fails on any other count, zero included. A merge gate
+  # runs it unless the classifier proves the branch changes only Rust files of crates outside its three crates
+  # and what they depend on (so also when it touches this file or the table). The counts
+  # of its commands are what tests/development/ignored-tests.tsv sums for this job.
+  socket-authority-ignored:
+    name: Ignored socket-authority tests
+    needs: [reuse, classify]
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    timeout-minutes: 45
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.socket_authority != 'false')) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
+
+      - name: Restore cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: workspace-crates-v1
+          cache-workspace-crates: false
+          save-if: false
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh
+
+      - name: Run the ignored socket-authority tests
+        run: |
+          expect_ignored() { # expect_ignored N cargo test ...: run it and fail unless exactly N tests passed and none failed
+            local expected="$1"; shift
+            local log; log="$(mktemp)"
+            "$@" 2>&1 | tee "$log"
+            [[ "${PIPESTATUS[0]}" == 0 ]] || { echo "FAIL: '$*' failed" >&2; exit 1; }
+            local passed; passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed.*/\1/p' "$log" | tail -n 1)"
+            [[ "$passed" == "$expected" ]] || { echo "FAIL: expected $expected ignored tests to pass, saw '${passed:-none}': $*" >&2; exit 1; }
+          }
+          expect_ignored 15 cargo test -p ryeos-codex-runtime-verifier --locked --lib -- --ignored scripted_
+          expect_ignored 10 cargo test -p ryeos-external-candidate-connector --locked --test connector -- --ignored
+          expect_ignored 1 cargo test -p ryeos-app --locked --lib -- --ignored scoped_producer_authority
+
   # The 21 capacity rollovers are `#[ignore]` and return early unless
   # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request
   # (a dispatch with long_e2e=true), sets the variable, passes `--ignored`, and
@@ -2733,7 +2795,7 @@ jobs:
     name: Workspace tests
     # Aggregates the build, shards and composition checks so the required
     # check keeps its name and fails if any part failed or was skipped.
-    needs: [reuse, bundles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions]
+    needs: [reuse, bundles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, socket-authority-ignored]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
@@ -4481,7 +4543,7 @@ jobs:
   # passed. A stopped run's reasons are the failed policy or lint job and the stopper job that stopped it.
   merge-gate:
     name: Merge gate
-    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
+    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, socket-authority-ignored, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
@@ -4493,7 +4555,7 @@ jobs:
           # Jobs the classifier may leave out of a gate (select_always_jobs): `job=output`. One of
           # these is a success, or it is skipped AND the classifier said `false`; a skip with any
           # other classifier word, and any other result, fails the gate.
-          CLASSIFIED: browser-policy=browser_policy ui-assets=ui_assets dockerfile-apt-retry=dockerfile_apt init-profiles=init
+          CLASSIFIED: browser-policy=browser_policy ui-assets=ui_assets dockerfile-apt-retry=dockerfile_apt init-profiles=init socket-authority-ignored=socket_authority
           CLASSIFY_OUTPUTS: ${{ toJSON(needs.classify.outputs) }}
         run: |
           printf '%s\n' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
