@@ -158,7 +158,10 @@ async fn last_holder_revoking_the_only_issuing_grant_is_refused_and_changes_noth
         ("authority_last_holder".to_owned(), 409),
         "{error:#}"
     );
-    assert!(format!("{error:#}").contains("issue_grants"), "{error:#}");
+    // The fixture registers no bundles on disk, so its services declare no
+    // capability to the check and the stopped-node scope it also holds
+    // (role change) is the power the refusal names.
+    assert!(format!("{error:#}").contains("change_roles"), "{error:#}");
     assert_eq!(
         grant_bytes(&state, &issuer),
         before,
