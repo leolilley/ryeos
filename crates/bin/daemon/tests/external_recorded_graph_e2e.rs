@@ -395,3 +395,167 @@ async fn a_waited_external_tool_without_a_selected_qualification_is_refused() ->
     );
     Ok(())
 }
+
+fn ordinary_observation_diagnostic(
+    elapsed_ms: u128,
+    daemon_before_drop: &str,
+    error: &anyhow::Error,
+) -> String {
+    // Include every cause, subject to an explicit diagnostic bound; never
+    // inspect request bodies, channel capabilities or provider credentials.
+    let details = format!("daemon_before_drop={daemon_before_drop}; error_chain={error:#}");
+    let mut chars = details.chars();
+    let bounded: String = chars.by_ref().take(8192).collect();
+    let suffix = if chars.next().is_some() {
+        " [diagnostic truncated]"
+    } else {
+        ""
+    };
+    format!(
+        "ordinary execution observation failed after {elapsed_ms}ms; {bounded}{suffix}; do not relaunch"
+    )
+}
+
+#[test]
+fn ordinary_observation_diagnostic_preserves_exit_elapsed_and_causes() {
+    let error = anyhow::anyhow!("connection closed before message completed")
+        .context("HTTP execute request failed");
+    let diagnostic = ordinary_observation_diagnostic(60001, "exited (signal: 9)", &error);
+    assert!(diagnostic.contains("after 60001ms"));
+    assert!(diagnostic.contains("daemon_before_drop=exited (signal: 9)"));
+    assert!(diagnostic.contains(
+        "error_chain=HTTP execute request failed: connection closed before message completed"
+    ));
+    assert!(diagnostic.ends_with("do not relaunch"));
+}
+
+#[test]
+fn ordinary_observation_diagnostic_bounds_multibyte_error_text() {
+    let error = anyhow::anyhow!("{}", "界".repeat(9000));
+    let diagnostic = ordinary_observation_diagnostic(1, "running at observation", &error);
+    assert!(diagnostic.contains("daemon_before_drop=running at observation"));
+    assert!(diagnostic.contains("[diagnostic truncated]"));
+    assert!(diagnostic.chars().count() < 8400);
+    assert!(diagnostic.len() < 4 * 8400);
+}
+
+#[tokio::test]
+async fn ordinary_relay_survives_disconnected_tls_client() -> anyhow::Result<()> {
+    use ryeos_external_candidate_supervisor::test_support::TEST_CA_DER_BASE64;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let relay = OrdinaryControllerRelay::start(listener, upstream.local_addr()?)?;
+    // EOF before TLS negotiation must discard only this connection.
+    drop(tokio::net::TcpStream::connect(address).await?);
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(rustls::pki_types::CertificateDer::from(
+        STANDARD.decode(TEST_CA_DER_BASE64)?,
+    ))?;
+    let client = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(std::sync::Arc::new(client));
+    let stream = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        connector
+            .connect(
+                rustls::pki_types::ServerName::try_from("localhost")?,
+                tokio::net::TcpStream::connect(address).await?,
+            )
+            .await
+            .map_err(anyhow::Error::from)
+    })
+    .await
+    .context("relay failed to accept a new TLS connection after EOF")??;
+    assert!(!relay.0.is_finished());
+    drop(stream);
+    Ok(())
+}
+
+#[cfg(all(unix, feature = "handoff-test-support"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn public_ordinary_external_tool_uses_captured_runtime_and_authenticated_channel()
+-> anyhow::Result<()> {
+    let OrdinaryPublicFixture {
+        mut harness,
+        project,
+        provider: _provider,
+        relay: _relay,
+        snapshot_hash,
+        guest: _guest,
+    } = prepare_public_ordinary_fixture(true).await?;
+    let snapshot_hash = snapshot_hash.as_str();
+    let observation_timer = lillux::time::MonotonicTimer::start();
+    let observed = tokio::time::timeout(
+        std::time::Duration::from_secs(180),
+        harness.post_json(
+            "/execute",
+            ordinary_direct::request(project.path(), snapshot_hash, ExecutionResponse::Wait)?,
+        ),
+    )
+    .await;
+    let (status, response) = match observed {
+        Ok(Ok(response)) => response,
+        failure => {
+            let elapsed_ms = observation_timer.elapsed().as_millis();
+            // Observe the existing harness-owned child before its Drop kills
+            // it. This is diagnostic evidence, not a lifecycle operation or
+            // permission to retry the possibly accepted execution.
+            let daemon_before_drop = match harness.child.try_wait() {
+                Ok(Some(status)) => format!("exited ({status})"),
+                Ok(None) => "running at observation".to_owned(),
+                Err(error) => format!("exit observation failed ({error})"),
+            };
+            let error = match failure {
+                Ok(Err(error)) => error,
+                Err(error) => {
+                    anyhow::Error::new(error).context("ordinary execution observation timed out")
+                }
+                Ok(Ok(_)) => unreachable!("successful response handled above"),
+            };
+            anyhow::bail!(ordinary_observation_diagnostic(
+                elapsed_ms,
+                &daemon_before_drop,
+                &error,
+            ));
+        }
+    };
+    eprintln!("ordinary external public response: {status}: {response}");
+    if !status.is_success() {
+        let report = failure_report::failure_report(&harness, &response.to_string()).await;
+        anyhow::bail!("ordinary admission failed: {response}{report}");
+    }
+    anyhow::ensure!(
+        response.pointer("/thread/status") == Some(&json!("completed"))
+            && response.pointer("/result/outcome_code") == Some(&json!("exit:0"))
+            && response.pointer("/result/error") == Some(&Value::Null),
+        "ordinary execution did not complete: {response}"
+    );
+    let authority: ryeos_state::objects::ExecutionProjectAuthority =
+        serde_json::from_value(response["thread"]["project_authority"].clone())?;
+    let ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
+        base_snapshot_hash,
+        ..
+    } = authority
+    else {
+        anyhow::bail!("ordinary external consumer lost its pinned generation")
+    };
+    assert_eq!(base_snapshot_hash, snapshot_hash);
+    anyhow::ensure!(
+        response
+            .pointer("/result/result")
+            .is_some_and(|output| output.to_string().contains("selected-runtime-program-v1")),
+        "actual target output missing"
+    );
+    ordinary_evidence::verify(
+        &harness.state_path,
+        &response["thread"],
+        &response["result"]["result"],
+        &response["result"]["artifacts"],
+        snapshot_hash,
+    )?;
+    Ok(())
+}
