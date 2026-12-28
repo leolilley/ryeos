@@ -6261,6 +6261,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_declared_workload_profile_is_read_from_the_launched_item() {
+        let composed = json!({"workload_profile": "worker:claude-code/portable"});
+        assert_eq!(
+            declared_workload_profile("worker", &composed).unwrap().as_deref(),
+            Some("worker:claude-code/portable")
+        );
+        // A worker that declares none is refused; any other kind carries none.
+        let error = declared_workload_profile("worker", &json!({})).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("persistent_session_workload_profile_missing")
+        );
+        assert_eq!(declared_workload_profile("tool", &json!({})).unwrap(), None);
+    }
+
+    #[test]
+    fn a_workers_capsule_must_carry_a_bounded_workload_profile_id() {
+        let mut capsule = capsule_fixture(&retained_program_fixture("/fixture/worker.yaml", 'a'));
+        capsule.exact_program = json!({"resolution_output": {"item_kind": "worker"}});
+        capsule.exact_program_hash = canonical_hash(&capsule.exact_program).unwrap();
+        capsule.workload_profile_id = None;
+        let error = format!("{:#}", capsule.validate().unwrap_err());
+        assert!(
+            error.contains("persistent_session_workload_profile_missing"),
+            "{error}"
+        );
+        capsule.workload_profile_id = Some(String::new());
+        let error = format!("{:#}", capsule.validate().unwrap_err());
+        assert!(
+            error.contains("persistent_session_workload_profile_invalid"),
+            "{error}"
+        );
+        capsule.workload_profile_id = Some("x".repeat(257));
+        let error = format!("{:#}", capsule.validate().unwrap_err());
+        assert!(
+            error.contains("persistent_session_workload_profile_invalid"),
+            "{error}"
+        );
+    }
+
     fn capsule_fixture(
         exact_program: &PersistentSessionExactProgram,
     ) -> AdmittedPersistentSessionCapsule {
@@ -6279,6 +6321,7 @@ mod tests {
         )
         .unwrap();
         AdmittedPersistentSessionCapsule {
+            workload_profile_id: None,
             external_candidate: None,
             schema: PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION,
             kind: PERSISTENT_SESSION_CAPSULE_KIND.to_owned(),

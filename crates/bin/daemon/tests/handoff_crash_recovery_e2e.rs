@@ -89,6 +89,20 @@ fn target_operator_signing_key() -> Ed25519SigningKey {
 }
 
 const PORTABLE_WORKER_REF: &str = "worker:handoff-fixture/portable";
+
+/// The workload profile the fixture worker declares for the pair now running.
+/// The declared fault profile lists the shipped workloads that can be handed
+/// off; the loop sets this before each pair so the fixture item, the sealed
+/// capsule and the stored operation all carry that one id.
+static WORKLOAD_UNDER_TEST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn workload_under_test() -> String {
+    WORKLOAD_UNDER_TEST
+        .lock()
+        .expect("workload under test lock")
+        .clone()
+        .unwrap_or_else(|| "worker:claude-code/portable".to_owned())
+}
 const PORTABLE_EXECUTION_REF: &str = "worker_execution:handoff-fixture/session";
 const PORTABLE_CREDENTIAL_PROFILE_ID: &str = "credential:handoff-portable";
 const PORTABLE_TARGET_REMOTE: &str = "handoff-target";
@@ -531,10 +545,11 @@ fn plant_portable_worker_with_protocol(
         std::fs::create_dir_all(destination.parent().context("source path has no parent")?)?;
         std::fs::write(destination, bytes)?;
     }
+    let workload_profile = workload_under_test();
     let worker_body = format!(
         r#"category: "handoff-fixture"
 version: "1.0.0"
-workload_profile: "worker:claude-code/portable"
+workload_profile: "{workload_profile}"
 executor_id: "@subprocess"
 description: "Portable handoff qualification worker."
 execution_protocol: {execution_protocol}
@@ -3036,6 +3051,7 @@ fn seed_source_exported_handoff_with_kind(
         state_path.join("target-project").display().to_string(),
         fixture_hash("project-route"),
         TARGET_CREDENTIAL_PROFILE_ID.to_owned(),
+        workload_under_test(),
         None,
     )?;
     let progress = WorkerSessionHandoffProgress::source_exported(operation_id.clone())?;
@@ -5117,7 +5133,7 @@ fn build_handoff_measurement_record(
     Ok(HandoffMeasurementRecord {
         schema: "ryeos.worker_handoff_qualification_record.v1".to_owned(),
         case_id: case_id.to_owned(),
-        workload_profile_id: PORTABLE_WORKER_REF.to_owned(),
+        workload_profile_id: workload_under_test(),
         source_site_id: operation.source_site_id.clone(),
         target_site_id: operation.target_site_id.clone(),
         object_schema_versions,
@@ -5968,6 +5984,9 @@ async fn explicit_handoff_acceptance_matrix_emits_retained_report_on_qualified_h
     }) {
         let case = fault_profile::case_named(case_id)?;
         println!("qualifying explicit handoff case {case_id} under {workload}");
+        *WORKLOAD_UNDER_TEST
+            .lock()
+            .expect("workload under test lock") = Some(workload.clone());
         let recovery_request = matches!(
             case.request_outcome_at_cut,
             RequestOutcomeAtCut::RecoveryInterrupted

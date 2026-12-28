@@ -145,3 +145,28 @@ fn no_profile_id_is_written_in_rust_outside_tests() {
     walk(&workspace().join("crates"), &mut found, &admitted_ids());
     assert!(found.is_empty(), "profile ids are data: {found:#?}");
 }
+
+/// The fault profile qualifies exactly the admitted workloads that can be
+/// handed off: every listed id is one the kind admits, and the local-inference
+/// workload, which seals no structured-session profile, is not listed.
+#[test]
+fn the_fault_profile_lists_only_admitted_handoffable_workloads() {
+    let path = workspace()
+        .join("crates/daemon/ryeos-app/src/worker_handoff/test_support/fault-profile.yaml");
+    let profile: Value = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let listed: BTreeSet<String> = profile["workload_profiles"]
+        .as_array()
+        .expect("the fault profile lists workload profiles")
+        .iter()
+        .map(|id| id.as_str().unwrap().to_owned())
+        .collect();
+    let admitted = admitted_ids();
+    assert!(!listed.is_empty());
+    for id in &listed {
+        assert!(admitted.contains(id), "`{id}` is not an admitted workload");
+    }
+    assert!(
+        !listed.contains("worker:local-inference/persistent"),
+        "a workload with no structured-session profile cannot be handed off"
+    );
+}

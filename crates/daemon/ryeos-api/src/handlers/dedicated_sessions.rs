@@ -3879,6 +3879,7 @@ async fn handoff(
         binding.remote_project_path.clone(),
         route_digest.clone(),
         req.target_credential_profile_id.clone(),
+        super::worker_placements::handoff_workload_profile_id(&state, &source_capsule)?,
         preflight_evidence
             .follow_delivery_reservation_attestation_hash
             .clone(),
@@ -13644,6 +13645,7 @@ mod tests {
             "/target/project".to_owned(),
             hash(7_001),
             "credential:target".to_owned(),
+            "worker:handoff-fixture/portable".to_owned(),
             None,
         )
         .unwrap()
