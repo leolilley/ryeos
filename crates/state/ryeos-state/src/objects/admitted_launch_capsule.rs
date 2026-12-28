@@ -1779,82 +1779,28 @@ impl AdmittedLaunchAuthority {
     /// substitutes for `digest()` during recovery or payment settlement.
     ///
     /// `workspace_input` and `evaluator_origin_chain` are data and lineage, so
-    /// they are left out of the digest. A launch that carries a workspace
-    /// input is therefore refused here, typed, so a different input can never
-    /// reuse an accepted product by omission.
+    /// they are left out of the digest; the lineage is left out by the shared
+    /// `replay_core`, which the dispatch-effect digest uses too. A launch that
+    /// carries a workspace input is therefore refused here, typed, so a
+    /// different input can never reuse an accepted product by omission.
     pub fn product_build_replay_digest(&self) -> anyhow::Result<String> {
         self.validate()?;
         if self.workspace_input.is_some() {
             return Err(anyhow::Error::new(ProductBuildReuseRefused));
         }
         #[derive(Serialize)]
-        struct AccountingAuthority<'a> {
-            budget_authority_site_id: &'a str,
-            ledger_epoch: u64,
-            directive_budget_scope_present: bool,
-        }
-        #[derive(Serialize)]
         struct ReplayAuthority<'a> {
             schema: &'static str,
-            exact_program_hash: &'a str,
-            project_authority: &'a ExecutionProjectAuthority,
-            lifecycle_authority: &'a ExecutionLifecycleAuthority,
-            launch_driver: &'a ExecutionLaunchDriver,
-            artifact_identity: &'a AdmittedLaunchArtifactIdentity,
-            execution_closure: &'a AdmittedExecutionClosure,
-            accounting_authority: Option<AccountingAuthority<'a>>,
-            thread_ceiling: &'a ThreadWorkloadCeiling,
-            effective_caps: &'a [String],
-            parent_delegation_caps: &'a Option<Vec<String>>,
-            runtime_ref: &'a str,
-            executor_ref: &'a str,
+            #[serde(flatten)]
+            core: super::launch_replay_authority::ReplayCore<'a>,
         }
-        // Exhaustive destructuring makes new authority fields a compile-time
-        // review requirement rather than silently omitting them from reuse.
-        let Self {
-            exact_program_hash,
-            project_authority,
-            lifecycle_authority,
-            launch_driver,
-            artifact_identity,
-            execution_closure,
-            accounting_scope,
-            thread_ceiling,
-            // Data and lineage inputs, not product authority: guarded above.
-            workspace_input: _,
-            evaluator_origin_chain: _,
-            effective_caps,
-            parent_delegation_caps,
-            runtime_ref,
-            executor_ref,
-        } = self;
-        let accounting_authority = accounting_scope.as_ref().map(|scope| {
-            let AdmittedAccountingScope {
-                budget_authority_site_id,
-                ledger_epoch,
-                execution_budget_id: _,
-                directive_budget_id,
-            } = scope;
-            AccountingAuthority {
-                budget_authority_site_id,
-                ledger_epoch: *ledger_epoch,
-                directive_budget_scope_present: directive_budget_id.is_some(),
-            }
-        });
+        // The workspace input is the one field this digest refuses instead of
+        // keeping (guarded above); everything else it keeps or leaves out comes
+        // from the shared core.
+        let (core, _) = self.replay_core();
         super::canonical_value_digest(&serde_json::to_value(ReplayAuthority {
             schema: "ryeos.product_build_replay_authority.v1",
-            exact_program_hash,
-            project_authority,
-            lifecycle_authority,
-            launch_driver,
-            artifact_identity,
-            execution_closure,
-            accounting_authority,
-            thread_ceiling,
-            effective_caps,
-            parent_delegation_caps,
-            runtime_ref,
-            executor_ref,
+            core,
         })?)
     }
 
@@ -3915,6 +3861,84 @@ mod tests {
                 .canonical_ref,
             "tool:test/consumer"
         );
+    }
+
+    #[test]
+    fn dispatch_replay_ignores_only_the_launch_budget_ids() {
+        let mut authority = managed_capsule(serde_json::json!({})).launch_authority();
+        authority.accounting_scope = Some(AdmittedAccountingScope {
+            budget_authority_site_id: "site:test".into(),
+            ledger_epoch: 7,
+            execution_budget_id: "budget:first".into(),
+            directive_budget_id: Some("directive:first".into()),
+        });
+        let replay = authority.replay_digest().unwrap();
+        let mut next = authority.clone();
+        let scope = next.accounting_scope.as_mut().unwrap();
+        scope.execution_budget_id = "budget:second".into();
+        scope.directive_budget_id = Some("directive:second".into());
+        assert_ne!(authority.digest().unwrap(), next.digest().unwrap());
+        assert_eq!(replay, next.replay_digest().unwrap());
+        for change in 0..11 {
+            let mut changed = authority.clone();
+            match change {
+                0 => changed.accounting_scope.as_mut().unwrap().ledger_epoch += 1,
+                1 => {
+                    changed
+                        .accounting_scope
+                        .as_mut()
+                        .unwrap()
+                        .budget_authority_site_id = "site:other".into()
+                }
+                2 => {
+                    changed
+                        .accounting_scope
+                        .as_mut()
+                        .unwrap()
+                        .directive_budget_id = None
+                }
+                3 => changed.accounting_scope = None,
+                4 => changed.effective_caps.push("ryeos.test.additional".into()),
+                5 => changed.parent_delegation_caps = Some(vec!["ryeos.test.delegate".into()]),
+                6 => changed.exact_program_hash = "f".repeat(64),
+                7 => changed.runtime_ref = "runtime:test/other".into(),
+                8 => changed.thread_ceiling = bounded_ceiling(ThreadEffectCeiling::Recorded),
+                9 => changed.executor_ref = "native:test/other".into(),
+                10 => {
+                    changed.workspace_input = Some(WorkspaceGenerationPair {
+                        snapshot_hash: "a".repeat(64),
+                        output_capture_hash: None,
+                    })
+                }
+                _ => unreachable!(),
+            }
+            assert_ne!(
+                replay,
+                changed.replay_digest().unwrap(),
+                "authority change {change}"
+            );
+        }
+        // Who evaluated the launch is lineage and does not change the answer.
+        let mut other_origin = authority.clone();
+        other_origin.evaluator_origin_chain = Some("graph:test/origin".into());
+        assert_eq!(replay, other_origin.replay_digest().unwrap());
+        assert_eq!(
+            authority.product_build_replay_digest().unwrap(),
+            other_origin.product_build_replay_digest().unwrap()
+        );
+        // A different workspace input never reuses a result, and the product
+        // digest refuses it outright.
+        let mut with_input = authority.clone();
+        with_input.workspace_input = Some(WorkspaceGenerationPair {
+            snapshot_hash: "a".repeat(64),
+            output_capture_hash: None,
+        });
+        assert_ne!(replay, with_input.replay_digest().unwrap());
+        assert!(with_input.product_build_replay_digest().is_err());
+        // The replay identity is its own digest, never the recovery one or the
+        // product-build one.
+        assert_ne!(replay, authority.digest().unwrap());
+        assert_ne!(replay, authority.product_build_replay_digest().unwrap());
     }
 
     #[test]

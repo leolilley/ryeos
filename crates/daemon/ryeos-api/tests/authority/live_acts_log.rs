@@ -59,7 +59,7 @@ fn node() -> (
     let (tmp, owner, state) = test_state::build_test_state_with_bundles();
     // The operator passes on only what it holds: its own grant, as a node's
     // initialization writes it.
-    test_state::operator_passes_on(&state);
+    test_state::operator_issues_under_role(&state);
     test_state::start_authority_log(&state);
     (tmp, owner, Arc::new(state))
 }

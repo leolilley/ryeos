@@ -1010,7 +1010,11 @@ impl SchedulerNativeFinalizationOwner {
 #[derive(Debug)]
 pub enum SchedulerDbCloseError {
     NativeCustody(NativeRetentionReason),
+    /// A thread panicked while it held the owner.
     Poisoned,
+    /// Another holder has the owner at the moment of the close: a fault of the
+    /// shutdown order, never retried and never closed around.
+    Busy,
     RetirementPending,
     OriginalProcess,
     Native(String),
@@ -2009,11 +2013,10 @@ impl SchedulerDb {
     pub fn close(&self) -> std::result::Result<(), SchedulerDbCloseError> {
         self.require_process()
             .map_err(|_| SchedulerDbCloseError::OriginalProcess)?;
-        let mut guard = self
-            .held
-            .inner
-            .try_lock()
-            .map_err(|_| SchedulerDbCloseError::Poisoned)?;
+        let mut guard = self.held.inner.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::Poisoned(_) => SchedulerDbCloseError::Poisoned,
+            std::sync::TryLockError::WouldBlock => SchedulerDbCloseError::Busy,
+        })?;
         let previous = std::mem::replace(&mut *guard, DbOwner::CheckedOut);
         let result = match previous {
             DbOwner::Live(owner) | DbOwner::Stale(owner) => owner.close(),
@@ -3573,6 +3576,22 @@ mod tests {
     fn create_closed_test_path(host: &TestSchedulerHost, path: &Path) {
         let db = open_test_path(host, path).unwrap();
         host.settle(db);
+    }
+
+    /// A close that meets the owner held by another user is `Busy`, never
+    /// `Poisoned`: poison means a thread panicked while it held the owner.
+    #[test]
+    fn a_close_while_the_owner_is_held_is_busy_not_poisoned() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scheduler.sqlite3");
+        let host = TestSchedulerHost::acquire();
+        let db = Arc::new(open_test_path(&host, &path).unwrap());
+        {
+            let _held = db.held.inner.lock().unwrap();
+            assert!(matches!(db.close(), Err(SchedulerDbCloseError::Busy)));
+        }
+        db.close().unwrap();
+        host.settle_shared(db);
     }
 
     fn inspect_test_path(path: &Path) -> Result<SchedulerFireHistoryAccounting> {

@@ -596,7 +596,7 @@ async fn build_live_projection(
         detail: Some(format!("lifecycle status task failed: {error}")),
     });
     let commands = commands.unwrap_or_else(|error| CommandProjection {
-        command_count: Some(crate::lifecycle_commands::local_command_descriptors().len()),
+        command_count: Some(0),
         has_tui_command: false,
         verified_items: Vec::new(),
         operator_problem: Some(format!("command discovery task failed: {error}")),
@@ -641,10 +641,7 @@ fn build_command_projection(app_root: &Path, project_key: Option<&str>) -> Comma
         Ok(snapshot) => {
             let rows = crate::help::command_rows(&snapshot, app_root, project_key.unwrap_or("."));
             CommandProjection {
-                command_count: Some(
-                    snapshot.commands.len()
-                        + crate::lifecycle_commands::local_command_descriptors().len(),
-                ),
+                command_count: Some(snapshot.commands.len()),
                 has_tui_command: rows.iter().any(|command| command.tokens == "tui"),
                 verified_items: rows
                     .into_iter()
@@ -654,7 +651,7 @@ fn build_command_projection(app_root: &Path, project_key: Option<&str>) -> Comma
             }
         }
         Err(_) => CommandProjection {
-            command_count: Some(crate::lifecycle_commands::local_command_descriptors().len()),
+            command_count: Some(0),
             has_tui_command: false,
             verified_items: Vec::new(),
             operator_problem,
@@ -792,20 +789,7 @@ fn home_items() -> Vec<TtyItem> {
 }
 
 fn help_items(verified_items: Vec<TtyItem>) -> Vec<TtyItem> {
-    let mut items = crate::lifecycle_commands::local_command_descriptors()
-        .iter()
-        .map(|command| {
-            command_item(
-                command
-                    .tokens
-                    .iter()
-                    .map(|token| (*token).to_string())
-                    .collect(),
-                command.summary.to_string(),
-            )
-        })
-        .collect::<Vec<_>>();
-    items.extend(verified_items);
+    let mut items = verified_items;
     items.sort_by(|a, b| a.label.cmp(&b.label));
     items.dedup_by(|a, b| a.label == b.label);
     items

@@ -329,13 +329,7 @@ pub fn plant_grants(state: &AppState, keys: &Keys, caps: &[String], owned: bool)
         },
     );
     remove_grant(state, &keys.class);
-    let class_caps: Vec<String> = caps
-        .iter()
-        .filter(|cap| {
-            !ryeos_node_runtime::node_policy::sections::self_enrolment::names_launch_capability(cap)
-        })
-        .cloned()
-        .collect();
+    let class_caps: Vec<String> = caps.to_vec();
     admitted_grant(state, &keys.class, &class_caps, &scope);
     shape_grant(
         state,

@@ -3,8 +3,8 @@
 //! judged by the same check.
 
 use super::tests::{
-    Node, SCOPE, add_to_record_for_bound_tests, caller, fingerprint, grant_of, key, node,
-    plant_role, request,
+    Node, SCOPE, add_to_record_for_bound_tests, caller, fingerprint, grant_of, key,
+    listed_role_terms, node, plant_role, request,
 };
 use super::*;
 use ryeos_app::launch_authority::{
@@ -71,6 +71,7 @@ async fn enrolled(node: &mut Node, laptop: &lillux::crypto::Ed25519SigningKey) {
 
 #[tokio::test]
 async fn an_enrolled_grant_is_bounded_by_the_grant_that_held_the_role_when_it_was_written() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(81);
     enrolled(&mut node, &laptop).await;
@@ -85,11 +86,17 @@ async fn an_enrolled_grant_is_bounded_by_the_grant_that_held_the_role_when_it_wa
 
 #[tokio::test]
 async fn a_role_widened_beyond_what_the_owner_holds_gives_the_device_only_what_both_hold() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(82);
     enrolled(&mut node, &laptop).await;
     owner_holds(&node, &[SCOPE, OTHER]);
-    plant_role(&node.state, LISTED_ROLE, &[SCOPE, OTHER, WIDER], "");
+    plant_role(
+        &node.state,
+        LISTED_ROLE,
+        &[SCOPE, OTHER, WIDER],
+        &listed_role_terms(),
+    );
 
     let grant = grant_of(&node, &laptop).unwrap();
     let held: Vec<String> = grant_live_holdings(&node.state, &grant)
@@ -107,9 +114,15 @@ async fn a_role_widened_beyond_what_the_owner_holds_gives_the_device_only_what_b
 
 #[tokio::test]
 async fn a_capability_the_owner_loses_stops_at_the_next_request_and_returns_with_it() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(83);
-    plant_role(&node.state, LISTED_ROLE, &[SCOPE, OTHER], "");
+    plant_role(
+        &node.state,
+        LISTED_ROLE,
+        &[SCOPE, OTHER],
+        &listed_role_terms(),
+    );
     enrolled(&mut node, &laptop).await;
     owner_holds(&node, &[SCOPE, OTHER]);
     assert!(admitted(&node, &laptop, OTHER));
@@ -125,6 +138,7 @@ async fn a_capability_the_owner_loses_stops_at_the_next_request_and_returns_with
 
 #[tokio::test]
 async fn an_owner_whose_only_covering_grant_is_enrolled_enrols_no_one_and_bounds_nothing() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(84);
     enrolled(&mut node, &laptop).await;
@@ -183,6 +197,7 @@ fn rewrite_issued(node: &Node, laptop: &lillux::crypto::Ed25519SigningKey, drop_
 
 #[tokio::test]
 async fn an_old_self_enrolment_is_refused_at_load_and_enrolling_again_replaces_it() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(86);
     enrolled(&mut node, &laptop).await;
@@ -221,6 +236,7 @@ async fn an_old_self_enrolment_is_refused_at_load_and_enrolling_again_replaces_i
 
 #[tokio::test]
 async fn a_grant_refused_for_another_reason_still_blocks_an_enrolment_and_is_left_as_it_was() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(87);
     enrolled(&mut node, &laptop).await;

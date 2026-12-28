@@ -72,7 +72,7 @@ pub mod work_tally;
 
 /// The working directory name used in all three spaces.
 /// Every space follows: `base_path / AI_DIR / {kind_directory} / {item_id}`
-pub const AI_DIR: &str = ".ryeos";
+pub use ryeos_state::AI_DIR;
 
 /// Path under `AI_DIR` where kind schema YAML files live.
 pub const KIND_SCHEMAS_DIR: &str = "node/engine/kinds";

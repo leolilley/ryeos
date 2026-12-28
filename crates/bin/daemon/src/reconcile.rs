@@ -1852,6 +1852,20 @@ async fn reconcile_active_threads_inner(
     let mut running_threads = state
         .state_store
         .list_threads_by_status(&["created", "running"])?;
+    if mode == ActiveReconcileMode::Startup {
+        // The staging of queued acts is in memory, so an act queued on a thread
+        // that was running when the node stopped has none left: each gets its
+        // one `act_queue_lost` outcome now, and none is delivered.
+        for thread in &running_threads {
+            if let Err(error) = ryeos_app::queued_acts::close_unjudged(
+                &state.state_store,
+                &thread.chain_root_id,
+                &thread.thread_id,
+            ) {
+                tracing::warn!(thread_id = %thread.thread_id, %error, "could not close the queued acts of a thread left running");
+            }
+        }
+    }
     let active_thread_ids = running_threads
         .iter()
         .filter(|thread| {

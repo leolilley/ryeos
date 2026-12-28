@@ -27,7 +27,7 @@ fn projectless_seat(
     );
     Arc::make_mut(&mut launch.compiled_binding)
         .binding
-        .principal_id = principal.to_string();
+        .principal = ryeos_ui::binding_principal::Principal::Named(principal.to_string());
     launch.project_authority = None;
     let (session_id, token) = test_state::mint_launch(state, launch);
     let ui = get_ui_state(state).expect("UI state");
