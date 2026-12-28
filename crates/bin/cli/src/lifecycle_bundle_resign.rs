@@ -281,7 +281,7 @@ pub(crate) struct BoundRegistryRoot {
 
 /// Load the replacement key from its explicit path and check it is the key the
 /// caller named. Nothing is written before this returns.
-fn load_named_key(
+pub(crate) fn load_named_key(
     key_path: &Path,
     named: &str,
 ) -> Result<lillux::crypto::Ed25519SigningKey, ResignError> {
