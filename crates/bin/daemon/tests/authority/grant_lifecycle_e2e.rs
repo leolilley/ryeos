@@ -23,11 +23,11 @@ const RENEW_KEY_CAP: &str = "ryeos.execute.service.identity/renew-key";
 const LIST_CAP: &str = "ryeos.execute.service.vault/list";
 const LOCAL_CLIENT_MAX_SECS: u64 = 365 * 24 * 60 * 60;
 
-fn fingerprint(key: &Ed25519SigningKey) -> String {
+pub(crate) fn fingerprint(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-fn public_key_text(key: &Ed25519SigningKey) -> String {
+pub(crate) fn public_key_text(key: &Ed25519SigningKey) -> String {
     format!(
         "ed25519:{}",
         base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
@@ -36,7 +36,7 @@ fn public_key_text(key: &Ed25519SigningKey) -> String {
 
 /// Sign one request the way every ryeos client does, naming `key_id`'s
 /// fingerprint and signing with `signer`.
-fn signed_post(
+pub(crate) fn signed_post(
     harness: &DaemonHarness,
     audience_key: &Ed25519SigningKey,
     key_id: &Ed25519SigningKey,
@@ -188,7 +188,9 @@ fn plant_issuer_grant(
     Ok(())
 }
 
-async fn body_of(response: reqwest::Response) -> (reqwest::StatusCode, serde_json::Value) {
+pub(crate) async fn body_of(
+    response: reqwest::Response,
+) -> (reqwest::StatusCode, serde_json::Value) {
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     (
