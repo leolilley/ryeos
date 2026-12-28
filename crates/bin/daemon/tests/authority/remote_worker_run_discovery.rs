@@ -195,6 +195,42 @@ async fn x7_discovery() -> Result<()> {
                         })
                         .collect();
                     let start = causes.len().saturating_sub(25);
+                    if let Ok((lc, lb)) = pair
+                        .hosted
+                        .post_execute(
+                            "service:threads/list",
+                            target.path().to_str().unwrap_or_default(),
+                            json!({"limit": 20}),
+                        )
+                        .await
+                    {
+                        let ids: Vec<String> = lb
+                            .to_string()
+                            .split('"')
+                            .filter(|w| w.starts_with("T-"))
+                            .map(str::to_owned)
+                            .collect();
+                        log.push(format!(
+                            "  hosted threads {lc} {}",
+                            lb.to_string().chars().take(3000).collect::<String>()
+                        ));
+                        for id in ids.iter().take(8) {
+                            if let Ok((gc, gb)) = pair
+                                .hosted
+                                .post_execute(
+                                    "service:threads/get",
+                                    target.path().to_str().unwrap_or_default(),
+                                    json!({"thread_id": id}),
+                                )
+                                .await
+                            {
+                                log.push(format!(
+                                    "  hosted thread {id} {gc} {}",
+                                    gb.to_string().chars().take(1500).collect::<String>()
+                                ));
+                            }
+                        }
+                    }
                     let hosted_tail = pair.hosted.stderr_tail(2500);
                     let hosted: Vec<&str> = hosted_tail
                         .lines()
