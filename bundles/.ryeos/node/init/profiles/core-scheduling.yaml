@@ -1,8 +1,9 @@
-# ryeos:signed:2026-12-28T06:31:52Z:7fb27350428f4a7af7dda2e7c0832dfc65f4b4f2088e27fac7be6164718a7ed2:ed25519.FAPYYSg5OVC+2pWFwWeq6ovrABoM4bBqFC1PVeovtzCB4t8auFgM+3aBi98xPKtO1Au2tnh+3QPYauL1EoZhBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:45:31Z:e9d8dd503cd0f63f90eb9d37bdaf3c8b3a1976c131bf8ba435aecefac110a230:ed25519.JE7Fhyokd6k896w64cpxdx1ulgjcc+GZocg/EhWFZ2ye5Hr7mAVdO2m31DrY6THtcCz41temxIf3b5liLioiAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
   - core
+  - node-profiles
   - scheduling
 # The role items the first grants name: the identity that runs first run
 # takes the full role, and the node's own key the node-own role.

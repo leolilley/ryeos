@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T06:31:52Z:2cddc9a78974ea098d3c790ec78a216e915b05df77cf6fa4a25b9811c3053ce9:ed25519.+x/tSEmK4YzdLT1579rHn2TGnXp8QOT9iB9RfiNClEZBnhLu3AcELTPcmapw9HeZHG1/yV1Lq8HmNuxsIQcWDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:45:31Z:00387e6a36042110262d600cae18bc5d7b1b4bb9ccc9ed947ffb46cd4adc1a92:ed25519.4iac9bzA1r8JxAfCXTjlv2YvqIFOuqfNK2QD5aQxM63j2vzeU/68pcTRPRT4zPI1iMY79pLut15BZJ4sUfDyDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -6,6 +6,7 @@ exact_bundles:
   - directive
   - graph
   - knowledge
+  - node-profiles
   - opencode
   - ryeos-docs
   - scheduling

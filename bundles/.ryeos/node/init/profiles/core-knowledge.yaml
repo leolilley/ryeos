@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-28T06:31:52Z:830a204340ac8d0277e5afa5b7d8dad7d70a10f4b2e5b811a2fae3d99b475801:ed25519.fzV/FK6kfbNNg60TCVrwWeocX3xwAXUggJlZk7dEwfiCvS95nMWDTwEkUkgfKSpzcJxTrCy2RONAcmwC+dSFAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:45:31Z:8b7ecb1f77940c8c252dcd391f0842b7b006604eca0b5d8cdd48044118e63035:ed25519.f1mLXJXjWp03Cai306PqZE1XKlMkYIA6gbphaHmFA8R79Cj8Y9BK28Rr1lXkzIGrI5JcBwWmZxql1CVjecLoCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
   - core
   - knowledge
+  - node-profiles
 # The role items the first grants name: the identity that runs first run
 # takes the full role, and the node's own key the node-own role.
 genesis_roles:

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T06:31:52Z:4256b31d3d7c0e23562471bd46dc3dda6272b6ac78a663cd906fc7704ce1f636:ed25519.TwXeUPpLhDW+L6vC2cSN+ZLLhZMO5UekCfEak92wTTgiWLWTtw9BXH0AuUXhoqyKP3uLfxxPVAw7oUBkR0IiDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:45:31Z:a5a70b87296ea07230cdf31c32fd2d8680a7b73e6165ae47d2e0bceff5ae968e:ed25519.SvzhFK33hjeH+rjVJ2gTJHmb4KVAow6jCWAggC2SqfOfJ/gFrnHbTm1WxyrqtUcmWgXoMnG4urFWTk7XGMWJAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -7,6 +7,7 @@ exact_bundles:
   - directive
   - graph
   - knowledge
+  - node-profiles
   - ryeos-docs
   - scheduling
 # The role items the first grants name: the identity that runs first run

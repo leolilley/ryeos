@@ -23,6 +23,7 @@ pub mod catalog;
 
 pub mod admitted_build;
 pub mod core_seed;
+pub mod node_profiles_member;
 pub mod producer;
 pub mod recipe;
 pub mod release_records;

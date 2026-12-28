@@ -135,8 +135,7 @@ if [[ -n "$node_profile" ]]; then
     profile="$source_dir/.ryeos/node/init/profiles/$node_profile.yaml"
     [[ -f "$profile" ]]
     expected_bundles="$(
-        sed -n '/^exact_bundles:/,/^policies:/p' "$profile" \
-            | sed -nE 's/^  - ([A-Za-z0-9_-]+)$/\1/p' \
+        awk '/^exact_bundles:$/ { in_list = 1; next } in_list && /^  - / { sub(/^  - /, ""); print; next } in_list { exit }' "$profile" \
             | sort
     )"
     actual_bundles="$(

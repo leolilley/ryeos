@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T06:31:52Z:749115f27e34f40c95ab185634b110552856b638fdd0b1b660bb6348209d161c:ed25519.M/0OT1ta61iqjUHoRbg4X9KJm96SMjSlhoLx8AmTGEltjG0Di25jUEvVvLp/uZYBbmYS2ZAib4QRCfgVIPvXDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:45:31Z:e6e17412815ccbca8f1dcf6c3a2740bcd9579524838d7977ecef120210c3dbbf:ed25519.6mrpvsyh5M9qpksEh7P41E6oMtk6pVYV7Xydof/GahlnanpCRP8hZvxe9h2Qz4BvjD/Nc0ekfA14CeomwcffCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -11,6 +11,7 @@ exact_bundles:
   - environment-qualification
   - graph
   - knowledge
+  - node-profiles
   - opencode
   - render-sandbox
   - ryeos-docs

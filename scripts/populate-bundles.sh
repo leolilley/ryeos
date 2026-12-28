@@ -304,6 +304,7 @@ ENV_QUALIFICATION="$ROOT/bundles/environment-qualification"
 CLIENTS="$ROOT/bundles/clients"
 RELEASE_BUNDLE="$ROOT/bundles/bundle-release"
 BUNDLE_SOURCE="$ROOT/bundles/bundle-source"
+NODE_PROFILES="$ROOT/bundles/node-profiles"
 SOURCE_ROOT_AI="$ROOT/bundles/.ryeos"
 INIT_SEED="$SOURCE_ROOT_AI/node/init"
 PUBLISHER_PUBKEY_RAW_B64="$(publisher_pubkey_raw_b64)"
@@ -881,6 +882,18 @@ publish_bundle claude-code "$CLAUDE_CODE" "signed manifests" "$KNOWLEDGE"
 publish_bundle local-inference "$LOCAL_INFERENCE" "signed manifests" "$DIRECTIVE" "$GRAPH" "$KNOWLEDGE"
 publish_bundle bundle-release "$RELEASE_BUNDLE" "signed release-authoring contracts" "$GRAPH"
 publish_bundle bundle-source "$BUNDLE_SOURCE" "signed catalog authority contracts"
+
+# The shipped node init profiles travel in the set as data, copied from the one
+# authored source so there are never two files to keep. The copy is by content
+# only, so two publishes from one commit give one hash.
+if bundle_in_set node-profiles; then
+  rm -rf "$NODE_PROFILES/profiles"
+  mkdir -p "$NODE_PROFILES/profiles"
+  for _profile_file in "$INIT_SEED"/profiles/*.yaml; do
+    cp "$_profile_file" "$NODE_PROFILES/profiles/$(basename "$_profile_file")"
+  done
+  publish_bundle node-profiles "$NODE_PROFILES" "shipped node profiles"
+fi
 
 if [[ -s "$PAYLOAD_STAGE/shared-payloads.json" && "$(<"$PAYLOAD_STAGE/shared-payloads.json")" != "{}" ]]; then
   ryeos_term_update "verifying shared static payloads" "one build, one hash"

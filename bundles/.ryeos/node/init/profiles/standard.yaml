@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T06:31:52Z:ac9f4d0fa29435fd8b75f8346d23139daee61a221c6428ff56a4a89c7e72a33b:ed25519.juSIJC5OQRx6qPVlPfBt307t+lxA3FahfjGL60XMnPQmwVdvB82tqM2u6alXySjW7zXP4FT5RKvJjUNmFsAOAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:45:31Z:c5c3376c779e2928ba943b56909c212b049b3c9c43488936dc664210d22efaa3:ed25519.D3wdEUipEiJsGb1uX4SOt4jTl21+0Z4jHWWevkIRnVEzyGZLlkx+VlvnlRWvthJnNWK0tXDtYLDDhSREVygHDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -7,6 +7,7 @@ exact_bundles:
   - directive
   - graph
   - knowledge
+  - node-profiles
   - opencode
   - ryeos-docs
   - ryeos-ui

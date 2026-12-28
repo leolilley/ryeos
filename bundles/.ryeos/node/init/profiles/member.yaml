@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T06:31:52Z:f83d01e57eff538c2fa4622eb04c9ce08c0cd1f2ede91103afd1fe0ead8482dd:ed25519.0nSc5ru0ZUZs7I4gGG/DuMyj3+x9lrrPWZ/qnxhDMMdn5fNbcy7AKZrNHn74WiNEm441X1qeZ8DNu+PU7ND4CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:45:31Z:480874bfc8ececa4eeddaf3654573133c1a05e0af8c182457cb9c821d49dab5f:ed25519.kZTHUKjLzvoIwDpffa5tHu2pca1AnjWe8keyn4wISD9Jst+ScdrfUlyOeIxyqOD1cLWeVv+xzOaSEXqexcizDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -10,6 +10,7 @@ exact_bundles:
   - directive
   - graph
   - knowledge
+  - node-profiles
   - opencode
   - ryeos-docs
   - ryeos-ui
