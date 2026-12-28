@@ -460,6 +460,26 @@ class E2ESelection(unittest.TestCase):
             selected = classify_mod.select_full_ci_suites(str(TOP), [path])
             self.assertTrue(selected["process_scope"][0], path)
 
+    def test_the_shipped_map_selects_process_scope_for_the_guest_wire_probe_and_the_owner_start_it_runs(self):
+        # The native job builds and runs the guest wire verifier's probe against the owner, launcher and supervisor
+        # products and the engine's owner start: a change to any of them selects it (a plain gate once skipped it).
+        for path in (
+            "crates/tools/guest-wire-verifier/src/guest/mod.rs",
+            "crates/tools/guest-wire-verifier/src/guest/owner.rs",
+            "crates/tools/guest-wire-verifier/tests/native.rs",
+            "crates/tools/external-guest-occurrence-owner/src/main.rs",
+            "crates/tools/external-candidate-launcher/src/main.rs",
+            "crates/tools/external-candidate-supervisor/src/lib.rs",
+            "crates/engine/ryeos-external-execution/src/guest_owner_start.rs",
+        ):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertTrue(selected["process_scope"][0], path)
+        for path in (
+            "crates/tools/web-tools/src/lib.rs",
+            "crates/engine/ryeos-engine/src/lib.rs",
+        ):
+            self.assertFalse(classify_mod.select_full_ci_suites(str(TOP), [path])["process_scope"][0], path)
+
     def test_the_shipped_map_selects_process_scope_for_a_file_naming_a_test_isolation_constructor(self):
         # The guest relay loopback test is no longer a listed path: it names
         # the constructor, and so does a fixture file nobody has listed.
@@ -2506,6 +2526,9 @@ class UnsignedItems(unittest.TestCase):
             "loads it with yaml.safe_load and verifies no signature",
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/daemon-e2e-test-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, e2e-shard-plan.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
