@@ -1422,10 +1422,11 @@ async fn old_format_token_gets_the_one_invalid_token_refusal() {
 }
 
 #[tokio::test]
-async fn token_grant_lifetime_is_bounded_by_the_authorization_policy() {
+async fn a_token_asking_for_more_than_its_roles_lifetime_is_capped_at_claim() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    test_state::start_authority_log(&state);
     let long = ClassFixture {
         token: "long-lifetime-token",
         class: "local_client",
@@ -1442,12 +1443,28 @@ async fn token_grant_lifetime_is_bounded_by_the_authorization_policy() {
         None,
     );
     let state = Arc::new(state);
-    let result = admission_claim::handle(req, state.clone()).await;
-    assert_eq!(refusal_code(&result), "grant_lifetime_exceeds_policy");
-    assert!(
-        token_file_paths(&state, long.token).0.is_file(),
-        "a refused lifetime must leave the token claimable"
-    );
+    let before = now_unix();
+    admission_claim::handle(req, state.clone()).await.unwrap();
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &lillux::signature::compute_fingerprint(&claimant.public_key()),
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .unwrap()
+    .unwrap();
+    let ryeos_node_runtime::identity::GrantExpiry::At(expires) = grant.expires_at else {
+        panic!("a token's grant must end");
+    };
+    let role = ryeos_node_runtime::role::Role::read_live(
+        &state.engine,
+        "full",
+        state.identity.fingerprint(),
+    )
+    .unwrap();
+    let Some(ryeos_node_runtime::role::RoleLifetime::Secs(lifetime)) = role.lifetime else {
+        panic!("the shipped full role states its lifetime");
+    };
+    assert!(expires >= before + lifetime && expires <= before + lifetime + 60);
 }
 
 #[tokio::test]

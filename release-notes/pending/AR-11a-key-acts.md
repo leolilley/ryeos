@@ -1,0 +1,5 @@
+## Authorizing a client, minting an admission token, renewing and revoking a grant are judged by what the caller holds
+
+`authorize-client` and `mint-admission-token` no longer refuse every caller but the node's configured local operator, and a `remote_node` token is no longer minted only by the operator acting for itself: each is judged by the service's capability, then by what the caller holds and may pass on. `renew-key` and `revoke-key` let the grant's granter act, or a holder of the new capability `ryeos.key.renew` or `ryeos.key.revoke` at scope any; a renewal also needs the caller to still hold what the grant carries. The operator's own role is the shipped `full` role, which holds every capability by its `*`, so the first holder keeps renew and revoke on every grant; a role that lists names instead of `*` does not hold them unless it adds them. The refusal names the capability.
+
+Detector: a node whose operator signs with a key whose grant is narrower than the full role: its renew or revoke of a grant it did not issue is now refused naming `ryeos.key.renew` or `ryeos.key.revoke`.
