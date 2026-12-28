@@ -51,8 +51,10 @@ impl FailureSlot {
         let metadata = file
             .metadata()
             .context("inspect the launch-failure record")?;
-        if !metadata.is_file() || metadata.uid() != owner {
-            bail!("launch-failure record is not a regular file owned by its expected owner");
+        if !metadata.is_file() || metadata.uid() != owner || metadata.nlink() != 1 {
+            bail!(
+                "launch-failure record is not an unlinked regular file owned by its expected owner"
+            );
         }
         file.set_permissions(Permissions::from_mode(SLOT_MODE))
             .context("set the launch-failure record's mode")?;

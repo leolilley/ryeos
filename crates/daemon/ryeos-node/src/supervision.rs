@@ -1946,6 +1946,18 @@ mod tests {
     }
 
     #[test]
+    fn a_hard_linked_record_is_refused_not_truncated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let directory = PinnedDirectory::open(tmp.path()).unwrap().unwrap();
+        let other = tmp.path().join("other");
+        std::fs::write(&other, b"keep").unwrap();
+        std::fs::hard_link(&other, tmp.path().join(LAUNCH_FAILURE)).unwrap();
+        let owner = unsafe { libc::geteuid() };
+        assert!(FailureSlot::open_owned_by(&directory, OsStr::new(LAUNCH_FAILURE), owner).is_err());
+        assert_eq!(std::fs::read(&other).unwrap(), b"keep");
+    }
+
+    #[test]
     fn a_slot_that_is_not_a_regular_file_of_the_owner_refuses_the_launch() {
         let tmp = tempfile::tempdir().unwrap();
         let directory = PinnedDirectory::open(tmp.path()).unwrap().unwrap();
@@ -1965,23 +1977,17 @@ mod tests {
     /// the slot as the administrator, drops to an unprivileged account and
     /// records through the descriptor; the record is read back here.
     #[test]
+    #[ignore = "requires administrator authority to drop to an unprivileged account"]
     fn a_failure_after_the_credential_drop_is_recorded_by_the_dropped_account() {
-        if unsafe { libc::geteuid() } != 0 {
-            eprintln!("skipped: dropping to an unprivileged account needs administrator authority");
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let directory = PinnedDirectory::open(tmp.path()).unwrap().unwrap();
         let slot = FailureSlot::open(&directory, OsStr::new(LAUNCH_FAILURE)).unwrap();
         let document = serde_json::to_vec(&failure_document("exec failed after the drop")).unwrap();
-        // The slot's directory must not be writable by the dropped account.
-        assert_ne!(
-            std::fs::metadata(tmp.path().join(LAUNCH_FAILURE))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o022,
-            0o022
+        // The dropped account cannot reach the slot's directory (0700, owned by the administrator).
+        std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            std::fs::metadata(tmp.path()).unwrap().permissions().mode() & 0o077,
+            0
         );
         let pid = unsafe { libc::fork() };
         assert!(pid >= 0);
