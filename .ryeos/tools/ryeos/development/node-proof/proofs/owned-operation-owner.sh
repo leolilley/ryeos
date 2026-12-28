@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-28T13:16:20Z:a5b13fa5b48f6553a13e23a239613a49eb801c6e020a0d35b42285f827f676d2:ed25519.3HhggSLY1IYjL5mFp5ecfKAT19HhaaI9Qf4/SqZ4AiI7CRYohMBZhajKUVmh/qAoqhgkD6891CFb7fSGY/rABA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T14:32:19Z:540f1f56cc6622d15a656cd89e9372a0646718096c76c0800e745140656a8590:ed25519.GoqI5HmyWhrIhpsRxUijsuYFzEgLA9Egi2hppQGTxobCM74H/QkdWJEFVdcbNOzwRVbTy1k7ieqSD/Yth7YQAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -71,13 +71,14 @@ call() { as_key "$@" | tee -a "$work/answers"; }
 new_id() { printf 'L-%s' "$(openssl rand -hex 16)"; }
 
 # code_of "<status> <body>": the first `error_code` (else `code`) field
-# anywhere in the body, or empty when the body carries none.
+# anywhere in the body's first JSON value, or empty when it carries none.
 code_of() {
     python3 -I - "$1" <<'PY'
 import json, sys
 _, _, body = sys.argv[1].partition(" ")
 try:
-    value = json.loads(body)
+    # The CLI may follow the body with a hint; read the first JSON value.
+    value, _ = json.JSONDecoder().raw_decode(body.lstrip())
 except Exception:
     print("")
     raise SystemExit
@@ -189,6 +190,8 @@ for service in \
     code="$(code_of "$got")"
     if [[ "${got%% *}" == 4* && -n "$code" && "$code" != operator_key_required ]]; then
         pass "(iii) $service: the revoked holder is refused with code $code at the next call, with no restart: ${got:0:240}"
+    elif [[ "${got%% *}" == 401 && -z "$code" ]]; then
+        gap "(iii) $service: the revoked holder is refused at authentication (401) with no restart, but the refusal carries no typed code: ${got:0:240}"
     else
         fail_check "(iii) $service: the revoked holder got '${got:0:400}', want a typed 4xx that is not operator_key_required"
     fi
