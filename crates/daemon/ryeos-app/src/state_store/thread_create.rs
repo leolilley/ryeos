@@ -210,7 +210,7 @@ impl StateStore {
             }
         }
 
-        if let Some(owner) = chain_owner::inherited_owner_locked(&g, thread)? {
+        if let Some(owner) = chain_owner::inherited_owner_locked(g, thread)? {
             ryeos_state::owner_stamp::stamp(&mut payload, &owner)?;
         }
         if let Some(kind) = thread.backend_kind {
