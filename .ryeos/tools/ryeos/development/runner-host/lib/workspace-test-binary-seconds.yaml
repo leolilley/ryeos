@@ -115,10 +115,8 @@ seconds:
   ryeos-scheduler::cron_characterisation: 0.1
   ryeos-session-exec::bin/ryeos-session-exec: 0.0
   ryeos-state: 132.9
-  ryeos-state::guards: 9.7
+  ryeos-state::guards: 30.9
   ryeos-state::policies: 0.1
-  ryeos-state::principal_owner_guard: 19.6
-  ryeos-state::project_head_key_guard: 1.6
   ryeos-structured-session::bin/ryeos-structured-session-bridge: 5.3
   ryeos-structured-session::bin/ryeos-worker-execution-launch-preparer: 0.1
   ryeos-structured-session::bin/ryeos-worker-execution-runtime: 0.1
