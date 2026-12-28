@@ -256,6 +256,11 @@ paths = ["tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e
 isolation = "process_scope"
 synthetic_bins = true
 
+[tests.external_product_slot_e2e]
+paths = ["tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/runtime_qualification.rs"]
+isolation = "process_scope"
+synthetic_bins = true
+
 [tests.external_recorded_graph_e2e]
 paths = ["tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/ordinary_direct.rs", "tests/e2e/external-execution/support/ordinary_evidence.rs", "tests/e2e/external-execution/support/ordinary_fixture.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/retained_runtime_producer.rs", "tests/e2e/external-execution/support/runtime_qualification.rs", "tests/e2e/external-execution/support/signed_bundle.rs"]
 isolation = "process_scope"
@@ -581,6 +586,9 @@ paths = ["tests/support/rust_source_text.rs"]
 [tests.secret_floor_every_sink_e2e]
 
 [tests.self_enrolment_e2e]
+authority = true
+
+[tests.self_enrolment_node_e2e]
 authority = true
 
 [tests.service_data_e2e]

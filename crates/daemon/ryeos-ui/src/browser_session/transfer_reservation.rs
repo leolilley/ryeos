@@ -1727,7 +1727,7 @@ mod tests {
                     project_authority: None,
                     seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
                 },
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                 &"22".repeat(32),
             )
             .unwrap(),

@@ -215,6 +215,11 @@ path = "tests/launch_trust_scheduler_e2e.rs"
 name = "external_guest_qualification_e2e"
 path = "tests/external_guest_qualification_e2e.rs"
 
+# the guest qualification flow with a product-slot tool as second consumer; same includes, feature gate and routed run as the guest qualification test.
+[[test]]
+name = "external_product_slot_e2e"
+path = "tests/external_product_slot_e2e.rs"
+
 # feature-gated (all(unix, feature = "handoff-test-support")): a crate-level cfg would empty a family binary; run by name by the process-scope routed job. Includes external-execution support modules by #[path] and a local mod host_backed_qualification.
 [[test]]
 name = "external_recorded_graph_e2e"
