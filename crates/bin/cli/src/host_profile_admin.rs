@@ -21,18 +21,12 @@ const INSTALL: &str = "install";
 const SETTLE: &str = "settle";
 
 /// Run the administrator step when `args` (the process arguments after the
-/// program name) ask for it, returning the process exit code.
-pub fn run_if_requested(args: &[String]) -> Option<i32> {
+/// program name) ask for it, returning its outcome.
+pub fn run_if_requested(args: &[String]) -> Option<anyhow::Result<()>> {
     if args.first().map(String::as_str) != Some(ADMIN_ARGUMENT) {
         return None;
     }
-    Some(match run(&args[1..]) {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("{error:#}");
-            1
-        }
-    })
+    Some(run(&args[1..]))
 }
 
 fn run(args: &[String]) -> Result<()> {
