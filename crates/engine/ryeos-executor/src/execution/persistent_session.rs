@@ -2527,6 +2527,10 @@ fn admit_session_capsule(
         process_environment: environment.clone(),
         runtime_ref: session_authority.runtime_ref,
         executor_ref,
+        workload_profile_id: declared_workload_profile(
+            &verified.resolved.kind,
+            &finalized.resolution().composed.composed,
+        )?,
     };
     let canonical_capsule = capsule.to_canonical_bytes()?;
     let expected_hash = lillux::sha256_hex(&canonical_capsule);
@@ -5277,6 +5281,18 @@ fn dependency_plan_principal(node_fingerprint: &str, item_ref: &str) -> Result<E
         fingerprint: node_fingerprint.to_owned(),
         scopes: vec![execute_cap],
     }))
+}
+
+/// The workload profile the launched item declares: the string the worker kind
+/// requires on every worker item. An item that is not a worker has none.
+fn declared_workload_profile(kind: &str, composed: &Value) -> Result<Option<String>> {
+    match composed.get("workload_profile") {
+        Some(Value::String(id)) => Ok(Some(id.clone())),
+        None if kind != "worker" => Ok(None),
+        _ => bail!(
+            "persistent_session_workload_profile_missing: the launched {kind} item declares no workload profile"
+        ),
+    }
 }
 
 pub(crate) fn lifecycle_contract(
