@@ -76,11 +76,74 @@ impl CompiledRouteInvocation for CompiledBrowserSessionVerifier {
             None => return Err(RouteDispatchError::Unauthorized),
         };
 
+        // A session acts with the authority of the key that minted it: it
+        // stands only while that key's grant does.
+        if let Err(refusal) = minter_grant_stands(&ctx.state, &session.principal_id) {
+            return Err(self.end_session(&session_id, refusal));
+        }
+
         Ok(RouteInvocationResult::Principal(session_route_principal(
             &session.session_id,
             session.user_principal_id.as_deref(),
             &session.granted_caps,
         )))
+    }
+}
+
+/// Why a session's minting key no longer stands behind it.
+enum MinterRefusal {
+    /// The key's grant is gone, revoked, ended or expired; the code names which.
+    Gone(&'static str, String),
+    /// The grant could not be read, which says nothing about whether it holds.
+    Unreadable(String),
+}
+
+/// Whether the grant of the key that minted a session still holds, judged as
+/// the key's own requests are: a revoked, ended or expired grant, or none on
+/// this node, ends the session's standing.
+fn minter_grant_stands(
+    state: &ryeos_app::state::AppState,
+    principal_id: &str,
+) -> Result<(), MinterRefusal> {
+    use ryeos_node_runtime::identity::{AuthorizedKeyError, load_verified_authorized_key};
+    let bare = principal_id.strip_prefix("fp:").unwrap_or(principal_id);
+    match load_verified_authorized_key(bare, &state.config.authorized_keys_dir, &state.identity) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(MinterRefusal::Gone(
+            "grant_not_found",
+            "the key that minted this session holds no grant on this node".to_owned(),
+        )),
+        Err(error) => match error.downcast_ref::<AuthorizedKeyError>() {
+            Some(typed) => Err(MinterRefusal::Gone(typed.code(), typed.to_string())),
+            None => Err(MinterRefusal::Unreadable(format!("{error:#}"))),
+        },
+    }
+}
+
+impl CompiledBrowserSessionVerifier {
+    /// The answer for a session whose minter no longer stands. A gone grant
+    /// drops the session so it cannot be used again; an unreadable one is a
+    /// 503 that admits nothing and leaves the session for the next try.
+    fn end_session(&self, session_id: &str, refusal: MinterRefusal) -> RouteDispatchError {
+        match refusal {
+            MinterRefusal::Gone(cause, text) => {
+                self.ui.browser_sessions.revoke_session(session_id);
+                RouteDispatchError::Structured {
+                    code: "browser_session_minter_revoked".into(),
+                    status: 401,
+                    body: serde_json::json!({
+                        "error": format!("the session's minting key no longer stands: {text}"),
+                        "error_code": "browser_session_minter_revoked",
+                        "cause": cause,
+                    }),
+                    thread_id: None,
+                }
+            }
+            MinterRefusal::Unreadable(detail) => RouteDispatchError::ServiceUnavailable {
+                code: "authority_unavailable".into(),
+                message: format!("the minting key's grant could not be read: {detail}"),
+            },
+        }
     }
 }
 

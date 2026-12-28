@@ -216,9 +216,13 @@ pub fn start_scoped_producer(
         if let Some(gate) = state.extensions.get::<test_support::ReservedAttemptGate>() {
             gate.reach(key, coordinate, release_deadline)?;
         }
-        let scope = state
-            .isolation
-            .allocate_process_scope(&initial.scope_allocation)?;
+        // Entered only from the scoped-child handler, which runs on a
+        // blocking thread.
+        let scope = crate::execution_resources::allocate_scope(
+            state,
+            &initial.scope_allocation,
+            crate::execution_resources::CapacityWaitSite::Blocking,
+        )?;
         let recovery = scope.recovery().clone();
         if let Err(error) = state
             .state_store
@@ -247,12 +251,22 @@ pub fn start_scoped_producer(
                 .min(ceiling.maximum_memory_bytes);
             limits.maximum_processes = limits.maximum_processes.min(ceiling.maximum_processes);
         }
-        let limited = scope.into_resource_limited(limits).map_err(|(_, reason)| {
-            anyhow::Error::new(crate::execution_resources::JobMemoryLimitUnavailable {
-                limit_bytes: limits.maximum_memory_bytes,
-                reason,
-            })
-        })?;
+        let memory_policy =
+            crate::execution_resources::job_memory_policy(state).map_err(|error| {
+                anyhow::Error::new(crate::execution_resources::JobMemoryLimitUnavailable {
+                    limit_bytes: limits.maximum_memory_bytes,
+                    reason: format!("{error:#}"),
+                })
+            })?;
+        let limited =
+            scope
+                .into_resource_limited(limits, memory_policy)
+                .map_err(|(_, reason)| {
+                    anyhow::Error::new(crate::execution_resources::JobMemoryLimitUnavailable {
+                        limit_bytes: limits.maximum_memory_bytes,
+                        reason,
+                    })
+                })?;
         let (interactive_parent, target_channels) = if matches!(
             selected.recipe.stdin_source,
             ProducerStdinSource::InteractiveVerifierChannel { .. }

@@ -750,7 +750,7 @@ mod revisions {
             Some(RequestFacts {
                 params,
                 session: SessionFacts {
-                    principal_id: "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                    principal_id: "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                     project_root,
                 },
             }),

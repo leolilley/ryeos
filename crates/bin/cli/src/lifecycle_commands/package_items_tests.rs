@@ -290,6 +290,7 @@ fn handler_parser(handler: &str) -> clap::Command {
             crate::lifecycle_key_rotation::AuthoringArgs::command()
         }
         "lifecycle_binaries_record" => crate::lifecycle_binaries_record::RecordArgs::command(),
+        "lifecycle_binaries_verify" => crate::lifecycle_binaries_verify::VerifyArgs::command(),
         "lifecycle_bundle_resign" => crate::lifecycle_bundle_resign::ResignArgs::command(),
         "lifecycle_bundle_seal" => crate::lifecycle_bundle_seal::SealArgs::command(),
         "lifecycle_node_external_execution_compose" => crate::lifecycle_external_compose::ExternalComposeArgs::command(),

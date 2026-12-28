@@ -34,6 +34,7 @@ pub mod operator_layout;
 pub mod project_registry;
 pub mod provider_env;
 pub mod ryeosd_record;
+pub mod shipped_profile_judgement;
 mod signed_chain;
 pub mod signer_grants;
 pub mod start;
@@ -72,8 +73,8 @@ pub use init::{
 };
 pub use init_check::{InitDiagnostics, InitState, require_initialized};
 pub use lifecycle_wire::{
-    LIFECYCLE_FRAME_MAX_BYTES, LIFECYCLE_PROTOCOL_VERSION, LifecycleIdentity, LifecycleResponse,
-    LifecycleWireState, ServiceWindow, StartupPhase, StartupSnapshot,
+    CapacityWaiting, LIFECYCLE_FRAME_MAX_BYTES, LIFECYCLE_PROTOCOL_VERSION, LifecycleIdentity,
+    LifecycleResponse, LifecycleWireState, ServiceWindow, StartupPhase, StartupSnapshot,
 };
 pub use metadata::DaemonMetadata;
 pub use model_setup::{

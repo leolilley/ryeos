@@ -265,15 +265,31 @@ fn lifecycle_status(
     lifecycle: &ryeos_node::LifecycleResponse,
     state: Option<&AppState>,
 ) -> RpcResponse {
-    let window = (lifecycle.status == ryeos_node::LifecycleWireState::Running)
-        .then(|| state.and_then(live_service_window))
-        .flatten();
-    if window.is_none() {
+    if lifecycle.status != ryeos_node::LifecycleWireState::Running {
+        return RpcResponse::ok(request_id, json!(lifecycle));
+    }
+    let window = state.and_then(live_service_window);
+    let waiting = live_capacity_waiting();
+    if window.is_none() && waiting.is_none() {
         return RpcResponse::ok(request_id, json!(lifecycle));
     }
     let mut lifecycle = lifecycle.clone();
     lifecycle.service_window = window;
+    lifecycle.capacity_waiting = waiting;
     RpcResponse::ok(request_id, json!(lifecycle))
+}
+
+/// The launches held waiting for a free process scope, read live from the
+/// queue itself; nothing is read from the database.
+fn live_capacity_waiting() -> Option<ryeos_node::CapacityWaiting> {
+    ryeos_app::execution_resources::capacity_gate()
+        .waiting()
+        .map(
+            |(launches, longest_wait_seconds)| ryeos_node::CapacityWaiting {
+                launches,
+                longest_wait_seconds,
+            },
+        )
 }
 
 /// The running incarnation's headroom before its planned rollover, read live
