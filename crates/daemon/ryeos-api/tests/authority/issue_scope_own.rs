@@ -114,7 +114,7 @@ async fn authorize(state: &Arc<AppState>, key: &Ed25519SigningKey) -> anyhow::Re
     test_state::call_endpoint(
         "identity.authorize-key",
         json!({
-            "public_key": base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
+            "public_key": format!("ed25519:{}", base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())),
             "label": "added",
             "scopes": [HELD],
         }),
