@@ -9,12 +9,8 @@ use ryeos_api::api_state::ApiState;
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, request_body, send};
-use shapes::{Planted, fingerprint, key, operator_grant, planted_node, scoped_grant_until};
+use crate::route::{api_state, request_body, send};
+use crate::shapes::{Planted, fingerprint, key, operator_grant, planted_node, scoped_grant_until};
 
 const STACK_BYTES: usize = 64 << 20;
 const UNTIL: GrantExpiry = GrantExpiry::At(4_102_444_800);

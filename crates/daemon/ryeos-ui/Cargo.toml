@@ -76,39 +76,9 @@ path = "tests/authority_answer_table.rs"
 name = "authority_gate_table"
 path = "tests/authority_gate_table.rs"
 
-# Reads the shared probe modules in authority_tables by path beside it.
-[[test]]
-name = "authority_family_ui_seat"
-path = "tests/authority_family_ui_seat.rs"
-
-# Reads the shared probe modules in authority_tables by path beside it.
-[[test]]
-name = "authority_family_threads"
-path = "tests/authority_family_threads.rs"
-
-# Reads the shared probe modules in authority_tables by path beside it.
-[[test]]
-name = "authority_family_thread_acts"
-path = "tests/authority_family_thread_acts.rs"
-
-# Reads the shared probe modules in authority_tables by path beside it.
-[[test]]
-name = "authority_sync_jobs_list_owner"
-path = "tests/authority_sync_jobs_list_owner.rs"
-
-# Reads the shared probe modules in authority_tables by path beside it.
-[[test]]
-name = "authority_family_operations"
-path = "tests/authority_family_operations.rs"
-
 [[test]]
 name = "authority_family_products"
 path = "tests/authority_family_products.rs"
-
-# Reads the shared probe modules in authority_tables by path beside it.
-[[test]]
-name = "authority_family_projects"
-path = "tests/authority_family_projects.rs"
 
 [[test]]
 name = "authority_family_publication"
