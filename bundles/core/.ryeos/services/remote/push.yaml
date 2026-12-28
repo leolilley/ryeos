@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:58Z:d9722c4fcdfc9376e3e76be13fe289ddcc0cd9d717774e8f9c3dcf53ad378276:ed25519.rfCod+os9nE3e//kpA6Oo2GyyGgfyIQTwfzPniJwqmNVvfnTwAaknuEeALJBBETa01ffwt47rJWNEd9ABPPZAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T06:02:22Z:d0b8fe7245f4865f62bface04c21d85e159367059cc3a007de38f44badd3a539:ed25519.h/tTmVOEFeZDmwzNuDza2bsvK3hUUBVE6HiKT/VhLTAV3QEuXYtsK+mr2A12YzTh4BQVzh0otxr1Rb9yAx6TCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.push
 owner:
@@ -20,6 +20,8 @@ disclosure:
     - "/tree_entries"
     - "/blobs_uploaded"
     - "/blobs_skipped"
+    - "/objects_uploaded"
+    - "/objects_skipped"
     - "/applied"
     - "/note"
   free_text:

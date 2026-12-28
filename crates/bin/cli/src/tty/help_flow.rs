@@ -983,18 +983,10 @@ fn resolution_detail(result: &ResolutionResult) -> String {
     }
 }
 
-/// The built-in commands, the installed package's verified items that resolve
+/// The installed package's verified items that resolve
 /// from it, and one line for each refused item, naming its refusal.
 fn local_entries(help: &crate::help_source::HelpCommands) -> Vec<HelpEntry> {
-    let mut entries = crate::lifecycle_commands::local_command_descriptors()
-        .iter()
-        .filter(|descriptor| descriptor.tokens != ["help", "--all"])
-        .map(|descriptor| HelpEntry::Local {
-            tokens: descriptor.tokens.join(" "),
-            description: descriptor.summary.to_string(),
-            category: descriptor.category.to_string(),
-        })
-        .collect::<Vec<_>>();
+    let mut entries = Vec::new();
     let package = crate::help::package_commands(help)
         .into_iter()
         .cloned()

@@ -35,8 +35,8 @@ use serde_json::{Value, json};
 
 const SURFACE_REF: &str = "surface:acme/ui/notes";
 const VIEW_REF: &str = "view:acme/notes";
-const PREPARED: &str = "seat.presentation_operation.prepared";
-const COMPLETED: &str = "seat.presentation_operation.completed";
+pub(super) const PREPARED: &str = "seat.presentation_operation.prepared";
+pub(super) const COMPLETED: &str = "seat.presentation_operation.completed";
 
 /// The view at two versions. The marker is the observable difference between
 /// them: it is the input placeholder, so it is part of the compiled view.
@@ -51,7 +51,7 @@ const VIEW_SET_BODY: &str = "schema: 2\nid: notes\ntitle: Notes\nroot:\n  type: 
 const SURFACE_BODY: &str = "name: acme-notes\ntitle: Notes\nversion: \"1.0.0\"\ncapabilities:\n  sources: [\"ryeos.execute.service.ui/ryeos-ui/field/project\"]\n  affordances: []\nview_sets:\n  - view_set:acme/notes\n";
 
 /// Write one project item signed by `signer`; returns the signed bytes.
-fn write_signed(
+pub(super) fn write_signed(
     project: &std::path::Path,
     relative: &str,
     body: &str,
@@ -124,7 +124,7 @@ fn tree_snapshot(
 
 /// The value a route answers with, whether or not the route wraps it under
 /// `result`: the object that carries `key`.
-fn locate<'a>(value: &'a Value, key: &str) -> &'a Value {
+pub(super) fn locate<'a>(value: &'a Value, key: &str) -> &'a Value {
     if value.get(key).is_some() {
         return value;
     }
@@ -134,7 +134,7 @@ fn locate<'a>(value: &'a Value, key: &str) -> &'a Value {
     panic!("no `{key}` in {value}");
 }
 
-async fn cookie_post(
+pub(super) async fn cookie_post(
     harness: &DaemonHarness,
     path: &str,
     session_id: &str,
@@ -165,7 +165,10 @@ async fn cookie_get(
     Ok(response.json().await?)
 }
 
-async fn session_current(harness: &DaemonHarness, session_id: &str) -> anyhow::Result<Value> {
+pub(super) async fn session_current(
+    harness: &DaemonHarness,
+    session_id: &str,
+) -> anyhow::Result<Value> {
     let current = cookie_get(harness, "/ui/api/session/current", session_id).await?;
     Ok(current.get("result").cloned().unwrap_or(current))
 }
@@ -197,7 +200,7 @@ async fn activate_launch(launch_url: &str) -> anyhow::Result<String> {
 
 /// Mint and activate a session for the shipped presentation; returns its id
 /// and the root binding coordinate.
-async fn mint_session(
+pub(super) async fn mint_session(
     harness: &DaemonHarness,
     project: Option<&std::path::Path>,
 ) -> anyhow::Result<(String, Value)> {
@@ -238,7 +241,7 @@ async fn mint_session_as(
 }
 
 /// Claim the first presentation producer through the seat route.
-async fn claim_producer(
+pub(super) async fn claim_producer(
     harness: &DaemonHarness,
     session_id: &str,
     root: &Value,
@@ -282,21 +285,21 @@ async fn claim_producer(
 }
 
 /// One claimed seat and the next engine sequence its producer may append at.
-struct Seat {
-    session_id: String,
-    producer: Value,
-    root: Value,
-    bounds: Value,
-    next_engine_seq: u64,
+pub(super) struct Seat {
+    pub(super) session_id: String,
+    pub(super) producer: Value,
+    pub(super) root: Value,
+    pub(super) bounds: Value,
+    pub(super) next_engine_seq: u64,
 }
 
 impl Seat {
-    fn presentation_id(&self) -> &str {
+    pub(super) fn presentation_id(&self) -> &str {
         self.producer["presentation_id"].as_str().unwrap()
     }
 
     /// Append events to the seat's own history at the next engine positions.
-    async fn append(
+    pub(super) async fn append(
         &mut self,
         harness: &DaemonHarness,
         events: &[(&str, Value)],
@@ -426,7 +429,7 @@ impl Seat {
             .map_err(|error| anyhow::anyhow!("fold seat history: {error:?}"))
     }
 
-    fn prepared_operation(
+    pub(super) fn prepared_operation(
         &self,
         body: Value,
         operation_id: &str,
@@ -524,7 +527,7 @@ impl EventTap {
     }
 }
 
-fn descriptor_of<'a>(current: &'a Value, attachment_id: &str) -> &'a Value {
+pub(super) fn descriptor_of<'a>(current: &'a Value, attachment_id: &str) -> &'a Value {
     current["binding_attachments"]
         .as_array()
         .expect("session lists its binding attachments")
@@ -533,7 +536,7 @@ fn descriptor_of<'a>(current: &'a Value, attachment_id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("session holds attachment {attachment_id}: {current}"))
 }
 
-fn coordinate_of(descriptor: &Value) -> UiBindingAttachmentCoordinate {
+pub(super) fn coordinate_of(descriptor: &Value) -> UiBindingAttachmentCoordinate {
     UiBindingAttachmentCoordinate {
         binding_attachment_id: descriptor["binding_attachment_id"]
             .as_str()

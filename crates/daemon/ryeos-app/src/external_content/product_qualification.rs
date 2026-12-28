@@ -20,6 +20,10 @@ pub use worker_launch_contract::{
     QualificationWorkerCredentialRequirement, QualificationWorkerLaunchContract,
 };
 mod retained_verifier;
+mod sealed_authority;
+#[cfg(test)]
+#[path = "product_qualification/sealed_authority_tests.rs"]
+mod sealed_authority_tests;
 pub(crate) use execution_evidence::{
     AuthenticatedConsumerRoot, authenticate_consumer_callback_root, authenticate_consumer_root,
 };
@@ -4733,9 +4737,9 @@ fn resolve_current_bundle_verifier_identity_in_generation(
                         "independent product qualification rejects delegated verifier principals"
                     );
                 };
-                context.validate_execution_authority(
-                    &principal.fingerprint,
-                    &principal.scopes,
+                sealed_authority::narrowed_to_sealed_authority(
+                    context,
+                    principal,
                     &plan_context.current_site_id,
                     &plan_context.origin_site_id,
                 )?;
@@ -4787,9 +4791,9 @@ fn resolve_current_bundle_verifier_identity_in_generation(
                         "independent product qualification rejects delegated verifier principals"
                     );
                 };
-                context.validate_execution_authority(
-                    &principal.fingerprint,
-                    &principal.scopes,
+                sealed_authority::narrowed_to_sealed_authority(
+                    context,
+                    principal,
                     &plan_context.current_site_id,
                     &plan_context.origin_site_id,
                 )?;
@@ -4844,9 +4848,9 @@ fn resolve_current_bundle_verifier_identity_in_generation(
         let EffectivePrincipal::Local(principal) = &pinned.plan_context.requested_by else {
             bail!("independent product qualification rejects delegated verifier principals");
         };
-        context.validate_execution_authority(
-            &principal.fingerprint,
-            &principal.scopes,
+        sealed_authority::narrowed_to_sealed_authority(
+            context,
+            principal,
             &pinned.plan_context.current_site_id,
             &pinned.plan_context.origin_site_id,
         )?;

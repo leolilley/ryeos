@@ -1660,6 +1660,7 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
             "label": "origin node",
             "class": "remote_node",
             "origin_site_id": origin_site,
+            "lifetime_secs": 86_400,
         }),
         &[],
     )?;
@@ -1703,6 +1704,7 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
             "class": "remote_principal",
             "origin_site_id": origin_site,
             "merge_scopes": true,
+            "lifetime_secs": 86_400,
         }),
         &[],
     )?;

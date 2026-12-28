@@ -4121,6 +4121,24 @@ impl ThreadLifecycleService {
         if let Some(queue) = self.live_input.read().unwrap().as_ref() {
             queue.close(thread_id);
         }
+        // Whatever was queued and not judged has lost its staging: each such
+        // act gets its one outcome now. A failure here is repeated by the
+        // sweep at the next start, so it never fails the finalization.
+        match self.state_store.get_thread(thread_id) {
+            Ok(Some(thread)) => {
+                if let Err(error) = crate::queued_acts::close_unjudged(
+                    &self.state_store,
+                    &thread.chain_root_id,
+                    thread_id,
+                ) {
+                    tracing::warn!(thread_id, %error, "could not close the queued acts of a finished thread");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(thread_id, %error, "could not read a finished thread to close its queued acts");
+            }
+        }
     }
 
     /// Publish persisted lifecycle records to live subscribers after the

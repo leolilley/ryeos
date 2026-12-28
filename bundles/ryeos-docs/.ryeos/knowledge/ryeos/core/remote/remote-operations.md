@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:00Z:12d2fac9a3dc8cd7547093e2b848911f332bcedce6ffcfa1972380d8e45f9ced:ed25519.5J7GGijuPSE6i6q9wn7InbBRiq7T90u7d27h2ymx+A7P8Hxvo6ipF1LtacCXYttgdLUuSi/B1WogbDxqgCe8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:21:54Z:6624ec3faad5f8a633a9eab519dd7d89e713aefe8f3e3c4c5e23ef78ee6f641f:ed25519.Nl3llEBP75rKxUlmuE7hprvepIMP8zVNnybIjJyVBrHES4ZdpEUuPHiyGZBKbeGdVs+jSj3INxVNxl86nTE3CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -96,8 +96,8 @@ A principal that has no grant on the remote yet is admitted with a
 
    The caller needs `ryeos.execute.service.remote/admit-principal` on A.
    Scopes must be a subset of the token's. The grant on B is a
-   `remote_principal` grant bound to A's site, with an expiry bounded by B's
-   authorization policy. A remote pinned inbound-only is refused with
+   `remote_principal` grant bound to A's site, with an expiry bounded by the
+   token role's `lifetime_secs` on B. A remote pinned inbound-only is refused with
    `remote_inbound_only`.
 
 3. **Delegate.** With the grant in place, sign the delegation that lets A act
@@ -265,10 +265,9 @@ principal's grant ends all of them, and `not_after` bounds the rest.
      --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head"
    ```
 
-   Every grant expires. Without `--lifetime-secs` it lasts the class maximum
-   in the target's signed authorization policy (`remote_node` 90 days,
-   `remote_principal` 30 days, `local_client` 365 days in the shipped
-   profiles). When it lapses the key holder receives HTTP 401
+   Every grant expires. Without `--lifetime-secs` it lasts the longest grant the
+   issuing role allows (`issued_grant_lifetime_secs`; 365 days on the shipped
+   `full` role). When it lapses the key holder receives HTTP 401
    `grant_expired`; the principal that granted it (or the target's operator)
    renews it with `ryeos renew-key --fingerprint <fp>`. The grantee cannot
    renew its own grant. A grant is withdrawn early with `ryeos revoke-key`
@@ -466,7 +465,7 @@ offline operations, which the controller's signed profile delegates
 
 | Operation | Input | Effect |
 |---|---|---|
-| `node.authorize-client` | arguments only | Reconcile one `remote_node` or `remote_principal` grant (public key, exact scopes, label, origin site, `merge_scopes`, optional `lifetime_secs`). Never an offline-operation scope or a wildcard. The grant ends: `lifetime_secs` (default the class maximum of the controller's signed `authorization` policy) above that maximum fails with `grant_lifetime_exceeds_policy`. Its `authorized_by` is the request's signer and the request digest. The configured operator's fingerprint is refused with `grant_is_operator`. |
+| `node.authorize-client` | arguments only | Reconcile one `remote_node` or `remote_principal` grant (public key, exact scopes, label, origin site, `merge_scopes`, optional `lifetime_secs`). Never an offline-operation scope or a wildcard. The grant ends: `lifetime_secs`, which the request must state because a stopped node reads no role (absent is refused `offline_grant_lifetime_required`), and which may not end after the signer's own grant (`offline_grant_lifetime_beyond_signer`). Its `authorized_by` is the request's signer and the request digest. The configured operator's fingerprint is refused with `grant_is_operator`. |
 | `node.remote.pin` | `descriptor` (64 KiB) | Pin a remote from its signed v2 descriptor (a URL-less one pins an inbound-only remote), as `ryeos remote pin`: a node-signed record under `.ryeos/node/remotes/`. |
 | `node.bundle.replace` | `archive` (2 MiB `.tar.gz`) | Install or replace a bundle, verified as `bundle install --replace` is. The archive holds one top-level directory named after the bundle, and only directories and regular files. |
 

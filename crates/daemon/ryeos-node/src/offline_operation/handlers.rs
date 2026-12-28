@@ -386,8 +386,9 @@ pub struct AuthorizeClientArguments {
     /// stopped while the operation applies, which that change requires.
     #[serde(default)]
     pub allow_semantic_conversion: bool,
-    /// Requested grant lifetime in seconds. Absent: the class maximum of the
-    /// node's signed authorization policy. Above that maximum: refused.
+    /// The grant's lifetime in seconds. A stopped node reads no role, so the
+    /// request states it: absent or zero is refused, and a lifetime that ends
+    /// after the signer's own grant is refused.
     #[serde(default)]
     pub lifetime_secs: Option<u64>,
 }
@@ -1848,6 +1849,24 @@ pub(super) fn purge_quarantined_large_objects(ctx: &HandlerContext<'_>) -> Resul
 
 // ── Grants, remotes and bundles ──────────────────────────────────────────
 
+/// The expiry of a grant issued on a stopped node: the lifetime the request
+/// states, ending no later than the signer's own grant. No role is read.
+fn signer_bound_expiry(
+    ctx: &HandlerContext<'_>,
+    stated_secs: Option<u64>,
+    now: u64,
+) -> Result<ryeos_node_runtime::identity::GrantExpiry> {
+    let signer = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &ctx.request.signer_fingerprint,
+        &super::envelope::authorized_keys_dir(ctx.app_root),
+        ctx.node,
+    )
+    .context("read the signer's grant")?
+    .context("the signer's grant is not on this node")?;
+    ryeos_node_runtime::issued_grant_lifetime::expiry_stated(stated_secs, signer.expires_at, now)
+        .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))
+}
+
 pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: AuthorizeClientArguments = ctx.arguments()?;
     arguments.validate()?;
@@ -1862,21 +1881,6 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
         "grant_is_operator: the configured operator's grant is managed by `ryeos init` and \
          `ryeos node reset authorization`; it cannot be written through node.authorize-client"
     );
-    let class = match arguments.class {
-        GrantClass::RemoteNode => {
-            ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
-        }
-        GrantClass::RemotePrincipal => {
-            ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemotePrincipal
-        }
-    };
-    // The grant's lifetime is bounded by the node's signed policy; the
-    // request's signer and digest are the evidence of who asked.
-    let policy =
-        ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::load_offline(
-            ctx.app_root,
-            ctx.node,
-        )?;
     // Read once: it dates the grant's signed `created_at` and its expiry.
     let issued_at = lillux::time::unix_secs_now();
     // The signer passes the grant on from what it holds; the grant is held by
@@ -1884,9 +1888,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     let terms = ryeos_node_runtime::identity::GrantTerms {
-        expires_at: policy
-            .expiry_for(class, arguments.lifetime_secs, issued_at)
-            .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))?,
+        expires_at: signer_bound_expiry(ctx, arguments.lifetime_secs, issued_at)?,
         authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
             &ctx.request.signer_fingerprint,
             Some(ctx.request_digest.to_owned()),

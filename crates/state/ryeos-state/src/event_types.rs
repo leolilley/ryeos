@@ -120,6 +120,17 @@ event_types! {
     /// attention item: the item id, kind and the acknowledging principal. The
     /// item stays hidden until it has activity newer than this event.
     ATTENTION_ACKNOWLEDGED = "attention_acknowledged";
+    /// Daemon-authored when a follow-up, interrupt or decline reason is admitted
+    /// and queued for a running thread: the acting identity, the act, the grant
+    /// it was admitted on (digest and authority-log position) and the owner at
+    /// queue time. Its one outcome is `act_outcome`.
+    ACT_QUEUED = "act_queued";
+    /// Daemon-authored, exactly one per `act_queued`: the queued event, and
+    /// whether the act was delivered or refused with its typed code.
+    /// `delivered` means judged and released to the runtime's poll, at most
+    /// once: a node crash after the outcome is written and before the runtime
+    /// folds the input loses the input, and the record still says delivered.
+    ACT_OUTCOME = "act_outcome";
 
     /// Generic domain-event channel: one engine event carrying a namespaced
     /// `kind` plus a free `payload`, emitted by the runtime on behalf of a

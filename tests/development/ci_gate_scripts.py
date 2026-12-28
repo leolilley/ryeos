@@ -948,7 +948,7 @@ class WorkflowWiring(unittest.TestCase):
         self.assertIn("init: ${{ steps.classify.outputs.init || 'ERROR' }}", text)
         self.assertIn("init-profiles=init", text)
 
-    def run_merge_gate_script(self, results: dict[str, str], word: str) -> subprocess.CompletedProcess:
+    def run_merge_gate_script(self, results: dict[str, str], word: str, socket_word: str = "true") -> subprocess.CompletedProcess:
         import yaml
 
         jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
@@ -956,7 +956,7 @@ class WorkflowWiring(unittest.TestCase):
         needs = {job: {"result": "success"} for job in jobs["merge-gate"]["needs"]}
         for job, result in results.items():
             needs[job] = {"result": result}
-        outputs = {"browser_policy": "true", "ui_assets": "true", "dockerfile_apt": "true", "init": word}
+        outputs = {"browser_policy": "true", "ui_assets": "true", "dockerfile_apt": "true", "socket_authority": socket_word, "init": word}
         env = {**os.environ, "NEEDS": json.dumps(needs), "CLASSIFY_OUTPUTS": json.dumps(outputs), **{k: v for k, v in step["env"].items() if k in ("ALWAYS", "CLASSIFIED")}}
         return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
 
@@ -971,6 +971,24 @@ class WorkflowWiring(unittest.TestCase):
             self.assertIn("init-profiles", done.stdout + done.stderr)
         self.assertEqual(self.run_merge_gate_script({"init-profiles": "skipped"}, "false").returncode, 0)
         self.assertEqual(self.run_merge_gate_script({"init-profiles": "success"}, "true").returncode, 0)
+
+    def test_the_merge_gate_fails_a_selected_socket_authority_job_that_did_not_succeed_and_accepts_its_skip_only_on_false(self):
+        job = "socket-authority-ignored"
+        self.assertIn(job, self.ci_jobs()["merge-gate"]["needs"])
+        for result in ("failure", "cancelled"):
+            done = self.run_merge_gate_script({job: result}, "true", "true")
+            self.assertNotEqual(done.returncode, 0, result)
+        for word in ("true", "ERROR"):
+            done = self.run_merge_gate_script({job: "skipped"}, "true", word)
+            self.assertNotEqual(done.returncode, 0, word)
+            self.assertIn(job, done.stdout + done.stderr)
+        self.assertEqual(self.run_merge_gate_script({job: "skipped"}, "true", "false").returncode, 0)
+        self.assertEqual(self.run_merge_gate_script({job: "success"}, "true", "true").returncode, 0)
+
+    def ci_jobs(self):
+        import yaml
+
+        return yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
 
     def test_a_gate_runs_the_full_process_scope_matrix_only_when_classify_selects_it(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
@@ -1089,7 +1107,7 @@ class WorkflowWiring(unittest.TestCase):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
         self.assertIn("crash: ${{ steps.classify.outputs.crash || 'ERROR' }}", text)
-        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt)=", text)
+        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt|socket_authority)=", text)
         self.assertIn("e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}", text)
         self.assertIn("e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}", text)
 
@@ -3144,8 +3162,8 @@ class ProductionSpawns(unittest.TestCase):
             "the web client opens the operator's browser; the crate takes no fork-sensitive lock",
         ("crates/host-adapters/lillux-oci-hook/src/docker_runtime.rs", "let mut command = std::process::Command::new(held.path());"):
             "replaces this process with the digest-checked runtime from its held descriptor through Lillux's inheritance and process replacement, no fork",
-        ("crates/host-adapters/modal-guest-launcher/src/main.rs", "let status = std::process::Command::new(program)"):
-            "the guest launcher runs its owner as a child; the crate takes no fork-sensitive lock",
+        ("crates/host-adapters/modal-guest-launcher/src/main.rs", 'let mut child = std::process::Command::new(format!("/proc/self/fd/{descriptor}"))'):
+            "the guest launcher runs its sealed owner as a child with inherited output; the crate takes no fork-sensitive lock",
         ("crates/tools/browser-tools/src/browser.rs", "let mut command = Command::new(node_path);"):
             "the node runner: the action's session flock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (std OpenOptions)",
         ("crates/tools/session-exec/src/main.rs", "let error = std::process::Command::new(&target).args(arguments).exec();"):

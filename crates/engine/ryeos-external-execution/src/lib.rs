@@ -11,6 +11,7 @@ pub mod guest_content;
 pub mod guest_import_authorization;
 pub mod guest_inputs;
 pub mod guest_installation;
+pub mod guest_owner_start;
 pub mod guest_package_producer;
 pub mod guest_relay_loopback;
 pub mod guest_runtime_product;

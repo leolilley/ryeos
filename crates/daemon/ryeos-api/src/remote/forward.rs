@@ -102,6 +102,8 @@ pub struct PushSummary {
     pub tree_entries: usize,
     pub blobs_uploaded: usize,
     pub blobs_skipped: usize,
+    pub objects_uploaded: usize,
+    pub objects_skipped: usize,
 }
 
 /// Pull-phase summary for the response envelope.
@@ -756,6 +758,8 @@ pub async fn execute_unary_forward(
                 tree_entries: push_result.tree_entries,
                 blobs_uploaded: push_result.blobs_uploaded,
                 blobs_skipped: push_result.blobs_skipped,
+                objects_uploaded: push_result.objects_uploaded,
+                objects_skipped: push_result.objects_skipped,
             },
             result_snapshot_hash: None,
             pull_summary: None,
@@ -907,6 +911,8 @@ pub async fn execute_unary_forward(
             tree_entries: push_result.tree_entries,
             blobs_uploaded: push_result.blobs_uploaded,
             blobs_skipped: push_result.blobs_skipped,
+            objects_uploaded: push_result.objects_uploaded,
+            objects_skipped: push_result.objects_skipped,
         },
         result_snapshot_hash: Some(result_snapshot_hash),
         pull_summary: Some(PullSummary {
@@ -1067,8 +1073,10 @@ async fn push_no_project(
             tree_hash,
             tree: empty_tree,
             tree_entries: 0,
-            blobs_uploaded: upload.uploaded,
-            blobs_skipped: upload.skipped,
+            blobs_uploaded: upload.uploaded_blobs,
+            blobs_skipped: upload.skipped_blobs,
+            objects_uploaded: upload.uploaded_objects,
+            objects_skipped: upload.skipped_objects,
             left_out: Vec::new(),
         })
     }
@@ -1204,11 +1212,15 @@ mod tests {
             tree_entries: 3,
             blobs_uploaded: 2,
             blobs_skipped: 1,
+            objects_uploaded: 5,
+            objects_skipped: 4,
         };
         assert_eq!(s.pushed_snapshot_hash, "snap");
         assert_eq!(s.tree_entries, 3);
         assert_eq!(s.blobs_uploaded, 2);
         assert_eq!(s.blobs_skipped, 1);
+        assert_eq!(s.objects_uploaded, 5);
+        assert_eq!(s.objects_skipped, 4);
     }
 
     #[test]
