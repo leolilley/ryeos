@@ -63,8 +63,6 @@ seconds:
   ryeosd::claude_code_worker_follow_e2e a_session_past_its_completed_turn_refuses_a_new_contacting_command: 51.5
   ryeosd::claude_code_worker_follow_e2e a_stub_crash_fails_the_node_as_a_worker_failure: 64.1
   ryeosd::claude_code_worker_follow_e2e a_turn_that_outlives_the_duration_limit_fails_the_node_as_a_deadline: 42.5
-  ryeosd::compiled_service_handlers_guard every_operational_service_a_bundle_ships_has_a_compiled_handler: 0.1
-  ryeosd::compiled_service_handlers_guard node_upgrade_is_not_offered_by_any_service_offline_operation_or_route: 0.1
   ryeosd::directive_context directive_compaction_e2e: 2350.0
   ryeosd::directive_context directive_context_rendering_e2e: 136.6
   ryeosd::directive_context directive_reads_e2e: 45.2
@@ -100,23 +98,18 @@ seconds:
   ryeosd::execution_history_reset_scheduler_e2e core_only_reset_refuses_stale_scheduler_state_with_remedy: 23.9
   ryeosd::execution_history_reset_scheduler_e2e scheduling_node_follows_the_remedy_to_a_ready_core_node: 103.1
   ryeosd::execution_history_reset_scheduler_e2e the_control_directory_epoch_cut_resets_old_threads_and_gc_passes: 50.2
-  ryeosd::external_adapter_restart_e2e codex_runtime_producer: 0.2
-  ryeosd::external_adapter_restart_e2e direct_scenario_authors_import_identities_after_signed_worker_admission: 2.9
-  ryeosd::external_adapter_restart_e2e independent_verifier_scenario: 0.8
-  ryeosd::external_adapter_restart_e2e native_direct_configuration_is_unbound_and_credential_free: 0.0
-  ryeosd::external_adapter_restart_e2e native_evaluation: 0.1
-  ryeosd::external_adapter_restart_e2e offline_runtime_input: 0.0
-  ryeosd::external_adapter_restart_e2e ordinary_chain_distinguishes_spawned_children_from_continuations: 0.0
-  ryeosd::external_adapter_restart_e2e ordinary_direct: 0.1
-  ryeosd::external_adapter_restart_e2e ordinary_observation_diagnostic_bounds_multibyte_error_text: 0.0
-  ryeosd::external_adapter_restart_e2e ordinary_observation_diagnostic_preserves_exit_elapsed_and_causes: 0.0
-  ryeosd::external_adapter_restart_e2e ordinary_relay_survives_disconnected_tls_client: 0.1
-  ryeosd::external_adapter_restart_e2e public_enrollment: 0.2
-  ryeosd::external_adapter_restart_e2e public_enrollment_flow: 0.2
-  ryeosd::external_adapter_restart_e2e public_native_evaluation_flow: 0.0
-  ryeosd::external_adapter_restart_e2e public_native_mechanism_flow: 0.0
-  ryeosd::external_adapter_restart_e2e public_verifier_input_flow: 0.0
-  ryeosd::external_adapter_restart_e2e signed_codex_worker_source_admits_direct_qualification_profile: 4.0
+  ryeosd::external_adapter codex_runtime_producer: 0.2
+  ryeosd::external_adapter external_adapter_restart_e2e: 7.0
+  ryeosd::external_adapter independent_verifier_scenario: 0.8
+  ryeosd::external_adapter leased_session_startup_e2e: 107.5
+  ryeosd::external_adapter native_evaluation: 0.1
+  ryeosd::external_adapter offline_runtime_input: 0.0
+  ryeosd::external_adapter ordinary_direct: 0.1
+  ryeosd::external_adapter public_enrollment: 0.2
+  ryeosd::external_adapter public_enrollment_flow: 0.2
+  ryeosd::external_adapter public_native_evaluation_flow: 0.0
+  ryeosd::external_adapter public_native_mechanism_flow: 0.0
+  ryeosd::external_adapter public_verifier_input_flow: 0.0
   ryeosd::graph execute_cap_one_code_e2e: 90.0
   ryeosd::graph follow_child_caps_e2e: 76.9
   ryeosd::graph goal_judge_e2e: 764.9
@@ -136,7 +129,8 @@ seconds:
   ryeosd::graph_crash_recovery_e2e graph_planned_rollover_midflight_exits_75_and_resumes: 222.7
   ryeosd::graph_crash_recovery_e2e graph_resumes_from_checkpoint_after_daemon_crash: 26.0
   ryeosd::graph_crash_recovery_e2e graph_state_reads_at_each_step_while_running_and_after_it_finishes: 44.9
-  ryeosd::install_boundary_guard install_root_does_not_leak_writable_paths: 5.6
+  ryeosd::guards compiled_service_handlers_guard: 0.2
+  ryeosd::guards install_boundary_guard: 5.6
   ryeosd::launch caller_error_seam_e2e: 218.4
   ryeosd::launch caller_error_text_e2e: 14.8
   ryeosd::launch cancel_follow_e2e: 166.6
@@ -169,8 +163,6 @@ seconds:
   ryeosd::launch_trust_scheduler_e2e a_schedule_naming_an_unpinned_signed_project_tool_is_refused_when_it_fires: 30.5
   ryeosd::launch_trust_scheduler_e2e a_schedule_naming_an_unsigned_project_tool_is_refused_when_it_fires: 33.3
   ryeosd::launch_trust_scheduler_e2e an_operator_registered_schedule_of_a_trusted_project_tool_with_runtime_caps_mints_at_fire: 28.1
-  ryeosd::leased_session_startup_e2e a_daemon_killed_mid_lease_restarts_twice_without_operator_action: 60.8
-  ryeosd::leased_session_startup_e2e local_settlement_of_a_session_with_an_unsettled_allocation_stays_refused: 46.7
   ryeosd::node_misc auth_audience_e2e: 56.3
   ryeosd::node_misc authoring_key_e2e: 3.1
   ryeosd::node_misc callback_probe_e2e: 157.6
