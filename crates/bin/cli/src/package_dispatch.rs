@@ -34,6 +34,8 @@ use ryeos_runtime::{
 };
 use serde_json::Value;
 
+use ryeos_app::node_config::NodeConfigSnapshot;
+
 use crate::error::CliError;
 use crate::help_source::PackageCommands;
 
@@ -474,103 +476,53 @@ pub fn dispatch_before_node(
 /// binary.
 pub const PACKAGE_NOT_FOUND: &str = "package_not_found";
 
-/// The verbs that only the installed package gives: its `resolve: package`
-/// items. With no package the binary has no item for them, so it names them
-/// itself, to refuse them with the cause rather than pass them on to a node
-/// config load that would fail for another reason.
-pub const PACKAGE_ONLY_VERBS: &[&[&str]] = &[
-    &["init"],
-    &["start"],
-    &["stop"],
-    &["node", "host", "setup"],
-    &["node", "status"],
-    &["node", "doctor"],
-    &["node", "backup", "create"],
-    &["node", "backup", "verify"],
-    &["node", "backup", "recovery-key", "create"],
-    &["node", "policy-apply"],
-    &["node", "reset", "execution-history"],
-    &["node", "reset", "execution-history-scratch"],
-    &["node", "reset", "authorization"],
-    &["node", "authorization", "revoke"],
-    &["node", "authorization", "export-revocations"],
-    &["node", "reset", "accounting-ledger"],
-    &["node", "reset", "replay-indexes"],
-    &["node", "reset", "external-content-bindings"],
-    &["node", "reset", "bundle-events"],
-    &["node", "large-objects", "purge-quarantine"],
-    &["node", "reset", "policy-generation"],
-    &["node", "capacity", "reissue"],
-    &["node", "capacity", "repair-account"],
-    &["node", "capacity", "reanchor"],
-    &["node", "offline-operation", "facts"],
-    &["node", "offline-operation", "sign"],
-    &["node", "offline-operation", "submit"],
-    &["node", "offline-operation", "list"],
-    &["node", "allow-restart"],
-    &["node", "substrate-digest"],
-    &["node", "authority-log", "check"],
-    &["node", "authority-log", "examine"],
-    &["node", "sign-edit"],
-    &["node", "rename"],
-    &["node", "bundle-state", "export"],
-    &["node", "bundle-state", "import"],
-    &["node", "bundle-state", "remove"],
-    &["node", "bundle-release", "abandon-record"],
-    &["node", "bundle-staging", "apply"],
-    &["node", "bundle-staging", "apply-plan"],
-    &["registry", "add"],
-    &["registry", "remove"],
-    &["trust", "principal", "pin"],
-    &["trust", "principal", "unpin"],
-    &["trust", "pin"],
-    &["trust", "scope"],
-    &["trust", "retire"],
-    &["trust", "revoke"],
-    &["trust", "succeed"],
-    &["trust", "succession-statement"],
-    &["project", "register"],
-    &["project", "unregister"],
-    &["project", "move"],
-    &["node", "host-access", "revoke"],
-    &["node", "host-access", "list"],
-    &["node", "bundle-set", "update"],
-    &["node", "host", "retire"],
-    &["node", "upgrade"],
-    &["node", "host-access", "grant"],
-    &["identity"],
-    &["setup"],
-    &["node", "operator", "rotate"],
-    &["node", "authoring", "rotate"],
-    &["bundle", "resign"],
-    &["bundle", "seal"],
-    &["binaries", "record"],
-    &["node", "external-execution", "compose"],
-    &[
-        "node",
-        "external-execution",
-        "qualification-session-compose",
-    ],
-    &["node", "external-execution", "snapshot-compose"],
-    &[
-        "node",
-        "external-execution",
-        "snapshot-qualification-compose",
-    ],
-    &["node", "external-execution", "recompose"],
-    &["node", "external-execution", "retire"],
-    &["node", "external-execution", "provision-credential"],
-    &["external-content", "product", "publish"],
-    &["codex", "login", "device"],
-];
+/// The line a node's own fault carries when no package is installed either.
+pub const NO_PACKAGE_EITHER: &str = "no ryeos package is installed beside this binary either, so \
+                                     only help and the node's own commands can run";
 
-/// With no installed package (`package` came from no install), refuse a
-/// package verb, naming `share`, the place looked at, and the install step.
-/// It reads nothing: no app root, no node, no config.
+/// Whether the node's verified snapshot holds `words`: a command it runs
+/// itself (not one that resolves from the installed package) or has set
+/// aside, whose tokens begin the words, or a group whose tokens are the words.
+pub fn node_holds_verb(snapshot: &NodeConfigSnapshot, words: &[String]) -> bool {
+    // A command item the node holds and has not admitted answers too: the
+    // node path says it is set aside and what repairs it.
+    let set_aside = snapshot.unadmitted_commands.iter().any(|command| {
+        words.len() >= command.tokens.len() && command.tokens.iter().zip(words).all(|(a, b)| a == b)
+    });
+    set_aside
+        || crate::node_descriptors::load_command_descriptors_from_snapshot(snapshot)
+            .iter()
+            .any(|descriptor| {
+                let prefix = words.len() >= descriptor.tokens.len()
+                    && descriptor.tokens.iter().zip(words).all(|(a, b)| a == b);
+                match &descriptor.command.dispatch {
+                    ryeos_runtime::CommandDispatch::Group => {
+                        prefix && words.len() == descriptor.tokens.len()
+                    }
+                    ryeos_runtime::CommandDispatch::LocalHandler {
+                        resolve: ryeos_runtime::CommandResolve::Package,
+                        ..
+                    } => false,
+                    _ => prefix,
+                }
+            })
+}
+
+/// With no installed package (`package` came from no install), a verb runs
+/// only when the binary answers it itself (no words: help reached
+/// `run_help` before this) or the node at `app_root` holds it in its
+/// verified snapshot. With no node there, or a node that does not hold the
+/// verb, it is refused `package_not_found`, naming `share`, the place looked
+/// at, and the install step. A node whose config or snapshot cannot be read
+/// or does not verify answers with its own fault, and the line that no
+/// package is installed either. With a package installed it reads nothing.
 pub fn refuse_package_verb_without_install(
     rest: &[String],
     package: &PackageCommands,
     share: Option<&Path>,
+    app_root: &Path,
+    reads: &dyn PackageReads,
+    load_snapshot: &dyn Fn(&Path) -> anyhow::Result<NodeConfigSnapshot>,
 ) -> Result<(), CliError> {
     if matches!(package.source, crate::help_source::HelpSource::Installed(_)) {
         return Ok(());
@@ -579,27 +531,40 @@ pub fn refuse_package_verb_without_install(
         .into_iter()
         .filter(|word| !word.starts_with('-'))
         .collect();
-    let Some(verb) = PACKAGE_ONLY_VERBS
-        .iter()
-        .find(|verb| words.len() >= verb.len() && verb.iter().zip(&words).all(|(a, b)| a == b))
-    else {
+    if words.is_empty() {
         return Ok(());
-    };
+    }
+    if node_presence(app_root, reads)? == NodePresence::Present {
+        let snapshot = load_snapshot(app_root).map_err(|error| {
+            CliError::from_local_chain(
+                Some("load verified node config"),
+                error.as_ref(),
+                format!("{error:#}; {NO_PACKAGE_EITHER}"),
+                crate::error::fix::NODE,
+            )
+        })?;
+        if node_holds_verb(&snapshot, &words) {
+            return Ok(());
+        }
+    }
+    let verb = words.join(" ");
     let looked = share.map_or_else(
         || "the share directory beside this binary (its path could not be read)".to_owned(),
         |share| share.display().to_string(),
     );
     let message = match &package.source {
         crate::help_source::HelpSource::Unreadable { share, fault } => format!(
-            "`ryeos {}` comes from the installed ryeos package, and the package at {} cannot be \
-             read: {fault}",
-            verb.join(" "),
+            "`ryeos {verb}` is not a command of this binary or of the node at {}, so it would \
+             come from the installed ryeos package, and the package at {} cannot be read: \
+             {fault}",
+            app_root.display(),
             share.display()
         ),
         _ => format!(
-            "`ryeos {}` comes from the installed ryeos package, and there is none at {looked}: \
-             this binary was run without the package installed beside it",
-            verb.join(" ")
+            "`ryeos {verb}` is not a command of this binary or of the node at {}, so it would \
+             come from the installed ryeos package, and there is none at {looked}: this binary \
+             was run without the package installed beside it",
+            app_root.display()
         ),
     };
     let fix = "install the release so its package sits beside the binary (`<prefix>/share/ryeos` \

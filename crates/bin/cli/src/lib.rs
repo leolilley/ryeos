@@ -12,6 +12,7 @@ mod codex_device_login;
 mod command_settings;
 pub mod daemon_preflight;
 pub mod dispatcher;
+mod doctor_active_bundle_set;
 mod doctor_external_bindings;
 mod doctor_external_status;
 mod doctor_graph_replay;
