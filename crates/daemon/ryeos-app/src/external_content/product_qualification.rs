@@ -5575,9 +5575,10 @@ pub(crate) fn verify_current_external_runtime_qualification(
 ) -> anyhow::Result<VerifiedQualificationWitness> {
     binding.validate()?;
     require_canonical_hash("external runtime manifest", expected_manifest_hash)?;
-    let operator = crate::operator_authority::admitted_operator_authority_for_principal(
+    let operator = crate::owned_operation::owner_authority(
         state,
         &binding.owner_principal,
+        crate::owned_operation::OwnedOperation::ProductQualification,
     )?;
     let context = operator.handler_context();
     crate::operator_authority::require_admitted_operator(state, &context)?;

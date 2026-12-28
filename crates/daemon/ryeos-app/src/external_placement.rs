@@ -2142,9 +2142,10 @@ fn require_current_runtime_content_qualification(
             &selected.owner_principal,
         )?;
     }
-    let operator = crate::operator_authority::admitted_operator_authority_for_principal(
+    let operator = crate::owned_operation::owner_authority(
         state,
         &selected.owner_principal,
+        crate::owned_operation::OwnedOperation::ContentQualification,
     )?;
     let context = operator.handler_context();
     let current = match selected.remote_testimony.as_ref() {

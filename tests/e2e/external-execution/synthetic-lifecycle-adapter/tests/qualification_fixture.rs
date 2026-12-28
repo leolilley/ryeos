@@ -570,11 +570,11 @@ fn run_receiver(
                 let state = Arc::clone(&state);
                 let origin = Arc::clone(&origin);
                 tokio::task::spawn_blocking(move || {
-                    let attester =
-                        ryeos_app::operator_authority::admitted_operator_authority_for_principal(
-                            &state,
-                            &origin.operator_principal,
-                        )?;
+                    let attester = ryeos_app::owned_operation::owner_authority(
+                        &state,
+                        &origin.operator_principal,
+                        ryeos_app::owned_operation::OwnedOperation::ContentQualification,
+                    )?;
                     check_remote_testimony(&state, &attester.handler_context(), &request)
                 })
             };
