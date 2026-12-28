@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-27T01:54:30Z:f41528d38d94eb0189812ac9c5141a3b71280781c7b7a9d3a1bdd659ab3ce96b:ed25519./0l27QuzgdZrAUg1s350cJjnP2TRZoDCVc681RMeWm+hsniCFe59NoyKU+lywAccSlGs18ysrFoIS7K8PN0BAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:31:52Z:c388e6e48d10938f0f7a69616d19d4a3e9316bbaf5d1af9025bd9a8512587140:ed25519.5bm/XP5nc6ESLNgHaVKv62bMILU2QzkRIGeGHC59OJzqlDFZzGxwoKdoUo1noySNt1194oAU/mrWdX6AzQUFAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -31,6 +31,11 @@ host_setup:
   node_processes: {share_of_process_limit: {numerator: 1, denominator: 2}}
   controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
   controller_oom_score_adj: {value: -500}
+# The sections this profile's release gives a value for their absence (derived
+# from the release's own policy table; a test holds this list to it).
+optional_sections:
+  - host_resources
+  - self_enrolment
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.

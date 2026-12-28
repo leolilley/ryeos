@@ -4102,6 +4102,8 @@ pub struct ShippedNodeProfile {
     pub policies: BTreeMap<String, serde_json::Value>,
     /// The exact bundle inventory an initialization from this profile installs.
     pub bundles: Vec<String>,
+    /// The sections the profile's release says a node may do without.
+    pub optional_sections: Vec<String>,
 }
 
 /// Read, verify and narrow the profile `name` of `source_dir` for `app_root`,
@@ -4122,6 +4124,7 @@ pub fn load_shipped_node_profile(
         digest,
         policies: profile.policies().clone(),
         bundles: profile.exact_bundles().to_vec(),
+        optional_sections: profile.optional_sections().to_vec(),
     })
 }
 

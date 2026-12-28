@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-27T01:54:31Z:4bc8572d84791a7a9563991f5caf8edc107198fd3fed95b5ba232d450bd4c9b4:ed25519.mc0XLHOPz06bKakvo8UNpnGXTGbGxg2FDN2B4tXheMUb2lOOwY6Nkmpf9W50CHnqnYID3mOtjSS4d5XmXPGxBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:31:52Z:a82a3f167e21695ac51272f0e481c3d8826b0746d62b4f30fd44f2c47e26e181:ed25519.tKTqLGOSgRmcC1RoSRoemIyyrbaxYbYBpsvNvIsr04Rzu6Nh5ZjmoBQROck6wzFjSKSB3bspV3z+T2QtHXv6BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -32,6 +32,11 @@ host_setup:
   node_processes: {share_of_process_limit: {numerator: 3, denominator: 4}}
   controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
   controller_oom_score_adj: {value: -500}
+# The sections this profile's release gives a value for their absence (derived
+# from the release's own policy table; a test holds this list to it).
+optional_sections:
+  - host_resources
+  - self_enrolment
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.

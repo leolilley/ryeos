@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-27T01:54:31Z:fa0221af2a193a04d4a1afd6dcef6a4a605bd35d00b8bd6ba64cd4530c285cc7:ed25519.Q9sNwu9ZVtLYLWYlqQBZV8hasxGuK1HHGKN+2ow3GY0YsG/p+Y0TGQZ/9HwZ6VliMWM2ixgx1TKVPau/GlygBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:31:52Z:f83d01e57eff538c2fa4622eb04c9ce08c0cd1f2ede91103afd1fe0ead8482dd:ed25519.0nSc5ru0ZUZs7I4gGG/DuMyj3+x9lrrPWZ/qnxhDMMdn5fNbcy7AKZrNHn74WiNEm441X1qeZ8DNu+PU7ND4CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -39,6 +39,11 @@ host_setup:
   node_processes: {share_of_process_limit: {numerator: 3, denominator: 4}}
   controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
   controller_oom_score_adj: {value: -500}
+# The sections this profile's release gives a value for their absence (derived
+# from the release's own policy table; a test holds this list to it).
+optional_sections:
+  - host_resources
+  - self_enrolment
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.
