@@ -15,6 +15,7 @@ mod exact_grant_pass_on;
 mod exact_rule_guard;
 mod fresh_act_route;
 mod grants_list;
+mod issue_scope_own;
 mod key_acts_by_capability;
 mod keyless_answers;
 mod keyless_claim;

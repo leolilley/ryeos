@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 
 use anyhow::Context as _;
 
+pub mod content_tier;
 pub mod payload;
 pub mod products;
 pub mod qualification_allowance;
@@ -44,6 +45,7 @@ pub const MAX_CAPTURE_ENTRIES: usize = crate::objects::MAX_LARGE_CONTENT_MANIFES
 pub const MAX_CAPTURE_BYTES: u64 = crate::objects::MAX_LARGE_CONTENT_TOTAL_BYTES;
 pub const MAX_CAPTURE_FILE_BYTES: u64 = crate::objects::MAX_LARGE_CONTENT_FILE_BYTES;
 pub const MAX_CAPTURE_DEPTH: usize = 64;
+pub const MAX_CAPTURE_MANIFEST_BYTES: u64 = crate::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES as u64;
 
 /// Meaning-blind filesystem shape selected by an authored external-content
 /// declaration. Kind and named-root authority stay with the caller; state
@@ -189,6 +191,9 @@ pub struct LaunchCaptureBudget {
     remaining_entries: usize,
     remaining_observed_entries: usize,
     remaining_bytes: u64,
+    /// The ordinary tier's manifest figure; the format's ceiling until a
+    /// caller with the node's policy sets it with `bounding_manifest`.
+    max_manifest_bytes: u64,
     /// The policy field a file or aggregate refusal names, when the node's
     /// policy (not the request) is the bound that applied.
     file_bound_field: Option<&'static str>,
@@ -208,6 +213,17 @@ impl LaunchCaptureBudget {
         self
     }
 
+    /// Hold the manifest this capture assembles to the node's ordinary-tier
+    /// figure, `content_tier.max_manifest_bytes`.
+    pub fn bounding_manifest(mut self, max_manifest_bytes: u64) -> Self {
+        self.max_manifest_bytes = max_manifest_bytes;
+        self
+    }
+
+    pub fn max_manifest_bytes(&self) -> u64 {
+        self.max_manifest_bytes
+    }
+
     /// A budget at the format's own ceilings, for a caller with no node
     /// policy in reach. A caller that has the policy uses `bounded`.
     pub fn at_format_ceilings() -> Self {
@@ -219,6 +235,7 @@ impl LaunchCaptureBudget {
             remaining_entries: MAX_CAPTURE_ENTRIES,
             remaining_observed_entries: MAX_CAPTURE_ENTRIES,
             remaining_bytes: MAX_CAPTURE_BYTES,
+            max_manifest_bytes: MAX_CAPTURE_MANIFEST_BYTES,
             file_bound_field: None,
             total_bound_field: None,
         }
@@ -254,6 +271,7 @@ impl LaunchCaptureBudget {
             remaining_entries: max_entries,
             remaining_observed_entries: max_entries,
             remaining_bytes: max_total_bytes,
+            max_manifest_bytes: MAX_CAPTURE_MANIFEST_BYTES,
             file_bound_field: None,
             total_bound_field: None,
         })
@@ -272,12 +290,17 @@ impl LaunchCaptureBudget {
 
     fn ensure_file_bytes(&self, bytes: u64, path: &str) -> anyhow::Result<()> {
         if bytes > self.max_file_bytes {
+            if let Some(field) = self.file_bound_field {
+                return Err(anyhow::Error::new(content_tier::ContentTierBoundExceeded {
+                    field,
+                    observed: bytes,
+                    bound: self.max_file_bytes,
+                })
+                .context(format!("external content file {path}")));
+            }
             anyhow::bail!(
-                "external content file {path} is {bytes} bytes; the admitted bound is {}{}",
-                self.max_file_bytes,
-                self.file_bound_field
-                    .map(|field| format!(" ({field})"))
-                    .unwrap_or_default()
+                "external content file {path} is {bytes} bytes; the admitted bound is {}",
+                self.max_file_bytes
             );
         }
         Ok(())
@@ -301,15 +324,21 @@ impl LaunchCaptureBudget {
     }
 
     pub fn charge_bytes(&mut self, bytes: u64) -> anyhow::Result<()> {
-        self.remaining_bytes = self.remaining_bytes.checked_sub(bytes).ok_or_else(|| {
-            anyhow::anyhow!(
-                "external content exceeds {} aggregate bytes{}",
-                self.max_total_bytes,
-                self.total_bound_field
-                    .map(|field| format!(" ({field})"))
-                    .unwrap_or_default()
-            )
-        })?;
+        self.remaining_bytes = self
+            .remaining_bytes
+            .checked_sub(bytes)
+            .ok_or_else(|| match self.total_bound_field {
+                Some(field) => content_tier::ContentTierBoundExceeded {
+                    field,
+                    observed: (self.max_total_bytes - self.remaining_bytes).saturating_add(bytes),
+                    bound: self.max_total_bytes,
+                }
+                .into(),
+                None => anyhow::anyhow!(
+                    "external content exceeds {} aggregate bytes",
+                    self.max_total_bytes
+                ),
+            })?;
         Ok(())
     }
 }
@@ -407,6 +436,10 @@ pub struct LargeContentCaptureBounds {
     /// is captured as chunked large content. Sealed with the launch, never
     /// read from a constant or from current policy at capture.
     pub max_blob_file_bytes: u64,
+    /// The figure an ordinary manifest assembled under these bounds is held
+    /// to: `content_tier.max_manifest_bytes` for the ordinary tier, the
+    /// format's ceiling where no owner figure applies.
+    pub max_manifest_bytes: u64,
 }
 
 impl LargeContentCaptureBounds {
@@ -429,6 +462,9 @@ impl LargeContentCaptureBounds {
         }
         if self.max_blob_file_bytes > crate::objects::MAX_LARGE_CONTENT_FILE_BYTES {
             anyhow::bail!("large-content capture blob bound exceeds the manifest contract");
+        }
+        if self.max_manifest_bytes > MAX_CAPTURE_MANIFEST_BYTES {
+            anyhow::bail!("capture manifest bound exceeds the manifest contract");
         }
         Ok(())
     }
@@ -936,6 +972,7 @@ fn capture_tree_untyped(
         total_bytes,
     };
     manifest.validate()?;
+    content_tier::ensure_manifest_within(&manifest, budget.max_manifest_bytes)?;
     Ok(manifest)
 }
 
@@ -976,7 +1013,9 @@ pub fn capture_file_at(
     if stored_size != size {
         anyhow::bail!("external content file {display_path} changed size during capture");
     }
-    single_file_manifest_from_verified_blob(&blob_hash, size, mode)
+    let manifest = single_file_manifest_from_verified_blob(&blob_hash, size, mode)?;
+    content_tier::ensure_manifest_within(&manifest, budget.max_manifest_bytes)?;
+    Ok(manifest)
 }
 
 #[cfg(unix)]
@@ -1317,6 +1356,7 @@ mod tests {
                 max_file_bytes: 1_024,
                 max_total_bytes: 4_096,
                 max_blob_file_bytes: 32 * 1024 * 1024,
+                max_manifest_bytes: crate::MAX_CAPTURE_MANIFEST_BYTES,
             },
         )
         .unwrap();
@@ -1598,6 +1638,7 @@ mod tests {
             max_file_bytes: 1024,
             max_total_bytes: 4096,
             max_blob_file_bytes: 32 * 1024 * 1024,
+            max_manifest_bytes: crate::MAX_CAPTURE_MANIFEST_BYTES,
         };
         for patterns in [
             vec!["private".to_owned()],
@@ -1635,6 +1676,7 @@ mod tests {
             max_file_bytes: 1024,
             max_total_bytes: 4096,
             max_blob_file_bytes: 32 * 1024 * 1024,
+            max_manifest_bytes: crate::MAX_CAPTURE_MANIFEST_BYTES,
         };
         for path in [
             ".ryeos/node/vault",

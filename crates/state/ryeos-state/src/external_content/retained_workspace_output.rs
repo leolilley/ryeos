@@ -139,6 +139,10 @@ impl RetainedWorkspaceOutputContent {
                         // In particular, links safe in the full root must
                         // remain contained after selecting/rebasing a subtree.
                         selected.validate()?;
+                        super::content_tier::ensure_manifest_within(
+                            &selected,
+                            bounds.max_manifest_bytes,
+                        )?;
                         Self::Content(selected)
                     }
                     ProductStorage::LargeContent => {
@@ -462,6 +466,7 @@ mod tests {
                     declared_bounds: bounds(),
                     effective_bounds: bounds(),
                     effective_blob_file_bytes: 32 * 1024 * 1024,
+                    effective_manifest_bytes: 1024 * 1024,
                 }],
                 products: vec![declaration.clone()],
                 partition_identity: "0".repeat(64),
@@ -528,6 +533,7 @@ mod tests {
                 max_file_bytes: 1024,
                 max_total_bytes: 4096,
                 max_blob_file_bytes: 32 * 1024 * 1024,
+                max_manifest_bytes: crate::MAX_CAPTURE_MANIFEST_BYTES,
             }
         }
     }
