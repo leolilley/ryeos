@@ -1862,7 +1862,20 @@ impl LinuxSandboxProcess {
             if descriptor.revents & (libc::POLLIN | libc::POLLHUP) == 0 {
                 return Err("sandbox applied-launch channel has invalid readiness".into());
             }
-            let mut receipt = imp::read_applied_launch(channel.as_raw_fd())?;
+            let mut receipt = match imp::read_applied_launch(channel.as_raw_fd()) {
+                Ok(receipt) => receipt,
+                Err(error) => {
+                    let cause = match imp::read_launch_failure(self.launch_failure.take()) {
+                        Ok(Some(failure)) => format!(
+                            "{:?} errno {}: {}",
+                            failure.stage, failure.errno, failure.diagnostic
+                        ),
+                        Ok(None) => "no launch failure recorded".to_owned(),
+                        Err(read) => read,
+                    };
+                    return Err(format!("{error}; the child reported: {cause}"));
+                }
+            };
             receipt.owned_child_pid = self.pid as u32;
             self.applied_launch = None;
             self.observed_applied_launch = Some(receipt.clone());
@@ -6448,14 +6461,7 @@ mod imp {
             "enter sandbox target cwd",
         )?;
         crate::exec::apply_target_subprocess_limits(request.target_limits.as_ref())?;
-        crate::workload_profile::request_workload_stack().map_err(|message| {
-            let path = c"/tmp/ryeos-stack-debug";
-            let fd = unsafe { libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, 0o666) };
-            if fd >= 0 {
-                unsafe { libc::write(fd, message.as_ptr().cast(), message.len()); libc::close(fd); }
-            }
-            message
-        })?;
+        crate::workload_profile::request_workload_stack()?;
         if let Some((fd, mounts)) = applied_launch {
             write_applied_launch(fd, &executable, &arguments, &environment, &mounts)?;
         }
