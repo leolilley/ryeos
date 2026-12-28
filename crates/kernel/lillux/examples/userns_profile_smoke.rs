@@ -14,6 +14,7 @@
 
 use std::io::Write as _;
 use std::os::fd::FromRawFd as _;
+use std::os::unix::process::CommandExt as _;
 use std::process::{Command, ExitCode};
 
 use lillux::host_service::apparmor::{
@@ -24,6 +25,21 @@ fn label(of: &str) -> String {
     std::fs::read_to_string(of)
         .map(|text| text.trim().to_owned())
         .unwrap_or_else(|error| format!("unreadable ({error})"))
+}
+
+/// The programs a sandboxed launch execs run with `no_new_privs`, so the kernel
+/// allows only an exec whose profile change can narrow what the program may do.
+fn without_new_privileges(command: &mut Command) -> &mut Command {
+    // SAFETY: the hook calls only `prctl`, which is async-signal-safe, between
+    // fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    }
 }
 
 /// Run `program` from an anonymous in-memory file, the way a sealed program is
@@ -41,9 +57,7 @@ fn run_from_memfd(program: &str) -> std::io::Result<std::process::Output> {
     // SAFETY: `fd` is a fresh descriptor nothing else owns.
     let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
     file.write_all(&bytes)?;
-    Command::new(format!("/proc/self/fd/{fd}"))
-        .arg("check")
-        .output()
+    without_new_privileges(Command::new(format!("/proc/self/fd/{fd}")).arg("check")).output()
 }
 
 fn check() -> ExitCode {
@@ -59,7 +73,7 @@ fn check() -> ExitCode {
     // A program this image execs: another copy of this example, at a path no
     // profile names, running its own check.
     if let Some(program) = std::env::args().nth(2) {
-        match Command::new(&program).arg("check").output() {
+        match without_new_privileges(Command::new(&program).arg("check")).output() {
             Ok(out) => {
                 for line in String::from_utf8_lossy(&out.stdout).lines() {
                     println!("exec'd> {line}");

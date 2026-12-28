@@ -4112,6 +4112,20 @@ jobs:
           done
           smoke="$RYEOS_SMOKE_PREFIX/bin/userns-smoke"
           twin="$RYEOS_SMOKE_PREFIX/bin/userns-twin"
+          echo "== stacking support on this runner"
+          ls /sys/kernel/security/apparmor/features/domain/ || true
+          cat /sys/kernel/security/apparmor/features/domain/stack 2>/dev/null || echo "(no domain/stack feature file)"
+          /usr/sbin/apparmor_parser --version | head -n 1
+          rules='capability,\n  network,\n  /** rwlkm,\n  mount,\n  remount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  dbus,\n  mqueue,\n  io_uring,\n'
+          sudo -n sh -c "printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile ryeos-ci-stack-sandboxed flags=(attach_disconnected) {\n  $rules  /** ix,\n  / ix,\n}\n\nprofile ryeos-ci-stack-parent $smoke flags=(attach_disconnected) {\n  $rules  userns,\n  /** px -> &ryeos-ci-stack-sandboxed,\n  / px -> &ryeos-ci-stack-sandboxed,\n}\n' > /tmp/ryeos-stack.profile"
+          cat /tmp/ryeos-stack.profile
+          sudo -n /usr/sbin/apparmor_parser -r -W /tmp/ryeos-stack.profile
+          mark="$(date '+%Y-%m-%d %H:%M:%S')"
+          "$smoke" check "$twin" | tee /tmp/stack.txt || true
+          sleep 2
+          echo "AppArmor audit lines for the stacked check:"
+          sudo -n journalctl -k --no-pager --since "$mark" | grep 'apparmor=' || true
+          sudo -n /usr/sbin/apparmor_parser -R /tmp/ryeos-stack.profile || true
           echo "== before the profile"
           "$smoke" check "$twin" | tee /tmp/before.txt
           grep -q '^forked child: refused' /tmp/before.txt
