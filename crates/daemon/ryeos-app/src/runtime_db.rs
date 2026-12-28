@@ -1083,6 +1083,7 @@ pub struct RuntimeThreadHistoryDiscardReport {
     pub launch_windows: usize,
     pub seat_leases: usize,
     pub launch_planning: usize,
+    pub isolation_program_records: usize,
 }
 
 impl RuntimeThreadHistoryDiscardReport {
@@ -1106,6 +1107,7 @@ impl RuntimeThreadHistoryDiscardReport {
             self.launch_windows,
             self.seat_leases,
             self.launch_planning,
+            self.isolation_program_records,
         ]
         .into_iter()
         .try_fold(0usize, usize::checked_add)
@@ -17480,6 +17482,7 @@ impl RuntimeDb {
                     launch_windows: count(connection, "launch_window")?,
                     seat_leases: count(connection, "seat_lease")?,
                     launch_planning: count(connection, "launch_planning")?,
+                    isolation_program_records: count(connection, "isolation_program_record")?,
                 });
             }
 
@@ -17500,6 +17503,8 @@ impl RuntimeDb {
                 launch_windows: conn.execute("DELETE FROM launch_window", [])?,
                 seat_leases: conn.execute("DELETE FROM seat_lease", [])?,
                 launch_planning: conn.execute("DELETE FROM launch_planning", [])?,
+                isolation_program_records: conn
+                    .execute("DELETE FROM isolation_program_record", [])?,
                 hook_dispatch_ledger: conn.execute("DELETE FROM hook_dispatch_ledger", [])?,
                 runtime_action_intents: conn.execute("DELETE FROM runtime_action_intent", [])?,
                 recovery_waits: conn.execute("DELETE FROM thread_recovery_wait", [])?,

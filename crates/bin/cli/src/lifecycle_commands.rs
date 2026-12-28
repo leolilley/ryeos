@@ -5802,6 +5802,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
     });
     rows.push(crate::doctor_record_keys::key_links_retired(app_root));
     rows.push(crate::doctor_hook_layer::hook_layer_renamed(app_root));
+    rows.extend(crate::doctor_programs::isolation_program_rows(app_root));
     rows.push(crate::doctor_record_keys::principal_keys_without_grant(
         app_root,
     ));

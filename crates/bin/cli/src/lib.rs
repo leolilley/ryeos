@@ -19,6 +19,7 @@ mod doctor_graph_replay;
 mod doctor_hook_layer;
 mod doctor_host_id_map_tools;
 mod doctor_idle_outbound;
+mod doctor_programs;
 mod doctor_public_routes;
 mod doctor_record_keys;
 mod doctor_recording_depths;

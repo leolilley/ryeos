@@ -83,3 +83,24 @@ fn a_corrupt_digest_stops_the_store_from_validating() {
     })
     .unwrap();
 }
+
+#[test]
+fn an_execution_history_reset_restarts_the_record() {
+    let db = TestRuntime::open_temporary();
+    db.program_record_or_compare(PATH, A, 10).unwrap();
+    assert_eq!(
+        db.program_record_or_compare(PATH, B, 20).unwrap(),
+        ProgramRecordOutcome::Changed {
+            recorded_digest: A.to_owned()
+        }
+    );
+    let preview = db.fixture_discard_all_thread_history(true).unwrap();
+    assert_eq!(preview.isolation_program_records, 1);
+    let removed = db.fixture_discard_all_thread_history(false).unwrap();
+    assert_eq!(removed.isolation_program_records, 1);
+    assert!(db.program_records(10).unwrap().is_empty());
+    assert_eq!(
+        db.program_record_or_compare(PATH, B, 30).unwrap(),
+        ProgramRecordOutcome::Recorded
+    );
+}

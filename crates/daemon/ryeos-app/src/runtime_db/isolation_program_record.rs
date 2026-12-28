@@ -138,6 +138,47 @@ impl RuntimeDb {
     }
 }
 
+/// The program records of the store at `db_path`, read without opening the
+/// store for writing, for a doctor that runs beside a node. A store that is
+/// absent, or older than the table, holds none.
+pub fn read_program_records(
+    db_path: &std::path::Path,
+    limit: usize,
+) -> Result<Vec<ProgramRecordRow>> {
+    if !db_path.is_file() {
+        return Ok(Vec::new());
+    }
+    let conn = Connection::open_with_flags(
+        db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let present: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='isolation_program_record')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        return Ok(Vec::new());
+    }
+    let mut statement = conn.prepare(
+        "SELECT path, digest, recorded_at_ms, superseded_at_ms
+           FROM isolation_program_record
+          ORDER BY superseded_at_ms IS NOT NULL, path, record_id
+          LIMIT ?1",
+    )?;
+    let rows = statement
+        .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
+            Ok(ProgramRecordRow {
+                path: row.get(0)?,
+                digest: row.get(1)?,
+                recorded_at_ms: row.get(2)?,
+                superseded_at_ms: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Every row decodes: a digest that is not lower-case hex is a corrupt record.
 pub(super) fn validate_current(conn: &Connection) -> Result<()> {
     let mut statement =
