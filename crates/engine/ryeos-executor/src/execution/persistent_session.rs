@@ -6265,7 +6265,9 @@ mod tests {
     fn the_declared_workload_profile_is_read_from_the_launched_item() {
         let composed = json!({"workload_profile": "worker:claude-code/portable"});
         assert_eq!(
-            declared_workload_profile("worker", &composed).unwrap().as_deref(),
+            declared_workload_profile("worker", &composed)
+                .unwrap()
+                .as_deref(),
             Some("worker:claude-code/portable")
         );
         // A worker that declares none is refused; any other kind carries none.
