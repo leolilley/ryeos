@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-28T07:51:36Z:c342837018d084b785bc868bc5fc1dff257f557c3654a094a54a510ef1aba1cc:ed25519.AM4e2I3iccGPXan0bfR6VGP4Uy8jFLdIr/NpHyLCD/0IrJA8ziD1l895qxpBnBI2wUSAkQYg8BBXx2TCMDNOBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T13:16:20Z:a5b13fa5b48f6553a13e23a239613a49eb801c6e020a0d35b42285f827f676d2:ed25519.3HhggSLY1IYjL5mFp5ecfKAT19HhaaI9Qf4/SqZ4AiI7CRYohMBZhajKUVmh/qAoqhgkD6891CFb7fSGY/rABA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
 #
 # An owned operation's owner is judged by the live grant of the key that asks,
 # never by whether that key is the node's operator key or an operator signer.
-# One node. A member `holder` whose grant names role `member` and nothing
-# else, a member `outsider` whose grant carries only a read of its own
-# threads, and the node's operator key. Every call is the person's own signed
-# request through the shipped CLI.
+# One node. For each service a member `holder-N` admitted with that service's
+# capability and nothing else that reaches it, a member `outsider` whose grant
+# carries only a read of its own threads, and the node's operator key. Every
+# call is the person's own signed request through the shipped CLI.
 #
 # For each of the six owned-operation services (activate,
 # launch-product-qualification, launch-content-qualification, product,
 # capture-product, bootstrap-runtime-source):
-#   (i)   role `member` is rewritten on the running node to carry only that
-#         service's capability; the holder's call passes the gate. Its answer
+#   (i)   the holder, who holds only that service's capability, passes the
+#         gate. Its answer
 #         is the action's own typed refusal of an input this node does not
 #         hold, quoted with its code. The inputs name nothing the node holds,
 #         so in most kinds the action refuses before its owner check runs:
@@ -26,12 +26,14 @@
 #         owner_authority_unavailable. An untyped answer or a 5xx is named as
 #         a gap, not passed.
 #   (ii)  the outsider is refused missing_required_capability.
-#   (iii) role `member` is rewritten again without the capability, with no
-#         restart; the holder's next call is refused with a typed 403 that is
-#         not operator_key_required, and the transcript names its code
-#         (normally the gate's missing_required_capability, which shows the
-#         live grant is read).
-#   (iv)  the operator's call is answered without operator_key_required.
+#   (iii) the operator revokes the holder's grant on the running node
+#         (`ryeos revoke-key`), with no restart; the holder's next call is
+#         refused with a typed 4xx that is not operator_key_required, and the
+#         transcript names its code, which shows the live grant is read. (A
+#         role file is taken only at a start once it is logged, so a role
+#         edit cannot narrow a running node's grant.)
+#   (iv)  the operator's call is answered without operator_key_required; a
+#         5xx is named as a gap.
 # operator_key_required appears in no answer.
 #
 # Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
@@ -68,8 +70,8 @@ fingerprint_of() {
 call() { as_key "$@" | tee -a "$work/answers"; }
 new_id() { printf 'L-%s' "$(openssl rand -hex 16)"; }
 
-# code_of "<status> <body>": the first `code` field anywhere in the body, or
-# empty when the body carries none.
+# code_of "<status> <body>": the first `error_code` (else `code`) field
+# anywhere in the body, or empty when the body carries none.
 code_of() {
     python3 -I - "$1" <<'PY'
 import json, sys
@@ -81,8 +83,9 @@ except Exception:
     raise SystemExit
 def find(v):
     if isinstance(v, dict):
-        if isinstance(v.get("code"), str):
-            return v["code"]
+        for key in ("error_code", "code"):
+            if isinstance(v.get(key), str):
+                return v[key]
         v = list(v.values())
     if isinstance(v, list):
         for inner in v:
@@ -94,19 +97,19 @@ print(find(value) or "")
 PY
 }
 
-input_for() { # SERVICE
-    python3 -I - "$1" "$(new_id)" "fp:$(fingerprint_of holder)" <<'PY'
+input_for() { # SERVICE HOLDER
+    python3 -I - "$1" "$(new_id)" "fp:$(fingerprint_of "$2")" <<'PY'
 import json, sys
 service, launch_id, holder = sys.argv[1:4]
 zero = "0" * 64
 inputs = {
-    "external-content/activate": {"activation_ref": "proof-no-such-activation", "mode": "online"},
+    "external-content/activate": {"activation_ref": "config:proof/no-such-activation", "mode": "online"},
     "external-content/launch-product-qualification": {
         "launch_id": launch_id, "witness_hash": zero, "witness_source": {"kind": "local_capture"},
         "relationship_name": "proof-no-such-relationship", "project_context": None,
     },
     "external-content/launch-content-qualification": {
-        "launch_id": launch_id, "activation_ref": "proof-no-such-activation", "declaration_id": "proof-no-such-declaration",
+        "launch_id": launch_id, "activation_ref": "config:proof/no-such-activation", "declaration_id": "proof-no-such-declaration",
     },
     "external-content/product": {
         "producing_key": holder, "chain_root_id": "T-proof-no-such-root", "thread_id": "T-proof-no-such-thread",
@@ -126,18 +129,22 @@ print(json.dumps(inputs[service]))
 PY
 }
 
+# A service that declares `exact_grant: true` is reached only by its exact
+# name, never by the operator's `*` (bundles/core/.ryeos/services/...).
+exact_grant_services="external-content/capture-product"
 owner_codes="missing_required_capability operator_key_required owner_authority_unavailable"
 is_owner_code() { [[ " $owner_codes " == *" $1 "* ]]; }
 
 note "owned operations: the owner is judged by the asking key's live grant"
-make_key holder
 make_key outsider
-# The holder's grant names role `member` and nothing else; each step below
-# rewrites the role on the running node, which reads it at every check.
+# Role `member` carries one read of a member's own threads and nothing that
+# reaches an owned operation. Each holder is admitted with its service's
+# capability as a direct entry beside the role (a token's scopes are direct
+# entries at scope any); the outsider has the role alone.
 member_role "ryeos.execute.service.threads/get@own"
 stopped true
-admit_member holder "ryeos.execute.service.threads/get"
 admit_member outsider "ryeos.execute.service.threads/get"
+n=0
 
 for service in \
     external-content/activate \
@@ -147,12 +154,14 @@ for service in \
     external-content/capture-product \
     external-content/bootstrap-runtime-source; do
     cap="ryeos.execute.service.$service"
+    n=$((n + 1))
+    holder="holder-$n"
     note "== service:$service (capability $cap)"
 
     # (i) the holder holds only this capability.
-    member_role "$cap,ryeos.execute.service.threads/get@own"
-    note "role member now carries only $cap (and a read of the member's own threads); no restart"
-    got="$(call holder "$service" "$(input_for "$service")")"
+    make_key "$holder"
+    admit_member "$holder" "$cap"
+    got="$(call "$holder" "$service" "$(input_for "$service" "$holder")")"
     code="$(code_of "$got")"
     note "(i) holder answer: ${got:0:400}"
     if is_owner_code "$code"; then
@@ -167,29 +176,33 @@ for service in \
     holder_code="$code"
 
     # (ii) the outsider holds no such capability.
-    got="$(call outsider "$service" "$(input_for "$service")")"
+    got="$(call outsider "$service" "$(input_for "$service" "$holder")")"
     code="$(code_of "$got")"
     [[ "$code" == missing_required_capability ]] \
         && pass "(ii) $service: the outsider is refused missing_required_capability: ${got:0:240}" \
         || fail_check "(ii) $service: the outsider got '${got:0:400}', want missing_required_capability"
 
-    # (iii) the role drops the capability on the running node.
-    member_role "ryeos.execute.service.threads/get@own"
-    note "role member no longer carries $cap; no restart"
-    got="$(call holder "$service" "$(input_for "$service")")"
+    # (iii) the operator revokes the holder's grant on the running node.
+    revoked="$(call operator identity/revoke-key "$(python3 -I -c 'import json,sys; print(json.dumps({"fingerprint": sys.argv[1], "reason": "owned-operation proof"}))' "$(fingerprint_of "$holder")")")"
+    note "the holder's grant is revoked on the running node, no restart: ${revoked:0:240}"
+    got="$(call "$holder" "$service" "$(input_for "$service" "$holder")")"
     code="$(code_of "$got")"
-    if [[ "${got%% *}" == 403 && -n "$code" && "$code" != operator_key_required ]]; then
-        pass "(iii) $service: the narrowed holder is refused with code $code at the next call, with no restart: ${got:0:240}"
+    if [[ "${got%% *}" == 4* && -n "$code" && "$code" != operator_key_required ]]; then
+        pass "(iii) $service: the revoked holder is refused with code $code at the next call, with no restart: ${got:0:240}"
     else
-        fail_check "(iii) $service: the narrowed holder got '${got:0:400}', want a typed 403 that is not operator_key_required"
+        fail_check "(iii) $service: the revoked holder got '${got:0:400}', want a typed 4xx that is not operator_key_required"
     fi
 
     # (iv) the operator.
-    got="$(call operator "$service" "$(input_for "$service")")"
+    got="$(call operator "$service" "$(input_for "$service" "$holder")")"
     code="$(code_of "$got")"
     note "(iv) operator answer: ${got:0:400}"
-    if [[ "$code" == operator_key_required || "$code" == missing_required_capability ]]; then
+    if [[ "$code" == missing_required_capability && " $exact_grant_services " == *" $service "* ]]; then
+        pass "(iv) $service: the service declares exact_grant, so the operator's wildcard does not reach it: ${got:0:240}"
+    elif [[ "$code" == operator_key_required || "$code" == missing_required_capability ]]; then
         fail_check "(iv) $service: the operator is refused $code"
+    elif [[ "${got%% *}" == 5* ]]; then
+        gap "(iv) $service: the operator's answer is a ${got%% *}"
     else
         pass "(iv) $service: the operator's answer code '${code:-none}' (the holder's was '${holder_code:-none}')"
     fi
