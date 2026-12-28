@@ -729,7 +729,8 @@ fn launch_capture_budget(state: &AppState) -> anyhow::Result<LaunchCaptureBudget
     .naming_bound_fields(
         Some("content_tier.max_file_bytes"),
         Some("content_tier.max_total_bytes"),
-    ))
+    )
+    .bounding_manifest(tier.max_manifest_bytes as u64))
 }
 
 /// Check storage-tier grants without changing the exact consumer binding.

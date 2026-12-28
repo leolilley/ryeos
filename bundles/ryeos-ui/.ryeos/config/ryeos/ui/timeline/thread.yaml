@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-26T20:20:19Z:00cb15256d6ececc81366e077d8c50903e25c724ed0f69f0cf8862dd0cfe5394:ed25519.Fnq0iof6UDwtsS1DOAYMALYDh7w5o1r/Z1apqjuJwkg4JWdkD/AZ8bwcHls4hBRINUJPegbxOfkowUbZL027CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T20:03:39Z:267105ba63c2b06cc04383ffdb61395f1b434224813aba58e4ffedcf2f1df204:ed25519.rFlqA6EUPGmQvJP2tLRO4b7gP/l3FxyYH3rlFH+ukeBnM9yuhwngxDGH4tjD1vMXsUGP91lTsNeY6mp+vjhLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -587,7 +587,10 @@ events:
           key: [payload.approval_id]
           state: {from: payload.decision, map: {accept: accepted, decline: declined}, default: decided}
           tone: [{default: accent}]
-          project: {decision: payload.decision}
+          # The bounded reason of a decline, as the daemon recorded it after
+          # checking it against the item's signed limit; the owner reads it
+          # here, and it is never worker text.
+          project: {decision: payload.decision, reason: payload.reason, decided_by_owner: payload.decider_is_owner}
   hosted_approval.delivery_contacting:
     - emit:
         - {type: ask, key: [payload.approval_id], state: delivering}

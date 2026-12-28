@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:22Z:ce241ff11e2f16c730299afcbd15cde084c9188d0663b0d3c0b5d93e8c268647:ed25519.M0de/G0ujyzHwr46DlO7dKjchE/q3VNNXs2Q/74e1LOmA1Y7SfVZxdBIBJ2T3jDIaJmjiTKTszcQkgv5g0EqDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T22:08:32Z:b0a19566c8dfff2828b3f369178e0fb19ec59de034957fc794fd96260376d7aa:ed25519.J5lKyfuk6cMrB5YXlJZDFVjuTG5P3CkFlObsmOWNSme0XDEg1myjHiuKMa8ENST0sR95sCL291Ps35+zv/qLBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -80,12 +80,13 @@ def matrix_cases(source_text: str) -> list[str]:
 def load_seconds(path: Path) -> dict[str, float]:
     if not path.is_file():
         return {}
-    # One `  <case>: <seconds>` line per case under `seconds:`; comments and
+    # One `  <case>: <seconds>` line per case under `seconds:` (a test in a
+    # module is named by its path, `module::name`); comments and
     # the signature line are skipped. Read without a YAML library, so the
     # process-scope job needs none.
     seconds: dict[str, float] = {}
     for line in path.read_text().splitlines():
-        m = re.fullmatch(r"\s+([A-Za-z0-9_]+):\s*([0-9]+(?:\.[0-9]+)?)\s*", line)
+        m = re.fullmatch(r"\s+([A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*):\s*([0-9]+(?:\.[0-9]+)?)\s*", line)
         if m:
             seconds[m.group(1)] = float(m.group(2))
     return seconds

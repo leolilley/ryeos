@@ -1221,13 +1221,11 @@ fn load_policy_generation_from_directory(
         policies,
         operator_sections,
     } = read_signed_policy_bodies(directory, trust_store)?;
-    let missing = policy_table
-        .sections()
-        .filter(|section| section.when_absent().is_none())
-        .map(|section| section.name())
-        .filter(|name| !policies.contains_key(*name))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+    let missing = crate::node_policy::mandatory_sections_absent(
+        policy_table,
+        policy_table.sections().map(|section| section.name()),
+        |name| policies.contains_key(name),
+    );
     if !missing.is_empty() {
         return Err(NodePolicySectionsMissing {
             directory: directory.path().to_path_buf(),
@@ -2452,6 +2450,15 @@ mod tests {
             .downcast_ref::<NodePolicySectionsMissing>()
             .expect("the refusal is typed");
         assert_eq!(missing.sections, vec![section.to_owned()]);
+        // The refusal is the shared rule's answer for the table's own names.
+        assert_eq!(
+            missing.sections,
+            crate::node_policy::mandatory_sections_absent(
+                &fixture.table,
+                fixture.table.sections().map(|section| section.name()),
+                |name| installed.contains_key(name),
+            )
+        );
         let message = error.to_string();
         assert!(
             message.contains(POLICY_GENERATION_RESET_COMMAND) && message.contains(section),

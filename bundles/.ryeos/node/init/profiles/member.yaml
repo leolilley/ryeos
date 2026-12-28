@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T06:45:31Z:480874bfc8ececa4eeddaf3654573133c1a05e0af8c182457cb9c821d49dab5f:ed25519.kZTHUKjLzvoIwDpffa5tHu2pca1AnjWe8keyn4wISD9Jst+ScdrfUlyOeIxyqOD1cLWeVv+xzOaSEXqexcizDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T16:11:30Z:bbe9e0b1cec98b075bd092b4a2fbc5898657eee5054c915f4c4a6e7eb1b016fb:ed25519.VSPn9Gm/Y++ekyPMljEnPKR+8bd18PnqDaHvZUSW3IFYp97NGE6WOz6qH16Aib7PMLUMroY2KieDGAk7dnpdAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -218,6 +218,20 @@ policies:
     max_node_stages: 64
     max_owner_bytes: 536870912
     max_owner_stages: 16
+  process_scopes:
+    schema: 1
+    # What a job's process scope is written with. `oom_group_kill: false` lets
+    # the kernel kill only the task that ran the job out of memory (normally
+    # the compiler), not the worker that started it. `swap_bytes: 0` gives a
+    # job no swap. `capacity_wait_seconds` is how long a launch that cannot
+    # get capacity waits before it is refused: 0 never waits, null waits
+    # without end. `capacity_waiters_max` is the most launches that may wait at
+    # once: a waiting launch holds a thread, and one that finds the queue full
+    # is refused.
+    oom_group_kill: false
+    swap_bytes: 0
+    capacity_wait_seconds: 0
+    capacity_waiters_max: 8
   thread_history:
     schema: 1
     default_retention: durable
