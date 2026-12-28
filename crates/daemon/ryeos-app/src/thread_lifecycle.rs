@@ -10770,6 +10770,7 @@ mod tests {
             interrupt: interrupt.to_string(),
             followup: followup.to_string(),
             decline: decline.to_string(),
+            decline_max_chars: None,
         }
     }
 

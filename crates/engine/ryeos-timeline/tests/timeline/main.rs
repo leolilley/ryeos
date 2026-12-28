@@ -6,6 +6,7 @@
 //! `Cargo.toml`.
 
 mod contract_document;
+mod decline_reason;
 mod event_coverage;
 mod fold;
 mod hosted_command;
