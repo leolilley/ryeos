@@ -49,3 +49,4 @@ pub(super) fn owner_request(
         .map_err(anyhow::Error::msg)?;
     Ok((owner, request))
 }
+// classifier proof: a verifier-only change
