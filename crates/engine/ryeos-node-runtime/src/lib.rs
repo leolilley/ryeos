@@ -31,6 +31,7 @@ mod grant_file;
 pub mod grant_revocation;
 pub mod identity;
 pub mod in_place_roots;
+pub mod issued_grant_lifetime;
 pub mod issuer_chain;
 pub mod issuer_chain_source;
 pub mod item_revision;

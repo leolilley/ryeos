@@ -24,6 +24,10 @@ use std::path::{Path, PathBuf};
 const EXEMPT: &[&str] = &[
     // Its end-to-end test sets up a node renamed by hand.
     "crates/bin/daemon/tests/node_misc/renamed_node_e2e.rs",
+    // The init end-to-end test sets up a node renamed by hand, and its note
+    // tells an owner to rename the old directory by hand.
+    "crates/bin/daemon/tests/node_misc/init_superseded_root_e2e.rs",
+    "release-notes/pending/X-71-init.md",
     // Its note tells an owner to rename the old directory by hand.
     "release-notes/pending/X-71.md",
     "crates/engine/ryeos-engine/src/control_directory.rs",

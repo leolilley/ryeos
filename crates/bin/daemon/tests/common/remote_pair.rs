@@ -232,7 +232,15 @@ pub async fn start_pair_admitting(
     u1_hosted_scopes: &[&str],
     admit_origin: bool,
 ) -> Result<Pair> {
-    start_pair_configured(bound_project, u1_hosted_scopes, admit_origin, &[], false).await
+    start_pair_configured(
+        bound_project,
+        u1_hosted_scopes,
+        admit_origin,
+        &[],
+        false,
+        true,
+    )
+    .await
 }
 
 /// The ordinary pair for a push from ORIGIN: ORIGIN's installed bundles also
@@ -251,6 +259,26 @@ pub async fn start_pair_for_push(origin_sync_roots: &[&str]) -> Result<Pair> {
         true,
         origin_sync_roots,
         true,
+        true,
+    )
+    .await
+}
+
+/// A push pair whose receiver has the ryeos UI bundle (the standard profile
+/// does) or, with `hosted_has_ui` false, only the core and knowledge bundles.
+pub async fn start_pair_for_push_with_receiver_ui(hosted_has_ui: bool) -> Result<Pair> {
+    start_pair_configured(
+        None,
+        &[
+            "ryeos.execute.service.objects/has",
+            "ryeos.execute.service.objects/put",
+            "ryeos.execute.service.system/push-head",
+            "ryeos.execute.service.system/sync-table",
+        ],
+        true,
+        &[],
+        true,
+        hosted_has_ui,
     )
     .await
 }
@@ -261,6 +289,7 @@ async fn start_pair_configured(
     admit_origin: bool,
     origin_sync_roots: &[&str],
     push_ready: bool,
+    hosted_has_ui: bool,
 ) -> Result<Pair> {
     start_pair_configured_at(
         bound_project,
@@ -268,6 +297,7 @@ async fn start_pair_configured(
         admit_origin,
         origin_sync_roots,
         push_ready,
+        hosted_has_ui,
         None,
     )
     .await
@@ -286,6 +316,7 @@ pub async fn start_pair_with_remote_project(
         u1_hosted_scopes,
         true,
         &[],
+        true,
         true,
         Some(remote_project_path),
     )
@@ -312,6 +343,7 @@ pub async fn start_pair_with_hosted_extra(
         true,
         &[],
         true,
+        true,
         Some(remote_project_path),
         Some(extra),
     )
@@ -324,6 +356,7 @@ async fn start_pair_configured_at(
     admit_origin: bool,
     origin_sync_roots: &[&str],
     push_ready: bool,
+    hosted_has_ui: bool,
     remote_project_path: Option<&Path>,
 ) -> Result<Pair> {
     start_pair_configured_extra(
@@ -332,6 +365,7 @@ async fn start_pair_configured_at(
         admit_origin,
         origin_sync_roots,
         push_ready,
+        hosted_has_ui,
         remote_project_path,
         None,
     )
@@ -344,6 +378,7 @@ async fn start_pair_configured_extra(
     admit_origin: bool,
     origin_sync_roots: &[&str],
     push_ready: bool,
+    hosted_has_ui: bool,
     remote_project_path: Option<&Path>,
     hosted_extra: Option<&HostedExtra<'_>>,
 ) -> Result<Pair> {
@@ -443,12 +478,19 @@ async fn start_pair_configured_extra(
             |_| {},
         )
         .await?
-    } else {
+    } else if hosted_has_ui {
         DaemonHarness::start_fast_with_node_and_user_keys(
             hosted_node_key(),
             hosted_operator_key(),
             plant_hosted,
             |_| {},
+        )
+        .await?
+    } else {
+        DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
+            hosted_node_key(),
+            hosted_operator_key(),
+            plant_hosted,
         )
         .await?
     };
