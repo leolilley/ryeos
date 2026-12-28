@@ -2,7 +2,7 @@
 //! the same way, proved on a two-person node through the real `/execute`
 //! route. Person B holds each service at scope own and has one registered
 //! checkout; person A has another. For each service
-//! `service_path_fields_guard.rs` classifies as `Admitted`:
+//! `ryeos-api/tests/guards/service_path_fields_guard.rs` classifies as `Admitted`:
 //!
 //! - B naming B's own checkout is not given the path refusal;
 //! - B naming A's checkout, a folder registered to nobody and a folder that
@@ -23,7 +23,7 @@ const STACK_BYTES: usize = 64 << 20;
 const UNTIL: GrantExpiry = GrantExpiry::At(4_102_444_800);
 
 /// The guard's classification, read as text.
-const GUARD: &str = include_str!("../../../ryeos-api/tests/service_path_fields_guard.rs");
+const GUARD: &str = include_str!("../../../ryeos-api/tests/guards/service_path_fields_guard.rs");
 
 /// Parameters a service needs besides its path, named by service.
 fn extras(service: &str) -> Value {

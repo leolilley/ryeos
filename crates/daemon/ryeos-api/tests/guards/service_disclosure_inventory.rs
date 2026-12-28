@@ -7,9 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
-
 use ryeos_node_runtime::disclosure::ServiceDisclosure;
 use serde_json::Value;
 
@@ -902,7 +899,7 @@ fn the_handoff_targets_tiers_carry_exactly_the_stage_timings_the_source_reads_ba
 /// braced item (`mod tests { .. }`) ends where its braces balance.
 fn ungated_measurement_writes(source: &str) -> Vec<usize> {
     let lines: Vec<&str> = source.lines().collect();
-    let production = rust_source_text::production_text("handler source", source);
+    let production = crate::rust_source_text::production_text("handler source", source);
     let production_lines: Vec<&str> = production.lines().collect();
     let mut ungated = Vec::new();
     for (index, line) in lines.iter().enumerate() {
@@ -1250,7 +1247,7 @@ fn production_rust_files() -> Vec<(String, String)> {
                 .collect::<PathBuf>();
             let label = label.to_string_lossy().replace('\\', "/");
             let source = std::fs::read_to_string(&file).unwrap();
-            let text = rust_source_text::production_text(&label, &source);
+            let text = crate::rust_source_text::production_text(&label, &source);
             (label, text)
         })
         .collect()
@@ -1540,7 +1537,7 @@ fn the_code_route_scan_finds_a_planted_route() {
     let hidden = format!(
         "{planted}\n#[cfg(test)]\nmod tests {{ fn t() {{ x.route(\"/only/test\", y); }} }}\n"
     );
-    let text = rust_source_text::production_text("planted.rs", &hidden);
+    let text = crate::rust_source_text::production_text("planted.rs", &hidden);
     let (paths, _) = split_sites(router_sites(&text));
     assert!(!paths.iter().any(|path| path == "/only/test"));
 
@@ -1582,8 +1579,8 @@ fn the_code_route_scan_finds_a_planted_route() {
 /// layer added before the last route would leave that route open.
 #[test]
 fn the_publisher_bearer_layer_wraps_every_route() {
-    let source = include_str!("../src/publisher_server.rs");
-    let text = rust_source_text::production_text("publisher_server.rs", source);
+    let source = include_str!("../../src/publisher_server.rs");
+    let text = crate::rust_source_text::production_text("publisher_server.rs", source);
     assert!(
         bearer_layer_wraps_every_route(&text),
         "the publisher router must add its one bearer layer after its last route"
@@ -1943,7 +1940,7 @@ fn the_listener_scan_finds_a_planted_listener() {
             fn t() { let _ = std::net::TcpListener::bind("127.0.0.1:0"); }
         }
     "#;
-    let text = rust_source_text::production_text("planted.rs", planted);
+    let text = crate::rust_source_text::production_text("planted.rs", planted);
     let words = listener_words(&text);
     assert_eq!(words.get("TcpListener::bind("), Some(&1));
     assert_eq!(words.get("UdpSocket::bind("), Some(&1));

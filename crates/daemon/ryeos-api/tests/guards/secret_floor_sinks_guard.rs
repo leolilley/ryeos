@@ -11,9 +11,6 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
-
 /// What counts as applying the floor at a serving site.
 const FLOOR_CALLS: &[&str] = &[
     "caller_floor(",
@@ -178,7 +175,7 @@ fn every_serving_file_applies_the_floor_or_is_named_with_a_reason() {
     for file in &files {
         let name = relative(&root, file);
         let text = std::fs::read_to_string(file).unwrap();
-        let floored = applies_floor(&rust_source_text::production_text(&name, &text));
+        let floored = applies_floor(&crate::rust_source_text::production_text(&name, &text));
         applying += usize::from(floored);
         let listed = SERVES_NOTHING_THE_FLOOR_COULD_MATCH
             .iter()
@@ -250,7 +247,7 @@ fn every_event_framing_function_uses_the_floored_envelope_with_the_callers_floor
     for file in &files {
         let name = relative(&root, file);
         let text = std::fs::read_to_string(file).unwrap();
-        let body = rust_source_text::production_text(&name, &text);
+        let body = crate::rust_source_text::production_text(&name, &text);
         if !body.contains("envelope_for_persisted") {
             continue;
         }

@@ -28,9 +28,7 @@ seconds:
   ryeos-api::provider_setup_composition: 0.0
   ryeos-api::registry_file_modes: 1.2
   ryeos-api::remote: 120.5
-  ryeos-api::secret_floor_sinks_guard: 4.4
-  ryeos-api::service_disclosure_inventory: 11.2
-  ryeos-api::service_path_fields_guard: 0.3
+  ryeos-api::guards: 15.9
   ryeos-api::threads: 434.3
   ryeos-app: 1435.8
   ryeos-app::contracts: 1.3

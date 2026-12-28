@@ -28,9 +28,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
-
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -907,7 +904,7 @@ fn function_body<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 fn production_source(file: &str) -> String {
     let source = std::fs::read_to_string(repo().join(file))
         .unwrap_or_else(|error| panic!("{file}: {error}"));
-    rust_source_text::production_text(file, &source)
+    crate::rust_source_text::production_text(file, &source)
 }
 
 fn repo() -> PathBuf {
@@ -1151,7 +1148,7 @@ fn every_path_principal_or_key_field_is_classified_and_enforced() {
         let text = sources.entry(*file).or_insert_with(|| {
             let source = std::fs::read_to_string(repo().join(file))
                 .unwrap_or_else(|error| panic!("{file}: {error}"));
-            rust_source_text::production_text(file, &source)
+            crate::rust_source_text::production_text(file, &source)
         });
         if !text.contains(call) {
             problems.push(format!(

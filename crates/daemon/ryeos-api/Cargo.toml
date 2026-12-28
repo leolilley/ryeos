@@ -112,21 +112,6 @@ path = "tests/ledger_file_modes.rs"
 name = "registry_file_modes"
 path = "tests/registry_file_modes.rs"
 
-# Source guard that the merge gate selects by binary name for source-only changes.
-[[test]]
-name = "secret_floor_sinks_guard"
-path = "tests/secret_floor_sinks_guard.rs"
-
-# Source guard that the merge gate selects by binary name for source-only changes.
-[[test]]
-name = "service_path_fields_guard"
-path = "tests/service_path_fields_guard.rs"
-
-# Named by the pre-review checks as its own binary.
-[[test]]
-name = "service_disclosure_inventory"
-path = "tests/service_disclosure_inventory.rs"
-
 # The scheduler-compositions job runs it with default features off and again
 # with `model-provider-setup`, so it cannot share a binary with tests that need
 # the default feature set.
