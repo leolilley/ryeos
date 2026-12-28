@@ -2432,7 +2432,10 @@ fn authorize_client_operation_reconciles_one_grant() {
     )
     .unwrap()
     .expect("the grant was written");
-    assert_eq!(grant.gate_scopes(), scopes);
+    // Given by name, the capability reaches the signer's objects, so it is
+    // not one given for everyone.
+    assert!(grant.gate_scopes().is_empty());
+    assert_eq!(grant.content.capability_names(), scopes);
     assert_eq!(
         grant.principal_class,
         ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
@@ -2462,7 +2465,8 @@ fn authorize_client_operation_merges_scopes() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(grant.gate_scopes(), [first, second]);
+    assert!(grant.gate_scopes().is_empty());
+    assert_eq!(grant.content.capability_names(), [first, second]);
     assert_eq!(fx.ledger().last_sequence, 2);
 }
 
