@@ -200,6 +200,10 @@ pub(crate) fn apply_output_delta(
                             .collect::<Result<_, serde_json::Error>>()?,
                     };
                     manifest.validate()?;
+                    ryeos_state::external_content::content_tier::ensure_manifest_within(
+                        &manifest,
+                        root.effective_manifest_bytes,
+                    )?;
                     serde_json::to_value(manifest)?
                 }
                 ProductStorage::LargeContent => ExternalLargeContentManifestObject {
@@ -389,3 +393,7 @@ fn ingest_file(
     parent.ensure_path_binding()?;
     Ok(entry)
 }
+
+#[cfg(test)]
+#[path = "delta_sealed_manifest_tests.rs"]
+mod sealed_manifest_tests;

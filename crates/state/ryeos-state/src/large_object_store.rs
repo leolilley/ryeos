@@ -4427,6 +4427,7 @@ mod tests {
                     max_file_bytes: size,
                     max_total_bytes: size,
                     max_blob_file_bytes: blob_figure,
+                    max_manifest_bytes: crate::MAX_CAPTURE_MANIFEST_BYTES,
                 },
             )
             .unwrap();
@@ -4492,6 +4493,7 @@ mod tests {
                         max_file_bytes: size,
                         max_total_bytes: size,
                         max_blob_file_bytes: 32 * 1024 * 1024,
+                        max_manifest_bytes: crate::MAX_CAPTURE_MANIFEST_BYTES,
                     },
                 )
                 .unwrap();
