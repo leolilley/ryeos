@@ -98,7 +98,7 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
         )?;
     }
 
-    let mut prior: Option<(Value, RuntimeDispatchEvidence, String)> = None;
+    let mut prior: Option<(Value, RuntimeDispatchEvidence, Value)> = None;
     for pass in 0..2 {
         let launch_id = [
             "L-f87889391aeb628e19d2cf0ab3444301",
@@ -209,8 +209,20 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
         assert_eq!(dispatch.effect_class, RuntimeDispatchEffectClass::Recorded);
         assert!(dispatch.effect_identity.is_some());
         assert!(dispatch.record_hash.is_some());
-        let listing = project_listing(project.path());
-        if let Some((first_detail, first_dispatch, first_listing)) = &prior {
+        let cas = lillux::CasStore::new(harness.state_path.join(".ryeos/state/objects"));
+        let observed = json!({
+            "snapshot": cas.get_object(&base_snapshot_hash)?,
+            "effect_record": match &dispatch.record_hash {
+                Some(hash) => cas.get_object(hash)?,
+                None => None,
+            },
+        });
+        if let Some((first_detail, first_dispatch, first_observed)) = &prior {
+            // What differs between the launches, in full: the snapshots'
+            // tree, policy, parent and creation time, and every field of the
+            // two effect identities.
+            eprintln!("managed replay first: {first_observed}");
+            eprintln!("managed replay second: {observed}");
             let first_authority: ryeos_state::objects::ExecutionProjectAuthority =
                 serde_json::from_value(first_detail["thread"]["project_authority"].clone())?;
             let ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
@@ -220,10 +232,14 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
             else {
                 anyhow::bail!("original probe lost its pinned generation")
             };
-            assert_eq!(
-                base_snapshot_hash, first_base,
-                "the project changed between the two launches.\nfirst: {first_listing}\nsecond: {listing}"
-            );
+            // The generation hash differs on every launch by design (creation
+            // time and parent); the project it pins is what must not.
+            for field in ["project_tree_hash", "effective_policy_hash"] {
+                assert_eq!(
+                    observed["snapshot"][field], first_observed["snapshot"][field],
+                    "{field} differs between the two launches (snapshots {first_base} and {base_snapshot_hash})"
+                );
+            }
             assert_eq!(dispatch.source, RuntimeDispatchSource::EffectRecord);
             assert_eq!(
                 dispatch.publication,
@@ -277,38 +293,11 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
             // The daemon was restarted above, after confirmed completion, with
             // all node state and the unchanged source kept; the next pass is a
             // new equivalent action, not retry of uncertain work.
-            prior = Some((detail, dispatch, listing));
+            prior = Some((detail, dispatch, observed));
         }
     }
     harness.kill_daemon().await?;
     harness.retain_evidence_on_drop(false);
     project.disable_cleanup(false);
     Ok(())
-}
-
-/// Every file under the project with its size, to show what changed when the
-/// project's pinned snapshot differs between two launches.
-fn project_listing(root: &Path) -> String {
-    fn walk(directory: &Path, root: &Path, out: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(directory) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .display()
-                .to_string();
-            match entry.metadata() {
-                Ok(metadata) if metadata.is_dir() => walk(&path, root, out),
-                Ok(metadata) => out.push(format!("{relative} {}", metadata.len())),
-                Err(_) => out.push(format!("{relative} unreadable")),
-            }
-        }
-    }
-    let mut files = Vec::new();
-    walk(root, root, &mut files);
-    files.sort();
-    files.join(", ")
 }
