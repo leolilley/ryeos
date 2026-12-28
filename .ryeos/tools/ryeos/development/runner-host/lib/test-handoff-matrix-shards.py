@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:22Z:708b9d69ed8bbaf923349f139e80d3749e606efa02eabf1398792eb1037db136:ed25519.l8KUlXyzNJtzPzm7F3/oIZD+ng7dtgbGZ3IB58OqeJOVglwwGhHQJWdmoFn6hP47CqE0B31dEIJ/2XNL7UQaCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T22:08:32Z:b402585d2121cf8c98f8bd3beeee5ecc6aba954cf5d2809f1adbda2e7e7fae47:ed25519.0f0XKLFbgJTOQtucMzIrTfa33YTlUUVYdTVMi/B1igAYAibihwPsCEyrpOWG+EBjbi00WBvtN6xZmQNjbTHFCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -109,6 +109,8 @@ class Plan(unittest.TestCase):
             path = Path(tmp) / "s.yaml"
             path.write_text("# ryeos:signed:x\n# a comment: 5\nseconds:\n  a: 12\n  b: 3.5\n")
             self.assertEqual(hms.load_seconds(path), {"a": 12.0, "b": 3.5})
+            path.write_text("seconds:\n  m::a: 7\n  b: 1\n")
+            self.assertEqual(hms.load_seconds(path), {"m::a": 7.0, "b": 1.0})
 
 
 class Merge(unittest.TestCase):
@@ -200,6 +202,12 @@ class TestsPlan(unittest.TestCase):
         src = (root / "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs").read_text()
         names = set(re.findall(r"#\[(?:tokio::)?test[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn\s+(\w+)", src))
         names.discard(hms.MATRIX_TEST)
+        for module in (root / "crates/bin/daemon/tests/handoff_crash_recovery").glob("*.rs"):
+            text = module.read_text()
+            names |= {
+                f"{module.stem}::{name}"
+                for name in re.findall(r"#\[(?:tokio::)?test[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn\s+(\w+)", text)
+            }
         self.assertEqual(set(hms.load_seconds(hms.TESTS_SECONDS_FILE)), names)
 
 
