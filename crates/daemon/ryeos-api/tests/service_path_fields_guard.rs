@@ -284,9 +284,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "external-content/activate",
         "offline_archive_root",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/external_content_activate.rs",
-        "require_admitted_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
     (
         "external-content/bindings",
