@@ -5133,7 +5133,7 @@ fn build_handoff_measurement_record(
     Ok(HandoffMeasurementRecord {
         schema: "ryeos.worker_handoff_qualification_record.v1".to_owned(),
         case_id: case_id.to_owned(),
-        workload_profile_id: workload_under_test(),
+        workload_profile_id: operation.workload_profile_id.clone(),
         source_site_id: operation.source_site_id.clone(),
         target_site_id: operation.target_site_id.clone(),
         object_schema_versions,
