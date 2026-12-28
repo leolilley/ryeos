@@ -341,13 +341,20 @@ mod tests {
     use super::*;
     use crate::isolation::{IsolationProjectAuthority, IsolationRuntime};
 
+    /// The absolute path of `python3` on `PATH`, as a plan's resolved
+    /// interpreter is: isolation runs no bare command name.
     fn python3() -> Option<String> {
-        std::process::Command::new("python3")
-            .arg("--version")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|_| "python3".to_string())
+        let path = std::env::var_os("PATH")?;
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("python3"))
+            .find(|candidate| candidate.is_file())
+            .filter(|candidate| {
+                std::process::Command::new(candidate)
+                    .arg("--version")
+                    .output()
+                    .is_ok_and(|output| output.status.success())
+            })
+            .map(|candidate| candidate.to_string_lossy().into_owned())
     }
 
     fn probe_args(

@@ -67,6 +67,9 @@ impl ExecutableNotPinnedReason {
 /// caller can match without parsing a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandCaptureStep {
+    /// The command is not an absolute path, such as a bare program name that
+    /// only a `PATH` lookup would find.
+    NotAbsolute,
     /// The command path does not resolve to an existing file.
     Resolve,
     /// The resolved file could not be opened, inspected or read within the
@@ -84,6 +87,7 @@ impl CommandCaptureStep {
     /// The stable code for this failure.
     pub fn code(self) -> &'static str {
         match self {
+            Self::NotAbsolute => "command_path_not_absolute",
             Self::Resolve => "command_capture_resolve_failed",
             Self::Read => "command_capture_read_failed",
             Self::NotExecutable => "command_capture_not_executable",
