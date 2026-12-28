@@ -16,18 +16,14 @@ use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, request_body, send};
-use shapes::{Planted, key, planted_node, register_project, scoped_grant_until};
+use crate::route::{api_state, request_body, send};
+use crate::shapes::{Planted, key, planted_node, register_project, scoped_grant_until};
 
 const STACK_BYTES: usize = 64 << 20;
 const UNTIL: GrantExpiry = GrantExpiry::At(4_102_444_800);
 
 /// The guard's classification, read as text.
-const GUARD: &str = include_str!("../../ryeos-api/tests/service_path_fields_guard.rs");
+const GUARD: &str = include_str!("../../../ryeos-api/tests/service_path_fields_guard.rs");
 
 /// Parameters a service needs besides its path, named by service.
 fn extras(service: &str) -> Value {
@@ -178,7 +174,7 @@ async fn check() {
                 api.app
                     .engine
                     .trust_store
-                    .owner_for(&shapes::fingerprint(owner))
+                    .owner_for(&crate::shapes::fingerprint(owner))
                     .expect("the key's identity")
                     .principal,
                 name.parse().unwrap(),

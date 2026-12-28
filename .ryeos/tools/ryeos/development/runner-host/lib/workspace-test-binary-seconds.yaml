@@ -145,9 +145,8 @@ seconds:
   ryeos-ui::authority_answer_table: 287.2
   ryeos-ui::authority_bundles: 36.7
   ryeos-ui::authority_threads: 86.1
-  ryeos-ui::authority_family_path_services: 18.2
+  ryeos-ui::authority_remote: 56.3
   ryeos-ui::authority_witnesses: 16.8
-  ryeos-ui::authority_family_remote: 38.1
   ryeos-ui::authority_gate_table: 35.8
   ryeos-ui::item_titles_retired_guard: 3.3
   ryeos-ui::live_path_sites_guard: 23.1

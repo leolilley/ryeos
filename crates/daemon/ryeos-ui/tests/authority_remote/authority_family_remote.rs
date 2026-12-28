@@ -22,12 +22,10 @@ use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, call, placeholder_params, request_body};
-use shapes::{Planted, fingerprint, key, local_grant, planted_node, repo, scoped_grant_until};
+use crate::route::{api_state, call, placeholder_params, request_body};
+use crate::shapes::{
+    Planted, fingerprint, key, local_grant, planted_node, repo, scoped_grant_until,
+};
 
 /// Service-name prefixes of the family.
 const FAMILY: [&str; 4] = [
