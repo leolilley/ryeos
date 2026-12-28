@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 const REVOKE_CAP: &str = "ryeos.execute.service.identity/revoke-key";
 const END_CAP: &str = "ryeos.execute.service.identity/end-grant";
 const ISSUE_CAP: &str = "ryeos.execute.service.identity/authorize-key";
+/// Revoking a grant another principal issued needs this at scope any.
+const KEY_REVOKE: &str = "ryeos.key.revoke";
 
 fn bare(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.public_key())
@@ -76,7 +78,7 @@ fn node() -> (
         &[ISSUE_CAP, "ryeos.offline.node.role-change"],
     );
     test_state::add_key_to_operator_record(&mut state, &caller_key());
-    test_state::grant_key(&state, &caller_key(), &[REVOKE_CAP, END_CAP]);
+    test_state::grant_key(&state, &caller_key(), &[REVOKE_CAP, END_CAP, KEY_REVOKE]);
     install_policy(&state, &[("authority_change", authority_change(false))]);
     (tmp, owner, Arc::new(state))
 }
@@ -86,7 +88,11 @@ fn caller(state: &AppState, cap: &str, request: &[u8]) -> HandlerContext {
         state,
         test_state::signed_request_context(
             format!("fp:{}", bare(&caller_key())),
-            vec![REVOKE_CAP.to_owned(), END_CAP.to_owned()],
+            vec![
+                REVOKE_CAP.to_owned(),
+                END_CAP.to_owned(),
+                KEY_REVOKE.to_owned(),
+            ],
             AuthorizedKeyPrincipalClass::LocalClient,
             request,
         ),
