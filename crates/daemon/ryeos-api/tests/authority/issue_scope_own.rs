@@ -74,8 +74,15 @@ fn caller_holds_the_role(state: &AppState) {
     .expect("the caller's grant");
 }
 
-fn node_with(scope: &str) -> (tempfile::TempDir, Arc<AppState>, Ed25519SigningKey) {
-    let (tmp, _owner, mut state) = test_state::build_test_state_with_bundles();
+fn node_with(
+    scope: &str,
+) -> (
+    tempfile::TempDir,
+    ryeos_app::test_support::TestStateStore,
+    Arc<AppState>,
+    Ed25519SigningKey,
+) {
+    let (tmp, owner, mut state) = test_state::build_test_state_with_bundles();
     let added = Ed25519SigningKey::from_seed(&[61; 32]);
     let owner_key = caller(&state);
     let engine = Arc::make_mut(&mut state.engine);
@@ -87,7 +94,7 @@ fn node_with(scope: &str) -> (tempfile::TempDir, Arc<AppState>, Ed25519SigningKe
     );
     plant_issuer(&state, scope);
     caller_holds_the_role(&state);
-    (tmp, Arc::new(state), added)
+    (tmp, owner, Arc::new(state), added)
 }
 
 fn call(state: &AppState) -> HandlerContext {
@@ -129,7 +136,7 @@ fn grant_exists(state: &AppState, key: &Ed25519SigningKey) -> bool {
 #[tokio::test]
 async fn at_scope_own_a_key_is_added_to_the_callers_identity_and_not_to_another() {
     ryeos_engine::skip_without_live_bundles!();
-    let (_tmp, state, added) = node_with("own");
+    let (_tmp, _owner, state, added) = node_with("own");
     let stranger = Ed25519SigningKey::from_seed(&[62; 32]);
 
     authorize(&state, &added).await.unwrap();
@@ -147,7 +154,7 @@ async fn at_scope_own_a_key_is_added_to_the_callers_identity_and_not_to_another(
 #[tokio::test]
 async fn at_scope_any_a_grant_is_issued_for_another_identity() {
     ryeos_engine::skip_without_live_bundles!();
-    let (_tmp, state, _added) = node_with("any");
+    let (_tmp, _owner, state, _added) = node_with("any");
     let stranger = Ed25519SigningKey::from_seed(&[62; 32]);
     authorize(&state, &stranger).await.unwrap();
     assert!(grant_exists(&state, &stranger));
@@ -160,7 +167,7 @@ async fn at_scope_any_a_grant_is_issued_for_another_identity() {
 #[tokio::test]
 async fn a_carried_record_is_never_trusted_the_stored_one_decides() {
     ryeos_engine::skip_without_live_bundles!();
-    let (_tmp, state, _added) = node_with("own");
+    let (_tmp, _owner, state, _added) = node_with("own");
     let stranger = Ed25519SigningKey::from_seed(&[63; 32]);
     let owner = caller(&state);
     let carried = json!({

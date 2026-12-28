@@ -14,7 +14,7 @@ use lillux::crypto::Ed25519SigningKey;
 use crate::grant_lifecycle_e2e::{body_of, fingerprint, public_key_text, signed_post};
 
 const ROLE: &str = "enrolled-device";
-const ENROLLED_CAP: &str = "ryeos.read.published.list";
+const ENROLLED_CAP: &str = "ryeos.offline.node.rename";
 
 fn sign_section(
     state_path: &Path,
