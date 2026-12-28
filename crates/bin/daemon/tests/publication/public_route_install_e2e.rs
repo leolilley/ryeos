@@ -81,3 +81,80 @@ async fn a_bundle_with_a_keyless_route_the_policy_does_not_name_is_refused() {
         "a refused install left the bundle in the bundle root"
     );
 }
+
+/// Copy the shipped `ryeos-public` bundle into a fresh tree, every signed item
+/// signed again by the harness's publisher with its body unchanged.
+fn shipped_public_bundle_source(harness: &StandaloneHarness) -> tempfile::TempDir {
+    fn copy(from: &std::path::Path, to: &std::path::Path, harness: &StandaloneHarness) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy(&entry.path(), &target, harness);
+                continue;
+            }
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            let body = lillux::signature::strip_signature_lines(&text);
+            let out = if text.starts_with("# ryeos:signed:") {
+                lillux::signature::sign_content_at(
+                    &body,
+                    &harness.fixture.publisher,
+                    "#",
+                    None,
+                    common::fast_fixture::FAST_FIXTURE_TIME,
+                )
+            } else {
+                text
+            };
+            std::fs::write(target, out).unwrap();
+        }
+    }
+    let src = tempfile::tempdir().expect("src tempdir");
+    copy(
+        &common::workspace_root().join("bundles/ryeos-public/.ryeos"),
+        &src.path().join(".ryeos"),
+        harness,
+    );
+    src
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_shipped_public_bundle_installs_beside_core() {
+    let harness = StandaloneHarness::new_initialized()
+        .await
+        .expect("standalone harness init");
+    common::public_routes::edit_public_routes(
+        &harness.app_root,
+        &harness.fixture.node,
+        &[("public/front", Some(1_048_576), 8)],
+        &[],
+    )
+    .expect("name the page's route in the node's policy");
+    let src = shipped_public_bundle_source(&harness);
+    let src_path = src.path().to_str().unwrap().to_string();
+
+    let installed = harness
+        .run_service(
+            "service:bundle/install",
+            Some(&format!(
+                r#"{{"name":"ryeos-public","source_path":"{src_path}"}}"#
+            )),
+        )
+        .await
+        .expect("install spawn");
+    let stderr = String::from_utf8_lossy(&installed.stderr);
+    assert!(
+        installed.status.success(),
+        "the shipped public bundle was refused:\n{stderr}"
+    );
+    let root = harness.app_root.join(".ryeos/bundles/ryeos-public");
+    assert!(
+        root.join(".ryeos/node/roles/no-key-public.yaml").is_file(),
+        "the shipped role was not installed"
+    );
+    assert!(
+        root.join(".ryeos/node/routes/public/front.yaml").is_file(),
+        "the shipped route was not installed"
+    );
+}
