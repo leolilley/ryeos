@@ -5494,6 +5494,14 @@ async fn run(
                 &node_policy_snapshot,
                 &config.app_root,
             )?);
+            // Every launch of a program with no admitted content identity is
+            // checked against the node's record of launched programs, which
+            // lives in its runtime store.
+            isolation
+                .attach_program_record(Arc::new(
+                    state_store::program_records::StoreProgramRecord::new(Arc::clone(&state_store)),
+                ))
+                .context("attach the record of launched programs to the isolation runtime")?;
             let app_state = AppState {
                 config: Arc::new(config.clone()),
                 daemon_build: build.clone(),

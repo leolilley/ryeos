@@ -45,6 +45,7 @@ pub use original_close::{
     quote_runtime_host_context, quote_runtime_membership, quote_runtime_outside_frame,
     quote_runtime_packet_sources, quote_unused_runtime_bound_parts,
 };
+pub mod isolation_program_record;
 pub mod process_resource_custody;
 pub mod process_resource_launch;
 pub mod process_resource_settlement;
@@ -2180,7 +2181,7 @@ const SCOPE_LIFETIME_FENCE_SQL: &str = r#"CREATE TABLE execution_lifetime_fence 
 
 pub(crate) fn runtime_schema_sql() -> String {
     format!(
-        "{SCOPE_LIFETIME_FENCE_SQL};\nINSERT INTO execution_lifetime_fence VALUES(1,1,NULL);\n{SCHEMA_SQL}\n{};\nINSERT INTO external_execution_guard VALUES(1,1,0);\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{SCOPE_LIFETIME_FENCE_SQL};\nINSERT INTO execution_lifetime_fence VALUES(1,1,NULL);\n{SCHEMA_SQL}\n{};\nINSERT INTO external_execution_guard VALUES(1,1,0);\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         external_execution::GUARD_SQL,
         ryeos_state::external_execution::journal::CHANNEL_SQL,
         external_execution::JOURNAL_SQL,
@@ -2199,6 +2200,7 @@ pub(crate) fn runtime_schema_sql() -> String {
         restored_verifier_attempt::JOURNAL_SQL,
         runtime_snapshot_qualification_termination::JOURNAL_SQL,
         external_execution::RELAY_BOOTSTRAP_SQL,
+        isolation_program_record::JOURNAL_SQL,
     )
 }
 
@@ -2859,6 +2861,48 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
     sqlite_schema::SchemaSpec {
         application_id: RUNTIME_APP_ID,
         tables: &[
+            sqlite_schema::TableSpec {
+                name: "isolation_program_record",
+                class: sqlite_schema::StoreClass::Work,
+                columns: &[
+                    sqlite_schema::ColumnSpec {
+                        name: "record_id",
+                        col_type: "INTEGER",
+                        pk: true,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "path",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "digest",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "recorded_at_ms",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "superseded_at_ms",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "replaced_by_digest",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                ],
+            },
             sqlite_schema::TableSpec {
                 name: "scoped_child_attempt",
                 class: sqlite_schema::StoreClass::Work,
@@ -7068,6 +7112,12 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                 unique: false,
             },
             sqlite_schema::IndexSpec {
+                name: "idx_isolation_program_record_open",
+                table: "isolation_program_record",
+                columns: &["path"],
+                unique: true,
+            },
+            sqlite_schema::IndexSpec {
                 name: "idx_credential_profile_reservation_operation",
                 table: "credential_profile_reservation",
                 columns: &["operation_id"],
@@ -7675,6 +7725,7 @@ fn validate_current_runtime_store_with(
     restored_verifier_attempt::validate_current(&tx)?;
     runtime_snapshot_qualification_termination::validate_current(&tx)?;
     scoped_child_attempt::validate_current(&tx)?;
+    isolation_program_record::validate_current(&tx)?;
     decide_unreadable_lifetime_fence(&tx, fence)?;
     let rows = {
         let mut statement = tx.prepare(

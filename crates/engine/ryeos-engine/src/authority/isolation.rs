@@ -430,7 +430,7 @@ pub struct IsolationRuntime {
     /// [`ProgramRecord`]). Present on every runtime a node launches under;
     /// the explicit policy-free authoring boundary has none and checks
     /// nothing.
-    program_record: Option<Arc<dyn ProgramRecord>>,
+    program_record: Arc<std::sync::OnceLock<Arc<dyn ProgramRecord>>>,
 }
 
 /// Kind-neutral evidence for one daemon-owned workspace lifecycle transition.
@@ -2347,12 +2347,21 @@ impl IsolationRuntime {
         self.state == IsolationRuntimeState::Enforced
     }
 
-    /// This runtime with the daemon's record of launched programs, over
-    /// which every launch of a program with no admitted content identity is
-    /// checked.
+    /// Attach the daemon's record of launched programs, over which every
+    /// launch of a program with no admitted content identity is checked. The
+    /// record is shared by every copy of this runtime, and the first one
+    /// attached stays: a second attach is refused.
+    pub fn attach_program_record(&self, record: Arc<dyn ProgramRecord>) -> Result<(), EngineError> {
+        self.program_record
+            .set(record)
+            .map_err(|_| refused("a program record is already attached to this runtime".to_owned()))
+    }
+
+    /// This runtime with `record` attached, for a runtime built in one
+    /// expression.
     #[must_use]
-    pub fn with_program_record(mut self, record: Arc<dyn ProgramRecord>) -> Self {
-        self.program_record = Some(record);
+    pub fn with_program_record(self, record: Arc<dyn ProgramRecord>) -> Self {
+        let _ = self.program_record.set(record);
         self
     }
 
@@ -2360,7 +2369,7 @@ impl IsolationRuntime {
     /// against the record, as the host class's `on_program_change` says.
     /// A runtime with no record (the authoring boundary) checks nothing.
     fn check_program_record(&self, program: &Path, digest: &str) -> Result<(), EngineError> {
-        match &self.program_record {
+        match self.program_record.get() {
             Some(record) => program_record::check_program(
                 record.as_ref(),
                 self.inspection.on_program_change,
@@ -6138,7 +6147,7 @@ impl IsolationRuntime {
             generation_bundle_roots: None,
             generation_registered_bundle_roots: None,
             host_direct: None,
-            program_record: None,
+            program_record: Arc::default(),
         })
     }
 
