@@ -94,6 +94,36 @@ async fn x7_discovery() -> Result<()> {
             "round {round} scopes={scopes:?} fs={fs_mode} net={net_mode}\n  -> {code} {}",
             body.to_string().chars().take(900).collect::<String>()
         ));
+        let (code, body) = if code.is_success()
+            && let Some(work_id) = body
+                .pointer("/result/source_work_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        {
+            let mut last = (code, body);
+            for step in 0..45 {
+                let (c, b) = pair
+                    .origin_service(
+                        &u1,
+                        "service:remote-worker-workflows/resume",
+                        json!({"source_work_id": work_id}),
+                    )
+                    .await?;
+                log.push(format!(
+                    "  resume {step} -> {c} {}",
+                    b.to_string().chars().take(1500).collect::<String>()
+                ));
+                let running = b.pointer("/result/state").and_then(Value::as_str) == Some("running");
+                last = (c, b);
+                if !c.is_success() || !running {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            last
+        } else {
+            (code, body)
+        };
         let text = body.to_string();
         let required = text
             .split("need one of: ")
