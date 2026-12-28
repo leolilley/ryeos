@@ -268,16 +268,6 @@ path = "tests/session_secret_delivery_e2e.rs"
 name = "stub_probes_e2e"
 path = "tests/stub_probes_e2e.rs"
 
-# a source guard: guards are found by their tests/*guard*.rs path and run by name.
-[[test]]
-name = "compiled_service_handlers_guard"
-path = "tests/compiled_service_handlers_guard.rs"
-
-# a source guard: guards are found by their tests/*guard*.rs path and run by name.
-[[test]]
-name = "install_boundary_guard"
-path = "tests/install_boundary_guard.rs"
-
 # needs the release-authority bundle set and a process-scope enclosure: routed by its coverage entry (bundle_set, isolation) to the process-scope job.
 [[test]]
 name = "bundle_release_bootstrap_e2e"
