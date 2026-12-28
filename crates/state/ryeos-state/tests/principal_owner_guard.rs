@@ -46,7 +46,7 @@ const SPEAKS_FOR_CALLERS: &[&str] = &[
     "crates/daemon/ryeos-app/src/operator_authority.rs",
     // The authority gate table finds every call of the check (the walker's
     // search term) and probes its answer per grant shape; it decides nothing.
-    "crates/daemon/ryeos-ui/tests/authority_gate_table.rs",
+    "crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs",
     "crates/daemon/ryeos-ui/tests/authority_tables/walker.rs",
 ];
 

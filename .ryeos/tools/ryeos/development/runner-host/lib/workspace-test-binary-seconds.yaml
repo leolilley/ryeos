@@ -142,12 +142,11 @@ seconds:
   ryeos-tracing::sinks: 0.0
   ryeos-ui: 98.1
   ryeos-ui-presentation-contract: 0.2
-  ryeos-ui::authority_answer_table: 287.2
+  ryeos-ui::authority_tables: 323.0
   ryeos-ui::authority_bundles: 36.7
   ryeos-ui::authority_threads: 86.1
   ryeos-ui::authority_remote: 56.3
   ryeos-ui::authority_witnesses: 16.8
-  ryeos-ui::authority_gate_table: 35.8
   ryeos-ui::guards: 43.7
   ryeos-ui::project: 122.7
   ryeos-ui::seat: 238.7

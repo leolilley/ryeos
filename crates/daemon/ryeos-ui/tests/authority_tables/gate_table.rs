@@ -32,13 +32,7 @@ use ryeos_app::state::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-#[path = "authority_tables/more_probes.rs"]
-mod more_probes;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-#[path = "authority_tables/walker.rs"]
-mod walker;
-use shapes::{ORIGIN_SITE, Planted, SHAPES, fingerprint, plant_grants, planted_node, repo};
+use crate::shapes::{ORIGIN_SITE, Planted, SHAPES, fingerprint, plant_grants, planted_node, repo};
 
 const TABLE: &str = "tests/authority_gate_table.yaml";
 const BEGIN: &str = "----- BEGIN authority_gate_table.yaml -----";
@@ -92,11 +86,11 @@ struct Table {
 /// The callee of a site. A refusal code's literal names the function that
 /// refuses with it, by its file's module; a keyless route names no check.
 fn callee_for(file: &str, function: &str, term: &str) -> Option<String> {
-    if walker::LITERAL_TERMS.contains(&term) {
+    if crate::walker::LITERAL_TERMS.contains(&term) {
         let module = Path::new(file).file_stem()?.to_string_lossy().into_owned();
         return Some(format!("{module}::{function}"));
     }
-    if term == walker::ROUTE_TERM {
+    if term == crate::walker::ROUTE_TERM {
         return Some(ROUTE_CALLEE.to_owned());
     }
     callee_of(term).map(str::to_owned)
@@ -143,15 +137,15 @@ const PROBED_HERE: [&str; 9] = [
     "compiled_binding::capability_refusal",
     "CallbackRuntimeMethodSurface::permits_runtime_method",
 ];
-const HERE: &str = "crates/daemon/ryeos-ui/tests/authority_gate_table.rs";
+const HERE: &str = "crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs";
 
 /// Every callee probed here: [`PROBED_HERE`], then the per-shape and
 /// per-case probes of `more_probes`.
 fn probed_here() -> Vec<&'static str> {
     PROBED_HERE
         .iter()
-        .chain(&more_probes::PER_SHAPE)
-        .chain(&more_probes::PER_CASE)
+        .chain(&crate::more_probes::PER_SHAPE)
+        .chain(&crate::more_probes::PER_CASE)
         .copied()
         .collect()
 }
@@ -362,7 +356,7 @@ fn callback_cases() -> BTreeMap<String, String> {
 }
 
 fn setup_of(callee: &str) -> &'static str {
-    if let Some(setup) = more_probes::setup_of(callee) {
+    if let Some(setup) = crate::more_probes::setup_of(callee) {
         return setup;
     }
     match callee {
@@ -398,17 +392,17 @@ async fn live_probes() -> Vec<Probe> {
     plant_grants(&state, &keys, &[PROBE_CAP.to_owned()], false);
     let operator_key = format!("fp:{}", fingerprint(&keys.operator));
     let mut cells: BTreeMap<&'static str, BTreeMap<String, String>> = BTreeMap::new();
-    for ((shape, _), signer) in SHAPES.iter().zip(shapes::signers(&keys)) {
+    for ((shape, _), signer) in SHAPES.iter().zip(crate::shapes::signers(&keys)) {
         let forwarder = (*shape == "g06_remote_principal").then_some(&keys.forwarder);
         let answers = match shape_context(&state, signer, forwarder).await {
             Ok(context) => {
                 let mut answers = probe_shape(&state, &context, &operator_key);
-                answers.extend(more_probes::per_shape(&state, &context));
+                answers.extend(crate::more_probes::per_shape(&state, &context));
                 answers
             }
             Err(before) => PROBED_HERE[..8]
                 .iter()
-                .chain(&more_probes::PER_SHAPE)
+                .chain(&crate::more_probes::PER_SHAPE)
                 .map(|callee| (*callee, before.clone()))
                 .collect(),
         };
@@ -420,7 +414,7 @@ async fn live_probes() -> Vec<Probe> {
         }
     }
     cells.insert(PROBED_HERE[8], callback_cases());
-    for (callee, cases) in more_probes::per_case() {
+    for (callee, cases) in crate::more_probes::per_case() {
         cells.insert(callee, cases);
     }
     probed_here()
@@ -450,7 +444,7 @@ fn read_table() -> Option<Table> {
 fn header() -> String {
     "# The authority gate table: every call site of a caller check in product\n\
      # code (`sites`), and each check's own answers (`probes`). Written by\n\
-     # crates/daemon/ryeos-ui/tests/authority_gate_table.rs; a site's `callee`\n\
+     # crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs; a site's `callee`\n\
      # where the call text does not name it, and every `after`, `why`,\n\
      # `changes_with` and `none`, are hand-written.\n\
      #\n\
@@ -473,7 +467,7 @@ fn render(table: &Table) -> String {
 /// Build the expected table from the found sites and the live probes,
 /// carrying hand-written cells over from the checked-in table.
 fn expected(
-    sites: &walker::Sites,
+    sites: &crate::walker::Sites,
     live: Vec<Probe>,
     checked_in: Option<&Table>,
     problems: &mut Vec<String>,
@@ -599,7 +593,7 @@ fn every_gate_site_has_a_row_and_every_check_answers_as_recorded() {
 }
 
 async fn check_every_gate_site() {
-    let sites = walker::gate_sites(&repo());
+    let sites = crate::walker::gate_sites(&repo());
     let checked_in = read_table();
     let mut problems = Vec::new();
     if checked_in.is_none() {
@@ -678,7 +672,7 @@ mod tests {
     }
 }
 "#;
-    let found = walker::sites_in(source);
+    let found = crate::walker::sites_in(source);
     assert_eq!(
         found,
         vec![
@@ -701,7 +695,7 @@ fn a_planted_site_with_no_row_is_named() {
          let _ = require_admitted_operator(state, ctx);\n}\n",
     )
     .unwrap();
-    let sites = walker::gate_sites(dir.path());
+    let sites = crate::walker::gate_sites(dir.path());
     let mut problems = Vec::new();
     let table = Table {
         probes: Vec::new(),
