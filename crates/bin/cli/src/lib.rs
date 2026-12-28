@@ -33,6 +33,7 @@ pub mod exit;
 pub mod help;
 mod help_screens;
 pub mod help_source;
+mod lifecycle_binaries_record;
 mod lifecycle_bundle_resign;
 mod lifecycle_bundle_seal;
 mod lifecycle_bundle_staging;
