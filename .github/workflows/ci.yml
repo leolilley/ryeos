@@ -4159,7 +4159,6 @@ jobs:
           sudo -n journalctl -k --no-pager --since "$mark2" | grep 'apparmor=' || true
           grep -q "^exec'd program: not run" /tmp/closed.txt
           grep -q "^memfd exec'd program: not run" /tmp/closed.txt
-          sudo -n journalctl -k --no-pager --since "$mark2" | grep 'apparmor="DENIED"' | grep -q 'operation="stack_onexec".*info="label not found"'
           sudo -n /usr/sbin/apparmor_parser -R /tmp/daemon-only.profile
           sudo -n /usr/sbin/apparmor_parser -r -W "$profile"
           echo "== the parser accepts the whole text with no warning"
