@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::LocalLifecycleEnv;
 use crate::init_check::{InitDiagnostics, InitState, init_state};
 use crate::lifecycle_wire::{
-    LifecycleResponse, LifecycleWireState, ServiceWindow, StartupSnapshot,
+    CapacityWaiting, LifecycleResponse, LifecycleWireState, ServiceWindow, StartupSnapshot,
 };
 use crate::metadata::DaemonMetadata;
 use crate::native_capacity::CapacityAccountSummary;
@@ -43,6 +43,9 @@ pub enum LifecycleStatus {
         /// the daemon read it for this status. `None` on a node without a
         /// native service window.
         service_window: Option<ServiceWindow>,
+        /// The launches held waiting for a free process scope, as the daemon
+        /// read them for this status. `None` while none waits.
+        capacity_waiting: Option<CapacityWaiting>,
     },
     Failed {
         metadata: DaemonMetadata,
@@ -262,6 +265,7 @@ pub async fn status(env: &LocalLifecycleEnv) -> Result<LifecycleStatus> {
                     capacity,
                     capacity_error,
                     service_window: response.service_window,
+                    capacity_waiting: response.capacity_waiting,
                 }
             }
             LifecycleWireState::Failed => LifecycleStatus::Failed {
@@ -443,6 +447,25 @@ pub fn service_window_status_rows(window: Option<&ServiceWindow>) -> Vec<(&'stat
             window.seconds_until_rollover / 60,
             window.work_steps_until_rollover,
             window.rolls_at
+        ),
+    )]
+}
+
+/// Key/value rows for launches held waiting for a free process scope; none
+/// while nothing waits.
+pub fn capacity_waiting_status_rows(
+    waiting: Option<&CapacityWaiting>,
+) -> Vec<(&'static str, String)> {
+    let Some(waiting) = waiting else {
+        return Vec::new();
+    };
+    vec![(
+        "waiting for capacity",
+        format!(
+            "{} launch{} (the longest for {} s)",
+            waiting.launches,
+            if waiting.launches == 1 { "" } else { "es" },
+            waiting.longest_wait_seconds
         ),
     )]
 }
@@ -997,6 +1020,17 @@ mod tests {
             )]
         );
         assert!(service_window_status_rows(None).is_empty());
+        assert!(capacity_waiting_status_rows(None).is_empty());
+        assert_eq!(
+            capacity_waiting_status_rows(Some(&CapacityWaiting {
+                launches: 2,
+                longest_wait_seconds: 41
+            })),
+            [(
+                "waiting for capacity",
+                "2 launches (the longest for 41 s)".to_owned()
+            )]
+        );
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(
             json["Running"]["service_window"]["seconds_until_rollover"],

@@ -706,8 +706,15 @@ fn plant_acts_item(
     let body = lillux::signature::strip_signature_lines(&std::fs::read_to_string(&source)?);
     let mut item: serde_yaml::Value = serde_yaml::from_str(&body)?;
     item["category"] = serde_yaml::Value::from(ACTS_BUNDLE);
+    // A decline that takes a reason states the limit it takes; one that takes
+    // none states no limit.
+    let limit = if decline == "none" {
+        String::new()
+    } else {
+        ", max_chars: 200".to_owned()
+    };
     item["config"]["thread_acts"] = serde_yaml::from_str(&format!(
-        "{{interrupt: {{mode: {interrupt}}}, followup: {{mode: {followup}}}, decline: {{reason: {decline}}}}}"
+        "{{interrupt: {{mode: {interrupt}}}, followup: {{mode: {followup}}}, decline: {{reason: {decline}{limit}}}}}"
     ))?;
     let bundle_root = state_path.join(".ryeos/bundles").join(ACTS_BUNDLE);
     let path = bundle_root.join(format!(
@@ -795,7 +802,9 @@ async fn a_thread_that_finished_before_an_item_re_sign_keeps_its_sealed_acts() -
     };
     assert_eq!(
         acts_of(&daemon, project.path(), &after).await?,
-        Some(json!({"interrupt": "mid_turn", "followup": "between_turns", "decline": "in_reply"})),
+        Some(
+            json!({"interrupt": "mid_turn", "followup": "between_turns", "decline": "in_reply", "decline_max_chars": 200})
+        ),
         "a thread launched after the re-sign seals the new acts"
     );
     Ok(())

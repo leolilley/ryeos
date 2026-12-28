@@ -16,6 +16,9 @@ use ryeosd::test_support as common;
 #[path = "common/project_push.rs"]
 mod project_push;
 
+#[path = "handoff_crash_recovery/placement_refusals.rs"]
+mod placement_refusals;
+
 use ryeos_app::worker_handoff::test_support::fault_profile;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

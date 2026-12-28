@@ -1549,7 +1549,10 @@ async fn verify_target_launch(
             workspace_outputs: None,
             environment,
             capability_ceiling: _,
-            child_policy: ryeos_state::objects::ChildProjectAuthorityPolicy::Inherit,
+            child_policy:
+                ryeos_state::objects::ChildProjectAuthorityPolicy::PinAtSpawn {
+                    realization: ryeos_state::objects::PinnedChildProjectRealization::CowRetainResult,
+                },
             signer_project: _,
         } if stable_project_identity == &expected_project_identity
             && display_path == Path::new(&operation.target_project_path)
@@ -3016,6 +3019,11 @@ fn exact_snapshot_execution_policy(
     *source = ryeos_app::execution_policy::PinnedSource::Snapshot {
         hash: snapshot_hash.to_owned(),
     };
+    // The workflow's graph runs a worker as a followed child. A child that
+    // inherits the graph's generation gets its terminal publication
+    // discarded, which a worker refuses to start under, so the children are
+    // pinned at spawn with their results retained.
+    let policy = policy.retain_child_results()?;
     policy.validate()?;
     Ok(policy)
 }
@@ -3164,6 +3172,26 @@ pub mod plant;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_workflows_target_launch_pins_its_children_with_their_result_kept() {
+        let policy = exact_snapshot_execution_policy(&"a".repeat(64)).unwrap();
+        let ryeos_app::execution_policy::ProjectExecutionPolicy::Pinned { child_policy, .. } =
+            &policy.project
+        else {
+            panic!("the workflow's target launch is pinned");
+        };
+        assert!(
+            matches!(
+                child_policy,
+                ryeos_app::execution_policy::ChildProjectPolicy::PinAtSpawn {
+                    realization:
+                        ryeos_app::execution_policy::PinnedChildRealization::CowRetainResult,
+                }
+            ),
+            "a worker child refuses to start under a discarded result: {child_policy:?}"
+        );
+    }
+
     #[test]
     fn target_http_refusal_becomes_structured_with_status_and_remote_code() {
         let error = anyhow::Error::new(crate::remote::client::RemoteHttpError {

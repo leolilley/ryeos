@@ -2352,6 +2352,8 @@ async fn the_decision_fact_records_the_chosen_reply_digest_and_the_worker_label(
             &decision,
             &decision_digest,
             "fp:test-operator",
+            None,
+            true,
         )
         .unwrap();
         assert_eq!(fact["decision"], choice);

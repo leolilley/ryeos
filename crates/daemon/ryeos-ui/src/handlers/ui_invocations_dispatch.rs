@@ -2598,7 +2598,7 @@ mod tests {
             expires_at: now + Duration::from_secs(60),
             absolute_expires_at: now + Duration::from_secs(60),
             idle_timeout: Duration::from_secs(60),
-            principal_id: "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+            principal_id: "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
                 .to_string(),
             granted_caps: vec!["ui.read".to_string()],
             user_principal_id,
@@ -2723,7 +2723,7 @@ mod tests {
 
         assert_eq!(
             invocation_ctx.fingerprint,
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
         );
         assert!(invocation_ctx.verified);
         assert_eq!(invocation_ctx.scopes, vec!["ui.read".to_string()]);
@@ -2748,7 +2748,7 @@ mod tests {
 
         assert_eq!(
             invocation_ctx.fingerprint,
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
         );
         assert!(invocation_ctx.verified);
         assert_eq!(invocation_ctx.scopes, vec!["ui.read".to_string()]);

@@ -583,6 +583,9 @@ paths = ["tests/support/rust_source_text.rs"]
 [tests.self_enrolment_e2e]
 authority = true
 
+[tests.self_enrolment_node_e2e]
+authority = true
+
 [tests.service_data_e2e]
 
 [tests.service_data_standalone_e2e]

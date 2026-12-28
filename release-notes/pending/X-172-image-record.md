@@ -1,0 +1,3 @@
+## Release images and source-build stages carry the signed ryeosd record
+
+Each runtime image built from a publication now holds `/usr/local/share/ryeos/binaries.yaml`, the record of the `ryeosd` it copies to `/usr/local/bin`, made in the variant's own build stage with the key that signed its bundles. The roadmap-node source-build stage (`remote-node-build.yml`) packs the record of its `ryeosd` signed with the development key, under `share/ryeos/`. The controller image built from a release takes its daemon and record from the release itself (see the controller note). Nothing yet refuses to start a `ryeosd` the record does not name.
