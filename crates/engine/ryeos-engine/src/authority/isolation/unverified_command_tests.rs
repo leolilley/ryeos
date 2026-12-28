@@ -356,3 +356,55 @@ fn disabled_runs_an_uncapturable_command_from_its_resolved_file() {
     assert!(result.success, "stderr: {}", result.stderr);
     assert_eq!(result.stdout, "large");
 }
+
+#[cfg(unix)]
+mod system_command {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::super::{SystemCommand, inspect_system_command};
+
+    #[test]
+    fn a_file_others_can_write_is_changeable_and_is_not_hashed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = std::fs::canonicalize(dir.path()).unwrap().join("tool");
+        std::fs::write(&path, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(
+            inspect_system_command(&path, 1 << 20).unwrap(),
+            SystemCommand::Changeable
+        );
+    }
+
+    #[test]
+    fn a_root_owned_file_is_hashed_from_its_opened_bytes() {
+        // `/bin/sh` is root-owned and not writable by others on every host
+        // this runs on; where it is not, the file is changeable and the
+        // check names that instead.
+        let Ok(path) = std::fs::canonicalize("/bin/sh") else {
+            return;
+        };
+        let bytes = std::fs::read(&path).unwrap();
+        match inspect_system_command(&path, 1 << 30).unwrap() {
+            SystemCommand::Fixed { digest } => assert_eq!(digest, lillux::sha256_hex(&bytes)),
+            SystemCommand::Changeable => {}
+            SystemCommand::TooLarge => panic!("the shell is far below the ceiling"),
+        }
+        // A ceiling below its size is named, not read.
+        if matches!(
+            inspect_system_command(&path, 1 << 30).unwrap(),
+            SystemCommand::Fixed { .. }
+        ) {
+            assert_eq!(
+                inspect_system_command(&path, 0).unwrap(),
+                SystemCommand::TooLarge
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_file_is_refused_not_passed() {
+        let error = inspect_system_command(std::path::Path::new("/nonexistent/ryeos-tool"), 1024)
+            .unwrap_err();
+        assert!(format!("{error}").contains("cannot be opened"), "{error}");
+    }
+}

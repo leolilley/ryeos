@@ -25,7 +25,7 @@ use ryeos_isolation_protocol::{
 };
 use unverified_command::{
     UnverifiedCommandClass, UnverifiedCommandPlace, classify_unverified_command,
-    resolve_unverified_command, seal_unverified_command_for_disabled,
+    inspect_system_command, resolve_unverified_command, seal_unverified_command_for_disabled,
 };
 
 /// Modes a realization-member command may have on disk: a content tree's
@@ -2371,6 +2371,39 @@ impl IsolationRuntime {
         }
     }
 
+    /// A command classified onto the system runtime surface, settled for
+    /// the record of launched programs, by one function for both isolation
+    /// modes. A file only root can change is hashed from the descriptor it
+    /// was opened on and checked against the record, then runs from its
+    /// resolved path. A file anyone else can change is treated as any other
+    /// command with no admitted identity: captured, and only the copy runs.
+    fn settle_system_command(
+        &self,
+        class: UnverifiedCommandClass,
+        canonical: &Path,
+    ) -> Result<UnverifiedCommandClass, EngineError> {
+        if class != UnverifiedCommandClass::SystemSurface {
+            return Ok(class);
+        }
+        match inspect_system_command(
+            canonical,
+            self.inspection.limits.verified_artifact_file_bytes,
+        )? {
+            unverified_command::SystemCommand::Fixed { digest } => {
+                self.check_program_record(canonical, &digest)?;
+                Ok(UnverifiedCommandClass::SystemSurface)
+            }
+            unverified_command::SystemCommand::TooLarge => {
+                tracing::warn!(
+                    command = %canonical.display(),
+                    "system command is larger than the per-file ceiling; it runs from its resolved path and is not recorded"
+                );
+                Ok(UnverifiedCommandClass::SystemSurface)
+            }
+            unverified_command::SystemCommand::Changeable => Ok(UnverifiedCommandClass::Captured),
+        }
+    }
+
     /// The per-launch view under which one operator-granted host-authority
     /// launch runs on the host.
     ///
@@ -3559,6 +3592,7 @@ impl IsolationRuntime {
                         .map(|canonical_project| (context.project_path, canonical_project)),
                     bundle_roots: context.bundle_roots,
                 });
+                let class = self.settle_system_command(class, &canonical)?;
                 let command = match class {
                     UnverifiedCommandClass::SystemSurface => canonical
                         .to_str()
@@ -4422,6 +4456,7 @@ impl IsolationRuntime {
                     .then_some((project_destination.as_path(), canonical_project.as_path())),
                 bundle_roots: context.bundle_roots,
             });
+            let class = self.settle_system_command(class, &canonical_command)?;
             if class == UnverifiedCommandClass::SystemSurface {
                 canonical_command.clone()
             } else {
