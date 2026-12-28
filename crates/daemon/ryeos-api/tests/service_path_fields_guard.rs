@@ -334,9 +334,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "identity/authorize-client",
         "public_key",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/authorize_client.rs",
-        "require_local_configured_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
     (
         "identity/authorize-key",
