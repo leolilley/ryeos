@@ -215,6 +215,19 @@ async fn x7_discovery() -> Result<()> {
             (code, body)
         };
         let text = body.to_string();
+        if let Some(rest) = text.split("uncovered `").nth(1) {
+            let list = rest.split(". A thread").next().unwrap_or(rest);
+            let mut added = false;
+            for word in list.split('`') {
+                if word.starts_with("ryeos.") && !scopes.iter().any(|s| s == word) {
+                    scopes.push(word.to_owned());
+                    added = true;
+                }
+            }
+            if added {
+                continue;
+            }
+        }
         let required = text
             .split("need one of: ")
             .nth(1)
