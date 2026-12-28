@@ -463,7 +463,9 @@ fn a_bundle_installed_after_genesis_is_re_pointed_by_a_confirmed_init_without_a_
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
 
-    report(&init(&app_root, &home, None));
+    // A node's host class does not change, so a node that is to be initialized
+    // again without a profile was first initialized without one.
+    report(&init_selecting(false, &app_root, &home, None));
     let node_fingerprint = fingerprint_of_key(&app_root);
     before_the_log(&app_root);
 
