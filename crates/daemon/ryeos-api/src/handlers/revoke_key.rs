@@ -1,7 +1,7 @@
 //! `revoke-key` — withdraw an authorized-key grant and leave evidence.
 //!
-//! Only the principal that granted a key, or the node's configured operator,
-//! may revoke it; the configured operator's own grant is revoked offline only.
+//! Only the principal that granted a key, or a holder of `ryeos.key.revoke`
+//! at scope any, may revoke it; the configured operator's own grant is revoked offline only.
 //! Revocation writes a node-signed tombstone naming the grant's digest before
 //! it removes the grant file, so a restored copy of the file stays refused.
 //! A new grant for the same key has a new digest and is allowed.
@@ -132,17 +132,20 @@ pub async fn handle(
     }
 
     let auth_dir = state.config.authorized_keys_dir.clone();
-    let revoker_is_operator =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx).is_ok();
+    let revoker_holds_capability = super::grant_terms::caller_holds_at_scope_any(
+        &state,
+        &ctx,
+        super::grant_terms::REVOKE_KEY_CAPABILITY,
+    )?;
     let refuse_stranger = || {
-        super::grant_terms::revocation_refusal(&AuthorizedKeyRevokeError::NotGranterOrOperator {
+        super::grant_terms::revocation_refusal(&AuthorizedKeyRevokeError::NotGranterOrHolder {
             fingerprint: fingerprint.clone(),
         })
     };
-    if !revoker_is_operator {
+    if !revoker_holds_capability {
         // The grant is read without judging expiry: revoking a lapsed grant
         // is allowed. A grant that is already tombstoned or gone can only be
-        // finished by the operator.
+        // finished by a holder of the revoke capability.
         let existing = match ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
             &fingerprint,
             &auth_dir,
