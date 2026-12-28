@@ -3272,7 +3272,7 @@ jobs:
           # slot it opened as the administrator.
           cargo test -p ryeos-node --locked --lib --no-run
           sudo -n -E env "PATH=$PATH" "HOME=$HOME" IGNORED_PACKAGE=ryeos-node "$RUNNER_TEMP/run-ignored" 1 \
-            supervision::tests::a_failure_after_the_credential_drop_is_recorded_by_the_dropped_account
+            supervision::launch_failure_slot_tests::a_failure_after_the_credential_drop_is_recorded_by_the_dropped_account
 
   # The e2e suites that need an exclusive session skip on every other runner
   # because a directly spawned daemon cannot qualify process scopes, and the
