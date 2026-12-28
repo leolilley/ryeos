@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T08:51:49Z:693bdda71393e7bb046c3ba5fa987b49de80121a8baa7f48478a8e6ac4747153:ed25519.Sz1/+2F77Ob6oJk/G4nQRLw3zpyBPmUmt39+tBE5ay7YMCp8pa/0jgG2+uLcJqdo4r61/BP2wqQRFNhLzwqpDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T12:29:54Z:335c5db29577371bdd0113c08a3d8d6054980087b80ab258c33a2c9314d88e94:ed25519.iwpEd44RJCXLqXQzvAkF+WDX68x3/J2Zy+JnzyCoXNMKteGBlvjksXUHzdv/O8eEvdXp/lT2BV6avpcaHSaTBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -45,8 +45,9 @@ def entry(scope):
     )
 # A role states the notice before a grant ends, the data period and the
 # leaver role: a member of this proof's node gets no notice, no data period
-# and no leaver role.
-body = ("capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\n"
+# and no leaver role. A grant made under it through a token takes its end
+# from the role's lifetime: an hour, longer than any proof.
+body = ("capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\nlifetime_secs: 3600\n"
         "notice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n")
 text = open(node_pem).read()
 der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))
