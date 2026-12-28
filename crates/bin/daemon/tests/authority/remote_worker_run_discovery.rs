@@ -195,12 +195,23 @@ async fn x7_discovery() -> Result<()> {
                         })
                         .collect();
                     let start = causes.len().saturating_sub(25);
-                    let hosted_tail = pair.hosted.stderr_tail(600);
+                    let hosted_tail = pair.hosted.stderr_tail(2500);
                     let hosted: Vec<&str> = hosted_tail
                         .lines()
                         .filter(|line| {
-                            (line.contains("ERROR") || line.contains("WARN"))
-                                && !line.contains("contention")
+                            let lower = line.to_lowercase();
+                            !lower.contains("contention")
+                                && [
+                                    "fail",
+                                    "error",
+                                    "stub",
+                                    "dedicated",
+                                    "worker",
+                                    "refus",
+                                    "denied",
+                                ]
+                                .iter()
+                                .any(|word| lower.contains(word))
                         })
                         .collect();
                     log.push(format!(
