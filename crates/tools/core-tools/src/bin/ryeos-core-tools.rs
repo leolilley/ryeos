@@ -1506,7 +1506,6 @@ fn run_authorize_client(
     let operator = ryeos_node_runtime::identity::NodeIdentity::load(
         &ryeos_engine::roots::RuntimeRoot::new(app_root.clone()).operator_signing_key_path(),
     )?;
-    let policy = ryeos_core_tools::actions::hosted_policy::load_authorization_policy(&app_root)?;
     let params = AuthorizeClientRequest {
         public_key: pk_b64,
         scopes: scopes_str,
@@ -1527,10 +1526,20 @@ fn run_authorize_client(
     }
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(&params.app_root)
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
+    let node_identity = ryeos_node_runtime::identity::NodeIdentity::load(
+        &ryeos_engine::roots::RuntimeRoot::new(params.app_root.clone()).node_signing_key_path(),
+    )?;
+    let operator_expiry = ryeos_node_runtime::identity::load_verified_authorized_key(
+        operator.fingerprint(),
+        &ryeos_engine::roots::RuntimeRoot::new(params.app_root.clone()).authorized_keys_dir(),
+        &node_identity,
+    )?
+    .ok_or_else(|| anyhow::anyhow!("the operator's grant is not on this node"))?
+    .expires_at;
     let terms = ryeos_core_tools::actions::authorize::authorize_client_terms(
         &params,
         lifetime_secs,
-        &policy,
+        operator_expiry,
         ryeos_node_runtime::identity::AuthorizedBy::principal_request(operator.fingerprint(), None),
         ryeos_node_runtime::identity::Issuance::passed_on(
             ryeos_node_runtime::identity::identity_of_key(&trust, operator.fingerprint())?,

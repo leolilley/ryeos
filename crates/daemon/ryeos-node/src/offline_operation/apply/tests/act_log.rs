@@ -51,7 +51,7 @@ fn a_refused_offline_grant_issue_writes_no_log_entry() {
         "remote_principal",
         false,
     );
-    arguments["lifetime_secs"] = json!(2_592_000 + 1);
+    arguments["lifetime_secs"] = json!(0);
     let report = apply_grant(&fx, arguments);
     assert!(grant_failed(&report), "{:?}", report.stopped);
     assert_eq!(log_entries(&fx).len(), before);

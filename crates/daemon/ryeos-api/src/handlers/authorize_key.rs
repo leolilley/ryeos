@@ -169,9 +169,23 @@ pub async fn handle(
     if let Some(custody) = custody {
         issued = issued.with_receiver_custody(custody);
     }
-    let terms = super::grant_terms::issuance_terms(
+    // A key added to the caller's own identity needs the capability at scope
+    // own; any other identity needs it at scope any.
+    let needed = if super::grant_terms::identity_of(&state, &fingerprint)?
+        == super::grant_terms::identity_of(&state, &ctx.fingerprint)?
+    {
+        ryeos_node_runtime::grant_body::GrantScope::Own
+    } else {
+        ryeos_node_runtime::grant_body::GrantScope::Any
+    };
+    let limit = super::grant_terms::caller_issue_limit(
         &state,
-        ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient,
+        &ctx.fingerprint,
+        "ryeos.execute.service.identity/authorize-key",
+        &needed,
+    )?;
+    let terms = super::grant_terms::issuance_terms(
+        &limit,
         req.lifetime_secs,
         super::grant_terms::caller_authorized_by(&ctx),
         issued,
@@ -350,7 +364,8 @@ mod tests {
     #[tokio::test]
     async fn grant_lands_in_the_configured_authorized_keys_dir() {
         use base64::Engine as _;
-        let (tmp, _owner, mut state) = crate::test_support::build_test_state();
+        ryeos_engine::skip_without_live_bundles!();
+        let (tmp, _owner, mut state) = crate::test_support::build_test_state_with_bundles();
         let configured = tmp.path().join("custom-auth-dir");
         let mut config = (*state.config).clone();
         config.authorized_keys_dir = configured.clone();
@@ -415,7 +430,7 @@ mod tests {
     /// on.
     fn caller(state: &AppState, scope: &str) -> HandlerContext {
         let ryeos_node_runtime::identity::Issuance { key, .. } =
-            crate::test_support::operator_passes_on(state);
+            crate::test_support::operator_issues_under_role(state);
         crate::test_support::gated(
             state,
             HandlerContext::new(
@@ -440,7 +455,8 @@ mod tests {
     /// retry is refused, and the log holds one issue.
     #[tokio::test]
     async fn a_retry_after_a_lost_answer_is_refused_and_the_grant_is_issued_once() {
-        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        ryeos_engine::skip_without_live_bundles!();
+        let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
         let scope = "ryeos.execute.service.vault/list";
         let first = caller(&state, scope);
         let retry = first
@@ -472,8 +488,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn authorize_key_writes_policy_default_expiry_and_records_who_asked() {
-        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+    async fn authorize_key_writes_the_roles_limit_as_expiry_and_records_who_asked() {
+        ryeos_engine::skip_without_live_bundles!();
+        let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
         let scope = "ryeos.execute.service.vault/list";
         let asking = caller(&state, scope);
         let asker = asking.fingerprint.clone();
@@ -488,9 +505,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let maximum = ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::standard()
-            .max_lifetime_secs
-            .local_client;
+        let maximum = crate::test_support::OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS;
         let ryeos_node_runtime::identity::GrantExpiry::At(expires) = grant.expires_at else {
             panic!("a delegated grant must carry an expiry");
         };
@@ -504,13 +519,12 @@ mod tests {
 
     #[tokio::test]
     async fn authorize_key_refuses_lifetime_over_maximum_with_a_typed_error() {
-        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        ryeos_engine::skip_without_live_bundles!();
+        let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
         let scope = "ryeos.execute.service.vault/list";
         let asking = caller(&state, scope);
         let state = Arc::new(state);
-        let maximum = ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::standard()
-            .max_lifetime_secs
-            .local_client;
+        let maximum = crate::test_support::OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS;
         let (request, fingerprint) = grant_request(scope, Some(maximum + 1));
         let error = handle(request, asking, state.clone()).await.unwrap_err();
         match error {
@@ -535,7 +549,8 @@ mod tests {
     #[tokio::test]
     async fn authorize_key_refuses_the_configured_operator_with_a_typed_conflict() {
         use base64::Engine as _;
-        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        ryeos_engine::skip_without_live_bundles!();
+        let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
         let state = Arc::new(state);
         let scope = "ryeos.execute.service.vault/list";
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
