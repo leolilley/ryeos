@@ -279,6 +279,9 @@ pub(crate) struct OfflineRoles {
     /// node-space role is refused.
     logged: Option<crate::authority_log::node_roles::OpenedLogRoles>,
     unreadable: Option<String>,
+    /// Whether the node has no bundle registrations at all, so no service
+    /// item is installed.
+    no_bundles: bool,
     refusal: std::cell::RefCell<Option<String>>,
 }
 
@@ -289,6 +292,17 @@ type RoleSources = (
 
 impl OfflineRoles {
     pub(crate) fn load(app_root: &Path, node: &NodeIdentity, trust: TrustStore) -> Self {
+        let no_bundles = crate::bundle_bootstrap::BundleBootstrapLoader {
+            app_root,
+            trust_store: &trust,
+        }
+        .load_registrations()
+        .err()
+        .is_some_and(|error| {
+            crate::bundle_bootstrap::BundleRegistrationRefusal::find(&error).is_some_and(
+                |refusal| refusal.code == crate::bundle_bootstrap::BUNDLE_REGISTRATIONS_MISSING,
+            )
+        });
         let (kinds, roots, unreadable) = match Self::build(app_root, &trust) {
             Ok((kinds, roots)) => (Some(kinds), Some(roots), None),
             Err(cause) => (None, None, Some(cause)),
@@ -306,6 +320,7 @@ impl OfflineRoles {
             node_fingerprint: node.fingerprint().to_owned(),
             logged,
             unreadable,
+            no_bundles,
             refusal: std::cell::RefCell::new(None),
         }
     }
@@ -371,9 +386,14 @@ impl OfflineRoles {
 
     /// The `required_caps` the signed service item `service_ref` declares,
     /// read from the installed bundles only (never the node's own space or
-    /// a project), its signer judged against the node's registry.
+    /// a project), its signer judged against the node's registry. A service
+    /// no installed bundle provides, on a node with bundles or with none,
+    /// declares nothing; bundles that do not read are an error.
     pub(crate) fn service_required_caps(&self, service_ref: &str) -> Result<Vec<String>, String> {
         let (Some(kinds), Some(roots)) = (&self.kinds, &self.roots) else {
+            if self.no_bundles {
+                return Ok(Vec::new());
+            }
             return Err(self.unreadable.clone().unwrap_or_default());
         };
         crate::service_item::bundle_required_caps(kinds, roots, &self.trust, service_ref)

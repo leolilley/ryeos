@@ -26,7 +26,7 @@ use std::path::Path;
 
 use ryeos_runtime::authorizer::cap_matches;
 
-use super::{Act, ActRefusal, Change};
+use super::{ActRefusal, Change, FileWrite};
 use crate::authority_log::node_roles::{is_role_file_name, recorded_role_file};
 use crate::grant_body::{GrantScope, IssueKind};
 use crate::identity::{GrantFileState, NodeIdentity, VerifiedAuthorizedKeyGrant};
@@ -182,8 +182,14 @@ fn read_holdings(auth_dir: &Path, node: &NodeIdentity) -> Result<Holdings, ActRe
 
 impl Holdings {
     /// Apply the acts' writes, in order, to what was read.
-    fn apply(&mut self, app_root: &Path, auth_dir: &Path, node: &NodeIdentity, acts: &[Act]) {
-        for write in acts.iter().flat_map(|act| &act.writes) {
+    fn apply(
+        &mut self,
+        app_root: &Path,
+        auth_dir: &Path,
+        node: &NodeIdentity,
+        writes: &[&FileWrite],
+    ) {
+        for write in writes {
             let Some(touch) = touch(app_root, auth_dir, &write.target) else {
                 continue;
             };
@@ -301,29 +307,29 @@ fn live(grant: &VerifiedAuthorizedKeyGrant, now: u64) -> bool {
 
 /// Whether any of `acts` could take a power from a grant: a write the check
 /// reads, other than a new grant file, which only adds.
-fn touches_authority(app_root: &Path, auth_dir: &Path, acts: &[Act]) -> bool {
-    acts.iter().flat_map(|act| &act.writes).any(|write| {
-        match touch(app_root, auth_dir, &write.target) {
+fn touches_authority(app_root: &Path, auth_dir: &Path, writes: &[&FileWrite]) -> bool {
+    writes
+        .iter()
+        .any(|write| match touch(app_root, auth_dir, &write.target) {
             None => false,
             Some(Touch::Grant(_)) => {
                 !(matches!(write.change, Change::Put(_)) && write.replaces.is_none())
             }
             Some(Touch::Revocation(_) | Touch::Role(_)) => true,
-        }
-    })
+        })
 }
 
-/// Refuse `acts` if, applied in order, they would leave a power with no live
+/// Refuse the writes of acts if, applied in order, they would leave a power with no live
 /// holder that had one before them.
 pub(super) fn judge(
     app_root: &Path,
     auth_dir: &Path,
     node: &NodeIdentity,
     now: u64,
-    acts: &[Act],
+    writes: &[&FileWrite],
 ) -> Result<(), ActRefusal> {
     let auth_dir = auth_dir.to_path_buf();
-    if !touches_authority(app_root, &auth_dir, acts) {
+    if !touches_authority(app_root, &auth_dir, writes) {
         return Ok(());
     }
     let before = read_holdings(&auth_dir, node)?;
@@ -346,7 +352,7 @@ pub(super) fn judge(
         ))
     })?;
     let mut after = read_holdings(&auth_dir, node)?;
-    after.apply(app_root, &auth_dir, node, acts);
+    after.apply(app_root, &auth_dir, node, writes);
     // A role that does not read holds nothing.
     let mut roles: BTreeMap<String, Option<Role>> = BTreeMap::new();
     let mut read_role = |name: &str| {
@@ -359,9 +365,8 @@ pub(super) fn judge(
     if emptied.is_empty() {
         return Ok(());
     }
-    let changed = acts
+    let changed = writes
         .iter()
-        .flat_map(|act| &act.writes)
         .filter(|write| touch(app_root, &auth_dir, &write.target).is_some())
         .map(|write| write.target.display().to_string())
         .collect::<Vec<_>>()

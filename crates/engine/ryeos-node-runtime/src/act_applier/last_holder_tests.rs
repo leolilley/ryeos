@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::act_applier::FileWrite;
+use crate::act_applier::Act;
 use crate::grant_body::{GrantCapability, GrantContent, Issuance, PrincipalId};
 use crate::identity::{GrantExpiry, GrantTerms, WildcardPolicy};
 
@@ -157,7 +157,8 @@ impl Node {
     fn emptied_by(&self, acts: &[Act], roles: &[(&str, Role)]) -> Vec<(Power, Vec<String>)> {
         let before = read_holdings(&self.auth, &self.node).unwrap();
         let mut after = read_holdings(&self.auth, &self.node).unwrap();
-        after.apply(&self.root, &self.auth, &self.node, acts);
+        let writes: Vec<&FileWrite> = acts.iter().flat_map(|act| &act.writes).collect();
+        after.apply(&self.root, &self.auth, &self.node, &writes);
         let mut read_role = |name: &str| {
             roles
                 .iter()
@@ -316,10 +317,15 @@ fn last_holder_a_new_grant_file_never_runs_the_check() {
         b"grant".to_vec(),
         None,
     )]);
-    assert!(!touches_authority(&node.root, &node.auth, &[add]));
+    assert!(!touches_authority(
+        &node.root,
+        &node.auth,
+        &[&add.writes[0]]
+    ));
+    let remove = node.remove(&operator);
     assert!(touches_authority(
         &node.root,
         &node.auth,
-        &[node.remove(&operator)]
+        &[&remove.writes[0]]
     ));
 }

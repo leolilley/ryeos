@@ -2,7 +2,8 @@
 //! bundles the way the role reader reads a role: resolved over the
 //! node-config root and the registered bundles, its signer judged against
 //! the node's registry. Only a bundle's item counts; one in the node's own
-//! space or a project is refused.
+//! space or a project is refused, and a service no installed bundle
+//! provides declares nothing.
 
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::contracts::{ItemSpace, TrustClass};
@@ -24,8 +25,12 @@ pub(crate) fn bundle_required_caps(
         .get(SERVICE_KIND)
         .ok_or_else(|| fail("the service kind is not registered".to_owned()))?;
     let reference = CanonicalRef::parse(service_ref).map_err(|error| fail(error.to_string()))?;
-    let resolved =
-        resolve_item_full(roots, schema, &reference).map_err(|error| fail(error.to_string()))?;
+    let resolved = match resolve_item_full(roots, schema, &reference) {
+        Ok(resolved) => resolved,
+        // No installed bundle provides the service, so no call can reach it.
+        Err(ryeos_engine::error::EngineError::ItemNotFound { .. }) => return Ok(Vec::new()),
+        Err(error) => return Err(fail(error.to_string())),
+    };
     if resolved.winner_space != ItemSpace::Bundle {
         return Err(fail(format!(
             "resolves to {}, outside the installed bundles",

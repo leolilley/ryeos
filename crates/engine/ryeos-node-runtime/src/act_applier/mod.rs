@@ -79,6 +79,25 @@ pub const GRANT_RENEW_KIND: &str = "grant_renew";
 /// record that it ended.
 pub const GRANT_END_KIND: &str = "grant_end";
 
+/// The last-holder check alone, on `writes` as an act would make them, at
+/// `now`, writing nothing. The applier runs it on every act; a stopped-node
+/// command runs it before it stages a change the node applies as an act at
+/// its next start, so the refusal reaches the person at the command.
+/// `authorized_keys_dir` is as on [`Applier`].
+pub fn judge_last_holder_alone(
+    app_root: &Path,
+    authorized_keys_dir: Option<&Path>,
+    node: &NodeIdentity,
+    now: u64,
+    writes: &[&FileWrite],
+) -> Result<(), ActRefusal> {
+    let auth_dir = match authorized_keys_dir {
+        Some(dir) => dir.to_path_buf(),
+        None => crate::config::Config::stored_authorized_keys_dir(app_root)?,
+    };
+    last_holder::judge(app_root, &auth_dir, node, now, writes)
+}
+
 /// The file a node's first run completes by writing; genesis is admitted
 /// only before it exists.
 fn init_completion_path(app_root: &Path) -> PathBuf {
@@ -317,11 +336,14 @@ impl Applier<'_> {
     /// ([`last_holder`]). Every act that writes grants or roles passes here.
     fn judge_last_holder(&self, acts: &[Act]) -> Result<(), ActRefusal> {
         let node = NodeIdentity::from_signing_key(self.node_key.clone())?;
-        let auth_dir = match self.authorized_keys_dir {
-            Some(dir) => dir.to_path_buf(),
-            None => crate::config::Config::stored_authorized_keys_dir(self.app_root)?,
-        };
-        last_holder::judge(self.app_root, &auth_dir, &node, self.now, acts)
+        let writes: Vec<&FileWrite> = acts.iter().flat_map(|act| &act.writes).collect();
+        judge_last_holder_alone(
+            self.app_root,
+            self.authorized_keys_dir,
+            &node,
+            self.now,
+            &writes,
+        )
     }
 
     fn judge(&self, admission: &Admission<'_>, acts: &mut [Act]) -> Result<(), ActRefusal> {
