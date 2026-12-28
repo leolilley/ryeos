@@ -35,12 +35,8 @@ use ryeos_api::routes::invokers::subscription_stream_invocation::CompiledSubscri
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, call, plant_thread, request_body, send};
-use shapes::{
+use crate::route::{api_state, call, plant_thread, request_body, send};
+use crate::shapes::{
     ORIGIN_SITE, Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until,
 };
 
@@ -608,7 +604,7 @@ async fn check_threads_get_inspect() {
     // The plain answer is exactly what `threads/get` answers on next for this
     // planted thread: `tests/fixtures/threads_get_plain.json` was captured from
     // next's own output, with the fields that vary per run (`*_at`) blanked.
-    let fixture: Value = serde_json::from_str(include_str!("fixtures/threads_get_plain.json"))
+    let fixture: Value = serde_json::from_str(include_str!("../fixtures/threads_get_plain.json"))
         .expect("the fixture is JSON");
     assert_eq!(blanked(&plain["result"]), fixture, "the plain answer");
     let body = request_body("threads/get", get(json!([])), None);

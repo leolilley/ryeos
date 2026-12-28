@@ -18,12 +18,8 @@ use ryeos_engine::trust::PrincipalEventKind;
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, call, request_body};
-use shapes::{
+use crate::route::{api_state, call, request_body};
+use crate::shapes::{
     Planted, fingerprint, key, local_grant, planted_node, register_project, scoped_grant_until,
 };
 
@@ -208,7 +204,7 @@ fn shared_grant(
             .collect(),
         conditions: Vec::new(),
     };
-    shapes::write_grant(state, key, &content, UNTIL);
+    crate::shapes::write_grant(state, key, &content, UNTIL);
 }
 
 fn params_of(service: &str, project: &str) -> Value {
