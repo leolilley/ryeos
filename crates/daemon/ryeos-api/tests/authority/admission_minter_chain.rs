@@ -138,7 +138,13 @@ fn judge(admitted: &Admitted, capability: &str) -> Result<(), LaunchRefusal> {
         &LaunchInputs {
             acting_principal: format!("fp:{}", admitted.fingerprint),
             capabilities: vec![capability.to_owned()],
-            owner: Ok(Owner::Known(holder)),
+            // A capability given by name reaches the objects its giver owns;
+            // one the role gives reaches the holder's.
+            owner: Ok(Owner::Known(if capability == DIRECT {
+                grant.issued.issuer.clone()
+            } else {
+                holder
+            })),
             request_facts: Some(facts),
         },
     )

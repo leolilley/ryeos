@@ -805,12 +805,14 @@ fn a_pass_on_wider_than_the_givers_resources_is_refused_naming_the_resource() {
         Ed25519SigningKey::from_seed(&[172u8; 32]),
     );
     let (_tmp, _store_owner, state) = node(&[&issuer, &receiver]);
+    crate::test_support::plant_issuer_fixture_role(&state);
     // The giver itself holds `READ` for the one resource `p1`.
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint(&issuer),
         &base64::engine::general_purpose::STANDARD.encode(issuer.public_key().raw_bytes()),
         &GrantContent {
+            roles: vec![crate::test_support::ISSUER_FIXTURE_ROLE.to_owned()],
             capabilities: vec![GrantCapability {
                 resources: Some(vec!["p1".to_owned()]),
                 ..GrantCapability::any("*")

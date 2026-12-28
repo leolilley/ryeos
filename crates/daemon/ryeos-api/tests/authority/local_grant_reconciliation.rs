@@ -100,16 +100,18 @@ async fn local_operator_merges_exact_scopes_without_changing_remote_identity() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(grant.gate_scopes().len(), 2);
+    // Given by name, the capabilities reach the giver's objects, so none is a
+    // capability given for everyone.
+    assert!(grant.gate_scopes().is_empty());
+    let names = grant.content.capability_names();
+    assert_eq!(names.len(), 2);
     assert!(
-        grant
-            .gate_scopes()
+        names
             .iter()
             .any(|scope| scope == "ryeos.execute.service.health/status")
     );
     assert!(
-        grant
-            .gate_scopes()
+        names
             .iter()
             .any(|scope| scope == "ryeos.execute.tool.project/check")
     );
