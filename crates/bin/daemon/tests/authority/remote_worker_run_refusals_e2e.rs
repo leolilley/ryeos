@@ -94,6 +94,16 @@ pub(super) async fn start_workflow(
     pair: &Pair,
     project: &Path,
 ) -> Result<(reqwest::StatusCode, Value)> {
+    start_workflow_with(pair, project, true).await
+}
+
+/// As [`start_workflow`], with the launch's environment exposing the operator
+/// vault or not.
+pub(super) async fn start_workflow_with(
+    pair: &Pair,
+    project: &Path,
+    include_operator_vault: bool,
+) -> Result<(reqwest::StatusCode, Value)> {
     let key = common::fast_fixture::user_signing_key();
     let body = json!({
         "item_ref": "service:remote-worker-workflows/start",
@@ -114,7 +124,7 @@ pub(super) async fn start_workflow(
             "target": { "kind": "here" },
             "environment": {
                 "kind": "project_overlay",
-                "include_operator_vault": true,
+                "include_operator_vault": include_operator_vault,
                 "name_policy": { "kind": "declared_required" }
             },
             "project": {

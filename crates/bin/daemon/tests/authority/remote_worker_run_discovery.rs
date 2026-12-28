@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::remote_delegation_e2e::{Pair, start_pair_with_remote_project};
 use super::remote_worker_run_refusals_e2e::{
-    NODE_STATUS, WORKFLOW_GRAPH, WORKFLOW_REF, start_workflow, write_signed,
+    NODE_STATUS, WORKFLOW_GRAPH, WORKFLOW_REF, start_workflow_with, write_signed,
 };
 
 async fn hosted_status(pair: &Pair) -> Result<Value> {
@@ -89,7 +89,7 @@ async fn x7_discovery() -> Result<()> {
         plant(project.path(), &fs_mode, &net_mode)?;
         let u1 = common::fast_fixture::user_signing_key();
         pair.delegate(&u1, &refs).await?;
-        let (code, body) = start_workflow(&pair, project.path()).await?;
+        let (code, body) = start_workflow_with(&pair, project.path(), false).await?;
         log.push(format!(
             "round {round} scopes={scopes:?} fs={fs_mode} net={net_mode}\n  -> {code} {}",
             body.to_string().chars().take(900).collect::<String>()
