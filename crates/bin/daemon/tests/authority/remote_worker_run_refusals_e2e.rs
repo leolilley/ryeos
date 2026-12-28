@@ -94,7 +94,14 @@ pub(super) async fn start_workflow(
     pair: &Pair,
     project: &Path,
 ) -> Result<(reqwest::StatusCode, Value)> {
-    start_workflow_with(pair, project, true).await
+    start_workflow_with(
+        pair,
+        project,
+        true,
+        "credential:e1-refusal",
+        json!({"goal": "refusal fixture"}),
+    )
+    .await
 }
 
 /// As [`start_workflow`], with the launch's environment exposing the operator
@@ -103,6 +110,8 @@ pub(super) async fn start_workflow_with(
     pair: &Pair,
     project: &Path,
     include_operator_vault: bool,
+    credential_profile_id: &str,
+    task: Value,
 ) -> Result<(reqwest::StatusCode, Value)> {
     let key = common::fast_fixture::user_signing_key();
     let body = json!({
@@ -112,8 +121,8 @@ pub(super) async fn start_workflow_with(
         "parameters": {
             "remote": HOSTED_REMOTE,
             "workflow_ref": WORKFLOW_REF,
-            "credential_profile_id": "credential:e1-refusal",
-            "task": {"goal": "refusal fixture"},
+            "credential_profile_id": credential_profile_id,
+            "task": task,
             "target_product_selections": [],
         },
         "execution_policy": {

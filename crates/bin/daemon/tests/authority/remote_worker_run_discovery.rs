@@ -8,10 +8,11 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use super::remote_delegation_e2e::{Pair, start_pair_with_remote_project};
+use super::remote_delegation_e2e::{HostedExtra, Pair, start_pair_with_hosted_extra};
 use super::remote_worker_run_refusals_e2e::{
-    NODE_STATUS, WORKFLOW_GRAPH, WORKFLOW_REF, start_workflow_with, write_signed,
+    NODE_STATUS, WORKFLOW_REF, start_workflow_with, write_signed,
 };
+use super::remote_worker_stub;
 
 async fn hosted_status(pair: &Pair) -> Result<Value> {
     let body = json!({
@@ -40,6 +41,52 @@ async fn hosted_status(pair: &Pair) -> Result<Value> {
     Ok(request.send().await?.json().await?)
 }
 
+/// The shipped workflow graph's shape over the stub worker: one bounded turn,
+/// then the signed return naming that turn's terminal thread.
+fn stub_workflow_graph() -> String {
+    format!(
+        r#"category: ryeos/development
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.worker_execution.claude-code/bounded-turn
+      - ryeos.execute.config.claude-code-stub-environment-fixture/environments/trusted-lane
+      - ryeos.runtime.dedicated_session.start
+      - ryeos.runtime.dedicated_session.command
+      - ryeos.runtime.dedicated_session.terminate
+config:
+  start: run
+  max_steps: 2
+  on_error: fail
+  nodes:
+    run:
+      node_type: action
+      effects: live
+      cache_result: false
+      follow: true
+      action:
+        item_id: {item}
+        ref_bindings:
+          environment: {environment}
+        product_selections: "${{inputs.target_product_selections}}"
+        params:
+          goal: "${{inputs.goal}}"
+          credential_profile_id: "${{inputs.credential_profile_id}}"
+      assign:
+        candidate_terminal_thread_id: "${{dispatch.child_thread_id}}"
+      next: {{type: unconditional, to: done}}
+    done:
+      node_type: return
+      output:
+        schema: ryeos.remote_worker_workflow_graph_result.v1
+        candidate_terminal_thread_id: "${{state.candidate_terminal_thread_id}}"
+"#,
+        item = remote_worker_stub::TURN_ITEM,
+        environment = remote_worker_stub::ENVIRONMENT_REF,
+    )
+}
+
 fn plant(project: &Path, fs_mode: &Value, net_mode: &Value) -> Result<()> {
     let publisher = common::fast_fixture::publisher_signing_key();
     let ai = project.join(".ryeos");
@@ -55,7 +102,7 @@ fn plant(project: &Path, fs_mode: &Value, net_mode: &Value) -> Result<()> {
     )?;
     write_signed(
         &ai.join("graphs/ryeos/development/remote-worker.yaml"),
-        WORKFLOW_GRAPH,
+        &stub_workflow_graph(),
         &publisher,
     )?;
     Ok(())
@@ -79,7 +126,16 @@ async fn x7_discovery() -> Result<()> {
             target.path().join(".ryeos-fixture"),
             "remote project directory\n",
         )?;
-        let pair = start_pair_with_remote_project(project.path(), &refs, target.path()).await?;
+        let plant_stub = |state_path: &Path, fixture: &common::fast_fixture::FastFixture| {
+            remote_worker_stub::plant(state_path, fixture)
+        };
+        let pair = start_pair_with_hosted_extra(
+            project.path(),
+            &refs,
+            target.path(),
+            &HostedExtra { plant: &plant_stub },
+        )
+        .await?;
         let status = hosted_status(&pair).await?;
         let isolation = status
             .pointer("/result/isolation")
@@ -89,7 +145,20 @@ async fn x7_discovery() -> Result<()> {
         plant(project.path(), &fs_mode, &net_mode)?;
         let u1 = common::fast_fixture::user_signing_key();
         pair.delegate(&u1, &refs).await?;
-        let (code, body) = start_workflow_with(&pair, project.path(), true).await?;
+        let (code, body) = start_workflow_with(
+            &pair,
+            project.path(),
+            true,
+            remote_worker_stub::CREDENTIAL_PROFILE_ID,
+            json!({
+                "session_start_payload": {"stub": {}},
+                "turn_start_payload": {
+                    "prompt": "Summarise the project in one short line.",
+                    "stub": {"outcome": "completed", "text": "answer text"}
+                }
+            }),
+        )
+        .await?;
         log.push(format!(
             "round {round} scopes={scopes:?} fs={fs_mode} net={net_mode}\n  -> {code} {}",
             body.to_string().chars().take(900).collect::<String>()
