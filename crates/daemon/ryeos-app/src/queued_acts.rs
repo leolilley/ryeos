@@ -278,6 +278,10 @@ fn owner_read(inputs: &LaunchInputs) -> OwnerRead {
 /// log lost it.
 pub const QUEUED_ACT_GRANT_UNRECORDED: &str = "queued_act_grant_unrecorded";
 
+/// Code of the refusal for an acting key that holds no current grant when its
+/// act is recorded (revoked or ended between its admission and the record).
+pub const QUEUED_ACT_NO_GRANT: &str = "queued_act_no_grant";
+
 /// Code of the refusal when the node cannot read what it needs to pin the
 /// grant. Nothing is written.
 pub const QUEUED_ACT_AUTHORITY_UNAVAILABLE: &str = "authority_unavailable";
@@ -303,7 +307,15 @@ fn pinned_grant(state: &AppState, acting_principal: &str) -> Result<(String, u64
         .unwrap_or(acting_principal);
     let digest = grant_digest(state, fingerprint)
         .map_err(|error| unavailable("read the acting key's grant", error))?
-        .ok_or_else(|| anyhow!("the acting key holds no current grant to queue an act on"))?;
+        .ok_or_else(|| {
+            typed(
+                QUEUED_ACT_NO_GRANT,
+                409,
+                "the acting key holds no current grant to queue an act on: it was revoked, \
+                 ended or never issued"
+                    .to_owned(),
+            )
+        })?;
     let log = authority_log(state).map_err(|error| unavailable("open the authority log", error))?;
     let (seq, hash) = log
         .grant_position(&digest)
