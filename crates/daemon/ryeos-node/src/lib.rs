@@ -22,6 +22,7 @@ pub mod init;
 pub mod init_check;
 pub mod journal_view;
 pub mod key_rotation;
+mod launch_failure_slot;
 pub mod lifecycle_marker;
 pub mod lifecycle_wire;
 pub mod metadata;
