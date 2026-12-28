@@ -12,6 +12,10 @@ fn init_tracing(debug: bool) {
 
 #[tokio::main]
 async fn main() {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = ryeos_cli::host_profile_admin::run_if_requested(&raw) {
+        std::process::exit(code);
+    }
     let cli = dispatcher::Cli::parse();
     init_tracing(cli.debug);
     let console = tty::Console::detect(dispatcher::forces_plain_output(&cli.rest));

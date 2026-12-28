@@ -4266,9 +4266,20 @@ jobs:
           echo "denials of the node's profiles since setup: [$denied]"
           [ -z "$denied" ] || { echo "AppArmor denied the node something" >&2; exit 1; }
           timeout 60 ryeos stop
+          # A second setup replaces the loaded pair from the unconfined CLI,
+          # although the installed daemon that runs the rest of it is now
+          # confined by that pair.
+          profiles=/sys/kernel/security/apparmor/profiles
+          sudo -n grep -c '^ryeos-userns-' "$profiles"
+          timeout 120 "${setup[@]}"
+          sudo -n grep -E '^ryeos-userns-[0-9a-f]{16} \(enforce\)$' "$profiles"
+          sudo -n grep -E '^ryeos-userns-[0-9a-f]{16}-sandboxed \(enforce\)$' "$profiles"
           timeout 60 ryeos node host retire --confirm
           if ls /etc/apparmor.d/ryeos-userns-* 2>/dev/null; then
             echo "retire left the user namespace profile" >&2; exit 1
+          fi
+          if sudo -n grep '^ryeos-userns-' "$profiles"; then
+            echo "retire left the user namespace profile loaded" >&2; exit 1
           fi
           leftover="$(ls -A /var/log/lillux-host-service 2>/dev/null || true)"
           if [ -n "$leftover" ]; then

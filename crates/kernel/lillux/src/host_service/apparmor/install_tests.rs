@@ -35,6 +35,7 @@ impl Drop for Scratch {
 struct Recording {
     calls: RefCell<Vec<String>>,
     fail_load: bool,
+    fail_unload: bool,
     unavailable: bool,
 }
 
@@ -55,6 +56,9 @@ impl ProfileLoader for Recording {
     fn unload(&self, file: &Path) -> Result<()> {
         if self.unavailable {
             bail!("apparmor_parser is not available");
+        }
+        if self.fail_unload {
+            bail!("the kernel refused to remove the profile");
         }
         self.calls.borrow_mut().push(format!(
             "unload {}",
@@ -453,4 +457,84 @@ fn an_upgrade_whose_provision_works_moves_the_line_after_it() {
     })
     .unwrap();
     assert_eq!(files(&scratch.policy()), [new_name]);
+}
+
+fn names(services: &[&str]) -> std::collections::BTreeSet<String> {
+    services.iter().map(|name| (*name).to_owned()).collect()
+}
+
+#[test]
+fn a_sweep_takes_out_the_lines_of_services_the_host_no_longer_has() {
+    let scratch = Scratch::new("sweep");
+    let daemon = scratch.daemon("ryeosd");
+    let loader = Recording::default();
+    let profile = UsernsProfile::for_daemon(&daemon).unwrap();
+    install_userns_profile(&scratch.policy(), &loader, "ryeos-aaa", &daemon).unwrap();
+    install_userns_profile(&scratch.policy(), &loader, "ryeos-bbb", &daemon).unwrap();
+
+    remove_unassociated_userns_profiles(
+        &scratch.policy(),
+        &loader,
+        &names(&["ryeos-aaa", "ryeos-bbb"]),
+    )
+    .unwrap();
+    let both = std::fs::read_to_string(scratch.policy().join(profile.name())).unwrap();
+    assert!(both.contains("ryeos-aaa") && both.contains("ryeos-bbb"));
+
+    remove_unassociated_userns_profiles(&scratch.policy(), &loader, &names(&["ryeos-bbb"]))
+        .unwrap();
+    let text = std::fs::read_to_string(scratch.policy().join(profile.name())).unwrap();
+    assert!(!text.contains("ryeos-aaa"));
+    assert!(text.contains("# ryeos-host-service: ryeos-bbb\n"));
+    assert!(
+        !loader
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c.starts_with("unload"))
+    );
+
+    remove_unassociated_userns_profiles(&scratch.policy(), &loader, &names(&[])).unwrap();
+    assert!(files(&scratch.policy()).is_empty());
+    assert!(
+        loader
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c.starts_with("unload"))
+    );
+}
+
+#[test]
+fn a_failed_removal_in_a_sweep_is_an_error_and_leaves_the_profile_file() {
+    let scratch = Scratch::new("sweep-fail");
+    let daemon = scratch.daemon("ryeosd");
+    let profile = UsernsProfile::for_daemon(&daemon).unwrap();
+    install_userns_profile(
+        &scratch.policy(),
+        &Recording::default(),
+        "ryeos-aaa",
+        &daemon,
+    )
+    .unwrap();
+    let failing = Recording {
+        fail_unload: true,
+        ..Recording::default()
+    };
+    let error = remove_unassociated_userns_profiles(&scratch.policy(), &failing, &names(&[]))
+        .expect_err("the kernel refused the removal");
+    assert!(
+        format!("{error:#}").contains("refused to remove"),
+        "{error:#}"
+    );
+    assert_eq!(files(&scratch.policy()), [profile.name().to_owned()]);
+}
+
+#[test]
+fn a_sweep_with_no_policy_directory_or_no_profile_is_ok() {
+    let scratch = Scratch::new("sweep-empty");
+    let loader = Recording::default();
+    remove_unassociated_userns_profiles(&scratch.0.join("absent"), &loader, &names(&[])).unwrap();
+    remove_unassociated_userns_profiles(&scratch.policy(), &loader, &names(&[])).unwrap();
+    assert!(loader.calls.borrow().is_empty());
 }

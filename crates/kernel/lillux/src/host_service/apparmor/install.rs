@@ -308,6 +308,29 @@ fn remove_locked(directory: &Path, loader: &dyn ProfileLoader, service: &str) ->
     Ok(())
 }
 
+/// Take every service line out of the profiles that holds a service not in
+/// `associated`, unloading and deleting a profile only when its last line
+/// goes. A host that holds no profile, or has no policy directory, is `Ok`.
+pub fn remove_unassociated_userns_profiles(
+    directory: &Path,
+    loader: &dyn ProfileLoader,
+    associated: &BTreeSet<String>,
+) -> Result<()> {
+    if !directory.exists() {
+        return Ok(());
+    }
+    locked(directory, || {
+        for held in scan(directory)? {
+            for service in held.services.difference(associated) {
+                // The file may have changed under an earlier drop in this
+                // sweep; each drop reads it again.
+                remove_locked(directory, loader, service)?;
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Hold the policy directory's lock across one scan-and-write, so two setups
 /// of one image never lose each other's line. The lock file is dot-named, so
 /// the boot loader skips it.

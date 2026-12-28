@@ -17,6 +17,7 @@ pub mod capability_report_depths;
 mod control;
 pub mod credential_backup;
 pub mod daemon_identity;
+pub mod host_profile;
 pub mod host_runtime;
 pub mod init;
 pub mod init_check;
