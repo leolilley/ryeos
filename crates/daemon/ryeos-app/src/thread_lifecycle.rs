@@ -9526,7 +9526,18 @@ fn root_owner_in(
             refusal @ (ryeos_engine::trust::OwnerRefusal::Unavailable
             | ryeos_engine::trust::OwnerRefusal::ChainCorrupt { .. }),
         ) => Err(crate::handler_context::owner_refusal_answer(&refusal).into()),
-        Err(_) => Ok(None),
+        // A principal that is not a key at all (a keyless route's `route:<id>`,
+        // a webhook's `webhook:hmac:<id>`, no id) acts for no identity: the run
+        // is refused typed here and nothing is stored, never saved ownerless.
+        Err(ryeos_engine::trust::OwnerRefusal::NotAFingerprint(_)) => {
+            Err(crate::handler_error::typed_refusal(
+                "route_principal_has_no_identity",
+                403,
+                "the caller acts for no identity on this node, so no run is started for it",
+            )
+            .into())
+        }
+        Err(refusal) => Err(crate::handler_context::owner_refusal_answer(&refusal).into()),
     }
 }
 
@@ -9583,6 +9594,21 @@ mod tests {
     use ryeos_engine::resolution::{
         KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor,
     };
+
+    #[test]
+    fn a_principal_that_is_not_a_key_starts_no_run_and_is_refused_typed() {
+        let trust = ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]);
+        for principal in ["route:ui-launch", "webhook:hmac:r1", ""] {
+            let refused = root_owner_in(&trust, Some(principal)).expect_err("refused");
+            match crate::handler_error::extract_handler_error(&refused).as_ref() {
+                Some(crate::handler_error::HandlerError::Structured { status, code, .. }) => {
+                    assert_eq!(*status, 403);
+                    assert_eq!(code, "route_principal_has_no_identity");
+                }
+                other => panic!("typed 403 for {principal:?}, got {other:?}"),
+            }
+        }
+    }
 
     #[test]
     fn a_stated_title_is_trimmed_bounded_and_free_of_control_characters() {
