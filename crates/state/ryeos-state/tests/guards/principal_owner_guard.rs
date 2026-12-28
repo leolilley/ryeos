@@ -11,9 +11,6 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
-
 /// The principal type itself and the resolver: the only producers of a solo
 /// principal.
 const SOLO_PRINCIPAL_PRODUCERS: &[&str] = &[
@@ -56,7 +53,7 @@ const SPEAKS_FOR_CALLERS: &[&str] = &[
 fn the_thread_read_rule_compares_identities_and_never_asks_speaks_for() {
     let path = workspace_root().join("crates/daemon/ryeos-app/src/seat_authority.rs");
     let text = std::fs::read_to_string(&path).expect("read seat_authority.rs");
-    let production = rust_source_text::production_text("seat_authority.rs", &text);
+    let production = crate::rust_source_text::production_text("seat_authority.rs", &text);
     assert_eq!(
         production.matches(concat!("speaks_", "for(")).count(),
         0,
@@ -179,7 +176,7 @@ fn every_head_advance_gets_its_advancer_from_the_resolver() {
             continue;
         };
         let needle = concat!("HeadAdvancer", " {");
-        if rust_source_text::production_text(&relative, &text).contains(needle)
+        if crate::rust_source_text::production_text(&relative, &text).contains(needle)
             && !HEAD_ADVANCER_BUILDERS.contains(&relative.as_str())
         {
             violations.push(format!(
@@ -239,7 +236,7 @@ fn only_root_launch_sites_call_the_node_root_ceiling() {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        if rust_source_text::production_text(&relative, &text).contains(needle) {
+        if crate::rust_source_text::production_text(&relative, &text).contains(needle) {
             callers.push(relative);
         }
     }
@@ -316,7 +313,7 @@ fn no_per_person_store_path_is_built_from_a_keys_own_storage_name() {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        for line in rust_source_text::production_text(&relative, &text).lines() {
+        for line in crate::rust_source_text::production_text(&relative, &text).lines() {
             let line = line.trim();
             if line.contains(needle) && !line.starts_with("pub fn ") && !line.starts_with("//") {
                 found.push((relative.clone(), line.to_owned()));
