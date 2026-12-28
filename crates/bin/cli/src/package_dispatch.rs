@@ -544,6 +544,7 @@ pub const PACKAGE_ONLY_VERBS: &[&[&str]] = &[
     &["node", "authoring", "rotate"],
     &["bundle", "resign"],
     &["bundle", "seal"],
+    &["binaries", "record"],
     &["node", "external-execution", "compose"],
     &[
         "node",
