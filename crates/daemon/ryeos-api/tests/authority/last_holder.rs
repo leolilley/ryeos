@@ -1,5 +1,6 @@
 //! The last-holder check on live acts: revoking or ending the only grant
-//! able to issue grants is refused typed and changes nothing; with a second
+//! able to issue grants (here a key other than the operator, whose grant
+//! is revoked only offline) is refused typed and changes nothing; with a second
 //! holder the same act is admitted; a node whose `authority_change` policy
 //! does not load refuses such an act with its own code; and a policy body
 //! that omits `node_may_be_sealed` is refused at load.
@@ -23,12 +24,13 @@ fn bare(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-fn operator(state: &AppState) -> String {
-    bare(
-        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-            .unwrap()
-            .signing_key(),
-    )
+/// The key whose grant is the node's only one able to issue grants.
+fn issuer_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[60; 32])
+}
+
+fn issuer() -> String {
+    bare(&issuer_key())
 }
 
 /// The key that revokes and ends grants and holds no power of its own.
@@ -58,16 +60,21 @@ fn install_policy(state: &AppState, policies: &[(&str, Value)]) {
     );
 }
 
-/// A node whose operator holds every capability through the only grant
-/// that can issue grants, and a caller that may revoke and end grants.
+/// A node whose only grant able to issue grants (and change roles) is the
+/// issuer's, and a caller that may revoke and end grants.
 fn node() -> (
     tempfile::TempDir,
     ryeos_app::test_support::TestStateStore,
     Arc<AppState>,
 ) {
     let (tmp, owner, mut state) = test_state::build_test_state_with_bundles();
-    test_state::operator_passes_on(&state);
     test_state::start_authority_log(&state);
+    test_state::add_key_to_operator_record(&mut state, &issuer_key());
+    test_state::grant_key(
+        &state,
+        &issuer_key(),
+        &[ISSUE_CAP, "ryeos.offline.node.role-change"],
+    );
     test_state::add_key_to_operator_record(&mut state, &caller_key());
     test_state::grant_key(&state, &caller_key(), &[REVOKE_CAP, END_CAP]);
     install_policy(&state, &[("authority_change", authority_change(false))]);
@@ -91,7 +98,7 @@ async fn revoke(state: &Arc<AppState>, fingerprint: &str) -> anyhow::Result<Valu
     test_state::call_endpoint(
         "identity.revoke-key",
         json!({"fingerprint": fingerprint, "reason": "key compromised"}),
-        caller(state, REVOKE_CAP, b"revoke the operator"),
+        caller(state, REVOKE_CAP, b"revoke the issuer"),
         state.clone(),
     )
     .await
@@ -102,7 +109,7 @@ async fn end(state: &Arc<AppState>, fingerprint: &str) -> anyhow::Result<Value> 
     test_state::call_endpoint(
         "identity.end-grant",
         json!({"fingerprint": fingerprint, "ends_at": ends_at}),
-        caller(state, END_CAP, b"end the operator"),
+        caller(state, END_CAP, b"end the issuer"),
         state.clone(),
     )
     .await
@@ -135,11 +142,11 @@ fn log_len(state: &AppState) -> usize {
 async fn last_holder_revoking_the_only_issuing_grant_is_refused_and_changes_nothing() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = node();
-    let operator = operator(&state);
-    let before = grant_bytes(&state, &operator);
+    let issuer = issuer();
+    let before = grant_bytes(&state, &issuer);
     let entries = log_len(&state);
 
-    let error = revoke(&state, &operator).await.unwrap_err();
+    let error = revoke(&state, &issuer).await.unwrap_err();
     assert_eq!(
         refusal(&error),
         ("authority_last_holder".to_owned(), 409),
@@ -147,7 +154,7 @@ async fn last_holder_revoking_the_only_issuing_grant_is_refused_and_changes_noth
     );
     assert!(format!("{error:#}").contains("issue_grants"), "{error:#}");
     assert_eq!(
-        grant_bytes(&state, &operator),
+        grant_bytes(&state, &issuer),
         before,
         "the grant is unchanged"
     );
@@ -158,17 +165,17 @@ async fn last_holder_revoking_the_only_issuing_grant_is_refused_and_changes_noth
 async fn last_holder_ending_the_only_issuing_grant_is_refused_when_recorded() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = node();
-    let operator = operator(&state);
-    let before = grant_bytes(&state, &operator);
+    let issuer = issuer();
+    let before = grant_bytes(&state, &issuer);
 
-    let error = end(&state, &operator).await.unwrap_err();
+    let error = end(&state, &issuer).await.unwrap_err();
     assert_eq!(
         refusal(&error),
         ("authority_last_holder".to_owned(), 409),
         "an end is judged when it is recorded, not when it falls: {error:#}"
     );
     assert_eq!(
-        grant_bytes(&state, &operator),
+        grant_bytes(&state, &issuer),
         before,
         "the grant is unchanged"
     );
@@ -184,14 +191,14 @@ async fn last_holder_with_a_second_issuing_grant_the_revoke_is_admitted() {
         &second,
         &[ISSUE_CAP, "ryeos.offline.node.role-change"],
     );
-    let operator = operator(&state);
+    let issuer = issuer();
 
-    revoke(&state, &operator).await.unwrap();
+    revoke(&state, &issuer).await.unwrap();
     assert!(
         !state
             .config
             .authorized_keys_dir
-            .join(format!("{operator}.toml"))
+            .join(format!("{issuer}.toml"))
             .exists()
     );
 }
@@ -201,16 +208,16 @@ async fn last_holder_a_node_whose_policy_does_not_load_refuses_with_its_own_code
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = node();
     install_policy(&state, &[("trace", json!({"schema": 1}))]);
-    let operator = operator(&state);
-    let before = grant_bytes(&state, &operator);
+    let issuer = issuer();
+    let before = grant_bytes(&state, &issuer);
 
-    let error = revoke(&state, &operator).await.unwrap_err();
+    let error = revoke(&state, &issuer).await.unwrap_err();
     assert_eq!(
         refusal(&error),
         ("authority_change_policy_unavailable".to_owned(), 503),
         "{error:#}"
     );
-    assert_eq!(grant_bytes(&state, &operator), before);
+    assert_eq!(grant_bytes(&state, &issuer), before);
 }
 
 #[test]
