@@ -6769,9 +6769,7 @@ fn node_policy_failure_detail(
 }
 
 fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
-    use ryeos_node_runtime::node_policy::generation::{
-        NodePolicySectionsMissing, POLICY_GENERATION_RESET_COMMAND,
-    };
+    use ryeos_node_runtime::node_policy::generation::NodePolicySectionsMissing;
     if let Some(detail) = stale_section_schema_detail(error) {
         return detail;
     }
@@ -6779,14 +6777,9 @@ fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
         .chain()
         .find_map(|cause| cause.downcast_ref::<NodePolicySectionsMissing>())
     {
-        Some(missing) => serde_json::json!({
-            "code": "node_policy_section_missing",
-            "sections": missing.sections,
-            "error": format!("{error:#}"),
-            "fix": format!(
-                "stop the daemon, then run: {POLICY_GENERATION_RESET_COMMAND}"
-            ),
-        }),
+        Some(missing) => {
+            ryeos_node::shipped_profile_judgement::sections_missing_detail(missing, error)
+        }
         None => serde_json::json!({
             "error": format!("{error:#}"),
             "fix": "publish a complete valid `.ryeos/node/policies/` generation; then run `ryeos node doctor` again",
@@ -6919,9 +6912,15 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
             capacity,
             capacity_error,
             service_window,
+            capacity_waiting,
             ..
         } => {
             let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "RUNNING");
+            for (key, value) in
+                ryeos_node::status::capacity_waiting_status_rows(capacity_waiting.as_ref())
+            {
+                banner.rows.push(crate::tty::Row::key_value(key, value));
+            }
             for (key, value) in ryeos_node::status::capacity_status_rows(
                 capacity.as_ref(),
                 capacity_error.as_deref(),

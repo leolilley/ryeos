@@ -24,6 +24,8 @@ pub struct RetainedProjectContent {
     /// The sealed blob versus chunked switch of the capture that selected
     /// these files: a file above it is converted to large content.
     blob_file_bytes: u64,
+    /// The figure an ordinary manifest of these files is held to.
+    manifest_bytes: u64,
 }
 
 impl RetainedProjectContent {
@@ -45,6 +47,7 @@ impl RetainedProjectContent {
             directories: BTreeSet::new(),
             total_bytes: 0,
             blob_file_bytes: policy.bounds.max_blob_file_bytes,
+            manifest_bytes: policy.bounds.max_manifest_bytes,
         };
         let prefix = format!("{}/", policy.locator_prefix);
         let mut observed = BTreeSet::new();
@@ -170,6 +173,7 @@ impl RetainedProjectContent {
         };
         manifest.entries.sort_by(|a, b| a.path.cmp(&b.path));
         manifest.validate()?;
+        super::content_tier::ensure_manifest_within(&manifest, self.manifest_bytes)?;
         for file in self.files.values() {
             if file.size > self.blob_file_bytes {
                 bail!(
@@ -287,6 +291,7 @@ mod tests {
             max_file_bytes: 1024,
             max_total_bytes: 4096,
             max_blob_file_bytes: 32 * 1024 * 1024,
+            max_manifest_bytes: crate::MAX_CAPTURE_MANIFEST_BYTES,
         }
     }
 

@@ -327,7 +327,18 @@ assert_composition_pair() {
             exit 1
         }
     done
-    if grep -E '^COPY --from=' <<<"$final_stage" | grep -Ev "^COPY --from=($pair|composition-publication) " >/dev/null; then
+    # The image also carries the signed record of that same daemon, made from
+    # the pair in the stage named for it.
+    record="${pair%-pair}-record"
+    [[ "$(grep -Ec "^COPY --from=$record /build/target/$bundle_set/binaries.yaml /usr/local/share/ryeos/binaries.yaml$" <<<"$final_stage")" -eq 1 ]] || {
+        echo "Dockerfile.release target $stage must take the record of its daemon from $record" >&2
+        exit 1
+    }
+    grep -Eq "^FROM $pair AS $record$" "$root/Dockerfile.release" || {
+        echo "Dockerfile.release stage $record must be made from $pair" >&2
+        exit 1
+    }
+    if grep -E '^COPY --from=' <<<"$final_stage" | grep -Ev "^COPY --from=($pair|$record|composition-publication) " >/dev/null; then
         echo "Dockerfile.release target $stage copies from outside its pair and the composition publication" >&2
         exit 1
     fi
@@ -1007,6 +1018,33 @@ grep -Fq 'released-bundles = RELEASED_BUNDLES_DIR' "$controller_release_bake" ||
     echo "controller-release Bake target must take its bundles from the materialized release directory" >&2
     exit 1
 }
+# The daemon is the release's own too: the image takes `ryeosd` and its record
+# only from the released-node context, after the build stage has verified them
+# with `ryeos binaries verify`, and no stage of this chain compiles `ryeosd`.
+grep -Fq 'released-node    = RELEASED_NODE_DIR' "$controller_release_bake" || {
+    echo "controller-release Bake target must take its daemon and record from the released node directory" >&2
+    exit 1
+}
+controller_release_final="$(dockerfile_stage_instructions "$root/Dockerfile.release" "$controller_release_stage")"
+for pair in 'bin/ryeosd /usr/local/bin/ryeosd' 'share/ryeos/binaries.yaml /usr/local/share/ryeos/binaries.yaml'; do
+    [[ "$(grep -Fxc "COPY --from=controller-release-binaries /released-node/$pair" <<<"$controller_release_final")" -eq 1 ]] || {
+        echo "$controller_release_stage must take $pair from the checked released-node copy exactly once" >&2
+        exit 1
+    }
+done
+if grep -E '^COPY --from=controller-release-binaries /build/target/.*/ryeosd ' <<<"$controller_release_final" >/dev/null; then
+    echo "$controller_release_stage must not take a compiled ryeosd" >&2
+    exit 1
+fi
+controller_release_build="$(dockerfile_stage_instructions "$root/Dockerfile.release" controller-release-binaries)"
+grep -Fq 'binaries verify --prefix /released-node' <<<"$controller_release_build" || {
+    echo "controller-release-binaries must verify the released daemon and record" >&2
+    exit 1
+}
+if grep -Eq 'ryeos_build_daemon_pair|-p ryeosd|ryeosd/' <<<"$controller_release_build"; then
+    echo "controller-release-binaries must not compile ryeosd" >&2
+    exit 1
+fi
 if grep -Fq "$controller_release_stage" "$composition_bake" "$release_bake"; then
     echo "the released-bundle controller stage must not be a composition or release candidate" >&2
     exit 1

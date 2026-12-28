@@ -8450,6 +8450,9 @@ async fn drain_running_threads(state: &AppState, latch: &DrainLatch) -> DrainOut
     );
     let mut mode = latch.mode();
     let mut deferred = DeferredRows::default();
+    // A launch waiting for capacity holds a thread and would start work after
+    // the drain began: wake every one now so each is refused as interrupted.
+    ryeos_app::execution_resources::stop_capacity_waits();
     // Serialize shutdown against every future UDS/internal attachment. An
     // attach that committed first appears below; one that arrives later is
     // rejected and its spawn owner aborts the exact process.

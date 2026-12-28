@@ -146,13 +146,15 @@ pub use locks::{
     ExclusiveLockWitness, SharedFileLock, with_exclusive_file_lock,
 };
 pub use process_control::{
-    ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
+    CapacityAttempt, CapacityGate, CapacityGateError, CapacityRefusal, CapacityWait,
+    CapacityWaiter, ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
     OciPreparationPhase, OciPreparationProgress, ProcessHostLifetime, ProcessScope,
-    ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
-    ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
+    ProcessScopeAllocateError, ProcessScopeAllocation, ProcessScopeCapability,
+    ProcessScopeConfiguration, ProcessScopeLaunchError, ProcessScopeMemoryPolicy,
+    ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
     ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome, ScopeMemoryVerdict,
-    StrandedLeafFacts, require_administrator,
+    StrandedLeafFacts, require_administrator, subscribe_leaf_freed,
 };
 pub use process_control::{
     ExactProcessIdentity, ExactProcessRoot, GroupBasis, GroupPresence, ProcessEndError,

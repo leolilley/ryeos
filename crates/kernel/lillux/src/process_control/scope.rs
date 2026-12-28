@@ -791,6 +791,48 @@ impl ProcessScopeResourceLimits {
     }
 }
 
+/// Why a planned scope could not be allocated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProcessScopeAllocateError {
+    /// The delegation holds as many scopes as its descendant budget allows;
+    /// one ending frees a slot, so a caller may wait.
+    NoCapacity(String),
+    /// Any other refusal; waiting would not change it.
+    Refused(String),
+}
+
+impl From<String> for ProcessScopeAllocateError {
+    fn from(message: String) -> Self {
+        Self::Refused(message)
+    }
+}
+
+impl std::fmt::Display for ProcessScopeAllocateError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoCapacity(message) | Self::Refused(message) => formatter.write_str(message),
+        }
+    }
+}
+
+/// How a job's scope treats memory beyond its ceiling, chosen by the caller:
+/// Lillux holds no default for either field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessScopeMemoryPolicy {
+    /// On reaching `memory.max` the kernel kills the whole scope (`true`,
+    /// `memory.oom.group` 1) or only the task that allocated (`false`).
+    pub oom_group_kill: bool,
+    /// The swap the scope may use, in bytes (`memory.swap.max`); 0 allows none.
+    pub swap_bytes: u64,
+}
+
+/// What the qualification probe's scope is written with.
+const PROBE_MEMORY_POLICY: ProcessScopeMemoryPolicy = ProcessScopeMemoryPolicy {
+    oom_group_kill: true,
+    swap_bytes: 0,
+};
+
 /// The memory events of one execution scope, read from the kernel at the
 /// scope's end: how often it reached its own `memory.max`, and how many of its
 /// tasks the kernel killed for it. A killed job is reported from these, never
@@ -1822,9 +1864,21 @@ impl ProcessScopeProvider {
     /// launch journal. Never replay creation from a recovered planned record;
     /// recovery may discard an unused slot but cannot create another writer.
     pub fn allocate(&self, allocation: &ProcessScopeAllocation) -> Result<ProcessScope, String> {
+        self.allocate_classified(allocation)
+            .map_err(|error| error.to_string())
+    }
+
+    /// `allocate`, with the one refusal a caller may wait out told apart: the
+    /// delegation holds as many scopes as its descendant budget allows.
+    pub fn allocate_classified(
+        &self,
+        allocation: &ProcessScopeAllocation,
+    ) -> Result<ProcessScope, ProcessScopeAllocateError> {
         allocation.validate()?;
         if allocation.configuration != self.configuration || allocation.host_lifetime_ended()? {
-            return Err("process scope allocation provider or host lifetime changed".to_owned());
+            return Err("process scope allocation provider or host lifetime changed"
+                .to_owned()
+                .into());
         }
         match &self.backend {
             #[cfg(target_os = "linux")]
@@ -1836,9 +1890,20 @@ impl ProcessScopeProvider {
                     name,
                 } = &allocation.backend;
                 if parent.identity()? != *expected_parent {
-                    return Err("process scope allocation provider incarnation changed".to_owned());
+                    return Err("process scope allocation provider incarnation changed"
+                        .to_owned()
+                        .into());
                 }
-                let scope = parent.create(name, allocation.control_timeout)?;
+                let scope = parent
+                    .create_classified(name, allocation.control_timeout)
+                    .map_err(|error| match error {
+                        super::cgroup::CreateError::NoCapacity(message) => {
+                            ProcessScopeAllocateError::NoCapacity(message)
+                        }
+                        super::cgroup::CreateError::Other(message) => {
+                            ProcessScopeAllocateError::Refused(message)
+                        }
+                    })?;
                 let identity = scope.identity();
                 Ok(ProcessScope {
                     recovery: ProcessScopeRecovery {
@@ -2630,7 +2695,9 @@ impl ProcessScope {
         }
         let result = match &self.backend {
             #[cfg(target_os = "linux")]
-            ScopeBackend::LinuxCgroupV2(scope) => scope.install_resource_limits(PROBE_SCOPE_LIMITS),
+            ScopeBackend::LinuxCgroupV2(scope) => {
+                scope.install_resource_limits(PROBE_SCOPE_LIMITS, PROBE_MEMORY_POLICY)
+            }
             #[cfg(target_os = "linux")]
             ScopeBackend::PidNamespaceInit(_) => {
                 Err("PID-namespace containment carries no scope-wide resource limits".to_owned())
@@ -2655,6 +2722,7 @@ impl ProcessScope {
     pub fn into_resource_limited(
         mut self,
         limits: ProcessScopeResourceLimits,
+        memory_policy: ProcessScopeMemoryPolicy,
     ) -> Result<ResourceLimitedProcessScope, (ProcessScopeRecovery, String)> {
         if let Err(error) = limits.validate() {
             self.launch_available = false;
@@ -2668,7 +2736,9 @@ impl ProcessScope {
         }
         let result = match &self.backend {
             #[cfg(target_os = "linux")]
-            ScopeBackend::LinuxCgroupV2(scope) => scope.install_resource_limits(limits),
+            ScopeBackend::LinuxCgroupV2(scope) => {
+                scope.install_resource_limits(limits, memory_policy)
+            }
             #[cfg(target_os = "linux")]
             ScopeBackend::PidNamespaceInit(_) => {
                 Err("PID-namespace containment carries no scope-wide resource limits".to_owned())
@@ -3935,10 +4005,16 @@ mod tests {
             .unwrap();
         let recovery = scope.recovery().clone();
         let limited = scope
-            .into_resource_limited(ProcessScopeResourceLimits {
-                maximum_memory_bytes: limit,
-                maximum_processes: 16,
-            })
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: limit,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
             .map_err(|(_, reason)| reason)
             .unwrap();
         let request = native_shell_request(
@@ -4013,10 +4089,16 @@ mod tests {
             .unwrap();
         let recovery = scope.recovery().clone();
         let limited = scope
-            .into_resource_limited(ProcessScopeResourceLimits {
-                maximum_memory_bytes: limit,
-                maximum_processes: 16,
-            })
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: limit,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
             .map_err(|(_, reason)| reason)
             .unwrap();
         // Touch every page of a buffer four times the limit. Swap is zero, so
@@ -4057,6 +4139,178 @@ mod tests {
         sibling.wait().unwrap();
     }
 
+    /// With `oom_group_kill` off, the kernel kills the task that allocated and
+    /// leaves the rest of the scope: the shell that started it survives, says
+    /// so, and the scope's events record the kill. The swap allowance is read
+    /// back from the file the policy wrote.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_memory_limit_without_group_kill_kills_the_allocator_and_spares_the_worker() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_memory_limit_without_group_kill_kills_the_allocator_and_spares_the_worker",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": std::path::Path::new(&root)}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let limit: u64 = 64 * 1024 * 1024;
+        let name = format!("oomtask-{:032x}", rand::random::<u128>());
+        let scope = provider.reserve(&name, Duration::from_secs(5)).unwrap();
+        let recovery = scope.recovery().clone();
+        let limited = scope
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: limit,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: false,
+                    swap_bytes: 0,
+                },
+            )
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        let group = std::fs::read_to_string(
+            std::path::Path::new(&root)
+                .join(&name)
+                .join("memory.oom.group"),
+        )
+        .unwrap();
+        assert_eq!(group.trim(), "0");
+        // The shell is the worker; the python it starts is the allocator.
+        let request = native_shell_request(
+            "/usr/bin/python3 -c \"b = bytearray(b'a' * (256 * 1024 * 1024)); print(len(b))\"; echo worker-survived",
+            &[],
+        );
+        let running = limited
+            .spawn_awaiting_attachment(request)
+            .unwrap()
+            .release_after_attachment()
+            .unwrap();
+        let completed = running.wait();
+        assert!(
+            completed.stdout.contains("worker-survived"),
+            "the worker was killed with the allocator: {} {}",
+            completed.stdout,
+            completed.stderr
+        );
+        let ended = provider.recover(&recovery, Duration::from_secs(5)).unwrap();
+        ended.wait_empty(Duration::from_secs(5)).unwrap();
+        let outcome = ended.memory_outcome().unwrap();
+        assert!(outcome.events.oom_kill >= 1, "{outcome:?}");
+        assert_eq!(outcome.events.oom_group_kill, 0, "{outcome:?}");
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+    }
+
+    /// A delegation planted full: its descendant budget is its live count plus
+    /// one, and a first scope holds the last slot. A second launch is told
+    /// "no capacity", waits in the node's queue, and starts when the first
+    /// ends (the leaf's removal wakes it), without any caller polling.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_full_delegation_makes_a_second_launch_wait_until_the_first_ends() {
+        use super::super::capacity_gate::{CapacityAttempt, CapacityGate, CapacityGateError};
+        use super::super::capacity_queue::CapacityWait;
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_full_delegation_makes_a_second_launch_wait_until_the_first_ends",
+        ) {
+            return;
+        }
+        let root = std::path::PathBuf::from(
+            std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+                .expect("set explicit disposable delegation"),
+        );
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": &root}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let live: u64 = std::fs::read_to_string(root.join("cgroup.stat"))
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("nr_descendants "))
+            .expect("cgroup.stat names nr_descendants")
+            .trim()
+            .parse()
+            .unwrap();
+        // Put the budget back whatever happens below.
+        struct Budget(std::path::PathBuf);
+        impl Drop for Budget {
+            fn drop(&mut self) {
+                let _ = std::fs::write(self.0.join("cgroup.max.descendants"), "max");
+            }
+        }
+        let _restore = Budget(root.clone());
+        std::fs::write(root.join("cgroup.max.descendants"), (live + 1).to_string())
+            .expect("the delegated parent's descendant budget is writable");
+
+        let timeout = Duration::from_secs(5);
+        let first_plan = provider
+            .plan_allocation(&format!("full1-{:032x}", rand::random::<u128>()), timeout)
+            .unwrap();
+        let second_plan = provider
+            .plan_allocation(&format!("full2-{:032x}", rand::random::<u128>()), timeout)
+            .unwrap();
+        let first = provider.allocate_classified(&first_plan).unwrap();
+        let first_recovery = first.recovery().clone();
+        assert!(
+            matches!(
+                provider.allocate_classified(&second_plan),
+                Err(ProcessScopeAllocateError::NoCapacity(_))
+            ),
+            "a delegation at its descendant budget must report no capacity"
+        );
+
+        let gate = CapacityGate::new();
+        let second = std::thread::scope(|threads| {
+            let waiter = threads.spawn(|| {
+                gate.acquire(
+                    CapacityWait::Millis(60_000),
+                    4,
+                    || match provider.allocate_classified(&second_plan) {
+                        Ok(scope) => CapacityAttempt::Got(scope),
+                        Err(ProcessScopeAllocateError::NoCapacity(_)) => CapacityAttempt::Full,
+                        Err(ProcessScopeAllocateError::Refused(message)) => {
+                            CapacityAttempt::Failed(message)
+                        }
+                    },
+                    |scope| {
+                        let _ = scope.retire_unlaunched(timeout);
+                    },
+                )
+            });
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while gate.waiting().is_none() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the second launch never began waiting"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Still waiting while the first holds the last slot.
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(gate.waiting().is_some());
+            // The first launch ends: its leaf's removal wakes the queue.
+            provider.retire(&first_recovery, timeout).unwrap();
+            match waiter.join().unwrap() {
+                Ok(scope) => scope,
+                Err(CapacityGateError::Refused(refusal)) => panic!("refused: {refusal:?}"),
+                Err(CapacityGateError::Failed(message)) => panic!("failed: {message}"),
+            }
+        });
+        assert!(gate.waiting().is_none());
+        second.retire_unlaunched(timeout).unwrap();
+    }
+
     /// Where the job sees the host cgroup tree as its own uid, it can write
     /// its leaf's own limit file: the kernel gives it no protection from
     /// itself. This is why a node that cannot isolate the job's view of the
@@ -4090,10 +4344,16 @@ mod tests {
         };
         let limit_file = std::path::Path::new(&root).join(name).join("memory.max");
         let limited = scope
-            .into_resource_limited(ProcessScopeResourceLimits {
-                maximum_memory_bytes: 64 * 1024 * 1024,
-                maximum_processes: 16,
-            })
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: 64 * 1024 * 1024,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
             .map_err(|(_, reason)| reason)
             .unwrap();
         let request = native_shell_request(
