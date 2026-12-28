@@ -1270,6 +1270,8 @@ RUN --mount=type=cache,id=ryeos-release-cargo-registry,target=/usr/local/cargo/r
 # The release's own daemon and record, checked here with the `ryeos` just
 # built, under the official publisher's key alone, before either reaches the
 # image: the record must be signed by that key and name the daemon's digest.
+# The release built that daemon in this stage, with these features.
+ARG RELEASED_DAEMON_STAGE=controller-pair
 COPY --from=released-node / /released-node/
 RUN test -f /released-node/bin/ryeosd && test ! -L /released-node/bin/ryeosd && \
     test -f /released-node/share/ryeos/binaries.yaml && test ! -L /released-node/share/ryeos/binaries.yaml && \

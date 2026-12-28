@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Released SemVer whose tag v<version> carries the bundle archive"
+        description: "Released SemVer whose tag v<version> carries the bundle archive and a node archive with controller/ (releases from before that cannot be built into a controller image)"
         required: true
         type: string
       dry_run:
