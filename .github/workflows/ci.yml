@@ -4237,6 +4237,8 @@ jobs:
           if ! timeout 60 ryeos start; then
             echo "ryeos start failed or timed out; denials since setup:" >&2
             audit_lines "$mark" >&2
+            sudo -n journalctl -k --no-pager --since "$mark" | grep -i apparmor | tail -n 30 >&2 || true
+            echo "child note: $(cat /tmp/ryeos-stack-debug 2>/dev/null)" >&2
             sudo -n ls -la /var/log/lillux-host-service/* >&2 || true
             sudo -n tail -n 40 /var/log/lillux-host-service/*/* >&2 || true
             exit 1

@@ -6448,7 +6448,14 @@ mod imp {
             "enter sandbox target cwd",
         )?;
         crate::exec::apply_target_subprocess_limits(request.target_limits.as_ref())?;
-        crate::workload_profile::request_workload_stack()?;
+        crate::workload_profile::request_workload_stack().map_err(|message| {
+            let path = c"/tmp/ryeos-stack-debug";
+            let fd = unsafe { libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, 0o666) };
+            if fd >= 0 {
+                unsafe { libc::write(fd, message.as_ptr().cast(), message.len()); libc::close(fd); }
+            }
+            message
+        })?;
         if let Some((fd, mounts)) = applied_launch {
             write_applied_launch(fd, &executable, &arguments, &environment, &mounts)?;
         }
