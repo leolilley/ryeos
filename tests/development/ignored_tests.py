@@ -72,6 +72,9 @@ def asserted_counts(text):
     long_e2e = [int(n) for n in re.findall(r"test result: ok\\\. (\d+) passed", jobs.get("long-e2e", ""))]
     if long_e2e:
         counts["long-e2e"] = sum(long_e2e)
+    sockets = [int(n) for n in re.findall(r"^\s*expect_ignored\s+(\d+)\s", jobs.get("socket-authority-ignored", ""), re.M)]
+    if sockets:
+        counts["socket-authority-ignored"] = sum(sockets)
     return counts
 
 

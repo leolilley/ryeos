@@ -3,8 +3,8 @@
 //! judged by the same check.
 
 use super::tests::{
-    Node, SCOPE, add_to_record_for_bound_tests, caller, fingerprint, grant_of, key, node,
-    plant_role, request,
+    Node, SCOPE, add_to_record_for_bound_tests, caller, fingerprint, grant_of, key,
+    listed_role_terms, node, plant_role, request,
 };
 use super::*;
 use ryeos_app::launch_authority::{
@@ -91,7 +91,12 @@ async fn a_role_widened_beyond_what_the_owner_holds_gives_the_device_only_what_b
     let laptop = key(82);
     enrolled(&mut node, &laptop).await;
     owner_holds(&node, &[SCOPE, OTHER]);
-    plant_role(&node.state, LISTED_ROLE, &[SCOPE, OTHER, WIDER], "");
+    plant_role(
+        &node.state,
+        LISTED_ROLE,
+        &[SCOPE, OTHER, WIDER],
+        &listed_role_terms(),
+    );
 
     let grant = grant_of(&node, &laptop).unwrap();
     let held: Vec<String> = grant_live_holdings(&node.state, &grant)
@@ -112,7 +117,12 @@ async fn a_capability_the_owner_loses_stops_at_the_next_request_and_returns_with
     ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(83);
-    plant_role(&node.state, LISTED_ROLE, &[SCOPE, OTHER], "");
+    plant_role(
+        &node.state,
+        LISTED_ROLE,
+        &[SCOPE, OTHER],
+        &listed_role_terms(),
+    );
     enrolled(&mut node, &laptop).await;
     owner_holds(&node, &[SCOPE, OTHER]);
     assert!(admitted(&node, &laptop, OTHER));
