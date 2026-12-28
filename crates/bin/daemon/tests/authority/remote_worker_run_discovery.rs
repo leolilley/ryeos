@@ -195,6 +195,25 @@ async fn x7_discovery() -> Result<()> {
                         })
                         .collect();
                     let start = causes.len().saturating_sub(25);
+                    let hosted_tail = pair.hosted.stderr_tail(600);
+                    let hosted: Vec<&str> = hosted_tail
+                        .lines()
+                        .filter(|line| {
+                            (line.contains("ERROR") || line.contains("WARN"))
+                                && !line.contains("contention")
+                        })
+                        .collect();
+                    log.push(format!(
+                        "  hosted log:\n{}",
+                        hosted
+                            .iter()
+                            .rev()
+                            .take(25)
+                            .rev()
+                            .map(|line| line.chars().take(900).collect::<String>())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    ));
                     log.push(format!(
                         "  origin log:\n{}",
                         causes[start..]
