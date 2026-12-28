@@ -33,6 +33,7 @@ pub mod offline_operation;
 pub mod operator_layout;
 pub mod project_registry;
 pub mod provider_env;
+pub mod shipped_profile_judgement;
 mod signed_chain;
 pub mod signer_grants;
 pub mod start;
