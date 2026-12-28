@@ -360,7 +360,14 @@ pub fn execute(request: &ProbeRequest) -> Result<Vec<u8>> {
     // The owner starts from the measured bytes, not from the path: the runtime
     // root now shows the probe product, which must still be the subject the
     // lease measured, and the owner is sealed into a descriptor before it runs.
-    let started_runtime = ObservedGuestRuntime::observe(product.root())?;
+    // The product's own pinned root was opened by its pre-namespace path, and
+    // every mount has a new identity in the namespace entered above, so the
+    // start opens the runtime root where this namespace shows it. The seal
+    // measures that root against the assigned manifest, as a restored guest's
+    // owner start does for its installed root.
+    let started_root = lillux::PinnedDirectory::open(Path::new(RUNTIME_ROOT))?
+        .context("runtime root is absent after the overlay")?;
+    let started_runtime = ObservedGuestRuntime::observe(&started_root)?;
     let remaining = request.attempt_deadline.remaining();
     ensure!(
         !remaining.is_zero(),
@@ -371,7 +378,7 @@ pub fn execute(request: &ProbeRequest) -> Result<Vec<u8>> {
         .min(remaining.as_secs_f64());
     let (_owner, owner_request) = owner::owner_request(
         &started_runtime,
-        product.root(),
+        &started_root,
         &request.expected_subject.manifest_hash,
         &assignment,
         owner_timeout,
