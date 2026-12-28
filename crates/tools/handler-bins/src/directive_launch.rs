@@ -855,8 +855,10 @@ fn validate_model_binding(model: &RefBindingDeclWire) -> Result<(), String> {
     if model.project_result_requirement != ryeos_handler_protocol::ProjectResultRequirement::None {
         return Err("ref_bindings.model must not require a retained project result".to_string());
     }
-    if model.continuation_rebind != ContinuationRebindWire::Operator {
-        return Err("ref_bindings.model must allow an operator continuation rebind".to_string());
+    if model.continuation_rebind != ContinuationRebindWire::ByCapability {
+        return Err(
+            "ref_bindings.model must allow a continuation rebind by capability".to_string(),
+        );
     }
     exact_strings("model.allowed_kinds", &model.allowed_kinds, &["directive"])?;
     exact_values(
@@ -917,18 +919,21 @@ mod tests {
                 TrustClassWire::TrustedBundle,
                 TrustClassWire::TrustedProject,
             ],
-            continuation_rebind: super::ContinuationRebindWire::Operator,
+            continuation_rebind: super::ContinuationRebindWire::ByCapability,
         }
     }
 
     #[test]
-    fn model_binding_contract_requires_operator_continuation_rebind() {
+    fn model_binding_contract_requires_a_continuation_rebind_by_capability() {
         super::validate_model_binding(&model_binding()).expect("the directive contract's binding");
 
         let mut sealed = model_binding();
         sealed.continuation_rebind = super::ContinuationRebindWire::Never;
         let error = super::validate_model_binding(&sealed).unwrap_err();
-        assert!(error.contains("operator continuation rebind"), "{error}");
+        assert!(
+            error.contains("continuation rebind by capability"),
+            "{error}"
+        );
 
         let mut optional = model_binding();
         optional.required = false;
@@ -953,7 +958,7 @@ mod tests {
             .expect("directive runtime ref bindings");
         assert_eq!(bindings.len(), 1);
         let model = &runtime["launch_contract"]["ref_bindings"][super::MODEL_BINDING];
-        assert_eq!(model["continuation_rebind"].as_str(), Some("operator"));
+        assert_eq!(model["continuation_rebind"].as_str(), Some("by_capability"));
         assert_eq!(
             model["source"]["kind"].as_str(),
             Some("caller_or_primary_ref")

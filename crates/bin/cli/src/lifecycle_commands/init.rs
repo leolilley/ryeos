@@ -135,6 +135,14 @@ pub(super) struct InitArgs {
     #[arg(long = "holder", action = clap::ArgAction::Append)]
     pub(super) holders: Vec<String>,
 
+    /// A name for the node, signed into its public identity: 1 to 32
+    /// lowercase letters, digits or hyphens, starting with a letter. Public
+    /// to anyone who can reach the node, and only a label. Read only by a
+    /// first initialization (a later change is `ryeos node rename`); naming
+    /// the node here skips the interactive prompts.
+    #[arg(long)]
+    pub(super) node_name: Option<String>,
+
     /// The digest of the capabilities an init over a set-up node showed it
     /// would add to the first holder's grant. The first holder's key signs
     /// the addition; nothing is added without this digest.
@@ -171,6 +179,12 @@ pub(super) async fn run_init_command_planned(
     };
     let app_root = args.app_root.unwrap_or_else(default_app_root);
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
+    // A root holding only the superseded control directory is a node from
+    // before the rename. A fresh init beside it would mint a second identity,
+    // so it is refused here, before the lock or any file exists, naming the
+    // rename. Once renamed by hand, init carries the node across.
+    ryeos_engine::control_directory::refuse_superseded_control_directory(&app_root)
+        .map_err(|refused| anyhow::anyhow!(refused.for_init()))?;
 
     // Before anything is written: a host below the floor is refused by name.
     require_host_floor()?;
@@ -245,6 +259,7 @@ pub(super) async fn run_init_command_planned(
         .collect::<anyhow::Result<Vec<_>>>()?;
     let interactive = supplied_key.is_none()
         && holders.is_empty()
+        && args.node_name.is_none()
         && !args.json
         && !args.non_interactive
         && console.capabilities().interactive();
@@ -279,12 +294,14 @@ pub(super) async fn run_init_command_planned(
     let confirm_scope_additions = args.confirm_first_holder_scope_additions.clone();
     let ceremony = (supplied_key.is_some()
         || !holders.is_empty()
+        || args.node_name.is_some()
         || confirm_scope_additions.is_some())
     .then(|| ryeos_node::InitOperatorCeremony {
         profile: ryeos_node::InitOperatorProfile::default(),
         entropy_contribution: None,
         supplied_key,
         holders,
+        node_name: args.node_name.clone(),
         confirm_first_holder_scope_additions: confirm_scope_additions,
     });
     let run = |observe: &mut dyn FnMut(&ryeos_node::InitProgress) -> Result<()>| match ceremony {
@@ -382,6 +399,22 @@ pub(super) async fn run_init_command_planned(
 /// The list of capabilities a top-up of the first holder's grant adds, or
 /// would add, and the flag that confirms exactly that list.
 fn scope_additions_text(additions: &ryeos_node::ScopeAdditions) -> String {
+    if additions.additions.is_empty() {
+        return if additions.applied {
+            format!(
+                "Recorded the grant of the first holder {} in the authority log.",
+                additions.holder
+            )
+        } else {
+            format!(
+                "The grant of the first holder {} is not recorded in the node's authority \
+                 log, and the node will not start until it is. To record it, signed with the \
+                 first holder's key, run `ryeos init --confirm-first-holder-scope-additions \
+                 {}`.",
+                additions.holder, additions.confirmation
+            )
+        };
+    }
     let mut lines = vec![if additions.applied {
         format!(
             "Added to the grant of the first holder {}:",

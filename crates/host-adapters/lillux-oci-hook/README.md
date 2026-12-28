@@ -35,7 +35,7 @@ For manual packaging, the equivalent registration contract follows.
 
 Install the executable at a root-owned, non-writable path, for example
 `/usr/lib/ryeos/ryeos-lillux-oci-hook`, with root-owned protected parent directories.
-Select an absolute administrator-installed `runc` executable. Initialize hook
+Select an absolute administrator-installed `runc` executable and take its sha256 (`sha256sum /usr/bin/runc`). The hook checks the runtime's bytes against that digest and starts it from the file it checked; a registration without `--runc-sha256` is refused with `program_pin_missing`, and a runtime whose bytes differ with `program_digest_mismatch`. Initialize hook
 state once with `ryeos-lillux-oci-hook install-host-state` as the administrator.
 
 Merge this **additional runtime** into the Docker daemon's existing configuration:
@@ -45,7 +45,7 @@ Merge this **additional runtime** into the Docker daemon's existing configuratio
   "runtimes": {
     "ryeos-contained": {
       "path": "/usr/lib/ryeos/ryeos-lillux-oci-hook",
-      "runtimeArgs": ["docker-runtime", "--runc", "/usr/bin/runc", "--"]
+      "runtimeArgs": ["docker-runtime", "--runc", "/usr/bin/runc", "--runc-sha256", "sha256:<64 lowercase hex of the runc file>", "--"]
     }
   }
 }

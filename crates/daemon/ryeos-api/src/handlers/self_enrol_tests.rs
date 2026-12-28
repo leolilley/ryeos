@@ -19,6 +19,14 @@ fn public_key_text(key: &lillux::crypto::Ed25519SigningKey) -> String {
 pub(crate) const SCOPE: &str = "ryeos.execute.service.vault/list";
 const LIFETIME: u64 = 3_600;
 const RENEW_BEFORE: u64 = 600;
+/// What a listed role says about an enrolled grant: its lifetime and the
+/// lead a renewal waits for.
+pub(crate) fn listed_role_terms() -> String {
+    format!(
+        "limits:\n  {}: {RENEW_BEFORE}\nlifetime_secs: {LIFETIME}\n",
+        ryeos_node_runtime::node_policy::sections::self_enrolment::RENEW_BEFORE_LIMIT
+    )
+}
 /// The role the test node names under `unknown_key.listed`.
 const LISTED_ROLE: &str = "enrolled";
 
@@ -74,7 +82,7 @@ pub(crate) fn effective_names(
 pub(crate) struct Node {
     pub(crate) state: Arc<AppState>,
     pub(crate) operator: ryeos_node_runtime::identity::NodeIdentity,
-    owner: String,
+    pub(crate) owner: String,
     /// Keys added to the operator's pinned principal record, in order.
     added: Vec<lillux::crypto::Ed25519SigningKey>,
     /// Keys the record then retired, in order.
@@ -84,7 +92,9 @@ pub(crate) struct Node {
 }
 
 fn node_with(scopes: &[&str]) -> Node {
-    let (tmp, store, mut state) = crate::test_support::build_test_state();
+    // The live bundles, so a role the enrolled grant names is read the way a
+    // request reads it.
+    let (tmp, store, mut state) = crate::test_support::build_test_state_with_bundles();
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
@@ -123,15 +133,13 @@ fn node_with(scopes: &[&str]) -> Node {
     let record = SelfEnrolmentRecord::Configured(SelfEnrolmentPolicy {
         schema: 1,
         principals: vec![owner.clone()],
-        grant_lifetime_secs: LIFETIME,
-        renew_before_secs: RENEW_BEFORE,
     });
     state.node_policy = Arc::new(
         (*state.node_policy)
             .clone()
             .with_test_record(Arc::new(record.clone())),
     );
-    plant_role(&state, LISTED_ROLE, scopes, "");
+    plant_role(&state, LISTED_ROLE, scopes, &listed_role_terms());
     let capabilities: Vec<String> = scopes.iter().map(|scope| (*scope).to_owned()).collect();
     state
         .extensions
@@ -143,6 +151,9 @@ fn node_with(scopes: &[&str]) -> Node {
             LISTED_ROLE,
             &capabilities,
         )));
+    // The grant is an authority act: the log is started the way the node
+    // starts it.
+    crate::test_support::start_authority_log(&state);
     Node {
         _tmp: tmp,
         _store: store,
@@ -175,6 +186,14 @@ fn add_to_record(node: &mut Node, added: &lillux::crypto::Ed25519SigningKey) {
     pin_record(node);
 }
 
+/// [`add_to_record`] for the tests of the enrolled grant's bound.
+pub(crate) fn add_to_record_for_bound_tests(
+    node: &mut Node,
+    added: &lillux::crypto::Ed25519SigningKey,
+) {
+    add_to_record(node, added);
+}
+
 /// Pin the operator's record holding every added key.
 fn pin_record(node: &mut Node) {
     use ryeos_engine::trust::PrincipalEventKind;
@@ -204,8 +223,10 @@ fn pin_record(node: &mut Node) {
 }
 
 pub(crate) fn caller(key: &lillux::crypto::Ed25519SigningKey) -> HandlerContext {
-    HandlerContext::new(format!("fp:{}", fingerprint(key)), Vec::new(), true)
-        .with_signed_request_digest(Some("b".repeat(64)))
+    crate::test_support::gated::fresh_request(
+        HandlerContext::new(format!("fp:{}", fingerprint(key)), Vec::new(), true)
+            .with_signed_request_digest(Some("b".repeat(64))),
+    )
 }
 
 pub(crate) fn request(key: &lillux::crypto::Ed25519SigningKey) -> Request {
@@ -236,6 +257,7 @@ pub(crate) fn grant_of(
 
 #[tokio::test]
 async fn self_enrol_writes_the_listed_role_and_expiry_for_a_key_added_to_the_owners_record() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(81);
     add_to_record(&mut node, &laptop);
@@ -284,6 +306,7 @@ async fn self_enrol_writes_the_listed_role_and_expiry_for_a_key_added_to_the_own
 /// key still passes the same judge.
 #[tokio::test]
 async fn self_enrol_an_operator_owned_key_is_not_judged_as_the_operator() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 
     let mut node = node();
@@ -347,6 +370,7 @@ async fn self_enrol_an_operator_owned_key_is_not_judged_as_the_operator() {
 
 #[tokio::test]
 async fn self_enrol_refuses_every_ineligible_key_with_the_one_code() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     // A key of another principal: it resolves to its own solo principal.
     let stranger = key(82);
@@ -376,6 +400,7 @@ async fn self_enrol_refuses_every_ineligible_key_with_the_one_code() {
 
 #[tokio::test]
 async fn self_enrol_refuses_an_authoring_key_and_a_retired_key() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let authoring = key(84);
     let retired = key(85);
@@ -420,6 +445,7 @@ async fn self_enrol_refuses_an_authoring_key_and_a_retired_key() {
 
 #[tokio::test]
 async fn self_enrol_refuses_when_the_operators_grant_is_gone() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(86);
     add_to_record(&mut node, &laptop);
@@ -438,6 +464,7 @@ async fn self_enrol_refuses_when_the_operators_grant_is_gone() {
 
 #[tokio::test]
 async fn self_enrol_is_off_when_the_policy_was_never_admitted() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(87);
     add_to_record(&mut node, &laptop);
@@ -451,6 +478,7 @@ async fn self_enrol_is_off_when_the_policy_was_never_admitted() {
 
 #[tokio::test]
 async fn self_enrol_renew_rechecks_eligibility_and_waits_for_the_window() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(88);
     add_to_record(&mut node, &laptop);
@@ -534,6 +562,7 @@ async fn self_enrol_renew_rechecks_eligibility_and_waits_for_the_window() {
 
 #[tokio::test]
 async fn self_enrol_an_enrolled_key_cannot_enrol_another_key() {
+    ryeos_engine::skip_without_live_bundles!();
     let mut node = node();
     let laptop = key(89);
     let phone = key(90);
@@ -584,6 +613,7 @@ fn self_enrol_attempts_are_bounded_per_key_and_the_table_is_bounded() {
 
 #[tokio::test]
 async fn self_enrol_over_the_attempt_bound_is_refused_with_its_own_code() {
+    ryeos_engine::skip_without_live_bundles!();
     let node = node();
     let spammer = key(91);
     let mut last = None;
@@ -602,6 +632,7 @@ async fn self_enrol_over_the_attempt_bound_is_refused_with_its_own_code() {
 /// and the role.
 #[test]
 fn self_enrol_the_node_admits_no_listed_capability_the_caps_refuse() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_node_runtime::node_policy::sections::self_enrolment::{
         RoleRefusal, SELF_ENROLMENT_SCOPE_NOT_ENROLLABLE, SELF_ENROLMENT_SCOPE_UNKNOWN,
     };
@@ -610,8 +641,6 @@ fn self_enrol_the_node_admits_no_listed_capability_the_caps_refuse() {
     let record = SelfEnrolmentRecord::Configured(SelfEnrolmentPolicy {
         schema: 1,
         principals: vec![node.owner.clone()],
-        grant_lifetime_secs: LIFETIME,
-        renew_before_secs: RENEW_BEFORE,
     });
     fn listed(capabilities: &[String]) -> PathRole<'_> {
         PathRole {
@@ -621,10 +650,10 @@ fn self_enrol_the_node_admits_no_listed_capability_the_caps_refuse() {
         }
     }
     for (scope, code) in [
-        // A service the test node does not install, and a capability of a
-        // family that names no item at all.
+        // A service no bundle installs, and a capability of a family that
+        // names no item at all.
         (
-            "ryeos.execute.service.vault/list",
+            "ryeos.execute.service.not-installed/list",
             SELF_ENROLMENT_SCOPE_UNKNOWN,
         ),
         ("ryeos.execute.tool.example", SELF_ENROLMENT_SCOPE_UNKNOWN),
@@ -649,7 +678,6 @@ fn self_enrol_the_node_admits_no_listed_capability_the_caps_refuse() {
     let capabilities = vec!["ryeos.execute.service.vault/list".to_owned()];
     let facts = AdmissionFacts {
         operator_scopes: &operator_scopes,
-        host_class: "local",
     };
     let refusal = record
         .admit(Some(&listed(&capabilities)), &facts, &|_| {

@@ -6,8 +6,13 @@ use crate::service_owner::{NonOwnerRefusal, WhenRecordAbsent};
 const INTERRUPT: &str = "ryeos.act.thread.interrupt";
 const FOLLOWUP: &str = "ryeos.act.thread.followup";
 
+/// An item whose `capability_by_value` list holds the one clause.
 fn item(clause: Value) -> HashMap<String, Value> {
-    HashMap::from([("capability_by_value".to_owned(), clause)])
+    items(json!([clause]))
+}
+
+fn items(list: Value) -> HashMap<String, Value> {
+    HashMap::from([("capability_by_value".to_owned(), list)])
 }
 
 fn submit_clause() -> Value {
@@ -25,9 +30,9 @@ fn submit_clause() -> Value {
 }
 
 fn parsed(clause: Value) -> CapabilityByValue {
-    extract_capability_by_value(&item(clause))
-        .unwrap()
-        .expect("a clause")
+    let mut clauses = extract_capability_by_value(&item(clause)).unwrap();
+    assert_eq!(clauses.len(), 1);
+    clauses.remove(0)
 }
 
 fn refused(clause: Value) -> &'static str {
@@ -38,7 +43,11 @@ fn refused(clause: Value) -> &'static str {
 
 #[test]
 fn an_item_without_the_clause_declares_none() {
-    assert_eq!(extract_capability_by_value(&HashMap::new()).unwrap(), None);
+    assert!(
+        extract_capability_by_value(&HashMap::new())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -227,16 +236,16 @@ fn a_declared_word_names_its_resolver_and_record_field() {
     let mut item = HashMap::new();
     item.insert(
         "capability_by_value".to_owned(),
-        json!({
+        json!([{
             "request_field": "route_id",
             "declared_by": {"resolver": "session_route", "record_field": "chain_root_id"},
             "applies": "always",
             "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup", "must_be_named": false}],
             "other_value": "refused",
             "absent": "refused",
-        }),
+        }]),
     );
-    let clause = extract_capability_by_value(&item).unwrap().unwrap();
+    let clause = extract_capability_by_value(&item).unwrap().remove(0);
     assert_eq!(
         clause.declared_by,
         Some(DeclaredBy {
@@ -261,7 +270,7 @@ fn a_declared_word_names_its_resolver_and_record_field() {
         json!({"resolver": "session_route", "record_field": "chain..root"}),
     ] {
         let mut bad = item.clone();
-        bad.get_mut("capability_by_value").unwrap()["declared_by"] = declared_by.clone();
+        bad.get_mut("capability_by_value").unwrap()[0]["declared_by"] = declared_by.clone();
         assert!(extract_capability_by_value(&bad).is_err(), "{declared_by}");
     }
 }
@@ -308,4 +317,153 @@ fn a_case_that_adds_nothing_carries_no_must_be_named() {
     let mut clause = stop_clause();
     clause["cases"] = json!([{"value": "now", "adds": "nothing", "must_be_named": true}]);
     assert_eq!(refused(clause), "service_capability_clause_invalid");
+}
+
+const REBIND: &str = "ryeos.execute.service.threads/input.rebind";
+
+fn rebind_clause() -> Value {
+    json!({
+        "request_field": "target.rebind",
+        "applies": "always",
+        "present": {"adds": REBIND, "must_be_named": false},
+        "absent": "nothing",
+    })
+}
+
+fn intent_clause() -> Value {
+    json!({
+        "request_field": "intent",
+        "applies": "always",
+        "cases": [{"value": "interrupt", "adds": INTERRUPT, "must_be_named": false}],
+        "other_value": "refused",
+        "absent": FOLLOWUP,
+    })
+}
+
+#[test]
+fn a_present_clause_adds_its_capability_for_any_value_the_field_holds() {
+    let clause = parsed(rebind_clause());
+    // A field that exists counts, whatever it holds: `null`, an empty map, an
+    // empty list and a map naming a binding all add the capability.
+    for value in [Value::Null, json!({}), json!([]), json!({"model": "x"})] {
+        assert_eq!(
+            clause.requires(Some(&value)),
+            &Requires::Capability(Added::plain(REBIND)),
+            "{value}"
+        );
+    }
+    assert_eq!(clause.requires(None), &Requires::Nothing);
+    assert_eq!(clause.named(), Vec::<Added>::new());
+}
+
+#[test]
+fn each_malformed_present_form_is_refused_with_its_own_code() {
+    let with = |key: &str, value: Value| {
+        let mut clause = rebind_clause();
+        clause[key] = value;
+        clause
+    };
+    let without = |key: &str| {
+        let mut clause = rebind_clause();
+        clause.as_object_mut().unwrap().remove(key);
+        clause
+    };
+    let cases = [
+        (
+            with("cases", json!([{"value": "a", "adds": "nothing"}])),
+            "service_capability_clause_present_with_cases",
+        ),
+        (
+            with("other_value", json!("refused")),
+            "service_capability_clause_present_with_cases",
+        ),
+        (
+            with(
+                "declared_by",
+                json!({"resolver": "session_route", "record_field": "chain_root_id"}),
+            ),
+            "service_capability_clause_present_with_cases",
+        ),
+        (
+            with("present", json!(REBIND)),
+            "service_capability_clause_invalid",
+        ),
+        (
+            with(
+                "present",
+                json!({"value": true, "adds": REBIND, "must_be_named": false}),
+            ),
+            "service_capability_clause_invalid",
+        ),
+        (
+            with("present", json!({"adds": "nothing"})),
+            "service_capability_clause_invalid",
+        ),
+        (
+            with("present", json!({"adds": REBIND})),
+            "service_capability_clause_invalid",
+        ),
+        (
+            with("present", json!({"adds": "rebind", "must_be_named": false})),
+            "service_capability_clause_capability_invalid",
+        ),
+        (without("absent"), "service_capability_clause_word_missing"),
+    ];
+    for (clause, code) in cases {
+        assert_eq!(refused(clause.clone()), code, "{clause}");
+    }
+}
+
+#[test]
+fn the_clauses_are_a_non_empty_list_with_one_clause_per_field() {
+    let clauses =
+        extract_capability_by_value(&items(json!([intent_clause(), rebind_clause()]))).unwrap();
+    assert_eq!(
+        clauses
+            .iter()
+            .map(|clause| clause.request_field.as_str())
+            .collect::<Vec<_>>(),
+        ["intent", "target.rebind"]
+    );
+    let code = |list: Value| {
+        extract_capability_by_value(&items(list))
+            .unwrap_err()
+            .code()
+    };
+    // The single-mapping form read before the list is refused, typed, with
+    // the step that fixes it.
+    assert_eq!(
+        code(submit_clause()),
+        "service_capability_clause_list_required"
+    );
+    let old = extract_capability_by_value(&items(submit_clause())).unwrap_err();
+    assert!(old.to_string().contains("re-sign"), "{old}");
+    assert_eq!(code(json!("intent")), "service_capability_clause_invalid");
+    assert_eq!(code(json!([])), "service_capability_clause_list_empty");
+    // Two clauses on the same field are refused, naming the field.
+    let twice =
+        extract_capability_by_value(&items(json!([intent_clause(), intent_clause()]))).unwrap_err();
+    assert_eq!(twice.code(), "service_capability_clause_field_duplicate");
+    assert!(twice.to_string().contains("intent"), "{twice}");
+    let mut present_on_intent = rebind_clause();
+    present_on_intent["request_field"] = json!("intent");
+    assert_eq!(
+        code(json!([intent_clause(), present_on_intent])),
+        "service_capability_clause_field_duplicate"
+    );
+    // At most one clause reads its word from a record.
+    let declared = |field: &str| {
+        json!({
+            "request_field": field,
+            "declared_by": {"resolver": "session_route", "record_field": "chain_root_id"},
+            "applies": "always",
+            "cases": [{"value": "followup", "adds": FOLLOWUP, "must_be_named": false}],
+            "other_value": "refused",
+            "absent": "refused",
+        })
+    };
+    assert_eq!(
+        code(json!([declared("a"), declared("b")])),
+        "service_capability_clause_invalid"
+    );
 }

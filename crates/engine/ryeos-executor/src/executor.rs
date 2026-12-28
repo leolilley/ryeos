@@ -359,6 +359,8 @@ fn select_service_handler_context(
     // The bounds the signed item declares for its handler travel with the
     // context, whichever way the context was chosen.
     let limits = ryeos_app::service_registry::extract_service_limits(metadata)?;
+    let media_types =
+        ryeos_app::service_media_types::extract_service_media_types(metadata, &limits)?;
     let context = match ryeos_app::service_registry::extract_ui_dispatch(metadata)? {
         ryeos_app::service_registry::UiDispatchMode::SessionLocal => local_handler_context
             .ok_or_else(|| {
@@ -392,7 +394,9 @@ fn select_service_handler_context(
             }
         }
     }?;
-    Ok(context.with_service_limits(limits))
+    Ok(context
+        .with_service_limits(limits)
+        .with_service_media_types(media_types))
 }
 
 /// The terminal a durable stop intent commits for any later finalizer. A
@@ -562,10 +566,23 @@ fn disclose_service_result(
                     .map_err(withheld)?;
                 return Err(error);
             }
-            tracing::warn!(
-                error = %format!("{error:#}"),
-                "service failure withheld from a non-operator caller"
-            );
+            // A typed refusal below 500 is the handler's content answer (a
+            // record that is not there, a gate that said no), not a fault of
+            // the node: it is not logged as a failure.
+            if matches!(
+                ryeos_app::handler_error::extract_handler_error(&error),
+                Some(HandlerError::Structured { status, .. }) if status < 500
+            ) {
+                tracing::debug!(
+                    error = %format!("{error:#}"),
+                    "typed refusal withheld from a non-operator caller"
+                );
+            } else {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "service failure withheld from a non-operator caller"
+                );
+            }
             let shown = match ryeos_app::handler_error::extract_handler_error(&error) {
                 Some(HandlerError::NotFound) => anyhow::Error::new(HandlerError::NotFound),
                 // A message that begins with a stable `code:` keeps that

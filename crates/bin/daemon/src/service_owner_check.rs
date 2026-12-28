@@ -41,7 +41,7 @@ pub fn check_service_owner(
     let refused = |refusal: ryeos_app::service_capability_clause::ClauseRefusal| {
         format!("{}: {service_ref}: {refusal}", refusal.code())
     };
-    if let Some(clause) =
+    for clause in
         ryeos_app::service_capability_clause::admitted_capability_by_value(metadata_extra, &owner)
             .map_err(refused)?
     {
@@ -112,6 +112,23 @@ pub fn check_service_limits(
         ));
     }
     Ok(())
+}
+
+/// Refuses a service item whose media-type declaration is not exactly what its
+/// handler reads, typed and naming the field.
+pub fn check_service_media_types(
+    service_ref: &str,
+    metadata_extra: &HashMap<String, Value>,
+    read_by_handler: bool,
+) -> Result<(), String> {
+    let limits = ryeos_app::service_registry::extract_service_limits(metadata_extra)
+        .map_err(|error| format!("service_limit_invalid: {service_ref}: {error:#}"))?;
+    ryeos_app::service_media_types::check_service_media_types(
+        metadata_extra,
+        &limits,
+        read_by_handler,
+    )
+    .map_err(|refusal| format!("{}: {service_ref}: {refusal}", refusal.code()))
 }
 
 /// The service namespaces of every installed bundle, read once at start.
@@ -290,13 +307,13 @@ mod tests {
         let mut item = extra(json!({"record_kind": "thread", "request_field": "thread_id"}));
         item.insert(
             "capability_by_value".to_owned(),
-            json!({
+            json!([{
                 "request_field": "intent",
                 "applies": "record_named",
                 "cases": [{"value": "interrupt", "adds": "ryeos.act.thread.interrupt", "must_be_named": false}],
                 "other_value": "refused",
                 "absent": "nothing",
-            }),
+            }]),
         );
         let message = check_service_owner("service:x/act", &item).unwrap_err();
         assert!(
@@ -306,25 +323,45 @@ mod tests {
     }
 
     #[test]
+    fn a_capability_clause_in_the_old_single_mapping_form_refuses_the_start_naming_the_item() {
+        let mut item = extra(json!({"record_kind": "thread", "request_field": "thread_id"}));
+        item.insert(
+            "capability_by_value".to_owned(),
+            json!({
+                "request_field": "intent",
+                "applies": "always",
+                "cases": [{"value": "interrupt", "adds": "ryeos.act.thread.interrupt", "must_be_named": false}],
+                "other_value": "refused",
+                "absent": "nothing",
+            }),
+        );
+        let message = check_service_owner("service:x/act", &item).unwrap_err();
+        assert!(
+            message.starts_with("service_capability_clause_list_required: service:x/act"),
+            "{message}"
+        );
+    }
+
+    #[test]
     fn a_clause_naming_an_unregistered_resolver_refuses_the_start_naming_the_item() {
         let mut item = extra(json!({"record_kind": "chain", "request_field": "chain_root_id"}));
         item.insert(
             "capability_by_value".to_owned(),
-            json!({
+            json!([{
                 "request_field": "route_id",
                 "declared_by": {"resolver": "no_such_resolver", "record_field": "chain_root_id"},
                 "applies": "always",
                 "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup", "must_be_named": false}],
                 "other_value": "refused",
                 "absent": "refused",
-            }),
+            }]),
         );
         let message = check_service_owner("service:x/route", &item).unwrap_err();
         assert!(
             message.starts_with("service_capability_clause_source_unknown: service:x/route"),
             "{message}"
         );
-        item.get_mut("capability_by_value").unwrap()["declared_by"]["resolver"] =
+        item.get_mut("capability_by_value").unwrap()[0]["declared_by"]["resolver"] =
             json!("session_route");
         check_service_owner("service:x/route", &item).unwrap();
     }

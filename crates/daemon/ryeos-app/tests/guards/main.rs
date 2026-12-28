@@ -7,10 +7,12 @@
 
 mod app_state_tasks_guard;
 mod daemon_root_from_environment_guard;
+mod host_id_map_tool_record_guard;
 mod kind_level_act_reads_guard;
 mod launch_backend_kind_guard;
 mod narrowed_context_guard;
 mod node_secret_readers_guard;
+mod queued_act_delivery_guard;
 mod recording_depth_writer_guard;
 mod registered_project_outcome_guard;
 mod root_fresh_act_guard;

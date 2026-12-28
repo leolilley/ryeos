@@ -683,6 +683,9 @@ impl DaemonSelectedComposition {
                     .get::<ryeos_scheduler_service::SchedulerService>()
             });
             if let Some(service) = service {
+                if let Some(app) = self.app_state_custody.as_ref() {
+                    ryeosd::scheduler_impl::require_no_live_dispatch(app)?;
+                }
                 service.close_after_shutdown_drain()?;
             }
             self.retain_scheduler_terminals_after_close()?;
@@ -3752,6 +3755,14 @@ fn check_service_catalog_entry(
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
+    if let Err(message) = ryeosd::service_owner_check::check_service_media_types(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+        ryeos_api::handlers::reads_media_types(desc.service_ref),
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
     if let Err(message) = namespaces.check_item(
         desc.service_ref,
         &verified.resolved.source_path,
@@ -6367,7 +6378,8 @@ async fn run(
                     .extensions
                     .get::<ryeos_scheduler_service::SchedulerService>();
                 let close_result = match &scheduler_service {
-                    Some(service) => service.close_after_shutdown_drain(),
+                    Some(service) => ryeosd::scheduler_impl::require_no_live_dispatch(&state)
+                        .and_then(|()| service.close_after_shutdown_drain()),
                     None if composition.has_scheduler_custody() => Err(anyhow::anyhow!(
                         "selected scheduler database has no retained service close owner"
                     )),
@@ -8429,6 +8441,10 @@ fn kill_and_prove_group_dead(identity: &process::ExecutionProcessIdentity) -> bo
 }
 
 async fn drain_running_threads(state: &AppState, latch: &DrainLatch) -> DrainOutcome {
+    tracing::info!(
+        live = %state.state_tasks.live_label_summary(16),
+        "state tasks live as the drain begins"
+    );
     let mut mode = latch.mode();
     let mut deferred = DeferredRows::default();
     // Serialize shutdown against every future UDS/internal attachment. An
@@ -11651,6 +11667,7 @@ mod node_capability_report_reader_tests {
             capacity: Default::default(),
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            active_bundle_set: None,
             secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         report

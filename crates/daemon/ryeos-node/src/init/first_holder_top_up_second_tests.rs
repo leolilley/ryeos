@@ -75,6 +75,7 @@ fn ceremony(
                 .with_custody(ryeos_node_runtime::condition::KeyCustody::HardwareStore)
         }),
         holders: Vec::new(),
+        node_name: None,
         confirm_first_holder_scope_additions: confirm.map(str::to_owned),
     }
 }
@@ -219,27 +220,130 @@ fn an_unreadable_operator_genesis_is_refused_typed_and_nothing_is_written() {
     assert_eq!(tree(&node.root), before);
 }
 
-#[test]
-fn a_second_holders_key_over_a_node_whose_operator_key_is_off_its_volume_is_refused_and_writes_nothing()
- {
-    let keys = tempfile::tempdir().unwrap();
-    let (private, _key, second) = second_holder(keys.path());
-    let node = set_up_naming(vec![named(keys.path(), &keys.path().join("probe"))]);
-    let scope = a_table_scope(false);
-    node.without_for(&second, &scope);
-    // The node's operator key was supplied at its first run and is not kept
-    // on its volume: no run of init may go on without it, a top-up included.
+/// A node naming a second holder whose grant lacks a table capability, with
+/// the node's operator key supplied at its first run and not on its volume.
+fn off_volume_node(keys: &Path) -> (super::tests::SetUp, PathBuf, String) {
+    let (private, _key, second) = second_holder(keys);
+    let node = set_up_naming(vec![named(keys, &keys.join("probe"))]);
+    node.without_for(&second, &a_table_scope(false));
     let runtime = ryeos_engine::roots::RuntimeRoot::new(node.root.clone());
     std::fs::remove_file(runtime.operator_signing_key_path()).unwrap();
+    (node, private, second)
+}
+
+#[test]
+fn a_second_holders_confirmed_init_over_a_node_whose_operator_key_is_off_its_volume_changes_its_grant_and_the_log_and_nothing_else()
+ {
+    let keys = tempfile::tempdir().unwrap();
+    let (node, private, second) = off_volume_node(keys.path());
+    let opts = set_up_options(&node.root);
+    let again = |confirm: Option<&str>| {
+        super::super::run_init_with_operator_ceremony(
+            &opts,
+            ceremony(Some((private.as_path(), node.root.as_path())), confirm),
+            |_| Ok(()),
+        )
+    };
+    let before = tree(&node.root);
+    // A run without the confirmation lists the additions and writes nothing.
+    let bare = again(None).expect("a bare run with the second key");
+    let shown = bare.first_holder_scope_additions.expect("a list");
+    assert!(!shown.applied);
+    assert_eq!(shown.holder, second);
+    assert_eq!(bare.user_key_fingerprint, node.holder);
+    assert!(bare.bundles_installed.is_empty());
+    assert_eq!(tree(&node.root), before);
+
+    let report = again(Some(&shown.confirmation)).expect("the confirmed top-up");
+    assert!(
+        report
+            .first_holder_scope_additions
+            .expect("applied")
+            .applied
+    );
+    assert_eq!(report.user_key_fingerprint, node.holder);
+    assert_eq!(report.operator_key, "supplied");
+    let after = tree(&node.root);
+    let grants = crate::offline_operation::authorized_keys_dir(&node.root);
+    let grant = grants.join(format!("{second}.toml"));
+    let log = ryeos_node_runtime::authority_log::authority_log_dir(&node.root);
+    let moved = changed(&before, &after);
+    for path in &moved {
+        assert!(
+            *path == grant || path.starts_with(&log),
+            "{} changed",
+            path.display()
+        );
+    }
+    assert!(moved.contains(&grant));
+    assert!(moved.iter().any(|path| path.starts_with(&log)));
+    // The operator key stays off the volume: none is made by the run.
+    let runtime = ryeos_engine::roots::RuntimeRoot::new(node.root.clone());
+    assert!(!runtime.operator_signing_key_path().exists());
+    // Nothing is left to add, and the first holder's grant is the file it was.
+    let first_grant = grants.join(format!("{}.toml", node.holder));
+    assert_eq!(before.get(&first_grant), after.get(&first_grant));
+    let again_bare = again(None).expect("a bare run after the top-up");
+    assert!(again_bare.first_holder_scope_additions.is_none());
+}
+
+#[test]
+fn over_a_node_whose_operator_key_is_off_its_volume_a_key_with_no_grant_is_refused_and_nothing_is_written()
+ {
+    let keys = tempfile::tempdir().unwrap();
+    let (node, _private, _second) = off_volume_node(keys.path());
+    let strangers = tempfile::tempdir().unwrap();
+    let (stranger, _key, _) = second_holder(strangers.path());
     let before = tree(&node.root);
     let error = super::super::run_init_with_operator_ceremony(
         &set_up_options(&node.root),
-        ceremony(Some((private.as_path(), node.root.as_path())), None),
+        ceremony(Some((stranger.as_path(), node.root.as_path())), None),
+        |_| Ok(()),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("first_holder_key_unavailable"),
+        "{error:#}"
+    );
+    assert_eq!(tree(&node.root), before);
+}
+
+#[test]
+fn over_a_node_whose_operator_key_is_off_its_volume_an_init_with_no_key_is_still_refused_and_writes_nothing()
+ {
+    let keys = tempfile::tempdir().unwrap();
+    let (node, _private, _second) = off_volume_node(keys.path());
+    let before = tree(&node.root);
+    let error = super::super::run_init_with_operator_ceremony(
+        &set_up_options(&node.root),
+        ceremony(None, None),
         |_| Ok(()),
     )
     .unwrap_err();
     assert!(
         format!("{error:#}").contains("operator_key_required"),
+        "{error:#}"
+    );
+    assert_eq!(tree(&node.root), before);
+}
+
+#[test]
+fn over_a_node_whose_operator_key_is_off_its_volume_a_wrong_confirmation_is_refused_and_writes_nothing()
+ {
+    let keys = tempfile::tempdir().unwrap();
+    let (node, private, _second) = off_volume_node(keys.path());
+    let before = tree(&node.root);
+    let error = super::super::run_init_with_operator_ceremony(
+        &set_up_options(&node.root),
+        ceremony(
+            Some((private.as_path(), node.root.as_path())),
+            Some("not-the-digest"),
+        ),
+        |_| Ok(()),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("top_up_confirmation_mismatch"),
         "{error:#}"
     );
     assert_eq!(tree(&node.root), before);

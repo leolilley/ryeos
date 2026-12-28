@@ -4796,7 +4796,7 @@ async fn prepare_managed_launch_authority_in_mode(
             metadata_template.is_some(),
         )
         .map_err(BuildAndLaunchError::Internal)?;
-        ryeos_app::state_store::require_operator_rebindable(source, names).map_err(|error| {
+        ryeos_app::state_store::require_rebindable(source, names).map_err(|error| {
             BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
                 &format!("{error:#}"),
@@ -6696,15 +6696,13 @@ fn seal_rebound_launch_metadata(
                 "operator rebind successor produced no admitted launch capsule"
             ))
         })?;
-    ryeos_app::state_store::require_operator_rebindable(source_capsule, names).map_err(
-        |error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
-                super::launch_rebind::REBIND_NOT_PERMITTED,
-                &format!("{error:#}"),
-                names,
-            ))
-        },
-    )?;
+    ryeos_app::state_store::require_rebindable(source_capsule, names).map_err(|error| {
+        BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
+            super::launch_rebind::REBIND_NOT_PERMITTED,
+            &format!("{error:#}"),
+            names,
+        ))
+    })?;
     if !source_capsule
         .same_rebound_continuation_admission(&successor_capsule, names)
         .map_err(BuildAndLaunchError::Internal)?
@@ -10807,7 +10805,7 @@ pub async fn prepare_operator_rebind_successor_launch(
         .admitted_launch_capsule(source_thread_id)?
         .ok_or_else(|| anyhow::anyhow!("source {source_thread_id} has no admitted launch capsule"))
         .map_err(rebind_refused(super::launch_rebind::REBIND_NOT_PERMITTED))?;
-    ryeos_app::state_store::require_operator_rebindable(&source_capsule, names)
+    ryeos_app::state_store::require_rebindable(&source_capsule, names)
         .map_err(rebind_refused(super::launch_rebind::REBIND_NOT_PERMITTED))?;
     // The seed comes from the runtime database's working copy. It must still
     // describe the capsule the state store rooted, or nothing is derived from
@@ -13122,15 +13120,36 @@ async fn launch_follow_child_with_claim(
     // authority, envelope and managed-runtime launch across its awaits; it
     // lives on the heap so building it inside a runtime worker never costs
     // that worker's stack.
-    let result = Box::pin(launch_claimed_follow_child(
-        &state,
-        thread,
-        provenance_override,
-        parent_context,
-        launch_handoff,
-        prepared_child,
-    ))
-    .await;
+    #[cfg(feature = "test-support")]
+    let planted_refusal = super::fault_injection::take(super::fault_injection::Site::FollowLaunch)
+        .is_some()
+        .then(|| {
+            BuildAndLaunchError::LaunchPreparation(Box::new(
+                DispatchError::LaunchPreparationFailed {
+                    code: "follow_launch_planted_refusal".to_owned(),
+                    message: "a test seam refused this follow child's launch".to_owned(),
+                    classification: "configuration".to_owned(),
+                    binding: None,
+                    details: Box::new(std::collections::BTreeMap::new()),
+                },
+            ))
+        });
+    #[cfg(not(feature = "test-support"))]
+    let planted_refusal: Option<BuildAndLaunchError> = None;
+    let result = match planted_refusal {
+        Some(refusal) => Err(refusal),
+        None => {
+            Box::pin(launch_claimed_follow_child(
+                &state,
+                thread,
+                provenance_override,
+                parent_context,
+                launch_handoff,
+                prepared_child,
+            ))
+            .await
+        }
+    };
 
     match result {
         Ok(native) => Ok(SuccessorLaunchOutcome::Launched(native)),
@@ -13168,13 +13187,16 @@ fn settle_claimed_launch_failure(
     if error.node_report_unreadable() {
         return error;
     }
-    match finalize_failed_and_kick_follow(
-        state,
-        thread_id,
-        chain_root_id,
-        launch_owner,
-        json!({ "error": error.to_string() }),
-    ) {
+    // A launch refused while it was being prepared leaves the typed failure
+    // a claimed root's refusal leaves (`launch_refusal_failure`), so a
+    // waiting follow parent reads the refusal's own code from its child.
+    let stored = match &error {
+        BuildAndLaunchError::LaunchPreparation(dispatch_error) => {
+            launch_refusal_failure(thread_id, dispatch_error.as_ref())
+        }
+        _ => json!({ "error": error.to_string() }),
+    };
+    match finalize_failed_and_kick_follow(state, thread_id, chain_root_id, launch_owner, stored) {
         Ok(()) => error,
         Err(cleanup_error) => BuildAndLaunchError::Internal(anyhow::anyhow!(
             "{launch} failed: {error}; terminal cleanup also failed: {cleanup_error}"

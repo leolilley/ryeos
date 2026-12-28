@@ -17,6 +17,22 @@ use ryeos_runtime::CommandDef;
 /// The lifecycle handlers, by the names their items give.
 pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
     BootstrapHandler {
+        name: crate::help_screens::HELP_HANDLER,
+        run: |command, tail, context, console| {
+            crate::help_screens::run_item(command, tail, context, console)
+        },
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: crate::help_screens::COMMANDS_HANDLER,
+        run: |command, tail, context, console| {
+            crate::help_screens::run_item(command, tail, context, console)
+        },
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
         name: "lifecycle_init",
         run: run_init_item,
         install_publisher_only: true,
@@ -211,6 +227,12 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
     BootstrapHandler {
         name: "lifecycle_node_sign_edit",
         run: super::maintenance_items::run_node_sign_edit_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_rename",
+        run: super::maintenance_items::run_node_rename_item,
         install_publisher_only: true,
         check_settings: check_no_settings,
     },

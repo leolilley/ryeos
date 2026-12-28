@@ -16,8 +16,10 @@ pub enum AuthorizedKeyRevokeError {
          exactly"
     )]
     NotFound { fingerprint: String },
-    #[error("only the principal that granted {fingerprint} or the node operator may revoke it")]
-    NotGranterOrOperator { fingerprint: String },
+    #[error(
+        "only the principal that granted {fingerprint}, or a holder of `ryeos.key.revoke` at scope any, may revoke it"
+    )]
+    NotGranterOrHolder { fingerprint: String },
     #[error(
         "the configured operator's grant is revoked only offline: stop the node and run \
          `ryeos node authorization revoke --fingerprint <fingerprint> --reason <reason>`"
@@ -32,7 +34,7 @@ impl AuthorizedKeyRevokeError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound { .. } => "grant_not_found",
-            Self::NotGranterOrOperator { .. } => "grant_revocation_not_permitted",
+            Self::NotGranterOrHolder { .. } => "grant_revocation_not_permitted",
             Self::OperatorGrantIsOfflineOnly => "grant_is_operator",
             Self::BadReason => "grant_revocation_reason_invalid",
         }
@@ -178,7 +180,7 @@ pub fn plan_revocation_cascade(
             let GrantFileState::Current(grant) = &entry.state else {
                 continue;
             };
-            if !grant.was_granted_by(&granter)
+            if !(grant.was_granted_by(&granter) || grant.was_enrolled_under(&granter))
                 || protected.contains(&grant.fingerprint)
                 || planned
                     .iter()

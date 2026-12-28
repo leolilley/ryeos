@@ -1513,6 +1513,7 @@ pub async fn reconcile_active_threads_after_latched_stop(
     }
     mirror_process_quarantine_report(state);
     mirror_detached_birth_refusal_report(state);
+    record_host_id_map_tools(state);
     report
 }
 
@@ -1561,6 +1562,25 @@ pub(crate) fn mirror_restart_skipped_report(
         tracing::warn!(
             error = %format!("{error:#}"),
             "failed to mirror the restart skipped report for node doctor"
+        );
+    }
+}
+
+/// Record the digests of the host's setuid id-mapping tools for `ryeos node
+/// doctor`, once per start. Best effort and never a launch condition: the
+/// tools are the host's, and a change is only shown.
+pub(crate) fn record_host_id_map_tools(state: &AppState) {
+    let paths: Vec<&std::path::Path> = lillux::host_id_map_tools::ID_MAP_TOOL_PATHS
+        .iter()
+        .map(std::path::Path::new)
+        .collect();
+    if let Err(error) = ryeos_app::host_id_map_tool_record::write_record(
+        &state.config.runtime_root().state(),
+        &paths,
+    ) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "failed to record the host id-map tool digests for node doctor"
         );
     }
 }
@@ -1832,6 +1852,20 @@ async fn reconcile_active_threads_inner(
     let mut running_threads = state
         .state_store
         .list_threads_by_status(&["created", "running"])?;
+    if mode == ActiveReconcileMode::Startup {
+        // The staging of queued acts is in memory, so an act queued on a thread
+        // that was running when the node stopped has none left: each gets its
+        // one `act_queue_lost` outcome now, and none is delivered.
+        for thread in &running_threads {
+            if let Err(error) = ryeos_app::queued_acts::close_unjudged(
+                &state.state_store,
+                &thread.chain_root_id,
+                &thread.thread_id,
+            ) {
+                tracing::warn!(thread_id = %thread.thread_id, %error, "could not close the queued acts of a thread left running");
+            }
+        }
+    }
     let active_thread_ids = running_threads
         .iter()
         .filter(|thread| {

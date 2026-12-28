@@ -811,3 +811,70 @@ fn the_grants_directory_is_the_one_the_layout_builds_relative_to_an_app_root() {
     assert_eq!(root.join(&relative), built);
     assert!(relative.is_relative());
 }
+
+#[test]
+fn a_rotation_ends_the_retired_grant_and_keeps_the_new_one_findable() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:old", 2, Some(1)),
+    );
+    let directory = super::grant_keep::grants_dir();
+    let file = |name: &str, change: &str, before: Option<u64>, after: Option<u64>| {
+        serde_json::json!({
+            "file": directory.join(format!("{name}.toml")),
+            "change": change,
+            "before": before.map(digest),
+            "after": after.map(digest),
+        })
+    };
+    // A rotation removes the old key's grant file and puts the new key's.
+    append(
+        &node,
+        &mut log,
+        20,
+        crate::act_applier::ROTATE_KIND,
+        Body {
+            actor: identity(1),
+            subject: Some(identity(2)),
+            act: serde_json::json!({
+                "retired": "fp:old",
+                "issued": "fp:new",
+                "files": [file("old", "remove", Some(1), None), file("new", "put", None, Some(2))],
+            }),
+            before: None,
+            after: Some(digest(2)),
+        },
+    );
+    append(&node, &mut log, 6_000, "policy_change", act(1, None, 91));
+    trim_at(&node, &mut log, 100, 1_000, 7_000);
+    assert_eq!(found(&log, 1), None);
+    assert!(found(&log, 2).is_some());
+}
+
+#[test]
+fn a_policy_generation_is_found_by_the_entry_whose_act_names_it() {
+    let node = node();
+    let mut log = node.open(10);
+    let change = |generation: &str| Body {
+        actor: identity(1),
+        subject: None,
+        act: serde_json::json!({"change": "offline", "generation": generation}),
+        before: None,
+        // The file a policy change writes is the policies tree, so its
+        // digest is not the generation's.
+        after: Some(digest(7)),
+    };
+    append(&node, &mut log, 10, "policy_change", change("sha256:g1"));
+    append(&node, &mut log, 20, "policy_change", change("sha256:g2"));
+    let first = log.policy_position("sha256:g1").expect("g1 is written");
+    let second = log.policy_position("sha256:g2").expect("g2 is written");
+    assert!(first.0 < second.0);
+    assert_eq!(first.1, log.entries()[0].envelope.hash().unwrap());
+    // A generation no entry wrote has no position.
+    assert_eq!(log.policy_position("sha256:init"), None);
+}

@@ -27,8 +27,23 @@ pub fn edit_public_routes(
     set: &[(&str, Option<u64>, u32)],
     remove: &[&str],
 ) -> anyhow::Result<()> {
-    let path = section_path(state_path);
-    let text = std::fs::read_to_string(&path)?;
+    let body = edited_public_routes_body(state_path, set, remove)?;
+    std::fs::write(
+        section_path(state_path),
+        lillux::signature::sign_content(&body, node, "#", None),
+    )?;
+    Ok(())
+}
+
+/// The `public_routes` section as [`edit_public_routes`] would leave it,
+/// unsigned and not written: the body of a policy-apply request that makes
+/// the same edit.
+pub fn edited_public_routes_body(
+    state_path: &Path,
+    set: &[(&str, Option<u64>, u32)],
+    remove: &[&str],
+) -> anyhow::Result<String> {
+    let text = std::fs::read_to_string(section_path(state_path))?;
     let mut section: Value = serde_yaml::from_str(&unsigned(&text))?;
     let routes = section["routes"]
         .as_object_mut()
@@ -42,11 +57,7 @@ pub fn edit_public_routes(
             json!({ "daily_bytes": daily_bytes, "concurrent_max": concurrent_max }),
         );
     }
-    std::fs::write(
-        path,
-        lillux::signature::sign_content(&serde_yaml::to_string(&section)?, node, "#", None),
-    )?;
-    Ok(())
+    Ok(serde_yaml::to_string(&section)?)
 }
 
 /// The ids of the `auth: none` routes planted under `routes_dir`.

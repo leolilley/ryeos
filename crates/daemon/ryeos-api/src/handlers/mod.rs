@@ -15,12 +15,14 @@ use crate::registry::ServiceDescriptor;
 pub mod accounting_summary;
 pub mod admission_attestations_for_subject;
 pub mod admission_claim;
+mod admission_claim_act;
 pub mod admission_status;
 pub mod admission_submit;
 pub mod admission_token;
 pub mod authority_log_read;
 pub mod authorize_client;
 pub mod authorize_key;
+pub mod blob_diff;
 pub mod blob_read;
 pub mod bundle_catalog;
 pub mod bundle_catalog_publish;
@@ -151,6 +153,7 @@ pub mod remote_worker_workflows;
 pub mod renew_key;
 pub mod revisions;
 pub mod revoke_key;
+mod revoke_pass;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_deregister;
 #[cfg(feature = "scheduling")]
@@ -172,6 +175,7 @@ pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub mod self_enrol;
+mod self_enrol_act;
 mod self_enrol_open;
 pub(crate) mod service_bounds;
 pub(crate) mod stage_lane;
@@ -198,6 +202,7 @@ pub mod threads_tree;
 pub mod tool_env_check;
 pub mod trace_branch;
 pub mod trace_inspect;
+pub mod tree_diff;
 pub mod tree_list;
 pub mod trust_list;
 pub mod usage_summary;
@@ -232,6 +237,8 @@ const DECLARED_LIMITS: &[(&str, &[&str])] = &[
         models_set_routing::LIMITS,
     ),
     (tree_list::DESCRIPTOR.service_ref, tree_list::LIMITS),
+    (tree_diff::DESCRIPTOR.service_ref, tree_diff::LIMITS),
+    (blob_diff::DESCRIPTOR.service_ref, blob_diff::LIMITS),
     (blob_read::DESCRIPTOR.service_ref, blob_read::LIMITS),
     #[cfg(feature = "scheduling")]
     (
@@ -246,6 +253,16 @@ pub fn declared_limits(service_ref: &str) -> &'static [&'static str] {
         .iter()
         .find(|(declared, _)| *declared == service_ref)
         .map_or(&[], |(_, limits)| limits)
+}
+
+/// The services whose handler labels what it returns with the media types its
+/// signed item declares.
+const READS_MEDIA_TYPES: &[&str] = &[blob_read::DESCRIPTOR.service_ref];
+
+/// Whether the handler of `service_ref` reads `media_types` and
+/// `default_media_type` from its signed item.
+pub fn reads_media_types(service_ref: &str) -> bool {
+    READS_MEDIA_TYPES.contains(&service_ref)
 }
 
 pub const ALL: &[ServiceDescriptor] = &[
@@ -274,7 +291,9 @@ pub const ALL: &[ServiceDescriptor] = &[
     objects_put::DESCRIPTOR,
     objects_get::DESCRIPTOR,
     tree_list::DESCRIPTOR,
+    tree_diff::DESCRIPTOR,
     blob_read::DESCRIPTOR,
+    blob_diff::DESCRIPTOR,
     objects_get::ANY_DESCRIPTOR,
     objects_stage_chunk::DESCRIPTOR,
     objects_closure_describe::DESCRIPTOR,

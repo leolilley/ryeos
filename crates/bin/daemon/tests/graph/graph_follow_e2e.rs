@@ -1377,7 +1377,9 @@ async fn graph_follow_live_input_records_service_under_the_callers_exact_project
             |bundle_root| plant_mock_provider(bundle_root, &mock_url, &fixture.publisher),
         )?;
         plant_vault_with_zen_key(state_path)?;
-        Ok(())
+        // The caller's grant is in the authority log, as a first run leaves
+        // it: a live input pins the grant it is admitted on.
+        common::fast_fixture::log_genesis_for_holders(state_path, &[&fixture.user])
     };
     let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
         cmd.env(

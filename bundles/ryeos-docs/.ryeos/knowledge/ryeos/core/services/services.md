@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-23T21:50:02Z:5cdb210b44ca930064729ed6e3cb09713c0b49777e65bd42d3f84e8d13853d1f:ed25519.7xYsCP06246ZmBxrBrK2U+2z6K9SsBRkT7hlSGC4r/IbhrxD8mMqGt+fND92WDhzgb+YTiu6ZRA5eX81Y4tCAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:19:06Z:e7113cae202a5046c28b34dd840d998e4c836264918ec03af9ba1ba80c75478e:ed25519.RTi/lS/cRr2VVjGmERI4E/HuXwvFMfNxhdDOeUUnjRI/0I/96o7hKxViGYdeCppBDVSllzagzy95RFhSdiZzBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -119,11 +119,11 @@ scopes = ["ryeos.execute.service.threads/list"]
 expires_at_unix = 1767225600
 class = "remote_principal"        # local_client | remote_node | remote_principal
 origin_site_id = "site:home"      # remote_principal only
-grant_lifetime_secs = 86400       # optional; bounded by the authorization policy
+grant_lifetime_secs = 86400       # optional; bounded by the token role's lifetime_secs
 ```
 
 The minted grant takes the token's class and origin site, the claim's scopes,
-and an expiry bounded by the node's signed authorization policy. Its
+and an expiry bounded by the token role's `lifetime_secs`. Its
 `authorized_by` is the claimant and the digest of its signed claim, and its
 `[issued]` table is of kind `admission` with `evidence` naming the token. Tokens are a stored format with no reader for
 older versions: a token of any other version is refused with
@@ -178,6 +178,8 @@ wrong origin site, or without a valid co-signature is refused with
 | `objects/closure/describe` | `objects.closure.describe` | `ryeos.execute.service.objects/closure/describe` |
 | `tree/list` | `tree.list` | `ryeos.execute.service.tree/list` |
 | `blob/read` | `blob.read` | `ryeos.execute.service.blob/read` |
+| `tree/diff` | `tree.diff` | `ryeos.execute.service.tree/diff` |
+| `blob/diff` | `blob.diff` | `ryeos.execute.service.blob/diff` |
 
 Object services read and write the node CAS. Reads (`has`, `get`, closure)
 name a typed root and serve only what that root reaches; `objects/get-any` is
@@ -185,7 +187,15 @@ the operator-only unscoped read. `tree/list` and `blob/read` read the caller's
 own project head by path instead of by hash: `tree/list` answers one directory
 of the captured tree (truncated past the item's `max_items`), and `blob/read`
 answers one file's bytes (refused past the item's `max_result_bytes`, with the
-size and the limit named). Remote push/pull, pushed HEAD execution, and
+size and the limit named). `tree/diff` and `blob/diff` compare two project
+snapshots, each side a typed root and optionally a snapshot digest that root
+reaches (a run's `thread_result`, a worker's `placement`, or a `project_head`
+alone for its head): `tree/diff` lists the paths added, removed and changed
+(a change of mode alone counts; a rename is a removed and an added path),
+stopping at the item's `max_items`; `blob/diff` answers the line hunks of one
+file, bounded by the item's `max_blob_bytes`, `max_diff_edits` and `max_hunks`.
+A digest the side's root does not reach is refused with the root scope code
+and the `side` that named it. Remote push/pull, pushed HEAD execution, and
 remote bundle install all depend on these services.
 Object fetch flows fail closed when requested hashes are missing.
 

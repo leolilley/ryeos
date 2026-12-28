@@ -5,8 +5,8 @@
 //! Each parent graph declares only the capability to run itself. One follows
 //! the stub rig's probe directive; the other calls a project tool inline.
 //! Neither child runs (the provider stub sees no request). The inline
-//! parent reads the refusal on its `on_error` branch; a refused follow ends the
-//! parent's own thread, failed with the code. These need the bundle bins, so
+//! parent reads the refusal on its `on_error` branch, and so does the follow
+//! parent. These need the bundle bins, so
 //! run them with a bundle state that matches the branch.
 
 use crate::stub_rig;
@@ -115,10 +115,9 @@ fn nodes_started(events: &[(String, String, Value)]) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_followed_child_the_parent_cannot_execute_is_refused_with_missing_cap() {
     let (rig, events, text) = run("directive:probe/run", true, None).await;
-    // A refused follow ends the parent's own thread, failed with the code, and
-    // its `on_error` branch does not run. This pins today's behaviour, until a
-    // refused follow resumes its parent with the typed failure.
-    assert_eq!(nodes_started(&events), ["call"], "{events:#?}");
+    // A refused follow is the follow step's failure, as a refused inline call
+    // is: the parent's `on_error` branch runs with the code.
+    assert_eq!(nodes_started(&events), ["call", "recover"], "{events:#?}");
     assert!(text.contains("missing_cap"), "{text}");
     assert!(text.contains("ryeos.execute.directive.probe/run"), "{text}");
     assert_eq!(rig.stub.requests().await.len(), 0);

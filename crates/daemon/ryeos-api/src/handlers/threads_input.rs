@@ -234,40 +234,23 @@ fn authorize_execution_refs(
     ctx: &HandlerContext,
     state: &AppState,
 ) -> Result<(), HandlerError> {
-    authorize_execution_refs_for(
-        item_ref,
-        ref_bindings,
-        &ctx.grant_at_gate(),
-        &state.authorizer,
-    )
-}
-
-/// Each ref the input launches needs its execute capability, judged by the
-/// one check at the new thread the launch makes for the caller's identity.
-fn authorize_execution_refs_for(
-    item_ref: &str,
-    ref_bindings: &BTreeMap<String, String>,
-    grant: &ryeos_runtime::grant_check::CallerGrant,
-    authorizer: &ryeos_runtime::authorizer::Authorizer,
-) -> Result<(), HandlerError> {
     ryeos_executor::execution::launch_preparation::validate_ref_bindings(ref_bindings)
         .map_err(dispatch_error)?;
+    let grant = ctx.grant_at_gate();
+    // Each ref the input launches needs its execute capability, judged by the
+    // one check at the new thread the launch makes for the caller's identity.
     for (label, value) in std::iter::once(("item_ref", item_ref)).chain(
         ref_bindings
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str())),
     ) {
-        let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(value)
-            .map_err(|error| HandlerError::BadRequest(format!("invalid {label}: {error}")))?;
-        let required = ryeos_runtime::authorizer::canonical_cap(
-            &canonical.kind,
-            &canonical.bare_id,
-            "execute",
-        );
-        let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-        let target = ryeos_runtime::grant_check::Target::caller_owned(Some(grant));
-        authorizer.check(grant, &policy, &target).map_err(|_| {
-            HandlerError::Forbidden(format!("missing required capability: {required}"))
+        ryeos_app::execute_ref::require_execute_ref(state, &grant, value).map_err(|refusal| {
+            match refusal {
+                ryeos_app::execute_ref::ExecuteRefRefusal::Invalid(error) => {
+                    HandlerError::BadRequest(format!("invalid {label}: {error}"))
+                }
+                missing => HandlerError::Forbidden(missing.to_string()),
+            }
         })?;
     }
     Ok(())
@@ -626,6 +609,23 @@ fn admit_fresh_launch(
     })
 }
 
+/// An act that was recorded but never staged gets its one outcome at once.
+fn refuse_unstaged(
+    state: &AppState,
+    detail: &ryeos_app::state_store::ThreadDetail,
+    queued_chain_seq: i64,
+    code: &str,
+) -> Result<(), HandlerError> {
+    ryeos_app::queued_acts::refuse_unstaged(
+        state,
+        &detail.chain_root_id,
+        &detail.thread_id,
+        queued_chain_seq,
+        code,
+    )
+    .map_err(|error| HandlerError::Internal(format!("close the queued act: {error:#}")))
+}
+
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
@@ -778,7 +778,6 @@ pub async fn handle(
             super::models_options::judge_requested_rebind(
                 super::models_options::declared_continuation_rebinds(&state, &thread_id)?.as_ref(),
                 rebind.keys().map(String::as_str),
-                ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator(),
             )?;
         }
         validate_rebind_request(&rebind)?;
@@ -835,12 +834,38 @@ pub async fn handle(
             // the runtime next polls), then — for an interrupt — nudge the
             // runtime to cut its current cognition.
             FollowUpDecision::Live => {
-                let pending = match state
-                    .live_input
-                    .enqueue(&detail.thread_id, operator_input.clone())
-                {
+                // The act's durable record comes first: who acted, the act and
+                // the grant it was admitted on. It is judged again when the
+                // runtime reaches the boundary that takes it.
+                let act = if is_interrupt {
+                    ryeos_app::queued_acts::QueuedActKind::Interrupt
+                } else {
+                    ryeos_app::queued_acts::QueuedActKind::Followup
+                };
+                let queued_chain_seq = ryeos_app::queued_acts::record_queued(
+                    &state,
+                    &detail.chain_root_id,
+                    &detail.thread_id,
+                    &ctx.fingerprint,
+                    act,
+                )
+                .map_err(|error| match error.downcast::<HandlerError>() {
+                    // A refusal the record named (an unrecorded grant, an
+                    // unreadable log) is the answer, not a fault.
+                    Ok(refusal) => refusal,
+                    Err(error) => {
+                        HandlerError::Internal(format!("record the queued act: {error:#}"))
+                    }
+                })?;
+                let pending = match state.live_input.enqueue(
+                    &detail.thread_id,
+                    operator_input
+                        .clone()
+                        .with_queued_chain_seq(queued_chain_seq),
+                ) {
                     EnqueueOutcome::Accepted { pending } => pending,
                     EnqueueOutcome::Full { pending } => {
+                        refuse_unstaged(&state, &detail, queued_chain_seq, "act_queue_full")?;
                         return Ok(json!({
                             "thread_id": Value::Null,
                             "delivery": "refused",
@@ -853,6 +878,7 @@ pub async fn handle(
                         }));
                     }
                     EnqueueOutcome::Closed => {
+                        refuse_unstaged(&state, &detail, queued_chain_seq, "act_queue_closed")?;
                         // Finalized between the status read and the enqueue.
                         // The live window closed; resubmitting takes the
                         // settled continuation path.
@@ -868,6 +894,7 @@ pub async fn handle(
                         }));
                     }
                     EnqueueOutcome::TooLarge { bytes, max } => {
+                        refuse_unstaged(&state, &detail, queued_chain_seq, "act_too_large")?;
                         return Err(HandlerError::BadRequest(format!(
                             "operator input is {bytes} serialized bytes; maximum is {max}"
                         )));
@@ -1556,39 +1583,6 @@ mod tests {
             rebind_report(&requested, RebindOutcome::Conflict),
             Some(json!({"applied": false, "reason": "conflict"}))
         );
-    }
-
-    #[test]
-    fn a_rebound_binding_needs_the_execute_capability_on_the_new_ref() {
-        let authorizer = ryeos_runtime::authorizer::Authorizer::new();
-        let rebind = BTreeMap::from([(
-            "model".to_string(),
-            "directive:test/models/second".to_string(),
-        )]);
-        let item = "directive:test/item";
-        let item_cap = "ryeos.execute.directive.test/item".to_string();
-
-        let only_item =
-            ryeos_runtime::grant_check::CallerGrant::at_gate(None, std::slice::from_ref(&item_cap));
-        let error = authorize_execution_refs_for(item, &rebind, &only_item, &authorizer)
-            .expect_err("the caller cannot execute the new binding");
-        match error {
-            HandlerError::Forbidden(message) => assert!(
-                message.contains("ryeos.execute.directive.test/models/second"),
-                "{message}"
-            ),
-            other => panic!("expected a forbidden refusal, got {other:?}"),
-        }
-
-        let both = ryeos_runtime::grant_check::CallerGrant::at_gate(
-            None,
-            &[
-                item_cap,
-                "ryeos.execute.directive.test/models/second".to_string(),
-            ],
-        );
-        authorize_execution_refs_for(item, &rebind, &both, &authorizer)
-            .expect("a caller holding both capabilities may rebind");
     }
 
     #[test]

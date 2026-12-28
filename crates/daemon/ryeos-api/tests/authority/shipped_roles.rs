@@ -44,11 +44,22 @@ fn the_shipped_full_role_holds_every_capability_for_a_key_outside_a_browser_stor
     assert!(!role.expiry_required);
     assert_eq!(
         role.limits,
-        std::collections::BTreeMap::from([(
-            ryeos_node_runtime::remote_delegation::DELEGATION_LIFETIME_LIMIT.to_owned(),
-            2_592_000u64
-        )]),
-        "the longest delegation a full-role holder may sign is the role's data"
+        std::collections::BTreeMap::from([
+            (
+                ryeos_node_runtime::remote_delegation::DELEGATION_LIFETIME_LIMIT.to_owned(),
+                2_592_000u64
+            ),
+            (
+                ryeos_node_runtime::issued_grant_lifetime::ISSUED_GRANT_LIFETIME_LIMIT.to_owned(),
+                31_536_000u64
+            ),
+        ]),
+        "the longest delegation and the longest issued grant of a full-role holder are the role's data"
+    );
+    assert_eq!(
+        role.lifetime,
+        Some(ryeos_node_runtime::role::RoleLifetime::Secs(31_536_000)),
+        "a grant made through a token under the full role lasts a year"
     );
 }
 
@@ -272,4 +283,47 @@ fn the_internal_address_pull_belongs_to_the_full_role_and_to_no_other_shipped_ro
             );
         }
     }
+}
+
+/// The full role's `lifetime_secs` is read only when a token or a
+/// self-enrolment issues a grant: a first holder's grant under the role still
+/// has no end, and is not authenticated as lapsed at any later time.
+#[test]
+fn a_grant_under_the_full_role_states_no_end_and_the_roles_lifetime_does_not_give_it_one() {
+    use ryeos_node_runtime::identity::{
+        GrantContent, GrantExpiry, GrantTerms, Issuance, WildcardPolicy,
+    };
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[61; 32]);
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
+    let identity = ryeos_node_runtime::grant_body::test_identity();
+    let mut content = GrantContent::direct_any(identity.clone(), "first holder", &[]);
+    content.roles = vec!["full".to_owned()];
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint,
+        &base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            key.public_key().raw_bytes(),
+        ),
+        &content,
+        "2026-01-01T00:00:00Z",
+        &GrantTerms {
+            expires_at: GrantExpiry::None,
+            issued: Issuance::admission(identity, "genesis"),
+            ..GrantTerms::for_tests()
+        },
+        state.identity.signing_key(),
+        WildcardPolicy::AllowBootstrap,
+    )
+    .unwrap();
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &fingerprint,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(grant.expires_at, GrantExpiry::None);
 }

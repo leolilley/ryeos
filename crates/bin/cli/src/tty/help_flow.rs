@@ -165,18 +165,14 @@ pub(crate) async fn run(
     let mut node_status = match (app_root, &help.source) {
         (Some(_), _) => "checking".to_string(),
         (None, crate::help_source::HelpSource::Installed(_)) => "no node selected".to_string(),
-        (None, crate::help_source::HelpSource::BuiltinOnly) => {
-            "no node selected; built-in commands only".to_string()
-        }
+        (None, _) => "no node selected; built-in commands only".to_string(),
     };
     let mut verification_status = match (app_root, &help.source) {
         (Some(_), _) => "verifying commands".to_string(),
         (None, crate::help_source::HelpSource::Installed(_)) => {
             "verified installed commands".to_string()
         }
-        (None, crate::help_source::HelpSource::BuiltinOnly) => {
-            crate::help_source::NO_INSTALL_NOTE.to_string()
-        }
+        (None, source) => source.note().unwrap_or_default(),
     };
     let mut snapshot = None;
     let mut view = View::Index;
@@ -907,9 +903,9 @@ fn local_detail(tokens: &str, description: &str) -> String {
             "ryeos node reset replay-indexes --confirm [--app-root <DIR>]",
             "--confirm         confirm replay-index retirement\n--app-root <DIR>  application root",
         ),
-        "node reissue-registrations" => (
-            "ryeos node reissue-registrations [--dry-run | --confirm] [--app-root <DIR>]",
-            "--dry-run         report without writing\n--confirm         confirm the registrations are re-signed\n--app-root <DIR>  application root",
+        "node rename" => (
+            "ryeos node rename <NAME> [--app-root <DIR>]",
+            "<NAME>            the new name: 1 to 32 lowercase letters, digits or hyphens, starting with a letter; public to anyone who can reach the node\n--app-root <DIR>  application root",
         ),
         "node reset external-content-bindings" => (
             "ryeos node reset external-content-bindings [--dry-run | --confirm] [--app-root <DIR>]",
@@ -987,18 +983,10 @@ fn resolution_detail(result: &ResolutionResult) -> String {
     }
 }
 
-/// The built-in commands, the installed package's verified items that resolve
+/// The installed package's verified items that resolve
 /// from it, and one line for each refused item, naming its refusal.
 fn local_entries(help: &crate::help_source::HelpCommands) -> Vec<HelpEntry> {
-    let mut entries = crate::lifecycle_commands::local_command_descriptors()
-        .iter()
-        .filter(|descriptor| descriptor.tokens != ["help", "--all"])
-        .map(|descriptor| HelpEntry::Local {
-            tokens: descriptor.tokens.join(" "),
-            description: descriptor.summary.to_string(),
-            category: descriptor.category.to_string(),
-        })
-        .collect::<Vec<_>>();
+    let mut entries = Vec::new();
     let package = crate::help::package_commands(help)
         .into_iter()
         .cloned()

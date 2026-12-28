@@ -1025,18 +1025,18 @@ pub(super) async fn wait(
     // A wait writes nothing, so shutdown may end it at any moment: it wakes
     // when the tracker closes, and answers with the typed shutdown refusal
     // instead of holding the application state to the end of its own timeout.
-    let session = tokio::select! {
-        biased;
-        () = state.state_tasks.closed() => {
-            return Err(anyhow::Error::new(ryeos_app::app_state_tasks::AppStateTasksClosed));
-        }
-        session = ryeos_app::dedicated_session_service::wait_for_projection_change(
-            state,
-            &request.thread_id,
-            request.observed_updated_at_ms,
-            lillux::time::Duration::from_millis(request.timeout_ms),
-        ) => session?,
-    };
+    let session = state
+        .state_tasks
+        .unless_closed(
+            ryeos_app::dedicated_session_service::wait_for_projection_change(
+                state,
+                &request.thread_id,
+                request.observed_updated_at_ms,
+                lillux::time::Duration::from_millis(request.timeout_ms),
+            ),
+        )
+        .await
+        .map_err(anyhow::Error::new)??;
     attach_exact_pending_approval(state, session, &request.thread_id)
 }
 
@@ -1046,6 +1046,15 @@ pub(super) async fn command(
     cap: &CallbackCapability,
 ) -> Result<Value> {
     require_command_authority(state, cap)?;
+    // Feature-only qualification boundary: a selected stop holds this admitted
+    // command until shutdown's join begins, then it answers with an error
+    // having executed nothing.
+    #[cfg(feature = "crash-qualification-test-support")]
+    ryeos_app::app_state_tasks::phase_hold::reach(
+        ryeos_app::app_state_tasks::phase_hold::DEDICATED_COMMAND_PHASE,
+        &state.state_tasks,
+    )
+    .await?;
     let request: DedicatedSessionCommandRequest = serde_json::from_value(params.clone())?;
     if request.thread_id != cap.thread_id {
         bail!("dedicated-session command is restricted to the callback root");

@@ -5,8 +5,8 @@
 //! so the daemon and the CLI can refuse a root that has only the old one.
 //! Nothing here renames it: the owner renames the directory by hand. A node's
 //! bundle registrations name paths under it, so a node then runs
-//! `ryeos node reissue-registrations`; ryeos itself never renames or reads the
-//! old directory.
+//! `ryeos init`, which installs its bundles again under the new name; ryeos
+//! itself never renames or reads the old directory.
 
 use std::path::Path;
 
@@ -28,10 +28,26 @@ impl std::fmt::Display for ControlDirectorySuperseded {
         write!(
             f,
             "{}: {} has {SUPERSEDED_CONTROL_DIR}/ but no {}/; ryeos reads only {}/ and never renames it. \
-             Rename {SUPERSEDED_CONTROL_DIR}/ to {}/ yourself; on a node, then run `ryeos node reissue-registrations --confirm`",
+             Rename {SUPERSEDED_CONTROL_DIR}/ to {}/ yourself; on a node, then run `ryeos init`",
             Self::CODE,
             self.root.display(),
             crate::AI_DIR,
+            crate::AI_DIR,
+            crate::AI_DIR,
+        )
+    }
+}
+
+impl ControlDirectorySuperseded {
+    /// What `ryeos init` says of the same root: init is the act that carries a
+    /// renamed node's registrations across, so it is named instead of a
+    /// command that only moves them.
+    pub fn for_init(&self) -> String {
+        format!(
+            "{}: {} has {SUPERSEDED_CONTROL_DIR}/ but no {}/; ryeos init would set up a second node identity beside it and never renames it. \
+             Rename {SUPERSEDED_CONTROL_DIR}/ to {}/ yourself with the node stopped, then run `ryeos init` again as the node's first holder",
+            Self::CODE,
+            self.root.display(),
             crate::AI_DIR,
             crate::AI_DIR,
         )
@@ -101,5 +117,18 @@ mod tests {
         std::fs::create_dir(root.path().join(crate::AI_DIR)).unwrap();
         assert!(refuse_superseded_control_directory(root.path()).is_ok());
         assert!(ControlDirectories::observe(root.path()).both());
+    }
+
+    #[test]
+    fn the_init_refusal_names_the_rename_and_init_and_keeps_the_code() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join(SUPERSEDED_CONTROL_DIR)).unwrap();
+        let said = refuse_superseded_control_directory(root.path())
+            .unwrap_err()
+            .for_init();
+        assert!(said.starts_with("control_directory_superseded:"), "{said}");
+        assert!(said.contains("Rename .ai/ to .ryeos/"), "{said}");
+        assert!(said.contains("run `ryeos init` again"), "{said}");
+        assert!(!said.contains("reissue"), "{said}");
     }
 }

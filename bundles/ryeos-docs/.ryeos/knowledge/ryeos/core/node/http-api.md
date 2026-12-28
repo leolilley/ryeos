@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-22T09:45:17Z:0a6f27e0f325746f92974ca5f0532fb0397f15da2fc325bfa00223f2bb53587d:ed25519.CSRdfvi4gBwGcp7tSBxXh+O5fdKhLoufWAiFowz1aUxzJIHzqs2S9TerTGOCYXkgdnbFoc+0yNJurj8mrzpzCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:19:06Z:23ab46b7ca9d89a7d1e89f7ac684dfa50d4089038b7817d4ce0d37972d12378d:ed25519.tGK4t/oqNMnGJX7EdoZIyqVOU0z4MKsueFSzoR1YQdRGpJDVSQqjqJSSK0TTfQo2bszp18bv82TSBlPDZYTmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -192,8 +192,8 @@ Authorize a public key with scoped capabilities. Authenticated.
 - **Source:** `service:identity/authorize-key`
 - **Required cap:** `ryeos.execute.service.identity/authorize-key`
 - **Request:** `{ public_key, label, scopes, lifetime_secs? }`; an absent
-  lifetime is the `local_client` maximum of the node's authorization policy,
-  and a larger one is refused with `grant_lifetime_exceeds_policy`
+  lifetime is the caller's role limit `issued_grant_lifetime_secs`, and a
+  larger one is refused with `grant_lifetime_exceeds_policy`
 - **Response:** authorized-key metadata including fingerprint, scopes and
   `expires_at`
 
@@ -244,7 +244,7 @@ being admitted.
   `remote_principal` claim carries the origin node's co-signature in the
   `forwarding_*` fields.
 - **Response:** authorized-key metadata including fingerprint, class, scopes
-  and `expires_at` (bounded by the authorization policy for that class)
+  and `expires_at` (bounded by the token role's `lifetime_secs`)
 - **Refusals:** an unknown, spent, expired, old-format, unreadable or
   unsigned-by-this-node token gets one refusal, 403 `invalid or already-used
   admission token`; `admission_token_invalid` (400) is for a stored token with an

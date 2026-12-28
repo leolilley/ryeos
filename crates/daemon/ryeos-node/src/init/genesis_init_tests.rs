@@ -57,6 +57,7 @@ fn ceremony(supplied: SuppliedOperatorKey) -> InitOperatorCeremony {
         entropy_contribution: None,
         supplied_key: Some(supplied),
         holders: Vec::new(),
+        node_name: None,
         confirm_first_holder_scope_additions: None,
     }
 }
@@ -155,11 +156,11 @@ fn a_run_over_an_initialized_node_writes_no_grant() {
         .join(format!("{}.toml", report.user_key_fingerprint));
     let completion_before = fs::read(init_completion_path(&state)).unwrap();
     fs::remove_file(&grant).unwrap();
-    // The later run signs a new completion, and its key is judged against
-    // the grant it holds now: none.
+    // The later run reads the completion first, and its signer is judged
+    // against the grant it holds now: none.
     let refused = run_init(&make_opts(&state)).expect_err("a key with no grant signs nothing");
     assert!(
-        format!("{refused:#}").contains(crate::apply_authority::CAPABILITY_MISSING),
+        format!("{refused:#}").contains(super::root_judgement::SIGNER_UNRECORDED),
         "{refused:#}"
     );
     assert!(
@@ -171,9 +172,14 @@ fn a_run_over_an_initialized_node_writes_no_grant() {
         completion_before,
         "a refused run leaves the earlier completion as it was"
     );
-    verify_init_completion(&state)
-        .expect("the earlier completion still verifies")
-        .expect("completion present");
+    // The completion is the key's root, judged by the grant the key holds
+    // now: with the grant gone, the node names the cure and does not boot.
+    let boot = verify_init_completion(&state)
+        .expect_err("a root signed by a key that holds no grant is not read");
+    assert!(
+        format!("{boot:#}").contains("completion_root_signer_unrecorded"),
+        "{boot:#}"
+    );
 }
 
 #[test]
@@ -722,6 +728,7 @@ fn holders_ceremony(holders: Vec<genesis::GenesisHolderKey>) -> InitOperatorCere
         entropy_contribution: None,
         supplied_key: None,
         holders,
+        node_name: None,
         confirm_first_holder_scope_additions: None,
     }
 }
@@ -897,6 +904,84 @@ fn a_profile_that_omits_an_authority_change_field_makes_init_refuse_naming_it() 
             "{field}: {error:#}"
         );
     }
+}
+
+fn named_ceremony(name: &str) -> InitOperatorCeremony {
+    InitOperatorCeremony {
+        profile: InitOperatorProfile::default(),
+        entropy_contribution: None,
+        supplied_key: None,
+        holders: Vec::new(),
+        node_name: Some(name.to_owned()),
+        confirm_first_holder_scope_additions: None,
+    }
+}
+
+fn public_identity(state: &Path) -> ryeos_node_runtime::identity::PublicIdentityDoc {
+    ryeos_node_runtime::identity::NodeIdentity::load_public_identity(
+        &state.join(".ryeos/node/identity/public-identity.json"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_first_init_with_a_name_signs_it_into_the_public_identity_and_a_rerun_keeps_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init_with_operator_ceremony(&make_opts(&state), named_ceremony("kitchen"), |_| Ok(()))
+        .expect("init");
+    let doc = public_identity(&state);
+    assert_eq!(doc.node_name.as_deref(), Some("kitchen"));
+    doc.verified_fingerprint().unwrap();
+
+    run_init(&make_opts(&state)).expect("a rerun");
+    let doc = public_identity(&state);
+    assert_eq!(doc.node_name.as_deref(), Some("kitchen"));
+    doc.verified_fingerprint().unwrap();
+}
+
+#[test]
+fn a_first_init_without_a_name_records_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    assert_eq!(public_identity(&state).node_name, None);
+}
+
+#[test]
+fn an_invalid_name_is_refused_before_anything_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let error = run_init_with_operator_ceremony(
+        &make_opts(&state),
+        named_ceremony("Not Valid"),
+        |_| Ok(()),
+    )
+    .expect_err("a name outside the format rule");
+    assert!(
+        format!("{error:#}").contains("node_name_invalid"),
+        "{error:#}"
+    );
+    assert!(
+        !state
+            .join(".ryeos/node/identity/public-identity.json")
+            .exists()
+    );
+}
+
+#[test]
+fn a_name_given_to_an_already_initialized_node_is_refused_naming_the_rename() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let error =
+        run_init_with_operator_ceremony(&make_opts(&state), named_ceremony("kitchen"), |_| Ok(()))
+            .expect_err("a name on a rerun");
+    assert!(
+        format!("{error:#}").contains("node_name_after_first_run"),
+        "{error:#}"
+    );
+    assert_eq!(public_identity(&state).node_name, None);
 }
 
 #[test]

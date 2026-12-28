@@ -5,7 +5,7 @@ use ryeos_engine::bundle_requirement::BundleRequirement;
 use ryeos_engine::trust::{BundleLane, IndexEntry, IndexLane};
 use serde_json::json;
 
-use super::registry_index::{INDEX_TOO_LARGE, Judged, entry_view, refuse_too_large};
+use super::registry_index::{Judged, entry_view};
 use ryeos_node_runtime::node_config_source::BundleRecord;
 
 const NODE: &str = "nodefp";
@@ -160,18 +160,70 @@ fn a_pull_the_update_rules_refuse_is_listed_with_their_code() {
     );
 }
 
-/// An index of more than 512 entries is refused with its own code, naming the
-/// registry and the count; 512 is answered.
+/// The shipped service item's own disclosure, as a principal gets it.
+fn shipped_disclosure() -> ryeos_node_runtime::disclosure::ServiceDisclosure {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/core/.ryeos/services/bundle/registry-index.yaml");
+    let item: serde_json::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    ryeos_node_runtime::disclosure::ServiceDisclosure::parse(&item["disclosure"]).unwrap()
+}
+
+/// The answer the read gives for `count` entries, each judged as the read
+/// judges it.
+fn answer_of(count: usize) -> serde_json::Value {
+    let entries: Vec<IndexEntry> = (0..count)
+        .map(|index| entry(&format!("bundle-{index}"), "1.0.0", 'a', &[]))
+        .collect();
+    let installed = BTreeMap::new();
+    let pinned = |publisher: &str| publisher == PUBLISHER;
+    let judged = judged(&entries, &installed, &pinned);
+    let views: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|entry| entry_view(&judged, entry, None, &[]).unwrap())
+        .collect();
+    json!({
+        "registry": "main",
+        "index_sequence": 5,
+        "newer_than_seen": false,
+        "entries": views,
+    })
+}
+
+/// An index of more than 512 entries is answered in full to an ordinary
+/// caller: the item sets no count of its own, so only the byte bounds apply.
 #[test]
-fn an_index_of_more_than_512_entries_is_refused_and_512_is_answered() {
-    assert!(refuse_too_large("main", 512).is_ok());
-    match refuse_too_large("main", 513) {
-        Err(crate::handler_error::HandlerError::Structured { code, status, body }) => {
-            assert_eq!(code, INDEX_TOO_LARGE);
-            assert_eq!(status, 422);
-            let text = body["error"].as_str().unwrap();
-            assert!(text.contains("main") && text.contains("513"), "{text}");
-        }
-        other => panic!("not refused as too large: {other:?}"),
-    }
+fn an_index_of_more_than_512_entries_is_answered_in_full_to_a_principal() {
+    use ryeos_node_runtime::disclosure::{DisclosureClass, shape_result};
+    let disclosure = shipped_disclosure();
+    let answer = answer_of(2_000);
+    let shaped = shape_result(
+        DisclosureClass::Principal,
+        Some(&disclosure),
+        answer,
+        disclosure.bounds(),
+    )
+    .unwrap();
+    assert_eq!(shaped["entries"].as_array().unwrap().len(), 2_000);
+    assert_eq!(shaped["entries"][1_999]["name"], json!("bundle-1999"));
+}
+
+/// The item sets the disclosure ceiling for the count, and the answer for an
+/// index of the size the fetch admits stays inside the item's byte bound.
+#[test]
+fn the_item_sets_no_count_of_its_own_and_an_index_within_the_fetch_bound_fits() {
+    use ryeos_node_runtime::disclosure::{CEILING_MAX_ITEMS, DisclosureClass, shape_result};
+    let disclosure = shipped_disclosure();
+    assert_eq!(disclosure.bounds().max_items, CEILING_MAX_ITEMS);
+    let entries = 3_000;
+    let shaped = shape_result(
+        DisclosureClass::Principal,
+        Some(&disclosure),
+        answer_of(entries),
+        disclosure.bounds(),
+    )
+    .unwrap();
+    let bytes = serde_json::to_vec(&shaped).unwrap().len() as u64;
+    assert!(bytes <= disclosure.bounds().max_result_bytes, "{bytes}");
+    eprintln!("answer bytes for {entries} entries: {bytes}");
 }

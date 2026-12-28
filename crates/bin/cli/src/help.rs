@@ -289,15 +289,12 @@ fn build_quick_help(help: &crate::help_source::HelpCommands) -> crate::tty::Docu
     );
     let mut lifecycle = crate::tty::Section::named("lifecycle");
     lifecycle.rows = package_rows(help);
-    lifecycle.rows.extend(built_in_lifecycle_rows());
     document.sections.push(lifecycle);
     if let Some(section) = refused_section(help) {
         document.sections.push(section);
     }
-    if help.source == crate::help_source::HelpSource::BuiltinOnly {
-        document
-            .hints
-            .push(crate::tty::Hint::new(crate::help_source::NO_INSTALL_NOTE));
+    if let Some(note) = help.source.note() {
+        document.hints.push(crate::tty::Hint::new(note));
     }
     document.hints.push(crate::tty::Hint::new(
         "Run `ryeos help` for interactive search or `ryeos help --plain` for deterministic text.",
@@ -332,22 +329,6 @@ pub(crate) fn names_package_command(
         .refused
         .iter()
         .any(|item| item.tokens.iter().any(|spelling| spelling == tokens))
-}
-
-/// The built-in lifecycle commands this binary runs itself, without the help
-/// verbs: both help screens list them, with or without an install.
-fn built_in_lifecycle_rows() -> impl Iterator<Item = crate::tty::Row> {
-    crate::lifecycle_commands::local_command_descriptors()
-        .iter()
-        .filter(|descriptor| {
-            !matches!(
-                descriptor.tokens,
-                ["help"] | ["help", "--all"] | ["commands"]
-            )
-        })
-        .map(|descriptor| {
-            crate::tty::Row::key_value(descriptor.tokens.join(" "), descriptor.summary)
-        })
 }
 
 fn package_rows(help: &crate::help_source::HelpCommands) -> Vec<crate::tty::Row> {
@@ -425,7 +406,6 @@ fn build_top_level_help(
     document.sections.push(usage);
     let mut lifecycle = crate::tty::Section::named("lifecycle");
     lifecycle.rows = package_rows(help);
-    lifecycle.rows.extend(built_in_lifecycle_rows());
     lifecycle.rows.push(crate::tty::Row::key_value(
         "node host retire",
         "Retire a stopped node's host service, or every orphaned one",
@@ -527,10 +507,8 @@ fn build_top_level_help(
         }
     }
 
-    if !from_node && help.source == crate::help_source::HelpSource::BuiltinOnly {
-        document
-            .hints
-            .push(crate::tty::Hint::new(crate::help_source::NO_INSTALL_NOTE));
+    if !from_node && let Some(note) = help.source.note() {
+        document.hints.push(crate::tty::Hint::new(note));
     }
     document.hints.push(crate::tty::Hint::new(
         "Run `ryeos help <command>` for command-specific help.",
@@ -705,19 +683,6 @@ pub(crate) fn build_command_help(
             ));
         return document;
     }
-    let is_lifecycle = crate::lifecycle_commands::local_command_descriptors()
-        .iter()
-        .any(|descriptor| {
-            descriptor.tokens.len() == command_tokens.len()
-                && descriptor
-                    .tokens
-                    .iter()
-                    .zip(command_tokens)
-                    .all(|(expected, actual)| *expected == actual)
-        });
-    if is_lifecycle {
-        return build_lifecycle_command_help(command_tokens);
-    }
     if let Some(node) = node
         && let Ok(snapshot) = crate::node_descriptors::load_verified_snapshot(node.app_root)
     {
@@ -736,10 +701,8 @@ pub(crate) fn build_command_help(
         return document;
     }
     let mut document = build_lifecycle_command_help(command_tokens);
-    if help.source == crate::help_source::HelpSource::BuiltinOnly {
-        document
-            .hints
-            .push(crate::tty::Hint::new(crate::help_source::NO_INSTALL_NOTE));
+    if let Some(note) = help.source.note() {
+        document.hints.push(crate::tty::Hint::new(note));
     }
     document
 }
@@ -1155,11 +1118,6 @@ fn resolve_effective_help(
 fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Document {
     let command = command_tokens.join(" ");
     let (title, description, usage) = match command.as_str() {
-        "node reissue-registrations" => (
-            "ryeos node reissue-registrations",
-            "Re-point bundle registrations at the .ryeos control directory",
-            "ryeos node reissue-registrations [--dry-run | --confirm] [--json] [--app-root <DIR>]",
-        ),
         "execute" => (
             "ryeos execute",
             "Universal escape hatch",
@@ -1171,33 +1129,6 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "ryeos sign <item_ref_or_glob_or_path> [...more] [OPTIONS]",
         ),
         _ => {
-            if let Some(descriptor) = crate::lifecycle_commands::local_command_descriptors()
-                .iter()
-                .find(|descriptor| {
-                    descriptor.tokens.len() == command_tokens.len()
-                        && descriptor
-                            .tokens
-                            .iter()
-                            .zip(command_tokens)
-                            .all(|(expected, actual)| *expected == actual)
-                })
-            {
-                // A registered lifecycle command without a hand-written entry
-                // still gets its registered summary and a generic usage line.
-                let title = format!("ryeos {command}");
-                let mut document = crate::tty::Document::titled(title.clone());
-                let mut overview = crate::tty::Section::named("overview");
-                overview
-                    .rows
-                    .push(crate::tty::Row::text(descriptor.summary));
-                document.sections.push(overview);
-                let mut usage_section = crate::tty::Section::named("usage");
-                usage_section
-                    .rows
-                    .push(crate::tty::Row::text(format!("{title} [OPTIONS]")));
-                document.sections.push(usage_section);
-                return document;
-            }
             let mut document =
                 crate::tty::Document::titled(format!("no local help available for '{command}'"));
             document.hints.push(crate::tty::Hint::new(
@@ -1318,20 +1249,6 @@ mod tests {
             rows.iter().any(|row| row.tokens == "setup"),
             cfg!(feature = "model-provider-setup")
         );
-    }
-
-    #[test]
-    fn every_lifecycle_command_has_local_help() {
-        for descriptor in crate::lifecycle_commands::local_command_descriptors() {
-            let tokens: Vec<String> = descriptor.tokens.iter().map(|t| (*t).to_owned()).collect();
-            let document = build_lifecycle_command_help(&tokens);
-            let title = document.title.as_deref().unwrap_or_default();
-            assert!(
-                !title.starts_with("no local help"),
-                "no help for {:?}",
-                descriptor.tokens
-            );
-        }
     }
 
     use ryeos_app::node_config::NodeConfigSnapshot;

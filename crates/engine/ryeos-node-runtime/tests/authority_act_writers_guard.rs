@@ -114,24 +114,12 @@ fn calls(text: &str, call: &str) -> bool {
 /// Every product file that calls a writer directly, and why.
 const DIRECT_WRITERS: &[(&str, &str)] = &[
     (
-        "crates/daemon/ryeos-api/src/handlers/admission_claim.rs",
-        "live admission claim; moves with the claim's token admission",
-    ),
-    (
         "crates/daemon/ryeos-api/src/handlers/authorize_client.rs",
         "standalone dispatch on the stopped node's own lock writes directly until the offline-operation services are admitted as capabilities; a running node's call goes through the applier",
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/remote_delegation.rs",
         "live delegation revoke; moves with the live grant handlers",
-    ),
-    (
-        "crates/daemon/ryeos-api/src/handlers/revoke_key.rs",
-        "live key revoke; moves with the live grant handlers",
-    ),
-    (
-        "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
-        "live self-enrolment; moves with the live grant handlers",
     ),
     (
         "crates/daemon/ryeos-node/src/init.rs",
@@ -443,7 +431,10 @@ fn only_the_handler_context_makes_a_live_admission() {
     rust_files(&root.join("crates"), &mut files);
     let mut found: Vec<String> = files
         .iter()
-        .filter(|path| calls(&product_text(path), "LiveAct::from_gate("))
+        .filter(|path| {
+            let text = product_text(path);
+            calls(&text, "LiveAct::from_gate(") || calls(&text, "EnrolmentAct::from_gate(")
+        })
         .map(|path| {
             path.strip_prefix(&root)
                 .unwrap()

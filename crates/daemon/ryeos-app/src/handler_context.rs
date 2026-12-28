@@ -292,6 +292,11 @@ pub struct HandlerContext {
     /// and never serialized.
     #[serde(skip)]
     service_limits: crate::service_registry::ServiceLimits,
+    /// The media types the invoked service's signed item declares, when its
+    /// handler labels what it returns. Set only by the executor from the
+    /// verified item; never request input and never serialized.
+    #[serde(skip)]
+    service_media_types: Option<crate::service_media_types::ServiceMediaTypes>,
     /// The thread reader of the browser seat whose compiled binding made this
     /// call, set by that dispatch alone. A core thread read judges the seat
     /// through it instead of its bare key. It is never serialized, never
@@ -337,6 +342,7 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
             arrived_without_a_key: false,
             identity: None,
@@ -374,6 +380,7 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
             arrived_without_a_key: false,
             identity: None,
@@ -412,6 +419,7 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
             arrived_without_a_key: false,
             identity: None,
@@ -451,6 +459,7 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
             arrived_without_a_key: false,
             identity: None,
@@ -775,6 +784,29 @@ impl HandlerContext {
         })
     }
 
+    /// Install the media types the invoked service's signed item declares.
+    pub fn with_service_media_types(
+        mut self,
+        media_types: Option<crate::service_media_types::ServiceMediaTypes>,
+    ) -> Self {
+        self.service_media_types = media_types;
+        self
+    }
+
+    /// The media type the service's item declares for the file `name`, or its
+    /// declared default when there is no name or no listed extension. A
+    /// handler whose item declares no media types cannot run.
+    pub fn service_media_type(&self, name: Option<&str>) -> Result<String, HandlerError> {
+        self.service_media_types
+            .as_ref()
+            .map(|declared| declared.for_name(name).to_owned())
+            .ok_or_else(|| {
+                HandlerError::Internal(
+                    "the service definition declares no `media_types`".to_owned(),
+                )
+            })
+    }
+
     pub fn recorded_service_root_id(&self) -> Option<&str> {
         self.recorded_service_root_id.as_deref()
     }
@@ -1032,6 +1064,7 @@ impl HandlerContext {
     /// Prove that this transport-authenticated context is the exact authority
     /// represented by a sealed execution principal and site pair. Scope order
     /// is not authority; duplicate or reordered grants compare canonically.
+    #[track_caller]
     pub fn validate_execution_authority(
         &self,
         principal: &str,
@@ -1049,7 +1082,23 @@ impl HandlerContext {
         actual_scopes.sort();
         actual_scopes.dedup();
         if actual_scopes != expected_scopes {
-            anyhow::bail!("handler scopes differ from sealed execution scopes");
+            let only = |from: &[String], other: &[String]| {
+                let held: Vec<&String> =
+                    from.iter().filter(|scope| !other.contains(scope)).collect();
+                format!(
+                    "{} entries, first {:?}",
+                    held.len(),
+                    held.iter().take(6).collect::<Vec<_>>()
+                )
+            };
+            anyhow::bail!(
+                "handler scopes differ from sealed execution scopes (checked at {}; handler holds {} and the sealed set {}; only in the sealed set: {}; only in the handler: {})",
+                std::panic::Location::caller(),
+                actual_scopes.len(),
+                expected_scopes.len(),
+                only(&expected_scopes, &actual_scopes),
+                only(&actual_scopes, &expected_scopes),
+            );
         }
         if !self.verified && self.carries_verified_authority() {
             anyhow::bail!("unverified handler context carries authenticated execution authority");
@@ -1084,6 +1133,7 @@ impl HandlerContext {
 
     /// Narrow only the capability vector while preserving the exact
     /// authenticated principal class and origin established at ingress.
+    #[track_caller]
     pub fn narrowed_for_execution(
         &self,
         scopes: Vec<String>,
@@ -1104,6 +1154,7 @@ impl HandlerContext {
         // The bounds belong to the service that was invoked, not to whatever
         // the nested execution runs.
         narrowed.service_limits = crate::service_registry::ServiceLimits::default();
+        narrowed.service_media_types = None;
         // A seat reader belongs to the one call its seat made.
         narrowed.seat_reader = None;
         // Nested work is neither the request that launched it nor the
@@ -1919,6 +1970,32 @@ mod tests {
             narrowed.recorded_service_root_id(),
             None,
             "the service's own root never crosses, its origin does"
+        );
+    }
+
+    #[test]
+    fn a_scope_mismatch_names_the_entries_that_differ() {
+        let context = HandlerContext::new("fp:caller".into(), vec!["*".into(), "a".into()], true);
+        let refusal = context
+            .validate_execution_authority(
+                "fp:caller",
+                &["a".into(), "b".into()],
+                "site:a",
+                "site:a",
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("handler holds 2 and the sealed set 2"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("only in the sealed set: 1 entries, first [\"b\"]"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("only in the handler: 1 entries, first [\"*\"]"),
+            "{refusal}"
         );
     }
 
