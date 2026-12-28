@@ -1,20 +1,21 @@
-//! The one judgement of a node's installed policy sections against the
-//! profile a release ships.
+//! The judgement of a node's installed policy sections against the profile a
+//! release ships.
 //!
-//! `ryeos node upgrade` and a consumer's bundle-set update both ask the same
-//! question of a shipped profile: does the node's installed generation hold
-//! every section the release requires? They ask it through
-//! [`judge_installed_sections`], and both present a refusal through
-//! [`sections_missing_detail`], so the code, the sections named and the cure
-//! are the same wherever the question is asked.
+//! One rule says which absent sections refuse: [`mandatory_sections_absent`],
+//! beside the policy table. The loader (which is how `ryeos node
+//! upgrade` and `ryeos node doctor` judge a generation) applies it to its
+//! table's section names; [`judge_installed_sections`] applies it to a shipped
+//! profile's section names, for a consumer's update. A refusal is presented
+//! through [`sections_missing_detail`], so the code, the sections named and
+//! the cure are the same wherever the question is asked.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use ryeos_node_runtime::node_policy::NodePolicyTable;
 use ryeos_node_runtime::node_policy::generation::{
     NodePolicySectionsMissing, POLICY_GENERATION_RESET_COMMAND,
 };
+use ryeos_node_runtime::node_policy::{NodePolicyTable, mandatory_sections_absent};
 
 use crate::ShippedNodeProfile;
 
@@ -33,17 +34,10 @@ pub fn judge_installed_sections(
     shipped: &ShippedNodeProfile,
     table: &NodePolicyTable,
 ) -> Result<(), NodePolicySectionsMissing> {
-    let sections: Vec<String> = shipped
-        .policies
-        .keys()
-        .filter(|name| !installed.contains_key(*name))
-        .filter(|name| {
-            table
-                .get(name)
-                .is_none_or(|section| section.when_absent().is_none())
-        })
-        .cloned()
-        .collect();
+    let sections =
+        mandatory_sections_absent(table, shipped.policies.keys().map(String::as_str), |name| {
+            installed.contains_key(name)
+        });
     if sections.is_empty() {
         return Ok(());
     }

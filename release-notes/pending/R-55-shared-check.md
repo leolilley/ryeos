@@ -1,6 +1,6 @@
-## One judgement says which policy section a release needs and the node lacks
+## One rule says which absent policy section refuses
 
-`ryeos-node` gains one function, `judge_installed_sections`, that names the mandatory sections a release's shipped profile carries and the node's installed generation lacks, and one refusal detail, `sections_missing_detail`, that `ryeos node doctor` and `ryeos node upgrade` now print. The code (`node_policy_section_missing`), the sections named and the cure are unchanged for them. A consumer's bundle-set update will call the same function before it fetches bundles once a published set carries the profile; that wiring is not in this change.
+The rule for which absent policy sections refuse is now one function, `mandatory_sections_absent`, beside the node policy table: of the sections a release names, those the node does not hold that are mandatory (a section the table registers with a stated absence is optional; one the table does not register is mandatory). The policy generation loader, which is how `ryeos node upgrade` and `ryeos node doctor` judge a generation, applies it to its own table's section names, exactly as before. `judge_installed_sections` in `ryeos-node` applies it to a shipped profile's section names, for a consumer's bundle-set update that will check a release's profile before it fetches bundles; that wiring is not in this change. The refusal's printed detail (code `node_policy_section_missing`, the sections and the cure) is built in one place, `sections_missing_detail`, which the doctor and upgrade refusal now call. No refusal an operator sees changes.
 
 Detector: none: no stored record changes
 Operator steps:
