@@ -367,6 +367,18 @@ async fn start_pair_configured_at(
             if !u1_hosted_scopes.is_empty() {
                 authorize_remote_principal(state_path, &u1, &origin_site, u1_hosted_scopes)?;
             }
+            if remote_project_path.is_some() {
+                // U1 owns what it pushes: HOSTED pins a principal record rooted
+                // at U1, so the owner HOSTED resolves for U1 is the record's
+                // principal, which the binding below records.
+                ryeos_engine::trust::pin_principal_record_for_tests(
+                    state_path,
+                    &fixture.node,
+                    &u1,
+                    &[],
+                )
+                .map_err(|error| anyhow::anyhow!("pin U1's principal record on HOSTED: {error}"))?;
+            }
             common::fast_fixture::register_config_fixture_bundle(
                 state_path,
                 STAGED_BUNDLE,
@@ -389,9 +401,13 @@ async fn start_pair_configured_at(
                         local,
                     )?
                     .context("the bound local checkout declares a project name")?,
-                    remote_owner: format!("pid:v1:{}", "a".repeat(64))
-                        .parse()
-                        .expect("fixture project owner principal"),
+                    remote_owner: if remote_project_path.is_some() {
+                        ryeos_engine::trust::principal_pin_for_tests(&u1, &[]).principal
+                    } else {
+                        format!("pid:v1:{}", "a".repeat(64))
+                            .parse()
+                            .expect("fixture project owner principal")
+                    },
                     remote_project_path: remote_project_path
                         .map(|path| path.display().to_string())
                         .unwrap_or_else(|| "/srv/remote-worker-refusals/project".to_owned()),
