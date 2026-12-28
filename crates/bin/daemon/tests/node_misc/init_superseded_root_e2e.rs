@@ -43,7 +43,8 @@ fn init(app_root: &Path, home: &Path, confirm: Option<&str>) -> Output {
     init_selecting(true, app_root, home, confirm)
 }
 
-/// `init`, with or without `--node-profile` and the host class it needs.
+/// `init`: the first run, naming profile, host class and substrate image, or a
+/// plain rerun that names none of them.
 fn init_selecting(
     with_profile: bool,
     app_root: &Path,
@@ -68,15 +69,23 @@ fn init_selecting(
         text(&bundles),
         "--trust-file",
         text(&trust),
-        "--substrate-image-digest",
-        &digest,
-        "--substrate-protocol",
-        "1",
         "--confirm-plan",
         "--json",
     ];
+    // The first init names the node's profile, host class and substrate
+    // image, which a node keeps; a plain rerun names none of them and the
+    // node's own record stands.
     if with_profile {
-        args.extend(["--node-profile", "core", "--host-class", "local"]);
+        args.extend([
+            "--node-profile",
+            "core",
+            "--host-class",
+            "local",
+            "--substrate-image-digest",
+            &digest,
+            "--substrate-protocol",
+            "1",
+        ]);
     }
     if let Some(confirm) = confirm {
         args.extend(["--confirm-first-holder-scope-additions", confirm]);
@@ -463,9 +472,7 @@ fn a_bundle_installed_after_genesis_is_re_pointed_by_a_confirmed_init_without_a_
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
 
-    // A node's host class does not change, so a node that is to be initialized
-    // again without a profile was first initialized without one.
-    report(&init_selecting(false, &app_root, &home, None));
+    report(&init(&app_root, &home, None));
     let node_fingerprint = fingerprint_of_key(&app_root);
     before_the_log(&app_root);
 
