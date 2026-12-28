@@ -692,6 +692,7 @@ COPY --from=standard-pair /build/target/standard/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos          /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core         /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles         /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=composition-publication /build/bundles/directive /opt/ryeos/directive
@@ -730,6 +731,7 @@ COPY --from=local-inference-pair /build/target/local-inference/ryeos  /usr/local
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos             /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core            /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles            /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=composition-publication /build/bundles/directive /opt/ryeos/directive
@@ -764,6 +766,7 @@ COPY --from=central-host-pair /build/target/central-host/ryeos  /usr/local/bin/r
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos                   /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core                  /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles                  /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/central-auth          /opt/ryeos/central-auth
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
@@ -823,6 +826,7 @@ COPY --from=contained-publication /build/target/release/ryeos-core-tools /usr/lo
 COPY --from=contained-publication /build/target/release/lillux     /usr/local/bin/lillux
 COPY --from=contained-publication /build/bundles/.ryeos          /opt/ryeos/.ryeos
 COPY --from=contained-publication /build/bundles/core         /opt/ryeos/core
+COPY --from=contained-publication /build/bundles/node-profiles         /opt/ryeos/node-profiles
 COPY --from=contained-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=contained-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=contained-publication /build/bundles/directive /opt/ryeos/directive
@@ -911,6 +915,7 @@ COPY --from=scheduler-free-publication /build/target/scheduler-free/ryeos  /usr/
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos           /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core          /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles          /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/bundle-source /opt/ryeos/bundle-source
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
@@ -941,6 +946,7 @@ COPY --from=hosted-workflow-pair /build/target/hosted-workflow/ryeos  /usr/local
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos          /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core         /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles         /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=composition-publication /build/bundles/directive /opt/ryeos/directive
@@ -980,6 +986,7 @@ COPY --from=core-pair /build/target/core/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles /opt/ryeos/node-profiles
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 ENV RYEOS_APP_ROOT=/data/app
@@ -1008,6 +1015,7 @@ COPY --from=core-scheduling-pair /build/target/core-scheduling/ryeos  /usr/local
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
@@ -1037,6 +1045,7 @@ COPY --from=core-workflow-pair /build/target/core-workflow/ryeos  /usr/local/bin
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/graph /opt/ryeos/graph
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
@@ -1066,6 +1075,7 @@ COPY --from=core-knowledge-pair /build/target/core-knowledge/ryeos  /usr/local/b
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
@@ -1097,6 +1107,7 @@ COPY --from=controller-pair /build/target/hosted-controller/ryeos  /usr/local/bi
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/graph /opt/ryeos/graph
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=composition-publication /build/bundles/codex /opt/ryeos/codex
