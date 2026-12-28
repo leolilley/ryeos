@@ -20,12 +20,8 @@ use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, call, request_body};
-use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
+use crate::route::{api_state, call, request_body};
+use crate::shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
 
 const IMPORT: &str = "external-content/import-retained-product";
 const ROOT: &str = "T-00000000-0000-0000-0000-000000000001";

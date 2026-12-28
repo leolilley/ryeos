@@ -22,12 +22,8 @@ use ryeos_api::api_state::ApiState;
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, call, request_body};
-use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
+use crate::route::{api_state, call, request_body};
+use crate::shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
 
 const IMPORT: &str = "external-content/import-retained-product";
 const RECEIVE: &str = "external-content/receive-product";
