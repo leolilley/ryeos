@@ -624,6 +624,7 @@ async fn check_every_gate_site() {
         sites.len(),
         table.probes.len()
     );
+    println!("REGEN {BEGIN}\n{}REGEN {END}", render(&table));
     let differs_from_file = checked_in.as_ref() != Some(&table);
     if differs_from_file {
         println!("{BEGIN}\n{}{END}", render(&table));

@@ -539,6 +539,7 @@ async fn check_every_shipped_service() {
     }
 
     let rendered = render(&expected);
+    println!("REGEN {BEGIN}\n{}REGEN {END}", rendered);
     let differs_from_file = checked_in.as_ref() != Some(&expected);
     if differs_from_file {
         println!("{BEGIN}\n{rendered}{END}");
