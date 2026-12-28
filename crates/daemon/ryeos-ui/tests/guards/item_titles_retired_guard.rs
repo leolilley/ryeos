@@ -14,7 +14,7 @@ const NEEDLES: &[&str] = &[
 ];
 
 /// This guard, the one file allowed to spell the needles (in parts).
-const THIS_FILE: &str = "crates/daemon/ryeos-ui/tests/item_titles_retired_guard.rs";
+const THIS_FILE: &str = "crates/daemon/ryeos-ui/tests/guards/item_titles_retired_guard.rs";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

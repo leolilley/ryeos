@@ -6,9 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
-
 /// How many places in `text` read a binding's `principal` field directly.
 fn direct_readers(text: &str) -> usize {
     let squeezed: String = {
@@ -79,7 +76,7 @@ fn no_product_file_reads_a_bindings_principal_field_directly() {
     for file in files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         let source = std::fs::read_to_string(&file).unwrap();
-        let production = rust_source_text::production_text(&name, &source);
+        let production = crate::rust_source_text::production_text(&name, &source);
         if direct_readers(&production) > 0 {
             found.push(file.strip_prefix(&src).unwrap().display().to_string());
         }
