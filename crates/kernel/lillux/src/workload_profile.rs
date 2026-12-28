@@ -1,9 +1,10 @@
-//! The stack a sandboxed launch asks for just before it execs the workload.
+//! The stack a sandboxed launch asks for before it makes its namespaces.
 //!
 //! On a host whose AppArmor restricts user namespaces, the node daemon runs
 //! under a profile that grants `userns` (`host_service::apparmor`). Its
-//! sandbox child makes the namespaces under that grant, then writes
-//! `stack <profile>-sandboxed` to `/proc/self/attr/exec` so the workload runs
+//! sandbox child writes `stack <profile>-sandboxed` to `/proc/self/attr/exec`
+//! (while `/proc` is still the host's writable one; the workload's own `/proc`
+//! is read-only), makes the namespaces under the grant, and the workload runs
 //! as the daemon profile stacked with a profile that has no `userns` rule. A
 //! stack only narrows, which the kernel allows under `no_new_privs`. When the
 //! child runs under the daemon profile and the write fails, the launch is

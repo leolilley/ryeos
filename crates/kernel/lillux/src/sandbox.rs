@@ -4069,6 +4069,7 @@ mod imp {
         network: LinuxSandboxNetwork,
         private_source: Option<&LinuxSealedPrivateSourceFilesystem>,
     ) -> Result<(), String> {
+        crate::workload_profile::request_workload_stack()?;
         if let Some(source) = private_source {
             let task_count = std::fs::read_dir("/proc/self/task")
                 .map_err(|error| format!("inspect private source owner threads: {error}"))?
@@ -6461,7 +6462,6 @@ mod imp {
             "enter sandbox target cwd",
         )?;
         crate::exec::apply_target_subprocess_limits(request.target_limits.as_ref())?;
-        crate::workload_profile::request_workload_stack()?;
         if let Some((fd, mounts)) = applied_launch {
             write_applied_launch(fd, &executable, &arguments, &environment, &mounts)?;
         }
