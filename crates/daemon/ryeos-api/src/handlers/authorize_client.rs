@@ -42,7 +42,7 @@ pub async fn handle(
         &params.scopes,
         params.resources.as_deref(),
     )
-        .map_err(anyhow::Error::from)?;
+    .map_err(anyhow::Error::from)?;
     let receiver = lillux::crypto::fingerprint(&params.public_key);
     let custody =
         super::grant_terms::receiver_custody(&state, &receiver, &params.conditions, stated_custody)

@@ -123,23 +123,6 @@ pub(crate) fn pass_on_refused(
     }
 }
 
-/// The refusal of a grant passing `name` on that `issuer` does not hold now
-/// at scope any, or may not pass on.
-pub(crate) fn issuer_not_holding(issuer: &PrincipalId, name: &str) -> HandlerError {
-    HandlerError::Structured {
-        code: "issuer_not_holding".to_owned(),
-        status: 403,
-        body: serde_json::json!({
-            "error": format!(
-                "{name} cannot be passed on: {issuer} does not hold it now at scope any, \
-                 or may not pass it on"
-            ),
-            "error_code": "issuer_not_holding",
-            "capability": name,
-        }),
-    }
-}
-
 /// What the caller holds now, across its live grants, each passed-on
 /// holding judged live against its issuer: the caller's identity and its
 /// live holdings. A chain that cannot be judged holds nothing; a store that
