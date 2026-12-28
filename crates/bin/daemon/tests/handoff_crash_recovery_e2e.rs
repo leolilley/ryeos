@@ -534,6 +534,7 @@ fn plant_portable_worker_with_protocol(
     let worker_body = format!(
         r#"category: "handoff-fixture"
 version: "1.0.0"
+workload_profile: "worker:claude-code/portable"
 executor_id: "@subprocess"
 description: "Portable handoff qualification worker."
 execution_protocol: {execution_protocol}

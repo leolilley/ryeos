@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-18T16:24:56Z:3faa700ef2d00f5888ab20215fb11f8d6ca0dc19cf7f6e0d0d3b61a8aae633c4:ed25519.JR1Dj6nIAfQnD/EMnQN3o3mBa1D21JZxmMkkcyupaBVoFHY40ilu5mu9HuzcqC0ONp183FVpHtXzWZxmpq7UAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:3db8a4a34bf050fa7d265781677811d30d354b72e1bb3e252ef1fad961f08232:ed25519.kw5DlE1FwmWA5QG2aQfPOLzVdQsRJW/SNzGaD0Kwpx0lRgDaL3H5VJxqlNbB0ZBCQs7U8URShNCVg+9du2ByCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "local-inference"
 version: "1.0.0"
+workload_profile: "worker:local-inference/persistent"
 executor_id: "@subprocess"
 description: "Hermetic Qwen3 0.6B CPU worker with an exact 2048-process real-UID ceiling."
 execution_protocol: protocol:ryeos/core/persistent_session
