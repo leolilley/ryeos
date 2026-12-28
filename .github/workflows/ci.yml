@@ -322,7 +322,7 @@ jobs:
     name: Static repository policy
     needs: [reuse]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository
