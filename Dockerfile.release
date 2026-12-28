@@ -599,8 +599,13 @@ ARG VERSION
 ARG SOURCE_DATE_EPOCH
 ARG VCS_REF=unknown
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-RUN test -n "$VERSION" && \
+# The archive carries the signed record of its `ryeosd` (the digest of exactly
+# this binary), written by the same key that signed the bundles, in the same
+# solve; an install only copies it.
+RUN --mount=type=secret,id=publisher-key,required=true \
+    test -n "$VERSION" && \
     test -n "$SOURCE_DATE_EPOCH" && \
+    test -s /run/secrets/publisher-key && \
     test "$(/build/target/standard/ryeosd build-info --revision)" = "$VCS_REF" && \
     /build/target/standard/ryeos --version >/dev/null && \
     bash -c 'source scripts/pkg/bundle-sets.sh && ryeos_assert_glibc_floor "$(ryeos_glibc_floor /build)" /build/bundles /build/target/standard/ryeosd /build/target/standard/ryeos' && \
@@ -609,6 +614,12 @@ RUN test -n "$VERSION" && \
     install -m 0755 /build/target/standard/ryeosd "/node-stage/$name/bin/ryeosd" && \
     install -m 0755 /build/target/standard/ryeos "/node-stage/$name/bin/ryeos" && \
     install -m 0644 /build/LICENSE "/node-stage/$name/LICENSE" && \
+    publisher_fp="$(python3 -c 'import tomllib; print(tomllib.load(open("/build/bundles/.ryeos/PUBLISHER_TRUST.toml", "rb"))["fingerprint"])')" && \
+    /build/target/standard/ryeos binaries record \
+      --prefix "/node-stage/$name" \
+      --signing-key /run/secrets/publisher-key \
+      --fingerprint "$publisher_fp" && \
+    test -s "/node-stage/$name/share/ryeos/binaries.yaml" && \
     tar -C /node-stage --sort=name --mtime="@${SOURCE_DATE_EPOCH}" \
       --owner=0 --group=0 --numeric-owner -cf - "$name" \
       | gzip -n -9 > "/node-out/${name}.tar.gz" && \
@@ -629,6 +640,7 @@ RUN name="ryeos-node-${VERSION}-x86_64-unknown-linux-gnu" && \
     (cd /node-out && sha256sum --check "${name}.tar.gz.sha256") && \
     mkdir /verify && tar -C /verify -xzf "/node-out/${name}.tar.gz" && \
     test "$("/verify/$name/bin/ryeosd" build-info --revision)" = "$VCS_REF" && \
+    test -s "/verify/$name/share/ryeos/binaries.yaml" && \
     "/verify/$name/bin/ryeos" --version >/dev/null
 
 FROM scratch AS node-binaries-artifact

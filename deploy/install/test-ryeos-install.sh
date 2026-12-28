@@ -54,9 +54,10 @@ export PATH="$tmp/host:$PATH"
 version=1.2.3
 node="ryeos-node-${version}-x86_64-unknown-linux-gnu"
 bundles="ryeos-bundles-${version}-x86_64"
-mkdir -p "$tmp/src/$node/bin" "$tmp/src/$bundles/.ryeos/node" "$tmp/release"
+mkdir -p "$tmp/src/$node/bin" "$tmp/src/$node/share/ryeos" "$tmp/src/$bundles/.ryeos/node" "$tmp/release"
 printf '#!/bin/sh\necho ryeos\n' > "$tmp/src/$node/bin/ryeos"
 printf '#!/bin/sh\necho ryeosd\n' > "$tmp/src/$node/bin/ryeosd"
+printf 'record\n' > "$tmp/src/$node/share/ryeos/binaries.yaml"
 printf 'schema: 1\n' > "$tmp/src/$bundles/.ryeos/node/marker.yaml"
 tar -czf "$tmp/release/$node.tar.gz" -C "$tmp/src" "$node"
 tar -czf "$tmp/release/$bundles.tar.gz" -C "$tmp/src" "$bundles"
@@ -93,6 +94,7 @@ cmp <(block "$root/.ryeos/tools/ryeos/development/release-manifest/lib/release-m
 "$installer" --version "$version" --prefix "$tmp/prefix" --base-url "file://$tmp/release" "${rh[@]}" > "$tmp/out.log"
 [[ "$(stat -c %a "$tmp/prefix/bin/ryeos")" == 755 && "$(stat -c %a "$tmp/prefix/bin/ryeosd")" == 755 ]]
 [[ -f "$tmp/prefix/share/ryeos/.ryeos/node/marker.yaml" ]]
+[[ "$(cat "$tmp/prefix/share/ryeos/binaries.yaml")" == record && "$(stat -c %a "$tmp/prefix/share/ryeos/binaries.yaml")" == 644 ]]
 [[ "$(stat -c %a "$tmp/prefix/share/ryeos/.ryeos/node/marker.yaml")" == 644 ]]
 grep -Fq "init --non-interactive --confirm-plan --source $tmp/prefix/share/ryeos --node-profile standard" "$tmp/out.log"
 # A prefix under a temporary directory is not a root-owned tree: the closing
@@ -122,6 +124,20 @@ printf 'tampered' >> "$tmp/bad/$bundles.tar.gz"
 (cd "$tmp/bad" && sha256sum "$bundles.tar.gz" > "$bundles.tar.gz.sha256")
 must_fail "$installer" --version "$version" --prefix "$tmp/prefix-bad" --base-url "file://$tmp/bad" "${rh[@]}"
 [[ ! -e "$tmp/prefix-bad" ]]
+# A node archive without the signed ryeosd record, listed by a valid manifest,
+# installs nothing and the refusal names the missing file.
+cp -a "$tmp/release" "$tmp/norecord"
+mkdir "$tmp/norecord-src"
+tar -xzf "$tmp/release/$node.tar.gz" -C "$tmp/norecord-src"
+rm "$tmp/norecord-src/$node/share/ryeos/binaries.yaml"
+tar -czf "$tmp/norecord/$node.tar.gz" -C "$tmp/norecord-src" "$node"
+rehearsal_manifest "$tmp/norecord"
+if "$installer" --version "$version" --prefix "$tmp/prefix-norecord" --base-url "file://$tmp/norecord" "${rh[@]}" 2> "$tmp/norecord.log"; then
+    echo "expected a refusal for a node archive with no record" >&2
+    exit 1
+fi
+grep -Fq "share/ryeos/binaries.yaml" "$tmp/norecord.log"
+[[ ! -e "$tmp/prefix-norecord" ]]
 # A manifest signed by another key, a rehearsal manifest read under the
 # official key, and a trust key without --rehearsal install nothing.
 openssl genpkey -algorithm ed25519 -out "$tmp/other.pem" 2>/dev/null
