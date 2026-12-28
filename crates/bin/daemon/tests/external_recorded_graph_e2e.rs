@@ -9,8 +9,6 @@
 use ryeosd::test_support as common;
 
 mod host_backed_qualification;
-#[path = "external_recorded_graph/managed_replay.rs"]
-mod managed_replay;
 
 #[path = "../../../../tests/e2e/external-execution/support/candidate_authoring.rs"]
 mod candidate_authoring;

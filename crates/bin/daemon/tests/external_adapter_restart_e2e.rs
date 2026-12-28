@@ -10,6 +10,8 @@
 use ryeosd::test_support as common;
 
 mod host_backed_qualification;
+#[path = "external_adapter_restart/managed_replay.rs"]
+mod managed_replay;
 
 #[cfg(all(unix, feature = "handoff-test-support"))]
 use host_backed_qualification::QualificationEndpoint;
