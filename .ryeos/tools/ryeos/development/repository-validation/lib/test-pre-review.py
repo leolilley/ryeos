@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:21Z:2163f6e5c22c0bfe6d13298e3bca2267f57d93cd480d42c6e5d98d518dde7cbe:ed25519.YwwIP8B8uY+Etk8GRinK6Sd6PdF2eLG5wptB3eoICi5vt7CrEe3HWJOPyAC3VRhLxBkhLQ9P//70wLHqV0lLCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:17:48Z:08c7a38daa3b7e1a0a7612dbecb2ac5b7a774f26157a45d061fa759b99996493:ed25519.ofmwOU/tAtFaLHlLD+Psq0YsDV+mDd/yiEMJoq2ZGfVg3WZA4PR7nC4AK0IvXZE1qexuLlbaK5JvT9icm6OiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -124,6 +124,20 @@ class Selection(unittest.TestCase):
                 "-p pkg-a -p pkg-b --test x_guard --test y --features pkg-b/f1,pkg-b/f2",
             )
 
+    def test_a_guards_family_is_one_binary_named_after_its_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make(root, "a", "pkg-a", ["x_guard"])
+            family = root / "crates" / "a" / "tests" / "guards"
+            family.mkdir()
+            (family / "main.rs").write_text("mod y_guard;\n")
+            (family / "y_guard.rs").write_text("")
+            other = root / "crates" / "a" / "tests" / "seat"
+            other.mkdir()
+            (other / "main.rs").write_text("")
+            guards, _ = pr.guard_binaries(root, self.data_with(root))
+            self.assertEqual(sorted(guards), [("pkg-a", "guards"), ("pkg-a", "x_guard")])
+
     def test_a_missing_named_extra_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -136,7 +150,7 @@ class Selection(unittest.TestCase):
         if (root / "crates").is_dir():
             guards, excluded = pr.guard_binaries(root, DATA)
             self.assertGreater(len(guards), 5)
-            self.assertIn(("ryeos-api", "service_disclosure_inventory"), guards)
+            self.assertIn(("ryeos-api", "guards"), guards)
             # loop_guards_e2e is a module of the directive_context family binary,
             # so it is neither a guard binary nor an exclusion.
             self.assertFalse(any(b == "loop_guards_e2e" for _, b in guards))

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-26T10:17:14Z:61bcd6db454303f0061de6e92b65ccb9faedff3cccc397c4310f2bd5a5a42b71:ed25519.xSpkTAFLVJYwmhpnVPTIsujjM03yfNTDU0MGlV9SJ4neM/cb7ynjXqCxmytxlvDz+QrS3LL1j6AscXK2dHSPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:17:49Z:7037f2ef9ede75b90d600efa5a985bb5bec64ba58921a93174903a614a162a02:ed25519.tXZtUqpvNNPqAMnVwETtm38XbGXBbfZnmdiBEKx4oQkthz2W1NHq5UMMzhgwGou6QWAe1wnehTio9By4svEMBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from. Last refreshed from the eight shard logs
@@ -25,13 +25,11 @@ seconds:
   ryeos-api: 693.2
   ryeos-api::authority: 261.4
   ryeos-api::external_content: 145.6
+  ryeos-api::guards: 15.9
   ryeos-api::ledger_file_modes: 0.4
   ryeos-api::provider_setup_composition: 0.0
   ryeos-api::registry_file_modes: 1.2
   ryeos-api::remote: 120.5
-  ryeos-api::secret_floor_sinks_guard: 4.4
-  ryeos-api::service_disclosure_inventory: 11.2
-  ryeos-api::service_path_fields_guard: 0.3
   ryeos-api::thread_title: 40.0
   ryeos-api::threads: 394.2
   ryeos-api::tree_read_disclosure: 0.1
