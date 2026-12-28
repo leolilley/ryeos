@@ -1,6 +1,6 @@
 # The authority answer table: today's answer of every shipped service for
 # each planted grant shape, through the real /execute route. Written by
-# crates/daemon/ryeos-ui/tests/authority_answer_table.rs; `after`, `why`
+# crates/daemon/ryeos-ui/tests/authority_tables/answer_table.rs; `after`, `why`
 # and `changes_with` are hand-written.
 #
 # Cells: admit (2xx); refuse:<code> (401 or 403); stopped:<code> (any

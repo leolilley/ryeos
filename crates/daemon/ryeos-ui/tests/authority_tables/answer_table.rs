@@ -20,12 +20,8 @@ use ryeos_api::api_state::ApiState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, call, placeholder_params, plant_thread, request_body};
-use shapes::{
+use crate::route::{api_state, call, placeholder_params, plant_thread, request_body};
+use crate::shapes::{
     EXACT_SEED, Keys, ORIGIN_SITE, Planted, SHAPES, fingerprint, key, plant_grants, planted_node,
     register_project, repo, signers,
 };
@@ -333,7 +329,7 @@ fn header() -> String {
     let mut text = String::from(
         "# The authority answer table: today's answer of every shipped service for\n\
          # each planted grant shape, through the real /execute route. Written by\n\
-         # crates/daemon/ryeos-ui/tests/authority_answer_table.rs; `after`, `why`\n\
+         # crates/daemon/ryeos-ui/tests/authority_tables/answer_table.rs; `after`, `why`\n\
          # and `changes_with` are hand-written.\n\
          #\n\
          # Cells: admit (2xx); refuse:<code> (401 or 403); stopped:<code> (any\n\

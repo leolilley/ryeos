@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-26T10:17:14Z:61bcd6db454303f0061de6e92b65ccb9faedff3cccc397c4310f2bd5a5a42b71:ed25519.xSpkTAFLVJYwmhpnVPTIsujjM03yfNTDU0MGlV9SJ4neM/cb7ynjXqCxmytxlvDz+QrS3LL1j6AscXK2dHSPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T04:05:43Z:ed992a1f1a308b726a98a4c0e4e232c5c6739adffb32f24eace0ab6742b1fe4f:ed25519.EQzO6/4xXF7WionHW/NI6KeDwWV3rptZHwr93KulVeBAd3idwy/2Fx1SN6z1UZH5/U8Hiy2jsg46vDcMMo+PBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from. Last refreshed from the eight shard logs
@@ -149,7 +149,6 @@ seconds:
   ryeos-tracing::sinks: 0.0
   ryeos-ui: 98.1
   ryeos-ui-presentation-contract: 0.2
-  ryeos-ui::authority_answer_table: 287.2
   ryeos-ui::authority_family_bundle_pull: 1.6
   ryeos-ui::authority_family_bundle_registry_index: 2.9
   ryeos-ui::authority_family_bundles: 10.8
@@ -167,8 +166,8 @@ seconds:
   ryeos-ui::authority_family_threads: 22.7
   ryeos-ui::authority_family_ui_seat: 18.2
   ryeos-ui::authority_family_worker_workflows: 1.8
-  ryeos-ui::authority_gate_table: 35.8
   ryeos-ui::authority_sync_jobs_list_owner: 3.7
+  ryeos-ui::authority_tables: 323.0
   ryeos-ui::item_titles_retired_guard: 3.3
   ryeos-ui::live_path_sites_guard: 23.1
   ryeos-ui::project: 122.7

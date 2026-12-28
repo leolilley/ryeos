@@ -1,6 +1,6 @@
 # The authority gate table: every call site of a caller check in product
 # code (`sites`), and each check's own answers (`probes`). Written by
-# crates/daemon/ryeos-ui/tests/authority_gate_table.rs; a site's `callee`
+# crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs; a site's `callee`
 # where the call text does not name it, and every `after`, `why`,
 # `changes_with` and `none`, are hand-written.
 #
@@ -15,7 +15,7 @@
 # site rows of the calls it deletes.
 probes:
 - callee: operator_authority::require_admitted_operator
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  probe: crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs
   today:
     g01_full: admit
     g02_exact: refuse:operator_key_required
@@ -42,7 +42,7 @@ probes:
   why: 'no check names a kind of caller (decisions 202, 215, 231): the check is deleted and each site''s act is decided by the one capability check, so every shape takes that check''s answer for the capability the act requires'
   changes_with: AR-16c
 - callee: operator_authority::require_admitted_operator_or_this_node
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  probe: crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs
   today:
     g01_full: admit
     g02_exact: refuse:operator_key_required
@@ -69,7 +69,7 @@ probes:
   why: 'no check names a kind of caller (decisions 202, 215, 231): the check is deleted and each site''s act is decided by the one capability check, so every shape takes that check''s answer for the capability the act requires'
   changes_with: AR-16c
 - callee: operator_authority::require_local_configured_operator
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  probe: crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs
   today:
     g01_full: admit
     g02_exact: refuse:local_operator_required
@@ -96,7 +96,7 @@ probes:
   why: 'no check names a kind of caller (decisions 202, 215, 231): the check is deleted and each site''s act is decided by the one capability check, so every shape takes that check''s answer for the capability the act requires'
   changes_with: AR-16c
 - callee: HandlerContext::require_owner
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  probe: crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs
   setup: 'owner: the identity the operator''s key acts for'
   today:
     g01_full: admit
@@ -124,7 +124,7 @@ probes:
   why: own is judged by the grant's scope and the caller's identity, not its key; shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) act as the owner, and g04_other and g07_remote_node, whose scope does not reach it, keep the answer a missing object gets (the answer table's header)
   changes_with: ''
 - callee: HandlerContext::is_owner
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  probe: crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs
   setup: 'owner: the identity the operator''s key acts for'
   today:
     g01_full: admit
@@ -152,7 +152,7 @@ probes:
   why: own is judged by the grant's scope and the caller's identity, not its key; shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) act as the owner, and g04_other and g07_remote_node, whose scope does not reach it, keep the answer a missing object gets (the answer table's header)
   changes_with: ''
 - callee: TrustStore::speaks_for
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  probe: crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs
   setup: 'owner: the principal the operator''s key belongs to; key: the caller''s'
   today:
     g01_full: admit
@@ -180,7 +180,7 @@ probes:
   why: the keys of shapes g02_exact, g05_second_key, g06_remote_principal and g08_class are on the first identity's principal record, so each speaks for it
   changes_with: ''
 - callee: Authorizer::authorize
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  probe: crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs
   setup: 'policy: require ryeos.execute.service.gate-table/probe, which shapes g02 and on hold'
   today:
     g01_full: admit
@@ -208,7 +208,7 @@ probes:
   why: ''
   changes_with: ''
 - callee: compiled_binding::capability_refusal
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  probe: crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs
   setup: 'required: the probe capability; the check refuses exactly when compiled_binding::missing_capabilities names one'
   today:
     g01_full: admit
@@ -236,7 +236,7 @@ probes:
   why: ''
   changes_with: ''
 - callee: CallbackRuntimeMethodSurface::permits_runtime_method
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  probe: crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs
   setup: 'cases: a token''s method surface and the runtime method asked for'
   today:
     complete_protocol_any_method: admit
@@ -254,7 +254,7 @@ probes:
   why: ''
   changes_with: ''
 - callee: seat_auth::require_local_operator_seat
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  probe: crates/daemon/ryeos-ui/tests/authority_tables/gate_table.rs
   setup: 'seat caller: the signed caller (a browser seat''s case is the operator seat the compiled UI binding names, which a signed request cannot present)'
   today:
     g01_full: admit
