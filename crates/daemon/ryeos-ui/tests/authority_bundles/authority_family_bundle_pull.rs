@@ -18,12 +18,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, call, request_body};
-use shapes::{ORIGIN_SITE, Planted, plant_grants, planted_node};
+use crate::route::{api_state, call, request_body};
+use crate::shapes::{ORIGIN_SITE, Planted, plant_grants, planted_node};
 
 const SERVICE: &str = "bundle/pull";
 const PULL_CAP: &str = "ryeos.execute.service.bundle/pull";

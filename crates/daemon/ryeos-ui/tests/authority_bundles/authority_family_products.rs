@@ -22,12 +22,8 @@ use ryeos_engine::trust::PrincipalEventKind;
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, call, plant_thread, request_body};
-use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
+use crate::route::{api_state, call, plant_thread, request_body};
+use crate::shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
 
 const THREAD_OF_A: &str = "T-00000000-0000-4000-8000-0000000000e1";
 const THREAD_OF_B: &str = "T-00000000-0000-4000-8000-0000000000e2";
