@@ -751,6 +751,7 @@ enum FastBundleSelection {
     DevelopmentHosted,
     ReleaseAuthority,
     BundleSource,
+    Authored(fast_fixture::FastFixtureProfile),
 }
 
 impl DaemonHarness {
@@ -1161,6 +1162,31 @@ impl DaemonHarness {
         .await
     }
 
+    /// Like [`start_fast_with`], but under any shipped profile, named by its
+    /// file stem, initialized under the named host class it declares.
+    pub async fn start_fast_authored_with<S, F>(
+        profile: &'static str,
+        host_class: &'static str,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::Authored(fast_fixture::FastFixtureProfile::Authored {
+                name: profile,
+                host_class,
+            }),
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     /// Like [`start_fast_with`], but initializes the daemon with an explicit
     /// node identity. This is required by cross-site tests: two daemons using
     /// the ordinary deterministic fixture would authenticate as one node.
@@ -1353,6 +1379,11 @@ impl DaemonHarness {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 copy_core_to_temp_prepared(&names)?
             }
+            FastBundleSelection::Authored(profile) => {
+                let names = profile.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
         };
 
         let selected_profile = match bundle_selection {
@@ -1372,6 +1403,7 @@ impl DaemonHarness {
                 fast_fixture::FastFixtureProfile::ReleaseAuthority
             }
             FastBundleSelection::BundleSource => fast_fixture::FastFixtureProfile::BundleSource,
+            FastBundleSelection::Authored(profile) => profile,
         };
         let fixture = match (node_key, user_key) {
             (Some(node_key), Some(user_key)) => {
@@ -1422,6 +1454,9 @@ impl DaemonHarness {
             }
             FastBundleSelection::BundleSource => {
                 fast_fixture::register_bundle_source_composition(&state_path, &fixture)?
+            }
+            FastBundleSelection::Authored(profile) => {
+                fast_fixture::register_authored_composition(&state_path, &fixture, profile.name())?
             }
             FastBundleSelection::CoreOnly | FastBundleSelection::CoreScheduling => {}
         }

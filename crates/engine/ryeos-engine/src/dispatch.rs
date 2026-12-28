@@ -2580,21 +2580,19 @@ mod tests {
         ]);
 
         let ctx = test_engine_context();
-        let completion = execute_plan(&plan, &ctx).unwrap();
-        assert_eq!(completion.status, ThreadTerminalStatus::Failed);
-        // A binary that was never executed is a spawn failure: the answer
-        // carries the code and step, the reason goes to the operator.
-        assert_eq!(completion.outcome_code.as_deref(), Some("engine_error"));
-        assert_eq!(
-            completion.error,
-            Some(serde_json::json!({ "code": "engine_error", "step": "spawn" }))
-        );
-        let reason = completion
-            .launch_failure_diagnostic
-            .expect("spawn failure records the operator's reason");
+        // A command path that names no file is refused before any process
+        // exists, at its typed step; it is never left for a later exec to
+        // find whatever appears there.
+        let error = execute_plan(&plan, &ctx).unwrap_err();
         assert!(
-            reason.contains("stage=exec errno=2"),
-            "the reason states the failed step: {reason}"
+            matches!(
+                error,
+                EngineError::CommandNotCaptured {
+                    step: crate::error::CommandCaptureStep::Resolve,
+                    ..
+                }
+            ),
+            "{error}"
         );
 
         let ctx = test_engine_context();

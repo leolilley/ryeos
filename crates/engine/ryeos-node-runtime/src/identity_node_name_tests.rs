@@ -131,6 +131,35 @@ fn signing_the_identity_again_keeps_the_name_it_carries() {
 }
 
 #[test]
+fn signing_the_identity_again_leaves_a_document_that_already_verifies_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = identity(dir.path());
+    let path = dir.path().join("public-identity.json");
+    identity
+        .write_named_public_identity_at(&path, NOW, Some("kitchen"))
+        .unwrap();
+    let before = std::fs::read(&path).unwrap();
+    identity.write_public_identity_keeping_name(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn signing_the_identity_again_replaces_a_document_of_another_key_keeping_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let other_dir = tempfile::tempdir().unwrap();
+    let other = identity(other_dir.path());
+    let identity = identity(dir.path());
+    let path = dir.path().join("public-identity.json");
+    other
+        .write_named_public_identity_at(&path, NOW, Some("kitchen"))
+        .unwrap();
+    identity.write_public_identity_keeping_name(&path).unwrap();
+    let doc = NodeIdentity::load_public_identity(&path).unwrap();
+    assert_eq!(doc.verified_fingerprint().unwrap(), identity.fingerprint());
+    assert_eq!(doc.node_name.as_deref(), Some("kitchen"));
+}
+
+#[test]
 fn a_rename_keeps_created_at_and_reports_the_previous_name() {
     let dir = tempfile::tempdir().unwrap();
     let identity = identity(dir.path());
