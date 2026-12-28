@@ -102,10 +102,17 @@ fn refusal_code(body: &Value) -> Option<String> {
     }
 }
 
+/// The invocation-time selector a launch carries for the tool's root slot:
+/// the same selection the binding was written with.
+fn root_selection(selection: &Value) -> Value {
+    json!([{ "target": { "kind": "root" }, "selection": selection }])
+}
+
 async fn launch(
     harness: &DaemonHarness,
     live_path: &str,
     snapshot_hash: &str,
+    selection: &Value,
 ) -> Result<(u16, Value)> {
     let (status, body) = tokio::time::timeout(
         Duration::from_secs(120),
@@ -114,6 +121,7 @@ async fn launch(
             json!({
                 "item_ref": TOOL_REF, "project_path": live_path, "ref_bindings": {},
                 "parameters": {}, "execution_policy": snapshot_policy(snapshot_hash)?,
+                "product_selections": root_selection(selection),
             }),
         ),
     )
@@ -127,10 +135,11 @@ async fn require_runs(
     harness: &DaemonHarness,
     live_path: &str,
     snapshot_hash: &str,
+    selection: &Value,
     revision: u32,
     what: &str,
 ) -> Result<()> {
-    let (status, body) = launch(harness, live_path, snapshot_hash).await?;
+    let (status, body) = launch(harness, live_path, snapshot_hash, selection).await?;
     ensure!(
         (200..300).contains(&status) && body.pointer("/thread/status") == Some(&json!("completed")),
         "{what}: the tool did not complete: {status}: {body}\nnode log tail:\n{}",
@@ -186,13 +195,14 @@ async fn product_slot_tool_still_needs_rebind_per_revision() -> Result<()> {
 
     // Bind the project tool's own tree, with the guest product selected for
     // its slot, at the first head.
-    let selections = json!([{
+    let selection = json!({
         "declaration_id": runtime_qualification::GUEST_RUNTIME_SLOT_ID,
         "witness_hash": qualified.witness_hash,
         "witness_source": { "kind": "local_capture" },
         "qualification_hash": attestation,
         "remote_testimony": null,
-    }]);
+    });
+    let selections = json!([selection]);
     let staged = public_qualification::import_tree(
         &harness,
         "guest-inputs",
@@ -224,7 +234,7 @@ async fn product_slot_tool_still_needs_rebind_per_revision() -> Result<()> {
         .to_owned();
 
     // Revision 1 runs at the bound snapshot, on the stored binding.
-    require_runs(&harness, &live_path, &head1, 1, "revision 1").await?;
+    require_runs(&harness, &live_path, &head1, &selection, 1, "revision 1").await?;
 
     // Revision 2 is a new snapshot of the same tool: refused until rebound.
     write_tool(source.path(), &fixture.publisher, 2, &own_tree)?;
@@ -233,7 +243,7 @@ async fn product_slot_tool_still_needs_rebind_per_revision() -> Result<()> {
         .await?
         .snapshot_hash;
     ensure!(head2 != head1, "the second revision is a new head");
-    let (status, body) = launch(&harness, &live_path, &head2).await?;
+    let (status, body) = launch(&harness, &live_path, &head2, &selection).await?;
     ensure!(
         status == 409 && refusal_code(&body).as_deref() == Some(REFUSAL),
         "revision 2 before a rebind: expected 409 {REFUSAL}, got {status}: {body}"
@@ -261,6 +271,7 @@ async fn product_slot_tool_still_needs_rebind_per_revision() -> Result<()> {
         &harness,
         &live_path,
         &head2,
+        &selection,
         2,
         "revision 2 after the rebind",
     )
