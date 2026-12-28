@@ -179,7 +179,6 @@ pub(crate) fn authenticate_consumer_root(
     coordinate: &ryeos_external_execution_contract::restored_runtime_measurement::ConsumerRuntimeVerificationCoordinate,
     qualification_operation_id: &str,
 ) -> anyhow::Result<AuthenticatedConsumerRoot> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     authenticate_consumer_root_for_owner(
         state,
         authority,

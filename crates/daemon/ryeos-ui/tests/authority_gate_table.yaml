@@ -580,65 +580,11 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-app/src/external_content/content_qualification.rs
-  function: prepare_receiver_source
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/external_content/product_build.rs
-  function: current_operator_context
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/external_content/product_qualification.rs
-  function: resolve_current_bundle_verifier_identity_against_admitted
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/external_content/product_qualification.rs
-  function: verify_current_external_runtime_qualification
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/external_content/product_qualification.rs
-  function: verify_current_product_qualification_for_export
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-app/src/external_content/product_qualification/execution_evidence.rs
   function: authenticate_consumer_callback_root
   term: .permits_runtime_method(
   calls: 1
   callee: CallbackRuntimeMethodSurface::permits_runtime_method
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/external_content/product_qualification/execution_evidence.rs
-  function: authenticate_consumer_root
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/external_content/products.rs
-  function: capture_batch_blocking
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/guest_runtime_materialization.rs
-  function: prepare_current_guest_owner_runtime
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/guest_runtime_materialization/publication.rs
-  function: require_matching_operator
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/launch_authority.rs
   function: LaunchInputs::for_launch
@@ -897,12 +843,6 @@ sites:
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/external_guest_runtime_product.rs
-  function: stage_current_guest_owner_runtime_product
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/engine/ryeos-executor/src/execution/runtime_dispatch.rs
   function: handle

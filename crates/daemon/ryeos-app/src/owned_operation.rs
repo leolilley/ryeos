@@ -34,6 +34,9 @@ pub enum OwnedOperation {
     /// reads the products its own key captured. The binder is judged by its
     /// own gate, not by this.
     ProductOwner,
+    /// A product capture from a retained producer, and the product build that
+    /// accepts it, bound by `external-content/capture-product`.
+    ProductCapture,
     /// A guest owner materialization a runtime source is bootstrapped from,
     /// bound by `external-content/bootstrap-runtime-source`.
     GuestOwnerMaterialization,
@@ -51,6 +54,7 @@ impl OwnedOperation {
                 "ryeos.execute.service.external-content/launch-content-qualification"
             }
             Self::ProductOwner => "ryeos.execute.service.external-content/product",
+            Self::ProductCapture => "ryeos.execute.service.external-content/capture-product",
             Self::GuestOwnerMaterialization => {
                 "ryeos.execute.service.external-content/bootstrap-runtime-source"
             }
@@ -63,6 +67,7 @@ impl OwnedOperation {
             Self::ProductQualification => "product qualification owner",
             Self::ContentQualification => "content qualification owner",
             Self::ProductOwner => "product owner",
+            Self::ProductCapture => "product capture owner",
             Self::GuestOwnerMaterialization => "guest owner",
         }
     }

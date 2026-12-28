@@ -7,6 +7,7 @@ fn each_kind_names_one_execute_service_capability() {
         OwnedOperation::ProductQualification,
         OwnedOperation::ContentQualification,
         OwnedOperation::ProductOwner,
+        OwnedOperation::ProductCapture,
         OwnedOperation::GuestOwnerMaterialization,
     ];
     let mut seen = std::collections::BTreeSet::new();

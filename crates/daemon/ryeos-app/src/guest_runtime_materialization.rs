@@ -510,7 +510,6 @@ pub fn prepare_current_guest_owner_runtime(
     private_parent: &lillux::PinnedDirectory,
     child_name: &OsStr,
 ) -> Result<PreparedGuestOwnerMaterialization> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     private_parent.require_owner_private_directory()?;
     let operator_authority = crate::owned_operation::owner_authority(
         state,

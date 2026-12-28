@@ -136,3 +136,41 @@ fn an_owner_whose_grant_is_gone_or_unreadable_is_never_admitted() {
     .unwrap_err();
     assert_eq!(refusal(&error).1, 403, "{error:#}");
 }
+
+/// Every kind: a key whose grant holds exactly the kind's capability owns,
+/// and a key whose grant holds every other kind's capability but not this
+/// one is refused with the one check's code.
+#[test]
+fn each_kind_admits_its_holder_and_refuses_a_key_without_its_capability() {
+    let kinds = [
+        OwnedOperation::ManagedActivation,
+        OwnedOperation::ProductQualification,
+        OwnedOperation::ContentQualification,
+        OwnedOperation::ProductOwner,
+        OwnedOperation::ProductCapture,
+        OwnedOperation::GuestOwnerMaterialization,
+    ];
+    let (directory, _store_owner, state) = test_state::build_test_state();
+    for (index, kind) in kinds.into_iter().enumerate() {
+        let holder =
+            NodeIdentity::create(&directory.path().join(format!("holder-{index}.pem"))).unwrap();
+        let digest = grant(&state, &holder, &[kind.capability()]);
+        assert_eq!(
+            owner_grant_digest(&state, holder.fingerprint(), kind).unwrap(),
+            digest,
+            "{kind:?}"
+        );
+        let others: Vec<&str> = kinds
+            .iter()
+            .filter(|other| **other != kind)
+            .map(|other| other.capability())
+            .collect();
+        let stranger =
+            NodeIdentity::create(&directory.path().join(format!("stranger-{index}.pem"))).unwrap();
+        grant(&state, &stranger, &others);
+        let error = owner_authority(&state, &stranger.principal_id(), kind).unwrap_err();
+        let (code, status) = refusal(&error);
+        assert_eq!(status, 403, "{kind:?}: {error:#}");
+        assert_ne!(code, "operator_key_required", "{kind:?}: {error:#}");
+    }
+}

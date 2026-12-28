@@ -409,7 +409,6 @@ fn require_matching_operator(
     context: &HandlerContext,
     source: &GuestOwnerMaterializationSource,
 ) -> Result<()> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     let current = crate::owned_operation::owner_authority(
         state,
         &context.fingerprint,

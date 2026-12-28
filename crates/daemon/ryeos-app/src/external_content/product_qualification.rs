@@ -4682,7 +4682,11 @@ pub(in crate::external_content) fn resolve_current_bundle_verifier_identity_agai
     admitted_resolution: Option<&ResolutionOutput>,
 ) -> anyhow::Result<CurrentBundleVerifierIdentity> {
     require_unguarded_resolution("current qualification verifier resolution")?;
-    crate::operator_authority::require_admitted_operator(state, context)?;
+    crate::owned_operation::owner_authority(
+        state,
+        &context.fingerprint,
+        crate::owned_operation::OwnedOperation::ProductQualification,
+    )?;
     state.engine.with_checked_bundle_generation(|_| {
         resolve_current_bundle_verifier_identity_in_generation(
             state,
@@ -5458,7 +5462,11 @@ pub(crate) fn verify_current_product_qualification_for_export(
         .clone();
     let policy_ref = evidence.policy_source.canonical_ref.clone();
     let owner_principal = &context.fingerprint;
-    crate::operator_authority::require_admitted_operator(state, context)?;
+    crate::owned_operation::owner_authority(
+        state,
+        &context.fingerprint,
+        crate::owned_operation::OwnedOperation::ProductQualification,
+    )?;
     let limits = state
         .node_policy
         .require::<NodeObjectClosurePolicy>()?
@@ -5581,7 +5589,6 @@ pub(crate) fn verify_current_external_runtime_qualification(
         crate::owned_operation::OwnedOperation::ProductQualification,
     )?;
     let context = operator.handler_context();
-    crate::operator_authority::require_admitted_operator(state, &context)?;
     let limits = state
         .node_policy
         .require::<NodeObjectClosurePolicy>()?
