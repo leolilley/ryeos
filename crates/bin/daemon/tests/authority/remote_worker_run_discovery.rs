@@ -114,6 +114,27 @@ async fn x7_discovery() -> Result<()> {
                     b.to_string().chars().take(1500).collect::<String>()
                 ));
                 let running = b.pointer("/result/state").and_then(Value::as_str) == Some("running");
+                if c == reqwest::StatusCode::INTERNAL_SERVER_ERROR {
+                    let tail = pair.origin.stderr_tail(400);
+                    let causes: Vec<&str> = tail
+                        .lines()
+                        .filter(|line| {
+                            line.contains("ERROR")
+                                || line.contains("WARN")
+                                || line.contains("resume")
+                                || line.contains("workflow")
+                        })
+                        .collect();
+                    let start = causes.len().saturating_sub(25);
+                    log.push(format!(
+                        "  origin log:\n{}",
+                        causes[start..]
+                            .iter()
+                            .map(|line| line.chars().take(700).collect::<String>())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    ));
+                }
                 last = (c, b);
                 if !c.is_success() || !running {
                     break;
