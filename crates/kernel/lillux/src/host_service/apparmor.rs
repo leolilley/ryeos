@@ -9,7 +9,7 @@
 //! would keep its label across an exec and hand the grant to every worker.
 //! `attach_disconnected` lets an exec from a memfd or an unlinked file reach
 //! the rules, where its path is just `/`: `/** ux` does not match that path,
-//! so `/ ux` carries it. The profile is named from a digest of that path, a name and
+//! so `/ ux` carries it, and the daemon reads that root directory too (`/ r`). The profile is named from a digest of that path, a name and
 //! nothing more: AppArmor attaches by path, so the digest pins no content.
 
 use std::collections::BTreeSet;
@@ -124,7 +124,7 @@ pub(super) const PROFILE_FLAGS: &str = "flags=(attach_disconnected)";
 
 /// What the daemon image may do. Every class is named, so a denial can only
 /// come from a class this list leaves out.
-const PROFILE_RULES: &str = "  capability,\n  network,\n  /** rwlkm,\n  mount,\n  remount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  dbus,\n  mqueue,\n  io_uring,\n  userns,\n  /** ux,\n  / ux,\n";
+const PROFILE_RULES: &str = "  capability,\n  network,\n  /** rwlkm,\n  mount,\n  remount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  dbus,\n  mqueue,\n  io_uring,\n  userns,\n  /** ux,\n  / r,\n  / ux,\n";
 
 fn render(name: &str, path: &str, services: &BTreeSet<String>) -> String {
     let mut text = String::from("abi <abi/4.0>,\n");

@@ -33,6 +33,7 @@ fn the_profile_is_the_pinned_enforce_text_on_the_one_path() {
          \x20 io_uring,\n\
          \x20 userns,\n\
          \x20 /** ux,\n\
+         \x20 / r,\n\
          \x20 / ux,\n\
          }}\n",
         profile.name()
