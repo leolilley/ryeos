@@ -292,6 +292,32 @@ pub async fn start_pair_with_remote_project(
     .await
 }
 
+/// What a test adds to HOSTED beyond the ordinary pair: it then starts under
+/// the Development profile's `hosted` host class, with the development
+/// bundles installed, and `plant` runs on its state before it starts.
+pub struct HostedExtra<'a> {
+    pub plant: &'a dyn Fn(&Path, &FastFixture) -> Result<()>,
+}
+
+/// [`start_pair_with_remote_project`] with `extra` planted on HOSTED.
+pub async fn start_pair_with_hosted_extra(
+    bound_project: &Path,
+    u1_hosted_scopes: &[&str],
+    remote_project_path: &Path,
+    extra: &HostedExtra<'_>,
+) -> Result<Pair> {
+    start_pair_configured_extra(
+        Some(bound_project),
+        u1_hosted_scopes,
+        true,
+        &[],
+        true,
+        Some(remote_project_path),
+        Some(extra),
+    )
+    .await
+}
+
 async fn start_pair_configured_at(
     bound_project: Option<&Path>,
     u1_hosted_scopes: &[&str],
@@ -299,6 +325,27 @@ async fn start_pair_configured_at(
     origin_sync_roots: &[&str],
     push_ready: bool,
     remote_project_path: Option<&Path>,
+) -> Result<Pair> {
+    start_pair_configured_extra(
+        bound_project,
+        u1_hosted_scopes,
+        admit_origin,
+        origin_sync_roots,
+        push_ready,
+        remote_project_path,
+        None,
+    )
+    .await
+}
+
+async fn start_pair_configured_extra(
+    bound_project: Option<&Path>,
+    u1_hosted_scopes: &[&str],
+    admit_origin: bool,
+    origin_sync_roots: &[&str],
+    push_ready: bool,
+    remote_project_path: Option<&Path>,
+    hosted_extra: Option<&HostedExtra<'_>>,
 ) -> Result<Pair> {
     let origin_node = common::fast_fixture::node_signing_key();
     let u1 = common::fast_fixture::user_signing_key();
@@ -357,40 +404,54 @@ async fn start_pair_configured_at(
         |_| {},
     )
     .await?;
-    let (hosted, hosted_fixture) = DaemonHarness::start_fast_with_node_and_user_keys(
-        hosted_node_key(),
-        hosted_operator_key(),
-        |state_path, _, fixture| {
-            if admit_origin {
-                authorize_remote_node(state_path, fixture, &origin_node, &origin_site)?;
-            }
-            if !u1_hosted_scopes.is_empty() {
-                authorize_remote_principal(state_path, &u1, &origin_site, u1_hosted_scopes)?;
-            }
-            if remote_project_path.is_some() {
-                // U1 owns what it pushes: HOSTED pins a principal record rooted
-                // at U1, so the owner HOSTED resolves for U1 is the record's
-                // principal, which the binding below records.
-                ryeos_engine::trust::pin_principal_record_for_tests(
-                    state_path,
-                    &fixture.node,
-                    &u1,
-                    &[],
-                )
-                .map_err(|error| anyhow::anyhow!("pin U1's principal record on HOSTED: {error}"))?;
-            }
-            common::fast_fixture::register_config_fixture_bundle(
+    let plant_hosted = |state_path: &Path, _: &Path, fixture: &FastFixture| -> Result<()> {
+        if admit_origin {
+            authorize_remote_node(state_path, fixture, &origin_node, &origin_site)?;
+        }
+        if !u1_hosted_scopes.is_empty() {
+            authorize_remote_principal(state_path, &u1, &origin_site, u1_hosted_scopes)?;
+        }
+        if remote_project_path.is_some() {
+            // U1 owns what it pushes: HOSTED pins a principal record rooted
+            // at U1, so the owner HOSTED resolves for U1 is the record's
+            // principal, which the binding below records.
+            ryeos_engine::trust::pin_principal_record_for_tests(
                 state_path,
-                STAGED_BUNDLE,
-                fixture,
-                |_| Ok(()),
-            )?;
-            authorize_remote_principal(state_path, &u2, &origin_site, &[THREADS_LIST, VAULT_LIST])?;
-            Ok(())
-        },
-        |_| {},
-    )
-    .await?;
+                &fixture.node,
+                &u1,
+                &[],
+            )
+            .map_err(|error| anyhow::anyhow!("pin U1's principal record on HOSTED: {error}"))?;
+        }
+        common::fast_fixture::register_config_fixture_bundle(
+            state_path,
+            STAGED_BUNDLE,
+            fixture,
+            |_| Ok(()),
+        )?;
+        authorize_remote_principal(state_path, &u2, &origin_site, &[THREADS_LIST, VAULT_LIST])?;
+        Ok(())
+    };
+    let (hosted, hosted_fixture) = if let Some(extra) = hosted_extra {
+        DaemonHarness::start_fast_development_hosted_with_node_and_user_keys(
+            hosted_node_key(),
+            hosted_operator_key(),
+            |state_path, user, fixture| {
+                (extra.plant)(state_path, fixture)?;
+                plant_hosted(state_path, user, fixture)
+            },
+            |_| {},
+        )
+        .await?
+    } else {
+        DaemonHarness::start_fast_with_node_and_user_keys(
+            hosted_node_key(),
+            hosted_operator_key(),
+            plant_hosted,
+            |_| {},
+        )
+        .await?
+    };
     let project_bindings = match bound_project {
         Some(local) => {
             let canonical = ryeos_api::remote::config::canonical_local_project_path(local)?;
