@@ -127,6 +127,7 @@ impl CompiledBrowserSessionVerifier {
     fn end_session(&self, session_id: &str, refusal: MinterRefusal) -> RouteDispatchError {
         match refusal {
             MinterRefusal::Gone(cause, text) => {
+                eprintln!("DEBUGMINTER {cause} {text}");
                 self.ui.browser_sessions.revoke_session(session_id);
                 RouteDispatchError::Structured {
                     code: "browser_session_minter_revoked".into(),
