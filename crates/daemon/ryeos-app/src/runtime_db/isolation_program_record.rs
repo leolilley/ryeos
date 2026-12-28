@@ -13,10 +13,10 @@ pub(super) const JOURNAL_SQL: &str = r#"
 CREATE TABLE isolation_program_record (
     record_id INTEGER PRIMARY KEY,
     path TEXT NOT NULL CHECK (length(path) > 0),
-    digest TEXT NOT NULL CHECK (length(digest) = 64),
+    digest TEXT NOT NULL,
     recorded_at_ms INTEGER NOT NULL,
     superseded_at_ms INTEGER,
-    replaced_by_digest TEXT CHECK (replaced_by_digest IS NULL OR length(replaced_by_digest) = 64),
+    replaced_by_digest TEXT,
     CHECK ((superseded_at_ms IS NULL) = (replaced_by_digest IS NULL))
 );
 CREATE UNIQUE INDEX idx_isolation_program_record_open
@@ -140,19 +140,27 @@ impl RuntimeDb {
 
 /// Every row decodes: a digest that is not lower-case hex is a corrupt record.
 pub(super) fn validate_current(conn: &Connection) -> Result<()> {
-    let mut statement = conn.prepare("SELECT path, digest FROM isolation_program_record")?;
+    let mut statement =
+        conn.prepare("SELECT path, digest, replaced_by_digest FROM isolation_program_record")?;
     let rows = statement
         .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (path, digest) in rows {
-        anyhow::ensure!(
-            digest
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
-            "the program record of {path} holds a digest that is not lower-case hex"
-        );
+    for (path, digest, replaced_by) in rows {
+        for held in std::iter::once(&digest).chain(replaced_by.as_ref()) {
+            anyhow::ensure!(
+                held.len() == lillux::HASH_HEX_LEN
+                    && held
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+                "the program record of {path} holds a digest that is not lower-case hex"
+            );
+        }
     }
     Ok(())
 }
