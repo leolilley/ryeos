@@ -58,6 +58,7 @@ fn an_absent_request_is_the_limit_and_zero_and_over_limit_requests_are_refused()
     let limit = IssuedGrantLimit {
         secs: 100,
         role: "r".to_owned(),
+        grants_cap: None,
     };
     assert_eq!(
         expiry_within(&limit, None, 1_000).unwrap(),

@@ -184,6 +184,7 @@ pub async fn handle(
         "ryeos.execute.service.identity/authorize-key",
         &needed,
     )?;
+    super::grant_terms::require_issue_room(&state, &ctx, &limit)?;
     let terms = super::grant_terms::issuance_terms(
         &limit,
         req.lifetime_secs,

@@ -10,11 +10,19 @@ use crate::role::Role;
 /// holder of the role issues.
 pub const ISSUED_GRANT_LIFETIME_LIMIT: &str = "issued_grant_lifetime_secs";
 
+/// The named role limit: how many live grants a holder of the role may have
+/// issued at once. Absent in a role, it bounds nothing.
+pub const ISSUED_GRANTS_CAP_LIMIT: &str = "issued_grants_cap";
+
 /// The longest grant a caller may issue, and the role that gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssuedGrantLimit {
     pub secs: u64,
     pub role: String,
+    /// How many live grants the holder may have issued at once: the largest
+    /// `issued_grants_cap` among the roles that give it the capability, with
+    /// the role that carries it. `None` when no such role declares one.
+    pub grants_cap: Option<(u64, String)>,
 }
 
 /// No role of the caller's grant that gives the issuing capability sets the
@@ -37,20 +45,29 @@ pub fn issued_grant_limit(
     capability: &str,
     needed: &GrantScope,
 ) -> Result<IssuedGrantLimit, IssuedGrantLimitMissing> {
-    roles
-        .iter()
-        .filter(|role| {
+    let giving = || {
+        roles.iter().filter(|role| {
             role.capabilities.iter().any(|entry| {
                 (entry.scope == GrantScope::Any || entry.scope == *needed)
                     && ryeos_state::capability::grant_matches(&entry.name, capability)
             })
         })
+    };
+    let grants_cap = giving()
+        .filter_map(|role| {
+            role.limits
+                .get(ISSUED_GRANTS_CAP_LIMIT)
+                .map(|cap| (*cap, role.name.clone()))
+        })
+        .max_by_key(|(cap, _)| *cap);
+    giving()
         .filter_map(|role| {
             role.limits
                 .get(ISSUED_GRANT_LIFETIME_LIMIT)
                 .map(|secs| IssuedGrantLimit {
                     secs: *secs,
                     role: role.name.clone(),
+                    grants_cap: grants_cap.clone(),
                 })
         })
         .max_by_key(|limit| limit.secs)
