@@ -148,14 +148,11 @@ seconds:
   ryeos-ui::authority_family_bundles: 10.8
   ryeos-ui::authority_family_operations: 15.9
   ryeos-ui::authority_family_path_services: 18.2
-  ryeos-ui::authority_family_product_witnesses: 3.9
+  ryeos-ui::authority_witnesses: 16.8
   ryeos-ui::authority_family_products: 8.6
   ryeos-ui::authority_family_projects: 11.7
   ryeos-ui::authority_family_publication: 11.0
-  ryeos-ui::authority_family_qualification_testimony: 3.0
-  ryeos-ui::authority_family_real_product_witness: 6.6
   ryeos-ui::authority_family_remote: 38.1
-  ryeos-ui::authority_family_testimony_signature: 3.3
   ryeos-ui::authority_family_thread_acts: 13.9
   ryeos-ui::authority_family_threads: 22.7
   ryeos-ui::authority_family_ui_seat: 18.2

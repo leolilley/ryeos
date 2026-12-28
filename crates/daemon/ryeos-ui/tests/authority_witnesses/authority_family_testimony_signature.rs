@@ -17,11 +17,7 @@ use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, AuthorizedKeySub
 use ryeos_state::objects::Attestation;
 use serde_json::json;
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use shapes::{Planted, fingerprint, key, planted_node, remote_grant};
+use crate::shapes::{Planted, fingerprint, key, planted_node, remote_grant};
 
 const ORIGIN: &str = "site:testimony-origin";
 
