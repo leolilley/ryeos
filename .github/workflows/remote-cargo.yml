@@ -42,7 +42,7 @@ name: Remote cargo
 #
 #   gh workflow run remote-cargo.yml --ref work/<branch> \
 #     -f command=test -f synthetic_bins=true -f bundles=next \
-#     -f args="-p ryeosd --test external_adapter_restart_e2e -- --ignored"
+#     -f args="-p ryeosd --test external_adapter external_adapter_restart_e2e:: -- --ignored"
 #
 # command=browser-package builds the browser renderer's package on the runner
 # (the local wasm build is not run on the dev machine). It installs the

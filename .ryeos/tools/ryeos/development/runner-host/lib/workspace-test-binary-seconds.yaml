@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T06:27:06Z:6e7d7dfbeb78e656e19fc7a75b2231db61047ad6a5dc0b61932641947212058b:ed25519.E+N9kJafdEJlncCHUJsrr38gcYbPanpf2LlQrqMbGYRi5iLr8ghjeNyV5W+hd96WXsEkP6VcnRCAHUQylGgzAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:51:01Z:aa7dd8bab54232ac2e22851d8a226b18d7b69568a0ab2ef569aedb7ce12b2a59:ed25519.653thzR+j09MM2e44qVuFAcJ+ZeaynAt8iw3GB1jMVeTfKW/Lhk6ldFSTn4wcdV2NV0LOf1+/mkAhowFm94sDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from. Last refreshed from the eight shard logs
@@ -192,14 +192,13 @@ seconds:
   ryeosd::directive_runs: 4854.0
   ryeosd::epoch_cut_survival_e2e: 128.7
   ryeosd::execution_history_reset_scheduler_e2e: 271.2
-  ryeosd::external_adapter_restart_e2e: 6.8
+  ryeosd::external_adapter: 152.8
   ryeosd::graph: 1595.4
   ryeosd::graph_crash_recovery_e2e: 487.3
   ryeosd::guards: 3.1
   ryeosd::launch: 2092.4
   ryeosd::launch_thread_acts_e2e: 227.5
   ryeosd::launch_trust_scheduler_e2e: 60.0
-  ryeosd::leased_session_startup_e2e: 146.0
   ryeosd::node_misc: 6694.6
   ryeosd::project: 1154.6
   ryeosd::project_schedule_deploy_e2e: 125.4

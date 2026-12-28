@@ -31,15 +31,13 @@
 
 #![cfg(unix)]
 
+use crate::signed_bundle;
 use ryeosd::test_support as common;
 
 use anyhow::{Context, Result};
 use common::DaemonHarness;
 use ryeos_app::runtime_db::external_execution::ExternalAllocationPhase;
 use serde_json::json;
-
-#[path = "../../../../tests/e2e/external-execution/support/signed_bundle.rs"]
-mod signed_bundle;
 
 const PLACEMENT: &str = "T-leased-startup-e2e";
 const WORKSPACE: &str = "W-leased-startup-e2e";
