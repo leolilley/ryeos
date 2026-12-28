@@ -72,7 +72,7 @@ async fn x7_discovery() -> Result<()> {
     )?;
     let mut scopes: Vec<String> = vec![NODE_STATUS.to_owned()];
     let mut log = Vec::new();
-    for round in 0..14 {
+    for round in 0..18 {
         let refs: Vec<&str> = scopes.iter().map(String::as_str).collect();
         let target = tempfile::tempdir()?;
         std::fs::write(
@@ -98,7 +98,8 @@ async fn x7_discovery() -> Result<()> {
         let required = text
             .split("need one of: ")
             .nth(1)
-            .and_then(|rest| rest.split([')', ',']).next())
+            .or_else(|| text.split("missing required capability: ").nth(1))
+            .and_then(|rest| rest.split([')', ',', '"', '\\', ' ']).next())
             .map(|word| word.trim().to_owned())
             .filter(|word| word.starts_with("ryeos."));
         match required {
