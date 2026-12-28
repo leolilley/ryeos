@@ -20,12 +20,8 @@ use ryeos_engine::trust::PrincipalEventKind;
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, call, plant_thread, plant_thread_in_chain, request_body, send};
-use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
+use crate::route::{api_state, call, plant_thread, plant_thread_in_chain, request_body, send};
+use crate::shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
 
 const PUBLISH: &str = "publication/publish";
 const RETIRE: &str = "publication/retire";

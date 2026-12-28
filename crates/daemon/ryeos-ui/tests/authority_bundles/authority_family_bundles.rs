@@ -26,12 +26,8 @@ use ryeos_node::bundle_staging::{
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
-#[path = "authority_tables/route.rs"]
-mod route;
-#[path = "authority_tables/shapes.rs"]
-mod shapes;
-use route::{api_state, call, request_body};
-use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
+use crate::route::{api_state, call, request_body};
+use crate::shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
 
 const SERVICE: &str = "bundle/stage-clear";
 const PLAN_SERVICE: &str = "bundle/stage-plan";
