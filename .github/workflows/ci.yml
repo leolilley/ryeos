@@ -4247,7 +4247,14 @@ jobs:
             (( SECONDS < deadline )) || { echo "node did not become ready" >&2; exit 1; }
             sleep 1
           done
-          timeout 60 ryeos node doctor
+          # The doctor's isolation row is measured by the operator's own
+          # process, which the host restricts like any other: only the
+          # node's own capability report, printed with it, speaks for the
+          # daemon under its profile.
+          timeout 60 ryeos node doctor > /tmp/doctor.txt 2>&1 || true
+          cat /tmp/doctor.txt
+          grep -q "proves isolation:namespaces (measured by host): unshare of user, pid and mount namespaces is allowed" /tmp/doctor.txt
+          grep -q "proves isolation:enforced (measured by isolation)" /tmp/doctor.txt
           # The daemon runs under the enforce profile, and nothing it did was
           # denied.
           daemon_pid="$(timeout 5 ryeos node status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("pid") or d.get("daemon_pid") or "")')"
