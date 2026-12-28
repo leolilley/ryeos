@@ -3,15 +3,18 @@
 //! path. The profiles are the files that
 //! `git grep -ln 'mode: disabled' -- bundles/.ryeos/node/init/profiles`
 //! lists, read here from the same directory with the same match. Each one
-//! starts a node under a host class whose mode is disabled and runs three
-//! launches through `/execute`:
+//! starts a node under a host class whose mode is disabled and runs four
+//! launches through `/execute`, three that must run and one that must be
+//! refused:
 //!
 //! * a Python tool on the core script runtime, whose script is verified code;
 //! * a tool whose command is spelled on the system runtime surface
 //!   (`/bin/echo`), which runs from its resolved file;
 //! * a tool whose command is the project's own program, which must run from
 //!   a sealed copy: the program prints the path it started from, and that is
-//!   an anonymous descriptor, never the project's file.
+//!   an anonymous descriptor, never the project's file;
+//! * a tool on a project program larger than the profile's per-file limit,
+//!   which cannot be pinned and must be refused before it starts.
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -156,7 +159,89 @@ fn project(h: &DaemonHarness, fixture: &FastFixture, profile: &str) -> PathBuf {
         &command_tool(&program, &[]),
         &fixture.user,
     );
+    // A program larger than the profile's per-file limit cannot be pinned,
+    // so it must never start. The file is sparse: its size is checked before
+    // any byte is read.
+    let oversized = project.join("bin/oversized-program");
+    let file = std::fs::File::create(&oversized).expect("create oversized program");
+    std::io::Write::write_all(&mut &file, b"#!/bin/sh\necho oversized-launch-ran\n")
+        .expect("write oversized program");
+    file.set_len(file_limit(profile) + 1)
+        .expect("grow oversized program");
+    std::fs::set_permissions(&oversized, std::fs::Permissions::from_mode(0o755))
+        .expect("make oversized program executable");
+    plant(
+        &project,
+        "oversized.yaml",
+        &command_tool(&oversized, &[]),
+        &fixture.user,
+    );
     project
+}
+
+/// The per-file limit the profile's isolation policy states: the field the
+/// node loads as `inspection.limits.verified_artifact_file_bytes`, which both
+/// the plan-time command capture and the disabled launch branch read.
+fn file_limit(profile: &str) -> u64 {
+    let path = workspace_root()
+        .join(PROFILES)
+        .join(format!("{profile}.yaml"));
+    let raw = std::fs::read_to_string(&path).expect("read profile");
+    let document: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))
+        .expect("parse profile");
+    document
+        .pointer("/policies/isolation/policy/limits/verified_artifact_file_bytes")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| {
+            panic!(
+                "{} states no policies.isolation.policy.limits.verified_artifact_file_bytes",
+                path.display()
+            )
+        })
+}
+
+/// A launch that must be refused before it starts, as a launch policy
+/// refusal carrying `code`.
+async fn refused(
+    h: &DaemonHarness,
+    project: &Path,
+    item_ref: &str,
+    marker: &str,
+    code: &str,
+) -> Result<(), String> {
+    let (status, body) = h
+        .post_execute(
+            item_ref,
+            project.to_str().expect("utf-8 path"),
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(|error| format!("{item_ref}: post /execute: {error:#}"))?;
+    if status != reqwest::StatusCode::FORBIDDEN
+        || body.get("code").and_then(Value::as_str) != Some(code)
+        || body.to_string().contains(marker)
+    {
+        // A run that failed instead says why only in its thread's
+        // diagnostics: name them, so the failure shows its cause.
+        let diagnostics = match body.pointer("/details/thread_id").and_then(Value::as_str) {
+            Some(thread_id) => h
+                .post_execute(
+                    "service:threads/diagnostics",
+                    ".",
+                    serde_json::json!({ "thread_id": thread_id }),
+                )
+                .await
+                .map_or_else(
+                    |error| format!("{error:#}"),
+                    |(_, answer)| answer.to_string(),
+                ),
+            None => "no thread".to_owned(),
+        };
+        return Err(format!(
+            "{item_ref} was not refused 403 {code}: {status}: {body}; diagnostics: {diagnostics}"
+        ));
+    }
+    Ok(())
 }
 
 async fn run(
@@ -204,6 +289,14 @@ pub async fn prove(profile: &'static str, class: &'static str) -> Result<(), Str
         &project,
         "tool:offprofile/surface",
         "surface-launch-ran",
+    )
+    .await?;
+    refused(
+        &h,
+        &project,
+        "tool:offprofile/oversized",
+        "oversized-launch-ran",
+        "command_capture_read_failed",
     )
     .await?;
     let body = run(&h, &project, "tool:offprofile/sealed", "sealed-launch-ran").await?;
@@ -281,7 +374,7 @@ static DISABLED_PROFILES: std::sync::LazyLock<Vec<(String, String)>> =
 pub const ROUTED_SETS: &[&str] = &["bundle-source", "local-inference"];
 
 /// Start a node for every disabled profile that `set` proves and run its
-/// three launches; fails naming every profile that did not.
+/// four launches; fails naming every profile that did not.
 pub async fn prove_set(set: &str) {
     let mut proved = 0;
     let mut failures = Vec::new();
