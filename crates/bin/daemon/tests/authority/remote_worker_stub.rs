@@ -276,8 +276,8 @@ config:
         schema: ryeos.remote_worker_workflow_graph_result.v1
         candidate_terminal_thread_id: "${{state.candidate_terminal_thread_id}}"
 "#,
-        item = remote_worker_stub::TURN_ITEM,
-        environment = remote_worker_stub::ENVIRONMENT_REF,
+        item = TURN_ITEM,
+        environment = ENVIRONMENT_REF,
     )
 }
 
