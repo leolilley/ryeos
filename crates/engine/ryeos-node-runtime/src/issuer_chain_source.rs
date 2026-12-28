@@ -82,6 +82,7 @@ fn direct(content: &GrantContent, capability: &GrantCapability) -> Holding {
         // kept.
         pass_on: capability.pass_on,
         max_hops: None,
+        hops: 0,
     }
 }
 
@@ -113,6 +114,7 @@ pub fn held_grant(
                 conditions,
                 pass_on: capability.pass_on,
                 max_hops: capability.max_hops,
+                hops: 0,
             }
         }));
     }
@@ -121,6 +123,29 @@ pub fn held_grant(
         issued: grant.issued.clone(),
         holdings,
     })
+}
+
+/// How many live grants `issuer` has issued: grants in `auth_dir` that stand
+/// now (verified, not revoked, not lapsed) and say they stand on `issuer`.
+pub fn count_live_issued(
+    auth_dir: &Path,
+    node: &NodeIdentity,
+    now: u64,
+    issuer: &PrincipalId,
+) -> Result<u64, SourceFailure> {
+    let inspections = crate::identity::inspect_authorized_keys(auth_dir, node)
+        .map_err(|error| format!("{error:#}"))?;
+    Ok(inspections
+        .into_iter()
+        .filter(|inspection| match &inspection.state {
+            GrantFileState::Current(grant) => {
+                grant.ensure_unexpired(now).is_ok()
+                    && grant.issued.kind.stands_on_issuer()
+                    && grant.issued.issuer == *issuer
+            }
+            _ => false,
+        })
+        .count() as u64)
 }
 
 impl IssuerGrants for DirectoryIssuerGrants<'_> {

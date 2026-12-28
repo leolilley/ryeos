@@ -83,6 +83,7 @@ impl LiveHoldings for Holds {
                     conditions: Vec::new(),
                     pass_on: true,
                     max_hops: None,
+                    hops: 0,
                 })
                 .collect(),
             expires_at: self.expires_at,

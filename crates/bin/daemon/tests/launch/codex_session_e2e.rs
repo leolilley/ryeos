@@ -20,8 +20,12 @@
 //! - The shipped hosted and trusted-hosted workers and the default environment
 //!   are load-validated as signed items here, without activation. The
 //!   environment's launch-preparer validation is a unit test of that preparer.
-//! - The node runs the trusted process-group lane of a hosted node. The
-//!   credential profile is written to the stopped node's store.
+//! - The two turns run twice: on a hosted node, whose host class runs the
+//!   trusted process-group lane as shipped, and on the live session
+//!   fixture's lane (`test_support::live_session`), as any trusted worker's
+//!   session can. The credential profile, the launch and the commands go
+//!   through that fixture's helpers on both. The credential profile is
+//!   written to the stopped node's store.
 //!
 //! NOT covered: activation of the real pinned content, sign-in, the
 //! `ryeos worker session` CLI verb (requests here are posted to the daemon),
@@ -32,13 +36,11 @@
 
 use ryeosd::test_support as common;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use ryeos_app::runtime_db::{CredentialActivation, NewCredentialProfile};
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_app::test_support::TestStateStore;
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -47,6 +49,7 @@ use serde_yaml::Value as Yaml;
 
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
+use common::live_session;
 
 const SESSION_ITEM: &str = "worker_execution:codex/session";
 /// The synthetic bundle holding the fixture worker, environment and double.
@@ -196,9 +199,9 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
     TestStateStore::open(state_path, signer, Arc::new(head_trust))
 }
 
-/// Install the fixture bundle (double, derived worker with the shipped profile
-/// directory, derived environment) and an active credential profile owned by
-/// the operator.
+/// Install the double's bundle (double, derived worker with the shipped
+/// profile directory, derived environment) and an active credential profile
+/// owned by the operator.
 fn plant_codex_double(state_path: &Path, fixture: &FastFixture, control: &Path) -> Result<()> {
     let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE_NAME);
     let double = DOUBLE_SOURCE
@@ -238,45 +241,13 @@ fn plant_codex_double(state_path: &Path, fixture: &FastFixture, control: &Path) 
     )?;
     common::fast_fixture::register_fixture_bundle(state_path, BUNDLE_NAME, &bundle_root, fixture)?;
 
-    let owner_principal = format!("fp:{}", fixture.user_fp());
-    ryeos_app::private_artifact_home::create(
-        &state_path.join(ryeos_engine::AI_DIR).join("state"),
+    common::live_session::plant_credential_profile(
+        state_path,
+        fixture,
+        CREDENTIAL_PROFILE_ID,
         BUNDLE_NAME,
-        &BTreeMap::new(),
-    )?;
-    let store = open_daemon_state(state_path)?;
-    store.create_credential_profile(NewCredentialProfile {
-        activation: CredentialActivation::Ceremony,
-        profile_id: CREDENTIAL_PROFILE_ID,
-        owner_principal: &owner_principal,
-        owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
-            .ownership_of(
-                owner_principal
-                    .strip_prefix("fp:")
-                    .unwrap_or(&owner_principal),
-            )
-            .unwrap()
-            .principal,
-        home_id: BUNDLE_NAME,
-    })?;
-    let lock_id = "credential-enrollment:codex-session-double";
-    store.acquire_credential_profile(CREDENTIAL_PROFILE_ID, &owner_principal, lock_id)?;
-    let login_id = "credential-login:codex-session-double";
-    let epoch = store.begin_credential_enrollment(
-        CREDENTIAL_PROFILE_ID,
-        lock_id,
-        login_id,
-        lillux::time::timestamp_millis() + 60_000,
-    )?;
-    store.complete_credential_enrollment(
-        CREDENTIAL_PROFILE_ID,
-        lock_id,
-        login_id,
-        epoch,
         &json!({"email": "double@example.test", "type": "chatgpt"}),
-    )?;
-    store.release_credential_profile(CREDENTIAL_PROFILE_ID, lock_id)?;
-    Ok(())
+    )
 }
 
 /// What the node shows when a step of the session does not happen.
@@ -304,33 +275,12 @@ async fn evidence(daemon: &DaemonHarness, chain_root_id: &str, control: &Path) -
     text
 }
 
-async fn command(
-    daemon: &DaemonHarness,
-    chain_root_id: &str,
-    key: &str,
-    route_id: &str,
-    payload: Value,
-) -> Result<(reqwest::StatusCode, Value)> {
-    daemon
-        .post_execute(
-            "service:worker-executions/command",
-            ".",
-            json!({
-                "chain_root_id": chain_root_id,
-                "idempotency_key": key,
-                "route_id": route_id,
-                "payload": payload,
-            }),
-        )
-        .await
-}
-
 /// Retry the first session command until the worker has started and accepted
 /// it.
 async fn start_upstream_session(daemon: &DaemonHarness, chain_root_id: &str) -> Result<Value> {
     let mut last = None;
     for _ in 0..300 {
-        let (status, body) = command(
+        let (status, body) = live_session::command(
             daemon,
             chain_root_id,
             "codex-double-start",
@@ -404,7 +354,7 @@ async fn run_turn(
     number: usize,
     prompt: &str,
 ) -> Result<(u64, String)> {
-    let (status, response) = command(
+    let (status, response) = live_session::command(
         daemon,
         chain_root_id,
         &format!("codex-double-turn-{number}"),
@@ -454,55 +404,65 @@ async fn await_frozen(daemon: &DaemonHarness, chain_root_id: &str) -> Result<()>
     anyhow::bail!("the terminated session never froze its candidate: {last:?}")
 }
 
+/// The node a run of the two-turn session is planted on.
+#[derive(Clone, Copy)]
+enum Lane {
+    /// The hosted development node, whose host class runs trusted
+    /// process-group sessions as shipped.
+    HostedDevelopment,
+    /// The live session fixture's lane (`live_session::plant_lane`) on the
+    /// ordinary fast node, used as it is for any trusted worker.
+    LiveSessionFixture,
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
+    two_turns_on(Lane::HostedDevelopment).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_turns_on_the_live_session_fixture_continue_one_upstream_thread() -> Result<()> {
+    two_turns_on(Lane::LiveSessionFixture).await
+}
+
+async fn two_turns_on(lane: Lane) -> Result<()> {
     let control = common::process_scopes::tempdir()?;
     let control_path: PathBuf = control.path().to_path_buf();
     let planted_control = control_path.clone();
-    let (mut daemon, _fixture) = DaemonHarness::start_fast_development_hosted_with(
-        move |state_path: &Path, _user: &Path, fixture: &FastFixture| {
-            plant_codex_double(state_path, fixture, &planted_control)
-        },
-        |_| {},
-    )
-    .await?;
+    let (mut daemon, _fixture) = match lane {
+        Lane::HostedDevelopment => {
+            DaemonHarness::start_fast_development_hosted_with(
+                move |state_path: &Path, _user: &Path, fixture: &FastFixture| {
+                    plant_codex_double(state_path, fixture, &planted_control)
+                },
+                |_| {},
+            )
+            .await?
+        }
+        Lane::LiveSessionFixture => {
+            DaemonHarness::start_fast_with(
+                move |state_path: &Path, _user: &Path, fixture: &FastFixture| {
+                    live_session::plant_lane(state_path, fixture)?;
+                    plant_codex_double(state_path, fixture, &planted_control)
+                },
+                |_| {},
+            )
+            .await?
+        }
+    };
     let project = common::process_scopes::tempdir()?;
     std::fs::create_dir_all(project.path().join(".ryeos"))?;
     std::fs::write(project.path().join("fixture.txt"), b"codex double\n")?;
 
-    let (status, launch) = daemon
-        .post_json(
-            "/execute/launch",
-            json!({
-                "launch_id": "L-c0de0000000000000000000000000001",
-                "item_ref": SESSION_ITEM,
-                "ref_bindings": {"environment": ENVIRONMENT_REF},
-                "project_path": project.path().display().to_string(),
-                "parameters": {"credential_profile_id": CREDENTIAL_PROFILE_ID},
-                "execution_policy":
-                    ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
-                        ryeos_app::execution_policy::ExecutionResponse::Accepted,
-                    ),
-            }),
-        )
-        .await?;
-    anyhow::ensure!(
-        matches!(
-            status,
-            reqwest::StatusCode::OK | reqwest::StatusCode::ACCEPTED
-        ),
-        "the shipped session item did not launch: {status} {launch}\n{}",
-        daemon.stderr_tail(80)
-    );
-    let chain_root_id = launch
-        .get("thread_id")
-        .or_else(|| launch.get("chain_root_id"))
-        .or_else(|| launch.pointer("/result/thread_id"))
-        .or_else(|| launch.pointer("/result/chain_root_id"))
-        .or_else(|| launch.pointer("/thread/chain_root_id"))
-        .and_then(Value::as_str)
-        .with_context(|| format!("session launch returned no chain root: {launch}"))?
-        .to_owned();
+    let chain_root_id = live_session::launch(
+        &mut daemon,
+        project.path(),
+        "L-c0de0000000000000000000000000001",
+        SESSION_ITEM,
+        json!({"environment": ENVIRONMENT_REF}),
+        CREDENTIAL_PROFILE_ID,
+    )
+    .await?;
 
     let started = match start_upstream_session(&daemon, &chain_root_id).await {
         Ok(started) => started,
