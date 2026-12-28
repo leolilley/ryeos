@@ -11,9 +11,6 @@ use std::path::Path;
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
 
-const LIFETIME_SECS: u64 = 3_600;
-const RENEW_BEFORE_SECS: u64 = 600;
-
 fn fingerprint(key: &lillux::crypto::Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.public_key())
 }
@@ -56,8 +53,6 @@ fn plant_policy(
     let mut body = serde_json::json!({
         "schema": 1,
         "principals": [owner],
-        "grant_lifetime_secs": LIFETIME_SECS,
-        "renew_before_secs": RENEW_BEFORE_SECS,
     });
     if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
         body.extend(extra.clone());
@@ -139,4 +134,56 @@ async fn an_open_role_without_its_bound_refuses_the_nodes_start() {
     .await;
     assert!(error.contains("caller_role_open_limit_missing"), "{error}");
     assert!(error.contains("leaver"), "{error}");
+}
+
+/// What a node's stored `authorization` section said before grant lifetimes
+/// came from roles, with the owner's own `warn_before_secs`.
+fn plant_old_authorization(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
+    sign_section(
+        state_path,
+        fixture,
+        "authorization",
+        &serde_json::json!({
+            "schema": 3,
+            "max_lifetime_secs": {
+                "local_client": 31_536_000,
+                "remote_node": 7_776_000,
+                "remote_principal": 2_592_000,
+            },
+            "warn_before_secs": 777,
+        }),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_holding_the_old_authorization_section_refuses_to_start() {
+    let error = refused_start(plant_old_authorization).await;
+    assert!(
+        error.contains("node_policy_section_schema_stale"),
+        "{error}"
+    );
+    assert!(
+        error.contains("`authorization` section at schema 3"),
+        "{error}"
+    );
+    assert!(error.contains("reset policy-generation"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_whose_authorization_section_is_at_the_new_schema_keeps_its_value_and_starts() {
+    // The section at the new schema with the owner's `warn_before_secs`: the
+    // node starts.
+    let started = DaemonHarness::start_fast_with(
+        |state_path, _user, fixture| {
+            sign_section(
+                state_path,
+                fixture,
+                "authorization",
+                &serde_json::json!({"schema": 4, "warn_before_secs": 777}),
+            )
+        },
+        |_| {},
+    )
+    .await;
+    assert!(started.is_ok(), "{:#}", started.err().unwrap());
 }

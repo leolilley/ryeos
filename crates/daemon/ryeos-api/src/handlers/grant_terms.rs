@@ -1,28 +1,20 @@
 //! Shared issuance rules for handlers that write or renew a node-signed
-//! authorized-key grant: the lifetime comes from the node's signed
-//! authorization policy, the provenance from the authenticated caller, and
+//! authorized-key grant: the lifetime comes from the issuing role's own named
+//! limit, the provenance from the authenticated caller, and
 //! every refusal is typed and names its cure.
 
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
+use ryeos_node_runtime::grant_body::GrantScope;
 use ryeos_node_runtime::identity::{
     AuthorizedBy, AuthorizedKeyRenewError, AuthorizedKeyRevokeError, GrantExpiry,
     GrantLifetimeError, GrantTerms, Issuance, PrincipalId,
 };
-use ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy;
+use ryeos_node_runtime::issued_grant_lifetime::{
+    IssuedGrantLimit, expiry_within, issued_grant_limit,
+};
 
 use crate::handler_error::HandlerError;
-
-/// The node's compiled authorization policy.
-pub(crate) fn authorization_policy(
-    state: &AppState,
-) -> Result<NodeAuthorizationPolicy, HandlerError> {
-    state
-        .node_policy
-        .require::<NodeAuthorizationPolicy>()
-        .copied()
-        .map_err(|error| HandlerError::Internal(format!("load authorization policy: {error:#}")))
-}
 
 /// Who asked for a grant: the authenticated caller and the signed request
 /// that carried the ask.
@@ -68,6 +60,33 @@ pub(crate) fn require_caller_holds(
     ryeos_node_runtime::issuer_chain::pass_on_bound(&issuer, &held, names)
         .map_err(|name| issuer_not_holding(&issuer, &name))
 }
+
+/// Whether the caller holds `capability` now at scope any, across its live
+/// grants, each passed-on holding judged live against its issuer. A store
+/// that cannot be read is `authority_unavailable`, never "does not hold".
+pub(crate) fn caller_holds_at_scope_any(
+    state: &AppState,
+    context: &HandlerContext,
+    capability: &str,
+) -> Result<bool, HandlerError> {
+    let (issuer, held) = caller_live_holdings(state, context)?;
+    let wanted = ryeos_node_runtime::issuer_chain::Holding {
+        capability: capability.to_owned(),
+        scope: ryeos_runtime::grant_check::Scope::Any,
+        resources: None,
+        conditions: Vec::new(),
+        pass_on: false,
+        max_hops: None,
+    };
+    Ok(ryeos_node_runtime::issuer_chain::issuer_holds(
+        &issuer, &held, &wanted,
+    ))
+}
+
+/// The capability that lets a caller renew a grant it did not issue.
+pub(crate) const RENEW_KEY_CAPABILITY: &str = "ryeos.key.renew";
+/// The capability that lets a caller revoke a grant it did not issue.
+pub(crate) const REVOKE_KEY_CAPABILITY: &str = "ryeos.key.revoke";
 
 /// The refusal of a grant passing `name` on that `issuer` does not hold now
 /// at scope any, or may not pass on.
@@ -317,7 +336,7 @@ pub(crate) fn operator_grant_refusal() -> HandlerError {
 pub(crate) fn renewal_refusal(error: &AuthorizedKeyRenewError) -> HandlerError {
     let status = match error {
         AuthorizedKeyRenewError::NotFound { .. } => 404,
-        AuthorizedKeyRenewError::NotGranterOrOperator { .. }
+        AuthorizedKeyRenewError::NotGranterOrHolder { .. }
         | AuthorizedKeyRenewError::ScopesNoLongerCovered { .. } => 403,
         AuthorizedKeyRenewError::NeverExpires => 400,
         AuthorizedKeyRenewError::PastEnd { .. } => 409,
@@ -339,7 +358,7 @@ pub(crate) fn renewal_refusal(error: &AuthorizedKeyRenewError) -> HandlerError {
 pub(crate) fn revocation_refusal(error: &AuthorizedKeyRevokeError) -> HandlerError {
     let status = match error {
         AuthorizedKeyRevokeError::NotFound { .. } => 404,
-        AuthorizedKeyRevokeError::NotGranterOrOperator { .. } => 403,
+        AuthorizedKeyRevokeError::NotGranterOrHolder { .. } => 403,
         AuthorizedKeyRevokeError::OperatorGrantIsOfflineOnly => 409,
         AuthorizedKeyRevokeError::BadReason => 400,
     };
@@ -353,18 +372,95 @@ pub(crate) fn revocation_refusal(error: &AuthorizedKeyRevokeError) -> HandlerErr
     }
 }
 
-/// Terms for a grant of `class` asked for by `authorized_by` and issued as
-/// `issued`, for `lifetime_secs` or the class maximum.
-pub(crate) fn issuance_terms(
+/// The longest grant `key` may issue with `capability` at the scope the act
+/// needs: the limit of the roles its own grant names that give it. A key whose
+/// grant names no such role, or whose roles set no limit, may issue nothing:
+/// there is no default.
+pub(crate) fn caller_issue_limit(
     state: &AppState,
-    class: ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass,
+    key: &str,
+    capability: &str,
+    needed: &GrantScope,
+) -> Result<IssuedGrantLimit, HandlerError> {
+    let bare = key.strip_prefix("fp:").unwrap_or(key);
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        bare,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
+    .ok_or_else(|| HandlerError::Forbidden("the caller's grant is not on this node".into()))?;
+    let roles = grant
+        .content
+        .roles
+        .iter()
+        .map(|name| {
+            ryeos_node_runtime::role::Role::read_live(
+                &state.engine,
+                name,
+                state.identity.fingerprint(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|refusal| HandlerError::Structured {
+            code: refusal.code().to_owned(),
+            status: 403,
+            body: serde_json::json!({
+                "error": refusal.to_string(),
+                "error_code": refusal.code(),
+                "role": refusal.role(),
+            }),
+        })?;
+    issued_grant_limit(&roles, capability, needed).map_err(|missing| HandlerError::Structured {
+        code: "issued_grant_lifetime_limit_missing".to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "error": missing.to_string(),
+            "error_code": "issued_grant_lifetime_limit_missing",
+            "capability": missing.capability,
+        }),
+    })
+}
+
+/// The longest grant that can be made under `role`: the role's own lifetime.
+/// A role with no lapse gives no bound, and a grant made through a token or
+/// a self-enrolment needs an end, so it is refused, typed.
+pub(crate) fn role_lifetime_limit(
+    role: &ryeos_node_runtime::role::Role,
+) -> Result<IssuedGrantLimit, HandlerError> {
+    match role.lifetime {
+        Some(ryeos_node_runtime::role::RoleLifetime::Secs(secs)) => Ok(IssuedGrantLimit {
+            secs,
+            role: role.name.clone(),
+        }),
+        Some(ryeos_node_runtime::role::RoleLifetime::None) | None => {
+            Err(HandlerError::Structured {
+                code: "role_lifetime_unbounded".to_owned(),
+                status: 400,
+                body: serde_json::json!({
+                    "error": format!(
+                        "role `{}` has no lifetime in seconds, and a grant made under it \
+                         through a token or a self-enrolment needs an end; set `lifetime_secs` \
+                         in the role",
+                        role.name
+                    ),
+                    "error_code": "role_lifetime_unbounded",
+                    "role": role.name,
+                }),
+            })
+        }
+    }
+}
+
+/// Terms for a grant asked for by `authorized_by` and issued as `issued`, for
+/// `lifetime_secs` or the issuer's limit.
+pub(crate) fn issuance_terms(
+    limit: &IssuedGrantLimit,
     lifetime_secs: Option<u64>,
     authorized_by: AuthorizedBy,
     issued: Issuance,
 ) -> Result<GrantTerms, HandlerError> {
-    let policy = authorization_policy(state)?;
-    let expires_at = policy
-        .expiry_for(class, lifetime_secs, lillux::time::unix_secs_now())
+    let expires_at = expiry_within(limit, lifetime_secs, lillux::time::unix_secs_now())
         .map_err(lifetime_refusal)?;
     Ok(GrantTerms {
         expires_at,

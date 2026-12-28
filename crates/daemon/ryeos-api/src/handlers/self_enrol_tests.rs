@@ -19,6 +19,14 @@ fn public_key_text(key: &lillux::crypto::Ed25519SigningKey) -> String {
 pub(crate) const SCOPE: &str = "ryeos.execute.service.vault/list";
 const LIFETIME: u64 = 3_600;
 const RENEW_BEFORE: u64 = 600;
+/// What a listed role says about an enrolled grant: its lifetime and the
+/// lead a renewal waits for.
+pub(crate) fn listed_role_terms() -> String {
+    format!(
+        "limits:\n  {}: {RENEW_BEFORE}\nlifetime_secs: {LIFETIME}\n",
+        ryeos_node_runtime::node_policy::sections::self_enrolment::RENEW_BEFORE_LIMIT
+    )
+}
 /// The role the test node names under `unknown_key.listed`.
 const LISTED_ROLE: &str = "enrolled";
 
@@ -125,15 +133,13 @@ fn node_with(scopes: &[&str]) -> Node {
     let record = SelfEnrolmentRecord::Configured(SelfEnrolmentPolicy {
         schema: 1,
         principals: vec![owner.clone()],
-        grant_lifetime_secs: LIFETIME,
-        renew_before_secs: RENEW_BEFORE,
     });
     state.node_policy = Arc::new(
         (*state.node_policy)
             .clone()
             .with_test_record(Arc::new(record.clone())),
     );
-    plant_role(&state, LISTED_ROLE, scopes, "");
+    plant_role(&state, LISTED_ROLE, scopes, &listed_role_terms());
     let capabilities: Vec<String> = scopes.iter().map(|scope| (*scope).to_owned()).collect();
     state
         .extensions
@@ -635,8 +641,6 @@ fn self_enrol_the_node_admits_no_listed_capability_the_caps_refuse() {
     let record = SelfEnrolmentRecord::Configured(SelfEnrolmentPolicy {
         schema: 1,
         principals: vec![node.owner.clone()],
-        grant_lifetime_secs: LIFETIME,
-        renew_before_secs: RENEW_BEFORE,
     });
     fn listed(capabilities: &[String]) -> PathRole<'_> {
         PathRole {
@@ -674,7 +678,6 @@ fn self_enrol_the_node_admits_no_listed_capability_the_caps_refuse() {
     let capabilities = vec!["ryeos.execute.service.vault/list".to_owned()];
     let facts = AdmissionFacts {
         operator_scopes: &operator_scopes,
-        host_class: "local",
     };
     let refusal = record
         .admit(Some(&listed(&capabilities)), &facts, &|_| {
