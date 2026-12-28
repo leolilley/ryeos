@@ -977,6 +977,11 @@ impl StateStore {
         if let Some(kind) = successor_meta.launch_driver {
             ryeos_state::backend_stamp::stamp(&mut successor_payload, kind)?;
         }
+        {
+            let owner =
+                chain_owner::successor_owner_locked(&g, chain_root_id, &successor.thread_id)?;
+            ryeos_state::owner_stamp::stamp(&mut successor_payload, &owner)?;
+        }
         let successor_event = NewEventRecord {
             event_type: "thread_created".to_string(),
             storage_class: "indexed".to_string(),
@@ -1344,6 +1349,11 @@ impl StateStore {
             .and_then(|metadata| metadata.launch_driver)
         {
             ryeos_state::backend_stamp::stamp(&mut successor_payload, kind)?;
+        }
+        {
+            let owner =
+                chain_owner::successor_owner_locked(&g, chain_root_id, &successor.thread_id)?;
+            ryeos_state::owner_stamp::stamp(&mut successor_payload, &owner)?;
         }
         let successor_event = NewEventRecord {
             event_type: "thread_created".to_string(),
