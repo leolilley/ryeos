@@ -207,16 +207,7 @@ fn judge_pass_on(holding: &LiveHolding, act: &Act) -> Result<(), ActRefusal> {
             ))
         })?;
     crate::issuer_chain::pass_on_bound(&holding.identity, &holding.holdings, &scopes).map_err(
-        |name| {
-            refused(
-                "issuer_not_holding",
-                format!(
-                    "{name} cannot be passed on: {} does not hold it now at scope any, or may \
-                     not pass it on",
-                    holding.identity
-                ),
-            )
-        },
+        |not_passable| refused(not_passable.code(), not_passable.message(&holding.identity)),
     )?;
     let expires_at = act.act.get("expires_at").and_then(Value::as_u64);
     if let Some(issuer_expires) = holding.expires_at {
