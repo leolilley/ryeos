@@ -337,7 +337,6 @@ pub struct NodeInitProfile {
     /// their absence. A node judging a release it has no table for reads
     /// this list instead of its own. The publish step derives it from the
     /// table, and a test holds each shipped profile to that list.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub optional_sections: Vec<String>,
 }
 
@@ -440,6 +439,14 @@ impl NodeInitProfile {
             validate_policy_name("node profile optional section", name)?;
             if previous.is_some_and(|candidate| candidate >= name.as_str()) {
                 bail!("node init profile optional sections must be sorted and unique");
+            }
+            if policy_table
+                .get(name)
+                .is_some_and(|section| section.when_absent().is_none())
+            {
+                bail!(
+                    "node init profile lists section `{name}` as optional, which its own release's table makes mandatory"
+                );
             }
             previous = Some(name);
         }

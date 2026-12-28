@@ -52,3 +52,41 @@ fn a_profile_whose_optional_list_is_unsorted_or_repeats_is_refused() {
     profile.optional_sections = vec!["host_resources".to_owned(), "host_resources".to_owned()];
     assert!(profile.validate(&table, &path).is_err());
 }
+
+#[test]
+fn a_profile_that_lists_a_mandatory_section_as_optional_is_refused() {
+    let table = NodePolicyTable::new();
+    let path = profiles_directory().join("core.yaml");
+    let mut profile = read(&path);
+    let mandatory = table
+        .sections()
+        .find(|section| section.when_absent().is_none())
+        .expect("the table has a mandatory section")
+        .name()
+        .to_owned();
+    profile.optional_sections = vec![mandatory.clone()];
+    let error = profile.validate(&table, &path).unwrap_err();
+    assert!(format!("{error:#}").contains(&mandatory), "{error:#}");
+    // A name this release's table does not register is allowed: that is the
+    // case the list exists for.
+    profile.optional_sections = vec!["a_section_a_later_release_adds".to_owned()];
+    profile.validate(&table, &path).unwrap();
+}
+
+#[test]
+fn a_profile_without_the_field_is_refused_naming_it() {
+    let path = profiles_directory().join("core.yaml");
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let body = lillux::signature::strip_signature_lines(&raw);
+    let without: String = body
+        .lines()
+        .filter(|line| {
+            !line.starts_with("optional_sections:")
+                && !line.starts_with("  - host_resources")
+                && !line.starts_with("  - self_enrolment")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let error = serde_yaml::from_str::<NodeInitProfile>(&without).unwrap_err();
+    assert!(error.to_string().contains("optional_sections"), "{error}");
+}
