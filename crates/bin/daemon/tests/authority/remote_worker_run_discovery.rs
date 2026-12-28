@@ -89,7 +89,7 @@ async fn x7_discovery() -> Result<()> {
         plant(project.path(), &fs_mode, &net_mode)?;
         let u1 = common::fast_fixture::user_signing_key();
         pair.delegate(&u1, &refs).await?;
-        let (code, body) = start_workflow_with(&pair, project.path(), false).await?;
+        let (code, body) = start_workflow_with(&pair, project.path(), true).await?;
         log.push(format!(
             "round {round} scopes={scopes:?} fs={fs_mode} net={net_mode}\n  -> {code} {}",
             body.to_string().chars().take(900).collect::<String>()
