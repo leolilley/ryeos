@@ -33,6 +33,7 @@ pub mod offline_operation;
 pub mod operator_layout;
 pub mod project_registry;
 pub mod provider_env;
+pub mod ryeosd_record;
 pub mod service_path;
 mod signed_chain;
 pub mod signer_grants;
