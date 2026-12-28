@@ -1912,6 +1912,16 @@ fn run_init_under_lock_on_storage(
                 .as_ref(),
         )?
     };
+    // A run that is not ending on the first holder's top-up list moves the
+    // registrations now: the first holder's roles are read through every
+    // registration, so one that still names the superseded directory would
+    // leave them unreadable for the judging below.
+    if first_holder_scope_additions
+        .as_ref()
+        .is_none_or(|additions| additions.applied)
+    {
+        registration_repoint::apply(&opts.app_root, &node_key, &repoints)?;
+    }
     // A run that ends on the first holder's top-up list changes nothing.
     let list_only_report = |additions: Option<first_holder_top_up::ScopeAdditions>,
                             needed_by_run: Option<String>|
@@ -2333,8 +2343,6 @@ fn run_init_under_lock_on_storage(
             transaction.commit_absent()?;
         }
     }
-
-    registration_repoint::apply(&opts.app_root, &node_key, &repoints)?;
 
     // ── 8. Vault X25519 keypair ──
     progress(InitPhase::InitializingVault, None, None, None)?;
