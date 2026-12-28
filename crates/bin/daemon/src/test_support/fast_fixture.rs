@@ -857,7 +857,24 @@ pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -
     admit_fixture_bundle(state_path, "core", &abs, &fixture.node)?;
     // Every shipped profile selects the data-only `node-profiles` member
     // right after Core, so its record is registered with Core's.
-    register_bundle_record(state_path, fixture, "node-profiles")?;
+    // The installed copy lives in the app root beside Core's, as `init`
+    // installs it; an app root a real `init` already populated keeps its own.
+    let installed = state_path.join(AI_DIR).join("bundles").join("node-profiles");
+    if !installed.exists() {
+        super::copy_dir_recursive(
+            &super::workspace_root().join("bundles").join("node-profiles"),
+            &installed,
+        )
+        .context("copy the node-profiles bundle into the app root")?;
+    }
+    let record = state_path
+        .join(AI_DIR)
+        .join("node")
+        .join("bundles")
+        .join("node-profiles.yaml");
+    if !record.exists() {
+        register_bundle_record_at(state_path, fixture, "node-profiles", &installed)?;
+    }
     Ok(())
 }
 
