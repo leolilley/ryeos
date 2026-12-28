@@ -28,37 +28,17 @@ fn label(of: &str) -> String {
 }
 
 /// The programs a sandboxed launch execs run with `no_new_privs`, and the
-/// child asks for a stacked profile for the next exec by writing it to
-/// `/proc/self/attr/exec` (`RYEOS_SMOKE_STACK` names it). The kernel allows a
-/// stack under `no_new_privs` because it can only narrow. A failed write
-/// stops the exec: nothing runs unstacked.
+/// child asks for the stacked profile through the product's own request just
+/// before the exec. A refused request stops the exec.
 fn without_new_privileges(command: &mut Command) -> &mut Command {
-    let stack = std::env::var("RYEOS_SMOKE_STACK")
-        .ok()
-        .map(|name| format!("stack {name}"));
-    // SAFETY: the hook calls only `prctl`, `open`, `write` and `close`, which
-    // are async-signal-safe, between fork and exec.
+    // SAFETY: the hook runs between fork and exec in a single-threaded child,
+    // as the sandbox child does.
     unsafe {
-        command.pre_exec(move || {
+        command.pre_exec(|| {
             if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if let Some(request) = &stack {
-                let descriptor = libc::open(
-                    c"/proc/self/attr/exec".as_ptr(),
-                    libc::O_WRONLY | libc::O_CLOEXEC,
-                );
-                if descriptor < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                let written = libc::write(descriptor, request.as_ptr().cast(), request.len());
-                let failure = std::io::Error::last_os_error();
-                libc::close(descriptor);
-                if usize::try_from(written).ok() != Some(request.len()) {
-                    return Err(failure);
-                }
-            }
-            Ok(())
+            lillux::workload_profile::request_workload_stack().map_err(std::io::Error::other)
         })
     }
 }

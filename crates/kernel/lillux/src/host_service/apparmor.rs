@@ -2,15 +2,21 @@
 //! namespaces on a host that restricts them
 //! (`kernel.apparmor_restrict_unprivileged_userns=1`).
 //!
-//! The profile is attached by path to the one pinned daemon image and allows
-//! everything the daemon did unconfined, naming each rule class, plus the
-//! `userns` rule. Every program the image executes runs unconfined (`ux`), so
-//! the grant stays with the daemon image alone: a profile in unconfined mode
-//! would keep its label across an exec and hand the grant to every worker.
+//! The text holds two profiles. The first is attached by path to the one
+//! pinned daemon image and allows everything the daemon did unconfined, naming
+//! each rule class, plus the `userns` rule. What the daemon image executes
+//! inherits that profile (`ix`), which is how the launcher reaches the daemon
+//! itself: the kernel refuses any other change of profile at an exec made
+//! under `no_new_privs`. The second, `<name>-sandboxed`, names the same
+//! classes without `userns`. A sandboxed launch's child asks for it as a
+//! stack just before it execs the workload (see `workload_profile`); the
+//! result is the intersection of the two, which only narrows, so the kernel
+//! allows it under `no_new_privs`, and the grant stops at the sandbox.
 //! `attach_disconnected` lets an exec from a memfd or an unlinked file reach
-//! the rules, where its path is just `/`: `/** ux` does not match that path,
-//! so `/ ux` carries it, and the daemon reads that root directory too (`/ r`). The profile is named from a digest of that path, a name and
-//! nothing more: AppArmor attaches by path, so the digest pins no content.
+//! the rules, where its path is just `/`, and the daemon reads that root
+//! directory too (`/ r`). The profile is named from a digest of that path, a
+//! name and nothing more: AppArmor attaches by path, so the digest pins no
+//! content.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -122,9 +128,18 @@ pub(super) const SERVICE_LINE_PREFIX: &str = "# ryeos-host-service: ";
 /// deleted file the image executes) attached like any other.
 pub(super) const PROFILE_FLAGS: &str = "flags=(attach_disconnected)";
 
-/// What the daemon image may do. Every class is named, so a denial can only
-/// come from a class this list leaves out.
-const PROFILE_RULES: &str = "  capability,\n  network,\n  /** rwlkm,\n  mount,\n  remount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  dbus,\n  mqueue,\n  io_uring,\n  userns,\n  /** ux,\n  / r,\n  / ux,\n";
+/// The rule classes both profiles name, so a denial can only come from a class
+/// this list leaves out.
+const BASE_RULES: &str = "  capability,\n  network,\n  /** rwlkm,\n  mount,\n  remount,\n  umount,\n  pivot_root,\n  ptrace,\n  signal,\n  unix,\n  dbus,\n  mqueue,\n  io_uring,\n";
+
+/// The suffix of the profile a sandboxed workload is stacked with.
+pub const SANDBOXED_SUFFIX: &str = "-sandboxed";
+
+/// The name of the profile the sandboxed workloads of the daemon profile
+/// `daemon_profile` are stacked with.
+pub fn sandboxed_profile_name(daemon_profile: &str) -> String {
+    format!("{daemon_profile}{SANDBOXED_SUFFIX}")
+}
 
 fn render(name: &str, path: &str, services: &BTreeSet<String>) -> String {
     let mut text = String::from("abi <abi/4.0>,\n");
@@ -133,8 +148,11 @@ fn render(name: &str, path: &str, services: &BTreeSet<String>) -> String {
         text.push_str(service);
         text.push('\n');
     }
+    let sandboxed = sandboxed_profile_name(name);
     text.push_str(&format!(
-        "include <tunables/global>\n\nprofile {name} {path} {PROFILE_FLAGS} {{\n{PROFILE_RULES}}}\n"
+        "include <tunables/global>\n\n\
+         profile {sandboxed} {PROFILE_FLAGS} {{\n{BASE_RULES}  /** ix,\n  / r,\n  / ix,\n}}\n\n\
+         profile {name} {path} {PROFILE_FLAGS} {{\n{BASE_RULES}  userns,\n  /** ix,\n  / r,\n  / ix,\n  change_profile -> &{sandboxed},\n}}\n"
     ));
     text
 }

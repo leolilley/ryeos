@@ -134,11 +134,16 @@ fn read_held(file: &Path) -> Option<Held> {
         if let Some(service) = line.strip_prefix(SERVICE_LINE_PREFIX) {
             services.insert(service.to_owned());
         } else if let Some(rest) = line.strip_prefix("profile ") {
-            path = rest
+            // The sandboxed profile has a name and no path; only the line
+            // that attaches by path names the image.
+            if let Some(attached) = rest
                 .split(' ')
                 .nth(1)
+                .filter(|token| token.starts_with('/'))
                 .filter(|_| rest.ends_with(&format!(" {} {{", super::PROFILE_FLAGS)))
-                .map(str::to_owned);
+            {
+                path = Some(attached.to_owned());
+            }
         }
     }
     let profile = UsernsProfile::for_daemon(Path::new(&path?)).ok()?;

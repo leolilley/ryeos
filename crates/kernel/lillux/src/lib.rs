@@ -65,6 +65,8 @@ pub mod tree_entry;
 pub mod tty;
 pub mod userns_probe;
 pub mod vault;
+#[cfg(target_os = "linux")]
+pub mod workload_profile;
 
 pub use character_device::{
     CharacterDeviceAccess, CharacterDeviceAuthority, CharacterDeviceIdentity, CharacterDeviceSet,
