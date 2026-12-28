@@ -113,6 +113,32 @@ pub fn guest_runtime_recipe_source(
     required_claims: &[&str],
     product: &GuestProductStorage,
 ) -> String {
+    guest_runtime_recipe(guest_runtime_manifest_hash, required_claims, product, false)
+}
+
+/// The relationship a product-slot tool consumes the guest product through,
+/// beside [`GUEST_RUNTIME_RELATIONSHIP`].
+pub const GUEST_RUNTIME_SLOT_RELATIONSHIP: &str = "guest_runtime_to_slot_tool";
+/// The tool that consumes it, and the slot id it declares.
+pub const GUEST_RUNTIME_SLOT_CONSUMER: &str = "tool:test/product-slot-reader";
+pub const GUEST_RUNTIME_SLOT_ID: &str = "slot";
+
+/// The guest-runtime recipe with a second relationship, naming the
+/// product-slot tool as consumer of the same product under the same policy.
+pub fn guest_runtime_recipe_source_with_slot_consumer(
+    guest_runtime_manifest_hash: &str,
+    required_claims: &[&str],
+    product: &GuestProductStorage,
+) -> String {
+    guest_runtime_recipe(guest_runtime_manifest_hash, required_claims, product, true)
+}
+
+fn guest_runtime_recipe(
+    guest_runtime_manifest_hash: &str,
+    required_claims: &[&str],
+    product: &GuestProductStorage,
+    with_slot_consumer: bool,
+) -> String {
     use ryeos_state::external_content::products::composition::ProductRelationships;
     use ryeos_state::external_content::products::{
         PRODUCT_DECLARATIONS_SCHEMA, ProductDeclaration, ProductDeclarations, ProductSource,
@@ -149,7 +175,37 @@ product_relationships:
       qualification:
         policy_ref: {GUEST_RUNTIME_POLICY_REF}
         required_claims:
+{claims}{slot_relationship}"#,
+        slot_relationship = if with_slot_consumer {
+            format!(
+                r#"    - name: {GUEST_RUNTIME_SLOT_RELATIONSHIP}
+      producer:
+        canonical_ref: graph:fixtures/build_guest_runtime
+        recipe_binding: product_recipe
+        product_name: {GUEST_RUNTIME_PRODUCT}
+        parameters: {{}}
+      consumer:
+        canonical_ref: {GUEST_RUNTIME_SLOT_CONSUMER}
+        declaration_id: {GUEST_RUNTIME_SLOT_ID}
+      required_product:
+        shape: tree
+        storage: {storage}
+        bounds:
+          maximum_entries: 16
+          maximum_depth: 4
+          maximum_file_bytes: {maximum_file_bytes}
+          maximum_total_bytes: {maximum_total_bytes}
+      qualification:
+        policy_ref: {GUEST_RUNTIME_POLICY_REF}
+        required_claims:
 {claims}"#,
+                storage = product.storage,
+                maximum_file_bytes = product.maximum_file_bytes,
+                maximum_total_bytes = product.maximum_total_bytes,
+            )
+        } else {
+            String::new()
+        },
         storage = product.storage,
         maximum_file_bytes = product.maximum_file_bytes,
         maximum_total_bytes = product.maximum_total_bytes,
@@ -201,6 +257,30 @@ pub fn write_guest_runtime_sources_for(
     product: &GuestProductStorage,
     launch_shape: &ryeos_external_execution_contract::runtime_snapshot::LaunchShape,
 ) {
+    write_guest_runtime_sources(
+        bundle_root,
+        identity,
+        guest_runtime_manifest_hash,
+        verifier_runtime_manifest_hash,
+        required_claims,
+        product,
+        launch_shape,
+        false,
+    );
+}
+
+/// As [`write_guest_runtime_sources_for`]; `with_slot_consumer` adds the
+/// second relationship that names the product-slot tool as consumer.
+pub fn write_guest_runtime_sources(
+    bundle_root: &Path,
+    identity: &ryeos_node_runtime::identity::NodeIdentity,
+    guest_runtime_manifest_hash: &str,
+    verifier_runtime_manifest_hash: &str,
+    required_claims: &[&str],
+    product: &GuestProductStorage,
+    launch_shape: &ryeos_external_execution_contract::runtime_snapshot::LaunchShape,
+    with_slot_consumer: bool,
+) {
     assert!(
         required_claims.windows(2).all(|pair| pair[0] < pair[1])
             && required_claims
@@ -213,7 +293,12 @@ pub fn write_guest_runtime_sources_for(
         bundle_root,
         "config/fixtures/guest_runtime_recipe.yaml",
         identity,
-        &guest_runtime_recipe_source(guest_runtime_manifest_hash, required_claims, product),
+        &guest_runtime_recipe(
+            guest_runtime_manifest_hash,
+            required_claims,
+            product,
+            with_slot_consumer,
+        ),
     );
     write_signed(
         bundle_root,
