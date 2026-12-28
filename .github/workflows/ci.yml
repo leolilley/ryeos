@@ -3423,7 +3423,10 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6, 7]') }}
-    timeout-minutes: 60
+    # Each matrix case now runs under all three hand-off-able workload
+    # profiles (about eight minutes a case against under two for one), so a
+    # shard of seven or eight cases takes about an hour.
+    timeout-minutes: 120
     # A merge gate runs this job for a branch that touches operator authority or the trust store
     # (classify's process_scope_suites: then only the named smoke test), or that changes a source
     # the process-scope suites declare themselves (classify's process_scope, [full_ci] in the
