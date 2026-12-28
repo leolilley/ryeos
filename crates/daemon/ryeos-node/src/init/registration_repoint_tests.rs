@@ -42,7 +42,9 @@ impl Node {
     }
 
     fn old(&self, name: &str) -> PathBuf {
-        self.root.join(format!(".ai/bundles/{name}"))
+        self.root
+            .join(ryeos_engine::control_directory::SUPERSEDED_CONTROL_DIR)
+            .join(format!("bundles/{name}"))
     }
 
     fn plan(

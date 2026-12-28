@@ -340,7 +340,7 @@ pub struct InitReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_holder_scope_additions: Option<first_holder_top_up::ScopeAdditions>,
     /// Registrations of bundles installed after the node was set up that this
-    /// run moved from the old `.ai` directory to `.ryeos`, or, on a run that
+    /// run moved from the superseded control directory to `.ryeos`, or, on a run that
     /// stops at the first holder's list, would move.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub registrations_re_pointed: Vec<registration_repoint::RegistrationRepoint>,
@@ -1894,7 +1894,7 @@ fn run_init_under_lock_on_storage(
     let previous_offline_limits =
         sealed_limits(read_sealed_completion_judged(&opts.app_root, None, true)?)?;
     // Registrations of bundles installed after genesis that still name the
-    // old `.ai` directory, every one checked before anything is written. The
+    // superseded control directory, every one checked before anything is written. The
     // completion's pinned digests are read here, before the removal below
     // takes the completion.
     // A run that selects a profile removes every installed bundle outside

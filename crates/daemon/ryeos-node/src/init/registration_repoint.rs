@@ -3,7 +3,7 @@
 //! `ryeos init` installs the bundles of its plan again, and that writes their
 //! registrations afresh, so each names the `.ryeos` root. A bundle the owner
 //! installed later is not in the plan: its registration still names the
-//! `.ai` directory the node was set up under, which the owner has renamed by
+//! superseded control directory the node was set up under, which the owner has renamed by
 //! hand. This module finds those registrations, checks every one before any
 //! is written, and rewrites only their `path`, signed again by the node's own
 //! key.
@@ -23,7 +23,7 @@ pub struct RegistrationRepoint {
     pub to: PathBuf,
 }
 
-const OLD_DIR: &str = ".ai";
+const OLD_DIR: &str = ryeos_engine::control_directory::SUPERSEDED_CONTROL_DIR;
 const MAX_REGISTRATION_BYTES: u64 = 1024 * 1024;
 
 /// The registrations outside `in_plan` that name the old directory, each
