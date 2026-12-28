@@ -419,12 +419,16 @@ async fn rewritten_grant_then_reauthorize_restores_fires() {
     let project = doctor_project(&h);
     h.register_checkout_for_key(&owner.key, &project, "authority-schedule-project")
         .expect("register the owner's checkout");
+    // The grant file is absent from the revoke below until the re-issued grant
+    // is written (an online replacement is refused, and two grants in one
+    // second would be one generation). A boundary in that gap would be refused
+    // as revoked, never as changed, which is this test's subject. A 30 s
+    // interval puts the first boundary past the gap unless the runner stalls
+    // for most of half a minute.
+    let mut registration = doctor_registration(&h, "reauthorized-owner", &project);
+    registration["expression"] = json!("30");
     let (status, body) = owner
-        .exec(
-            &h,
-            "service:scheduler/register",
-            doctor_registration(&h, "reauthorized-owner", &project),
-        )
+        .exec(&h, "service:scheduler/register", registration)
         .await;
     result(status, &body, "owner registers the schedule");
 
@@ -923,12 +927,13 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
     // a slow runner, is refused as revoked; one after it is refused as changed.
     // Either pauses the schedule, and what this test judges is the reauthorize
     // and resume that follow, which see the narrowed grant either way.
-    journal_records_one_of(
+    let paused_as = journal_records_one_of(
         &h,
         "narrowed-resume",
         &["authority_changed", "authority_revoked"],
     )
     .await;
+    println!("narrowed-resume paused with fire outcome {paused_as}");
     explain_as(&h, &owner, "narrowed-resume", |e| e["enabled"] == false).await;
 
     // Reauthorize under the narrowed grant: refused for coverage, typed.
