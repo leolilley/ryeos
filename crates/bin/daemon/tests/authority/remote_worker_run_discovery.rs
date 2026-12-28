@@ -99,7 +99,8 @@ async fn x7_discovery() -> Result<()> {
             .split("need one of: ")
             .nth(1)
             .or_else(|| text.split("missing required capability: ").nth(1))
-            .and_then(|rest| rest.split([')', ',', '"', '\\', ' ']).next())
+            .or_else(|| text.split("fixed capability `").nth(1))
+            .and_then(|rest| rest.split([')', ',', '"', '\\', ' ', '`']).next())
             .map(|word| word.trim().to_owned())
             .filter(|word| word.starts_with("ryeos."));
         match required {
