@@ -188,7 +188,7 @@ pub fn root_thread(thread_id: &str, owner: &str) -> NewThreadRecord {
                 ),
             },
         }),
-        owner: None,
+        owner: Some(ryeos_app::state_store::fixture_owner()),
     }
 }
 

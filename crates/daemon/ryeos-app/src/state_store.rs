@@ -110,6 +110,8 @@ pub use workspaces::remove_exact_workspace_root_if_present;
 mod remote_adoption;
 pub use remote_adoption::*;
 pub mod chain_owner;
+#[cfg(any(test, feature = "test-support"))]
+pub use chain_owner::fixture_owner;
 mod thread_create;
 use thread_create::*;
 mod thread_finalize;

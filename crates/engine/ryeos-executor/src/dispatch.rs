@@ -2344,6 +2344,7 @@ pub(crate) async fn dispatch_method(
             .for_child()
             .map_err(DispatchError::Internal)?;
         let child = ryeos_app::thread_lifecycle::ThreadCreateParams {
+            owner_override: None,
             thread_id: thread_id.clone(),
             chain_root_id: durable_parent.chain_root_id,
             kind: thread_profile_str.to_string(),

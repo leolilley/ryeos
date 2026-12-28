@@ -672,7 +672,7 @@ fn sse_dispatch_launch_collision() {
                 },
             }
         }),
-        owner: None,
+        owner: Some(ryeos_app::state_store::fixture_owner()),
     };
 
     // First insert must succeed.

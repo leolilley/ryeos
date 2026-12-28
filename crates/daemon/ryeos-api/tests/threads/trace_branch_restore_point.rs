@@ -117,7 +117,7 @@ fn record(
                 },
             }
         }),
-        owner: None,
+        owner: Some(ryeos_app::state_store::fixture_owner()),
     }
 }
 

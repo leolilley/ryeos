@@ -980,6 +980,13 @@ impl StateStore {
         {
             let owner =
                 chain_owner::successor_owner_locked(&g, chain_root_id, &successor.thread_id)?;
+            if let RunningContinuationKind::RemoteAdoption { authority } = &kind {
+                chain_owner::adoption_owner_matches(
+                    &owner,
+                    &authority.placement.owner_principal,
+                    &successor.thread_id,
+                )?;
+            }
             ryeos_state::owner_stamp::stamp(&mut successor_payload, &owner)?;
         }
         let successor_event = NewEventRecord {

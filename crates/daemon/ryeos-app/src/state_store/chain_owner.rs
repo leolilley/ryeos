@@ -101,12 +101,32 @@ pub(super) fn successor_owner_locked(
     })
 }
 
-/// Test builds only: how a root that names no owner is met. Production always
+/// A remote adoption stamps the owner its admission checked (the placement's
+/// `owner_principal`) and nothing else: when the imported root's stamp names
+/// someone different the adoption is refused, so an adopted chain never changes hands.
+pub(super) fn adoption_owner_matches(
+    root_owner: &PrincipalId,
+    placement_owner: &str,
+    successor_id: &str,
+) -> Result<()> {
+    let placed: PrincipalId = placement_owner
+        .parse()
+        .map_err(|error| anyhow!("adoption placement owner {placement_owner:?}: {error}"))?;
+    if &placed != root_owner {
+        bail!(
+            "{}: adopted successor {successor_id} is placed for another owner than its imported root",
+            ryeos_state::owner_stamp::OwnerStampError::Conflict
+        );
+    }
+    Ok(())
+}
+
+/// ryeos-app's own unit tests only (never a feature other crates build with): how a root that names no owner is met. Production always
 /// refuses it. `Fixture` (the default) gives it the shared test owner so that
 /// fixtures that are not about ownership need no edit; `Strict` is production's
 /// refusal; `Legacy` writes the root unstamped, as a chain born before
 /// stamping, so the refusal at its children can be shown.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OwnerMode {
     Fixture,
@@ -114,31 +134,27 @@ pub enum OwnerMode {
     Legacy,
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 thread_local! {
     static OWNER_MODE: std::cell::Cell<OwnerMode> = const { std::cell::Cell::new(OwnerMode::Fixture) };
 }
 
 /// Set how the current test thread meets a root that names no owner.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn set_owner_mode_on_this_thread(mode: OwnerMode) {
     OWNER_MODE.with(|cell| cell.set(mode));
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 fn unnamed_root_owner() -> Result<Option<PrincipalId>, ()> {
     match OWNER_MODE.with(std::cell::Cell::get) {
-        OwnerMode::Fixture => Ok(Some(
-            format!("pid:v1:{}", "c".repeat(64))
-                .parse()
-                .expect("a principal id"),
-        )),
+        OwnerMode::Fixture => Ok(Some(fixture_owner())),
         OwnerMode::Legacy => Ok(None),
         OwnerMode::Strict => Err(()),
     }
 }
 
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(test))]
 fn unnamed_root_owner() -> Result<Option<PrincipalId>, ()> {
     Err(())
 }
@@ -150,4 +166,13 @@ impl StateStore {
         let g = self.lock()?;
         chain_root_owner_locked(&g, chain_root_id)
     }
+}
+
+/// The owner a fixture that is not about ownership names for its roots, set
+/// explicitly on the record: the store has no default for it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn fixture_owner() -> PrincipalId {
+    format!("pid:v1:{}", "c".repeat(64))
+        .parse()
+        .expect("a principal id")
 }

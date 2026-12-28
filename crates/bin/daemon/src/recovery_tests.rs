@@ -1183,7 +1183,7 @@ pub(super) fn thread_record(
                 ),
             },
         }),
-        owner: None,
+        owner: Some(ryeos_app::state_store::fixture_owner()),
     }
 }
 
@@ -1796,7 +1796,7 @@ fn seed_waiting_follow_child(state: &AppState, follow_key: &str, parent: &str, c
         usage_subject: None,
         usage_subject_asserted_by: None,
         captured_history_policy: Some(sealed.captured_history_policy().clone()),
-        owner: None,
+        owner: Some(ryeos_app::state_store::fixture_owner()),
         backend_kind: None,
     })
     .unwrap();

@@ -115,6 +115,7 @@ fn create_params(thread_id: &str, kind: &str) -> ThreadCreateParams {
         other => panic!("unsupported fixture kind: {other}"),
     };
     ThreadCreateParams {
+        owner_override: Some(ryeos_app::state_store::fixture_owner()),
         thread_id: thread_id.to_string(),
         chain_root_id: thread_id.to_string(),
         kind: kind.to_string(),

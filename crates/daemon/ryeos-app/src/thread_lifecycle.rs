@@ -195,6 +195,12 @@ pub struct ThreadCreateParams {
     pub usage_subject_asserted_by: Option<String>,
     #[serde(default)]
     pub captured_history_policy: Option<ryeos_state::objects::CapturedThreadHistoryPolicy>,
+    /// A root's owner named outright, by a fixture that has no succession
+    /// graph to resolve `requested_by` through. Never read off the wire; a
+    /// production caller leaves it `None` and the owner is resolved from
+    /// `requested_by`.
+    #[serde(skip)]
+    pub owner_override: Option<ryeos_state::principal_id::PrincipalId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3621,6 +3627,7 @@ impl RecordedServiceAdmission {
         }
         let authority = self.root.project_authority().clone();
         Ok(ThreadCreateParams {
+            owner_override: None,
             chain_root_id,
             thread_id,
             kind: self.root.thread_profile.clone(),
@@ -4894,7 +4901,10 @@ impl ThreadLifecycleService {
             // A root carries its owner; every other thread of the chain is
             // owned through its root.
             owner: if params.thread_id == params.chain_root_id {
-                self.root_owner(params.requested_by.as_deref())?
+                match &params.owner_override {
+                    Some(owner) => Some(owner.clone()),
+                    None => self.root_owner(params.requested_by.as_deref())?,
+                }
             } else {
                 None
             },
@@ -5374,7 +5384,7 @@ impl ThreadLifecycleService {
             usage_subject: params.usage_subject.clone(),
             usage_subject_asserted_by: params.usage_subject_asserted_by.clone(),
             captured_history_policy: params.captured_history_policy.clone(),
-            owner: None,
+            owner: params.owner_override.clone(),
         };
         let publication = self
             .state_store
@@ -9632,6 +9642,7 @@ mod tests {
     #[test]
     fn a_recorded_service_thread_record_stamps_the_in_process_handler_driver() {
         let params = ThreadCreateParams {
+            owner_override: None,
             thread_id: "T-service".to_owned(),
             chain_root_id: "T-service".to_owned(),
             kind: "service_run".to_owned(),

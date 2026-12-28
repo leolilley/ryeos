@@ -159,3 +159,22 @@ fn an_in_process_child_of_a_chain_whose_root_has_no_stamp_is_refused() {
     refused(error);
     assert!(store.get_thread(child_id).unwrap().is_none());
 }
+
+#[test]
+fn an_adoption_placed_for_the_roots_owner_is_accepted() {
+    let owner = crate::state_store::fixture_owner();
+    crate::state_store::chain_owner::adoption_owner_matches(&owner, &owner.to_string(), "S")
+        .expect("placement owner equals the imported root's stamp");
+}
+
+#[test]
+fn an_adoption_placed_for_another_owner_is_refused() {
+    let owner = crate::state_store::fixture_owner();
+    let other = format!("pid:v1:{}", "d".repeat(64));
+    let error = crate::state_store::chain_owner::adoption_owner_matches(&owner, &other, "S")
+        .expect_err("placement owner differs from the imported root's stamp");
+    assert!(
+        error.to_string().contains("owner_stamp_conflict"),
+        "unexpected refusal: {error}"
+    );
+}
