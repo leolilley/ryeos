@@ -132,7 +132,8 @@ fn probe_api_state(
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
         public_routes,
     };
-    ((_tmp, _state_owner), api_state)
+    // The state owner closes the store, so it drops before the directory.
+    ((_state_owner, _tmp), api_state)
 }
 
 /// One request to the probe route through `api_state`.
