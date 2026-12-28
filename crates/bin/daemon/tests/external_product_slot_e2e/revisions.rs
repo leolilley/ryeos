@@ -20,10 +20,10 @@ const PROJECT_NAME: &str = "slot-project";
 const TOOL_REF: &str = runtime_qualification::GUEST_RUNTIME_PROJECT_SLOT_CONSUMER;
 const REFUSAL: &str = "content_binding_missing";
 
-/// One revision of the project tool: it declares its own pinned tree and the
-/// slot the guest product is bound to. `revision` changes its signed bytes
-/// without changing what it declares.
-fn tool_source(revision: u32, own_tree_manifest_hash: &str) -> String {
+/// One revision of the project tool: it declares the slot the guest product
+/// is bound to. `revision` changes its signed bytes without changing what it
+/// declares.
+fn tool_source(revision: u32) -> String {
     format!(
         r#"#!/usr/bin/env python3
 # ryeos-tool:
@@ -32,13 +32,6 @@ fn tool_source(revision: u32, own_tree_manifest_hash: &str) -> String {
 #   executor_id: "tool:ryeos/core/runtimes/python/script"
 #   execution_protocol: "protocol:ryeos/core/opaque"
 #   description: "Reads the guest product bound to its slot, revision {revision}"
-#   external_content:
-#     - id: own
-#       kind: tree
-#       mode: pinned
-#       digest: "{own_tree_manifest_hash}"
-#       mount_root: execution_runtime
-#       mount: slot-reader/own
 #   external_product_slots:
 #     - id: {slot}
 #       relationship_ref: "config:fixtures/guest_runtime_recipe"
@@ -60,18 +53,12 @@ fn write_tool(
     source: &std::path::Path,
     signer: &lillux::crypto::Ed25519SigningKey,
     revision: u32,
-    own_tree_manifest_hash: &str,
 ) -> Result<()> {
     let path = source.join(".ryeos/tools/test/project-slot-reader.py");
     std::fs::create_dir_all(path.parent().context("tool parent")?)?;
     std::fs::write(
         path,
-        lillux::signature::sign_content(
-            &tool_source(revision, own_tree_manifest_hash),
-            signer,
-            "#",
-            None,
-        ),
+        lillux::signature::sign_content(&tool_source(revision), signer, "#", None),
     )?;
     Ok(())
 }
@@ -174,11 +161,10 @@ async fn product_slot_tool_still_needs_rebind_per_revision() -> Result<()> {
     // The project: a manifest naming it and the first revision of the tool,
     // pushed as the caller's first head.
     let manifest = format!("name: {PROJECT_NAME}\n");
-    let own_tree = flow.verifier_manifest_hash().to_owned();
     let source = tempfile::tempdir()?;
     std::fs::create_dir_all(source.path().join(".ryeos"))?;
     std::fs::write(source.path().join(".ryeos/manifest.yaml"), &manifest)?;
-    write_tool(source.path(), &fixture.publisher, 1, &own_tree)?;
+    write_tool(source.path(), &fixture.publisher, 1)?;
     let live = tempfile::tempdir()?;
     std::fs::create_dir_all(live.path().join(".ryeos"))?;
     std::fs::write(live.path().join(".ryeos/manifest.yaml"), &manifest)?;
@@ -203,14 +189,19 @@ async fn product_slot_tool_still_needs_rebind_per_revision() -> Result<()> {
         "remote_testimony": null,
     });
     let selections = json!([selection]);
-    let staged = public_qualification::import_tree(
+    // The selected product is what the binding retains: stage the captured
+    // product's own tree through the retained-product import.
+    let staged = public_qualification::production_service(
         &harness,
-        "guest-inputs",
-        "verifier",
-        "content",
-        64 * 1024 * 1024,
+        "service:external-content/import-retained-product",
+        json!({
+            "witness_hash": qualified.witness_hash,
+            "witness_source": { "kind": "local_capture" },
+            "maximum_bytes": 4 * 1024 * 1024,
+        }),
     )
     .await?;
+    eprintln!("staged product manifest {}", staged["manifest_hash"]);
     let bound = public_qualification::production_service(
         &harness,
         "service:external-content/bind-selected",
@@ -237,7 +228,7 @@ async fn product_slot_tool_still_needs_rebind_per_revision() -> Result<()> {
     require_runs(&harness, &live_path, &head1, &selection, 1, "revision 1").await?;
 
     // Revision 2 is a new snapshot of the same tool: refused until rebound.
-    write_tool(source.path(), &fixture.publisher, 2, &own_tree)?;
+    write_tool(source.path(), &fixture.publisher, 2)?;
     let captured = project_push::capture_ai_only_snapshot(source.path(), Some(&head1))?;
     let head2 = project_push::push_snapshot(&harness, &live_path, &captured)
         .await?
