@@ -660,7 +660,7 @@ impl CompiledDispatchInvoker {
                 .await
             }
         }
-        .map_err(|e| RouteDispatchError::Internal(format!("dispatch failed: {e}")))?;
+        .map_err(|e| RouteDispatchError::from_dispatch_failure(&e))?;
 
         Ok(RouteInvocationResult::Json {
             value: result,

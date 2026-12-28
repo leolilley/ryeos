@@ -559,10 +559,10 @@ fn assert_outside_write(
     }
 }
 
-/// An anonymous GET runs the fixed tool under route-handler authority and
-/// relays its 302 envelope.
+/// An anonymous GET to a handler route names no identity, so the run is
+/// refused with the typed 403 and nothing is stored for it.
 #[tokio::test(flavor = "multi_thread")]
-async fn anonymous_get_to_handler_route_returns_tool_redirect() {
+async fn anonymous_get_to_handler_route_is_refused_typed_and_stores_nothing() {
     let (h, _fixture) = DaemonHarness::start_fast_with(
         |state, _user, fixture| plant_handler_bundle(state, BUNDLE, true, fixture),
         |_cmd| {},
@@ -576,22 +576,16 @@ async fn anonymous_get_to_handler_route_returns_tool_redirect() {
         .await
         .expect("GET /oauth/callback");
     let status = resp.status();
-    let location = resp
-        .headers()
-        .get(reqwest::header::LOCATION)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
     let body = resp.text().await.unwrap_or_default();
 
     assert_eq!(
         status,
-        reqwest::StatusCode::FOUND,
-        "handler route must relay the tool's 302 envelope; got {status} with body: {body}"
+        reqwest::StatusCode::FORBIDDEN,
+        "a handler route has no identity to own a run; body: {body}"
     );
-    assert_eq!(
-        location.as_deref(),
-        Some("https://example.invalid/?callback=done"),
-        "handler route must relay the tool's Location header; body: {body}"
+    assert!(
+        body.contains("route_principal_has_no_identity"),
+        "the refusal must carry its typed code; body: {body}"
     );
 }
 
