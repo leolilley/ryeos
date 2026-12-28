@@ -379,8 +379,16 @@ class E2ESelection(unittest.TestCase):
         top = str(TOP)
         names = set(classify_mod.e2e_layout(TOP))
         seen = 0
+        layout = classify_mod.e2e_layout(TOP)
         for test in sorted((TOP / "crates/bin/daemon/tests").rglob("*.rs")):
-            if test.stem not in names:
+            if test.stem in names:
+                # A test file's own `#[path]` modules select that test.
+                includers = {test.stem}
+            elif test.name == "main.rs" and test.parent.name in set(layout.values()):
+                # A family's main.rs declares support modules at its crate root
+                # for its tests: each selects at least one test of the family.
+                includers = {name for name, family in layout.items() if family == test.parent.name}
+            else:
                 continue
             for target in re.findall(r'^\s*#\[path = "([^"]+)"\]', test.read_text(), re.M):
                 included = (test.parent / target).resolve()
@@ -391,7 +399,7 @@ class E2ESelection(unittest.TestCase):
                     continue
                 seen += 1
                 selected, _, _ = classify_mod.select_e2e_tests(top, [rel])
-                self.assertIn(test.stem, selected, f"{rel} is included by {test.name} but selects it not")
+                self.assertTrue(set(selected) & includers, f"{rel} is included by {test.relative_to(TOP)} but selects none of {sorted(includers)}")
         self.assertGreater(seen, 25)
 
     def test_a_package_owned_file_selects_what_it_did_before_the_unowned_rule_in_this_tree(self):
