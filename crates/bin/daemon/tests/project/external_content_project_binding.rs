@@ -31,7 +31,7 @@ use ryeos_app::execution_policy::{
 };
 use serde_json::{Value, json};
 
-pub(super) const IMPORT_ROOT: &str = "project-binding-inputs";
+const IMPORT_ROOT: &str = "project-binding-inputs";
 pub(super) const PRODUCT_NAME: &str = "product.bin";
 const OTHER_PRODUCT_NAME: &str = "other-product.bin";
 pub(super) const PRODUCT_BYTES: &[u8] = b"interpreter product, revision-independent\n";

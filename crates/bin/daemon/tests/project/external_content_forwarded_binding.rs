@@ -17,7 +17,7 @@ use ryeos_app::execution_policy::{ExecutionEnvironmentPolicy, ExecutionPolicy, E
 use serde_json::{Value, json};
 
 use crate::external_content_project_binding::{
-    IMPORT_ROOT, PRODUCT_BYTES, PRODUCT_NAME, TOOL_REF, admit_import_root, completed, import_file,
+    PRODUCT_BYTES, PRODUCT_NAME, TOOL_REF, admit_import_root, completed, import_file,
     manifest_hash, service, write_consumer_tool,
 };
 use crate::remote_pair::{HOSTED_REMOTE, HostedExtra, Pair, start_pair_with_hosted_extra};
