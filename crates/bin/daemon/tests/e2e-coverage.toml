@@ -548,6 +548,9 @@ authority = true
 [tests.remote_worker_run_refusals_e2e]
 authority = true
 
+[tests.remote_worker_stub]
+authority = true
+
 [tests.required_caps_e2e]
 
 [tests.respawn_taken_port_e2e]
