@@ -2172,4 +2172,6 @@ points:
   retry_disposition: resumes_source_from_target_receipt
 schema: ryeos.handoff_fault_profile.v1
 workload_profiles:
-- worker:handoff-fixture/portable
+- worker:claude-code/portable
+- worker:codex/portable
+- worker:opencode/portable

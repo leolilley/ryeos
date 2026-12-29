@@ -396,8 +396,10 @@ fn narrowing(
                     project_roots: Some(registered_checkouts(state, sealed)),
                 })
             }
-            (_, Some(_)) => Err(HandlerError::Forbidden(
-                "no_project_bound: this seat reads only the project it was opened on".to_owned(),
+            (_, Some(_)) => Err(typed_refusal(
+                "no_project_bound",
+                403,
+                "no_project_bound: this seat reads only the project it was opened on",
             )),
             (_, None) => Ok(Narrowing {
                 principal: Some(reader.key().to_owned()),
@@ -442,9 +444,10 @@ fn encode_position(cursor: &ThreadListCursor) -> String {
 
 fn decode_position(position: &str) -> HandlerResult<ThreadListCursor> {
     let invalid = || {
-        HandlerError::BadRequest(
-            "threads_list_cursor_invalid: not a cursor for this read; start again without a cursor"
-                .to_owned(),
+        typed_refusal(
+            "threads_list_cursor_invalid",
+            400,
+            "threads_list_cursor_invalid: not a cursor for this read; start again without a cursor",
         )
     };
     let (created_at, thread_id, watch_terminal): (String, String, bool) =

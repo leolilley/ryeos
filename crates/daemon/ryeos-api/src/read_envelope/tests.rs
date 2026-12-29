@@ -5,6 +5,15 @@ const CODEC: CursorCodec = CursorCodec::new("node_journal");
 
 fn bad_request(error: HandlerError) -> String {
     match error {
+        HandlerError::Structured {
+            code,
+            status: 400,
+            body,
+        } => {
+            let message = body["error"].as_str().unwrap_or_default().to_owned();
+            assert!(message.starts_with(&code), "{message}");
+            message
+        }
         HandlerError::BadRequest(message) => message,
         other => panic!("not a bad request: {other:?}"),
     }

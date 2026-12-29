@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-18T16:24:29Z:e03095e28a474ea5900000f558c31a3c8466ba1a91a1c48281fdda9331d5823b:ed25519.Rk0hgjKLj+kzPxuetMljehseHg4M8642MHLhIBIiOPqbhcXfEBEnhAWwXeXCfXEyD3YKuC9ANvBzTdOYCD9mBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:bcd11499864c351480b040bcc6a8af31f2611dddca560d3e7ac85383f67766c9:ed25519.ZAUB/stKwxe+0dhxhwoN5xuMBKbO++DoEOfn6s2rVA35lS8HUUF3s13AyxxfZQI2v3WkFOhQRGQQ63GXDdJKBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "claude-code"
 version: "0.1.0"
+workload_profile: "worker:claude-code/portable"
 executor_id: "@subprocess"
 description: "Claude Code adapter profile for one RyeOS session-bound worker execution."
 execution_protocol: protocol:ryeos/core/structured_session

@@ -84,19 +84,22 @@ pub const GRANT_END_KIND: &str = "grant_end";
 /// `now`, writing nothing. The applier runs it on every act; a stopped-node
 /// command runs it before it stages a change the node applies as an act at
 /// its next start, so the refusal reaches the person at the command.
-/// `authorized_keys_dir` is as on [`Applier`].
+/// `authorized_keys_dir` is as on [`Applier`]. With `seal`, the writes are
+/// judged as an act that asks to seal the node; the powers it would seal are
+/// returned.
 pub fn judge_last_holder_alone(
     app_root: &Path,
     authorized_keys_dir: Option<&Path>,
     node: &NodeIdentity,
     now: u64,
     writes: &[&FileWrite],
-) -> Result<(), ActRefusal> {
+    seal: bool,
+) -> Result<Vec<Power>, ActRefusal> {
     let auth_dir = match authorized_keys_dir {
         Some(dir) => dir.to_path_buf(),
         None => crate::config::Config::stored_authorized_keys_dir(app_root)?,
     };
-    last_holder::judge(app_root, &auth_dir, node, now, writes, false).map(|_| ())
+    last_holder::judge(app_root, &auth_dir, node, now, writes, seal)
 }
 
 /// Whether `act` asks to seal the node: its entry carries `seal: true`.

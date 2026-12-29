@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-18T19:01:37Z:1891ea49d072fd0f2189233d8190781103ce8ad9ef74e3cf1e0cc7ab4ee6e05c:ed25519.Ibk3a6VmhQZC1WP/QLSh6MlWgbHBM+CQ+6T7QQ7TLA4KqUlAzQb4GNsmWBJpYExJ0cYWCKXf/mrgsDouijNXBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:6549418e38c6f81e085341a8ae6ee53a555dc0919fb2d459528e6f5bb6b0a80c:ed25519.DAtTyUMt3ivWbrfDwFUAb8zchGcSrQ+zlN7AaqeYIMfD+99p2jR29bJeGApaJRM2Hj24KzYM/kIIhs/qJgOcDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: codex
 version: "1.0.0"
+workload_profile: "worker:codex/portable"
 executor_id: "@subprocess"
 description: >-
   Explicit external-only Codex authoring profile; refuses until its guest product is independently qualified.

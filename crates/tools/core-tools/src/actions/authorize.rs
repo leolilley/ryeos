@@ -168,31 +168,6 @@ impl AuthorizeClientParams {
     }
 }
 
-/// The lifetime and provenance an authorize-client grant is issued with on a
-/// stopped node, where no role is read: the stated `lifetime_secs`, required,
-/// ending no later than the issuing grant (`signer_expiry`), attributed to
-/// `authorized_by` and issued as `issued`.
-pub fn authorize_client_terms(
-    params: &AuthorizeClientParams,
-    lifetime_secs: Option<u64>,
-    signer_expiry: ryeos_node_runtime::identity::GrantExpiry,
-    authorized_by: ryeos_node_runtime::identity::AuthorizedBy,
-    issued: ryeos_node_runtime::identity::Issuance,
-) -> Result<
-    ryeos_node_runtime::identity::GrantTerms,
-    ryeos_node_runtime::issued_grant_lifetime::StatedLifetimeError,
-> {
-    Ok(ryeos_node_runtime::identity::GrantTerms {
-        expires_at: ryeos_node_runtime::issued_grant_lifetime::expiry_stated(
-            lifetime_secs,
-            signer_expiry,
-            params.issued_at,
-        )?,
-        authorized_by,
-        issued,
-    })
-}
-
 /// Result of a successful authorize-client run.
 #[derive(Debug, serde::Serialize)]
 pub struct AuthorizeClientResult {
@@ -380,13 +355,10 @@ struct AdmissionTokenFile<'a> {
     grant_lifetime_secs: Option<u64>,
 }
 
-/// Authorize a client by writing a node-signed authorized-key TOML.
-///
-/// Reconciles an existing fingerprint only within the explicitly selected
-/// same-class or stopped-node semantic-transition contract.
-///
-/// Delegates to the canonical writer in `ryeos_node_runtime::identity` so the
-/// TOML format is identical to what the daemon's own handler produces.
+/// Authorize a client with the node's key read from the volume, for tests of
+/// the reconcile. No command calls it: a grant on a stopped node comes only
+/// from a signed offline request.
+#[cfg(test)]
 pub fn run_authorize_client(
     params: AuthorizeClientParams,
     terms: &ryeos_node_runtime::identity::GrantTerms,
@@ -462,6 +434,7 @@ enum Write {
     Plan,
 }
 
+#[cfg(test)]
 fn acquire_semantic_conversion_lock(
     params: &AuthorizeClientParams,
 ) -> Result<Option<ryeos_node_runtime::state_lock::StateLock>> {

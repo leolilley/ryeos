@@ -100,6 +100,7 @@ pub use dedicated_sessions::{
     OWNED_THREAD_SCAN_BOUND, OwnedSessionPage, OwnedThreadPage, OwnedThreadScanBound,
 };
 mod process_resources;
+pub mod program_records;
 pub(crate) use process_resources::*;
 mod process_attachment;
 use process_attachment::*;

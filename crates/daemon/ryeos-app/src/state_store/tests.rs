@@ -744,6 +744,7 @@ pub(super) fn handoff_test_operation(
         "/target/project".to_owned(),
         hash(&format!("{operation_label}:route")),
         "credential:target".to_owned(),
+        "worker:handoff-fixture/portable".to_owned(),
         None,
     )
     .unwrap()

@@ -188,6 +188,7 @@ fn handoff(
         "/target/project".to_owned(),
         hash(8),
         "credential:target".to_owned(),
+        "worker:handoff-fixture/portable".to_owned(),
         None,
     )
     .unwrap();
