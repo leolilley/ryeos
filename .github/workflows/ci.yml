@@ -2773,6 +2773,12 @@ jobs:
       - name: Prepare the runner
         run: ./scripts/ci/prepare-runner.sh
 
+      - name: Populate the bundle set
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: "true"
+          github-token: ${{ github.token }}
+
       - name: Fetch the pinned Codex package the activation item names
         run: |
           set -euo pipefail
