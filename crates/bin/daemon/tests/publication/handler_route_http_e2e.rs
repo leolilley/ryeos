@@ -325,6 +325,21 @@ fn non_following_client() -> reqwest::Client {
         .expect("build non-following client")
 }
 
+/// A GET to a signed handler route, signed by `key`; its identity owns the
+/// run the handler starts.
+fn signed_get(
+    h: &DaemonHarness,
+    key: &lillux::crypto::Ed25519SigningKey,
+    target: &str,
+) -> reqwest::RequestBuilder {
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = non_following_client().get(format!("http://{}{target}", h.bind));
+    for (name, value) in common::build_signed_headers_for_bytes(key, node_key, "GET", target, b"") {
+        request = request.header(name, value);
+    }
+    request
+}
+
 async fn get_json(
     request: reqwest::RequestBuilder,
 ) -> (reqwest::StatusCode, serde_json::Value, String) {
@@ -609,13 +624,15 @@ async fn handler_writes_stay_in_a_scratch_removed_after_the_request() {
         .path()
         .canonicalize()
         .expect("canonical outside dir");
-    let (status, report, body) = get_json(non_following_client().get(format!(
-        "http://{}/probe?outside={}&{}",
-        h.bind,
+    // The handler's run is owned by its verified caller, so the probe is
+    // signed by the operator key.
+    let user_key = h.user_key.as_ref().expect("fast fixture operator key");
+    let target = format!(
+        "/probe/signed?outside={}&{}",
         outside_dir.display(),
         workspaces_query(&h)
-    )))
-    .await;
+    );
+    let (status, report, body) = get_json(signed_get(&h, user_key, &target)).await;
     assert_eq!(status, reqwest::StatusCode::OK, "probe failed: {body}");
 
     let scratch = assert_handler_scratch(&report, &body, &h.state_path);
@@ -757,6 +774,18 @@ async fn authenticated_caller_authority_is_not_the_handler_authority() {
         thread.requested_by.as_deref(),
         Some("route-handler:handler-fixture:probe/signed"),
         "the handler execution must be requested by the fixed route principal: {thread:?}"
+    );
+    // The run is owned by the verified caller; its authority stays the
+    // route's, as the requester above shows.
+    let owner = store
+        .thread_owner(&thread.chain_root_id, &thread.thread_id)
+        .expect("read the run's owner");
+    assert_eq!(
+        owner,
+        Some(
+            ryeos_state::principal_id::PrincipalId::solo(&operator_fp).expect("operator identity")
+        ),
+        "the run is owned by the verified caller: {thread:?}"
     );
     // The sealed project is the request workspace, a different directory
     // from the scratch the process ran in, and it is gone after the request.
@@ -993,7 +1022,7 @@ fn secret_route_to(bundle: &str, name: &str, tool: &str, declares_operator_vault
         ""
     };
     format!(
-        "id: {bundle}/{name}\npath: /{bundle}/{name}\nmethods:\n  - GET\nauth: none\nlimits:\n  body_bytes_max: 0\n  timeout_ms: 30000\n  concurrent_max: 4\nresponse:\n  mode: handler\n  source: tool:{bundle}/secret/{tool}\n  source_config:\n    request:\n      query: false\n{authority}"
+        "id: {bundle}/{name}\npath: /{bundle}/{name}\nmethods:\n  - GET\nauth: ryeos_signed\nlimits:\n  body_bytes_max: 0\n  timeout_ms: 30000\n  concurrent_max: 4\nresponse:\n  mode: handler\n  source: tool:{bundle}/secret/{tool}\n  source_config:\n    request:\n      query: false\n{authority}"
     )
 }
 
@@ -1164,9 +1193,21 @@ async fn handler_route_operator_vault_requires_route_declaration_and_manifest_bo
     .expect("start daemon with operator-vault handler fixtures");
     let client = non_following_client();
 
+    // Every vault route is signed: the member key that signs a request owns
+    // the run its handler starts. An unsigned request is refused at the door.
+    let signed = |target: &str| {
+        let node_key = h.node_key.as_ref().expect("fast fixture node key");
+        let mut request = client.get(format!("http://{}{target}", h.bind));
+        for (name, value) in
+            common::build_signed_headers_for_bytes(&member, node_key, "GET", target, &[])
+        {
+            request = request.header(name, value);
+        }
+        request
+    };
+
     // Declared route, manifest allows: the handler receives the secret.
-    let (status, body, text) =
-        get_json(client.get(format!("http://{}/vault-allowed-fixture/declared", h.bind))).await;
+    let (status, body, text) = get_json(signed("/vault-allowed-fixture/declared")).await;
     assert_eq!(
         status,
         reqwest::StatusCode::OK,
@@ -1179,23 +1220,25 @@ async fn handler_route_operator_vault_requires_route_declaration_and_manifest_bo
     // A declared route whose handler returns the value it received: the
     // secret floor withholds that answer from a keyless caller and from a
     // member key alike, and the value never reaches either.
-    let (status, body, text) =
-        get_json(client.get(format!("http://{}/vault-allowed-fixture/echoed", h.bind))).await;
-    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{text}");
-    assert_eq!(body["code"], "secret_floor_withheld", "{text}");
-    assert!(!text.contains(VAULT_SECRET_VALUE), "{text}");
-    let node_key = h.node_key.as_ref().expect("fast fixture node key");
-    let mut request = client.get(format!("http://{}/vault-allowed-fixture/echoed", h.bind));
-    for (name, value) in common::build_signed_headers_for_bytes(
-        &member,
-        node_key,
-        "GET",
-        "/vault-allowed-fixture/echoed",
-        &[],
-    ) {
-        request = request.header(name, value);
-    }
-    let (status, body, text) = get_json(request).await;
+    let keyless = client
+        .get(format!("http://{}/vault-allowed-fixture/echoed", h.bind))
+        .send()
+        .await
+        .expect("keyless request");
+    assert!(
+        keyless.status().is_client_error(),
+        "an unsigned request to a signed route is refused: {}",
+        keyless.status()
+    );
+    assert!(
+        !keyless
+            .text()
+            .await
+            .unwrap_or_default()
+            .contains(VAULT_SECRET_VALUE),
+        "a refusal never carries the secret"
+    );
+    let (status, body, text) = get_json(signed("/vault-allowed-fixture/echoed")).await;
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{text}");
     assert_eq!(body["code"], "secret_floor_withheld", "{text}");
     assert!(!text.contains(VAULT_SECRET_VALUE), "{text}");
@@ -1223,18 +1266,12 @@ async fn handler_route_operator_vault_requires_route_declaration_and_manifest_bo
     );
 
     // Undeclared route: refused, even though the manifest would allow it.
-    let (status, body, text) = get_json(client.get(format!(
-        "http://{}/vault-allowed-fixture/undeclared",
-        h.bind
-    )))
-    .await;
+    let (status, body, text) = get_json(signed("/vault-allowed-fixture/undeclared")).await;
     assert_operator_vault_refusal(status, &body, &text);
 
     // Declared route the signed manifest does not back: no self-grant.
-    let (status, body, text) =
-        get_json(client.get(format!("http://{}/vault-denied-fixture/declared", h.bind))).await;
+    let (status, body, text) = get_json(signed("/vault-denied-fixture/declared")).await;
     assert_operator_vault_refusal(status, &body, &text);
-    let (status, body, text) =
-        get_json(client.get(format!("http://{}/vault-denied-fixture/undeclared", h.bind))).await;
+    let (status, body, text) = get_json(signed("/vault-denied-fixture/undeclared")).await;
     assert_operator_vault_refusal(status, &body, &text);
 }

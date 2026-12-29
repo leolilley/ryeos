@@ -16,6 +16,7 @@ mod queued_act_delivery_guard;
 mod recording_depth_writer_guard;
 mod registered_project_outcome_guard;
 mod root_fresh_act_guard;
+mod run_owner_sites_guard;
 #[path = "../../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;
 mod seat_reader_guard;

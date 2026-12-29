@@ -19,7 +19,7 @@ const THREAD: &str = "T-ceilinged-preflight";
 fn create_params(thread_id: &str, site: &str) -> ThreadCreateParams {
     let hash = "a".repeat(64);
     ThreadCreateParams {
-        owner_override: Some(ryeos_app::state_store::fixture_owner()),
+        run_owner: Some(ryeos_app::state_store::fixture_owner()),
         thread_id: thread_id.to_string(),
         chain_root_id: thread_id.to_string(),
         kind: "system_task".to_string(),

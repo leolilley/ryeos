@@ -139,7 +139,7 @@ fn a_child_of_a_parent_with_no_retained_action_intent_is_refused_and_leaves_noth
     let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
     running_parent(&state, "T-parent");
     let params = super::ThreadCreateParams {
-        owner_override: None,
+        run_owner: None,
         thread_id: "T-orphan".to_string(),
         chain_root_id: "T-parent".to_string(),
         kind: "tool".to_string(),

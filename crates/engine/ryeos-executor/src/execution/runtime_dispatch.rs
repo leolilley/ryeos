@@ -2310,6 +2310,7 @@ async fn handle_execute(
         ref_bindings: params.action.ref_bindings.clone(),
         product_selections: params.action.product_selections.clone(),
         acting_principal: caller_principal_id.as_str(),
+        run_owner: None,
         project_path: project_path.as_path(),
         provenance: child_provenance,
         lifecycle_authority,

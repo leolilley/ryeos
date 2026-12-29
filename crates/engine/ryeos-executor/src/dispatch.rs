@@ -411,6 +411,10 @@ pub struct DispatchRequest<'a> {
     pub product_selections:
         ryeos_state::external_content::products::composition::ProductSelectionInputs,
     pub acting_principal: &'a str,
+    /// The identity that owns the root this request starts when the acting
+    /// principal is not a key (a handler route's fixed principal): the
+    /// route's verified caller, set only by the route invoker.
+    pub run_owner: Option<ryeos_state::principal_id::PrincipalId>,
     /// Effective project root used for resolution (matches
     /// `ResolvedProjectContext.effective_path`).
     pub project_path: &'a Path,
@@ -2188,6 +2192,7 @@ pub(crate) async fn dispatch_method(
             None,
             admitted_request_snapshot,
         )
+        .map(|admission| admission.with_run_owner(request.run_owner.clone()))
         .map_err(|error| {
             map_dispatch_root_resolution_validation_error(
                 error,
@@ -2344,7 +2349,7 @@ pub(crate) async fn dispatch_method(
             .for_child()
             .map_err(DispatchError::Internal)?;
         let child = ryeos_app::thread_lifecycle::ThreadCreateParams {
-            owner_override: None,
+            run_owner: None,
             thread_id: thread_id.clone(),
             chain_root_id: durable_parent.chain_root_id,
             kind: thread_profile_str.to_string(),
@@ -3696,6 +3701,7 @@ async fn dispatch_via_method_executor(
         ref_bindings: request.ref_bindings.clone(),
         product_selections: request.product_selections.clone(),
         acting_principal: request.acting_principal,
+        run_owner: None,
         project_path: request.project_path,
         provenance: request.provenance.clone(),
         lifecycle_authority: request.lifecycle_authority,
@@ -4141,6 +4147,7 @@ fn dispatch_daemon_owned_inner(
     let ref_bindings = request.ref_bindings.clone();
     let product_selections = request.product_selections.clone();
     let acting_principal = request.acting_principal.to_owned();
+    let run_owner = request.run_owner.clone();
     let project_path = request.project_path.to_path_buf();
     let provenance = request.provenance.clone();
     let lifecycle_authority = request.lifecycle_authority;
@@ -4181,6 +4188,7 @@ fn dispatch_daemon_owned_inner(
             ref_bindings,
             product_selections,
             acting_principal: &acting_principal,
+            run_owner,
             project_path: &project_path,
             provenance,
             lifecycle_authority,

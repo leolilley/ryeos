@@ -2681,6 +2681,7 @@ async fn run_release_graph(
             ref_bindings: Default::default(),
             product_selections: Vec::new(),
             acting_principal: &acting_principal,
+            run_owner: None,
             project_path: &project_path,
             provenance,
             lifecycle_authority: resolved_authority.lifecycle,

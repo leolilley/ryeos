@@ -3064,7 +3064,7 @@ mod tests {
             }
         });
         ThreadCreateParams {
-            owner_override: Some(ryeos_app::state_store::fixture_owner()),
+            run_owner: Some(ryeos_app::state_store::fixture_owner()),
             thread_id: thread_id.to_string(),
             chain_root_id: chain_root_id.to_string(),
             kind: "system_task".to_string(),
@@ -3092,7 +3092,7 @@ mod tests {
         let sealed =
             ryeos_app::thread_lifecycle::SealedRootExecutionRequest::storage_test_fixture();
         ThreadCreateParams {
-            owner_override: Some(ryeos_app::state_store::fixture_owner()),
+            run_owner: Some(ryeos_app::state_store::fixture_owner()),
             thread_id: thread_id.to_string(),
             chain_root_id: thread_id.to_string(),
             kind: "graph_run".to_string(),

@@ -81,7 +81,7 @@ pub(crate) fn materialize_unclaimed(
         let site = state.threads.site_id().to_string();
         state.threads.create_non_execution_root_thread(
             &ThreadCreateParams {
-                owner_override: None,
+                run_owner: None,
                 thread_id: thread.into(),
                 chain_root_id: chain.into(),
                 kind: seat_kind,

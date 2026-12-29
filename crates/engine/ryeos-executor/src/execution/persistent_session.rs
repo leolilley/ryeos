@@ -5243,6 +5243,7 @@ fn direct_request(
         requested_by: Some(state.identity.fingerprint().to_owned()),
         usage_subject: None,
         usage_subject_asserted_by: None,
+        run_owner: None,
         parameters: Value::Object(Default::default()),
         ref_bindings: BTreeMap::new(),
         product_selections: Vec::new(),
