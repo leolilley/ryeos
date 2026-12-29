@@ -155,6 +155,9 @@ struct Holdings {
     /// (a stopped node's sign-edit and start), so what the role gave before
     /// is not on disk to read.
     unrecorded_roles: BTreeSet<String>,
+    /// Why a written role's file or its record did not read: whether the
+    /// disk holds the edit is not known.
+    role_record_failures: Vec<String>,
 }
 
 /// What the acts change that the check reads.
@@ -222,6 +225,7 @@ fn read_holdings(auth_dir: &Path, node: &NodeIdentity) -> Result<Holdings, ActRe
         revoked: BTreeSet::new(),
         written_roles: BTreeMap::new(),
         unrecorded_roles: BTreeSet::new(),
+        role_record_failures: Vec::new(),
     })
 }
 
@@ -256,11 +260,15 @@ impl Holdings {
                     }
                 }
                 Touch::Role(name) => {
-                    if !on_disk_as_recorded(app_root, node, &write.target)
-                        && let Some(stem) = Path::new(&name).file_stem()
-                    {
-                        self.unrecorded_roles
-                            .insert(stem.to_string_lossy().into_owned());
+                    match on_disk_as_recorded(app_root, node, &write.target) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            if let Some(stem) = Path::new(&name).file_stem() {
+                                self.unrecorded_roles
+                                    .insert(stem.to_string_lossy().into_owned());
+                            }
+                        }
+                        Err(cause) => self.role_record_failures.push(cause),
                     }
                     let role = bytes.and_then(|bytes| role_from_bytes(&name, bytes));
                     self.written_roles.insert(name, role);
@@ -465,21 +473,28 @@ fn touches_authority(app_root: &Path, auth_dir: &Path, writes: &[&FileWrite]) ->
 }
 
 /// Whether the role file at `target` (relative to `app_root`) is on disk as
-/// the log's head records it: both absent, or the same digest. A record that
-/// does not read counts as a difference.
-fn on_disk_as_recorded(app_root: &Path, node: &NodeIdentity, target: &Path) -> bool {
+/// the log's head records it: both absent, or the same digest. A file or a
+/// record that does not read is an error, not a difference.
+fn on_disk_as_recorded(
+    app_root: &Path,
+    node: &NodeIdentity,
+    target: &Path,
+) -> Result<bool, String> {
     use ryeos_engine::role_source::NodeRoleRecord as _;
     let full = app_root.join(target);
-    let disk = std::fs::read(&full)
-        .ok()
-        .map(|bytes| lillux::sha256_hex(&bytes));
+    let disk = match std::fs::read(&full) {
+        Ok(bytes) => Some(lillux::sha256_hex(&bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("{}: {error}", full.display())),
+    };
     let record = crate::authority_log::node_roles::LoggedNodeRoles::new(
         app_root,
         node.verifying_key().clone(),
     );
-    record
+    let recorded = record
         .recorded(&full)
-        .is_ok_and(|recorded| recorded == disk)
+        .map_err(|error| format!("the log's record of {}: {error:?}", target.display()))?;
+    Ok(recorded == disk)
 }
 
 /// Whether the acts only add: they write no role and no revocation, and
@@ -569,6 +584,11 @@ pub(super) fn judge(
     }
     let mut after = read_holdings(auth_dir, node)?;
     after.apply(app_root, auth_dir, node, writes);
+    if let Some(cause) = after.role_record_failures.first() {
+        return Err(unavailable(format!(
+            "a role file the act writes, or its record in the authority log, did not read: {cause}"
+        )));
+    }
     if only_adds(&before, &after, app_root, auth_dir, writes, now) {
         // Each grant the acts write keeps all it gave, so no power can go;
         // the registry and the service items need not read for that.

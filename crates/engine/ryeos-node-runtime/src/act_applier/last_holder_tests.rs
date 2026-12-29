@@ -570,3 +570,21 @@ fn last_holder_a_grant_rewrite_that_only_adds_needs_no_registry_or_service_items
         HOLDERS_UNAVAILABLE_CODE
     );
 }
+
+#[test]
+fn last_holder_a_role_file_that_does_not_read_is_unavailable_not_last_holder() {
+    // Whether the disk holds the edit is not known when the role file does
+    // not read (here a directory stands at its path): that is a read error,
+    // answered as the check's other read errors are.
+    let node = node();
+    node.plant(Grant::direct(1, &[ISSUE]));
+    node.plant(Grant::under_role(2, "admin"));
+    let file = PathBuf::from(crate::authority_log::node_roles::NODE_ROLES_DIR).join("admin.yaml");
+    std::fs::create_dir_all(node.root.join(&file)).unwrap();
+    let edit = node.act(vec![FileWrite::put(
+        file,
+        format!("capabilities: []\n{ROLE_TAIL}").into_bytes(),
+        None,
+    )]);
+    assert_eq!(code(node.judged(&[edit], false)), HOLDERS_UNAVAILABLE_CODE);
+}
