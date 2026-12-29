@@ -12,7 +12,12 @@ use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const TOKEN: &str = "admission-claim-e2e-token";
-const SCOPES: &[&str] = &["ryeos.execute.service.threads/get"];
+const SCOPES: &[&str] = &[
+    "ryeos.execute.service.objects/has",
+    "ryeos.execute.service.objects/put",
+    "ryeos.execute.service.objects/get",
+    "ryeos.execute.service.system/push-head",
+];
 
 fn token_file(state_path: &std::path::Path) -> std::path::PathBuf {
     state_path
@@ -116,11 +121,17 @@ async fn post_claim(h: &DaemonHarness, body: &Value) -> (u16, bool, Value) {
     )
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_minted_token_is_claimed_on_a_running_node_and_the_claim_records_no_run() {
+async fn claim_on_a_running_node(minted_by_node: bool) {
     let (mut h, _fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, fixture| {
         common::fast_fixture::log_genesis_for_operator(state_path)?;
-        plant_token(state_path, &fixture.user)
+        plant_token(
+            state_path,
+            if minted_by_node {
+                &fixture.node
+            } else {
+                &fixture.user
+            },
+        )
     })
     .await
     .expect("start the node");
@@ -155,4 +166,14 @@ async fn a_minted_token_is_claimed_on_a_running_node_and_the_claim_records_no_ru
         claim_runs.is_empty(),
         "the claim stored no thread: {claim_runs:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_the_operator_minted_is_claimed_on_a_running_node_and_the_claim_records_no_run() {
+    claim_on_a_running_node(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_the_node_minted_is_claimed_on_a_running_node_and_the_claim_records_no_run() {
+    claim_on_a_running_node(true).await;
 }
