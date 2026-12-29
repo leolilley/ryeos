@@ -23,12 +23,20 @@ fn token_file(state_path: &std::path::Path) -> std::path::PathBuf {
         ))
 }
 
-fn plant_token(state_path: &std::path::Path) -> anyhow::Result<()> {
+/// A token the operator minted, as `ryeos admission-token` writes it: the
+/// node signs the file, and the minting identity is the operator's.
+fn plant_token(state_path: &std::path::Path, operator: &Ed25519SigningKey) -> anyhow::Result<()> {
     let identity = ryeos_node_runtime::identity::NodeIdentity::load(
         &state_path.join(".ryeos/node/identity/private_key.pem"),
     )?;
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)?;
-    let minter = ryeos_node_runtime::identity::identity_of_key(&trust, identity.fingerprint())?;
+    let minter = ryeos_node_runtime::identity::identity_of_key(
+        &trust,
+        &format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&operator.public_key())
+        ),
+    )?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
@@ -110,9 +118,9 @@ async fn post_claim(h: &DaemonHarness, body: &Value) -> (u16, bool, Value) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_minted_token_is_claimed_on_a_running_node_and_the_claim_records_no_run() {
-    let (mut h, _fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
+    let (mut h, _fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, fixture| {
         common::fast_fixture::log_genesis_for_operator(state_path)?;
-        plant_token(state_path)
+        plant_token(state_path, &fixture.user)
     })
     .await
     .expect("start the node");
