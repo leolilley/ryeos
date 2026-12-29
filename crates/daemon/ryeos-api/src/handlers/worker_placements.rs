@@ -611,6 +611,7 @@ pub async fn prepare(
         target_project_path.display().to_string(),
         req.project_route_digest.clone(),
         req.target_credential_profile_id.clone(),
+        handoff_workload_profile_id(&state, &preflight_capsule)?,
         req.follow_delivery_reservation_attestation_hash.clone(),
     )
     .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
@@ -4003,6 +4004,8 @@ async fn prepare_after_staging(
             &req.project_route_digest,
         )?;
 
+    // A launch that cannot be handed off is refused here, before any record.
+    handoff_workload_profile_id(state, &source.launch_capsule)?;
     let credential_contract = source_credential_contract(state, source)?;
     let target_profile = state
         .state_store
@@ -4789,6 +4792,42 @@ fn source_credential_contract(
         &source.launch_capsule,
         &source.restore.credential_subject_contract_digest,
     )
+}
+
+/// The workload profile id a launch's handoff runs under, read from the
+/// capsules sealed with the launch. A launch that cannot be handed off is
+/// refused typed here, before any record is written.
+pub(crate) fn handoff_workload_profile_id(
+    state: &AppState,
+    launch_capsule: &ryeos_state::objects::AdmittedLaunchCapsule,
+) -> Result<String, HandlerError> {
+    let authority = state
+        .state_store
+        .pinned_state_authority()
+        .map_err(internal)?;
+    let guard = authority.acquire_shared_guard().map_err(internal)?;
+    let cas = authority.cas_store().map_err(internal)?;
+    let mut facts = Vec::new();
+    for capsule_hash in launch_capsule
+        .admitted_persistent_session_capsules()
+        .map_err(internal)?
+        .values()
+    {
+        let value = cas
+            .get_object_bounded(
+                capsule_hash,
+                ryeos_state::objects::MAX_PERSISTENT_SESSION_CAPSULE_BYTES as u64,
+            )
+            .map_err(internal)?
+            .ok_or_else(|| internal("source persistent-session capsule is absent"))?;
+        let capsule =
+            ryeos_state::objects::AdmittedPersistentSessionCapsule::from_current_value(&value)
+                .map_err(internal)?;
+        facts
+            .push(ryeos_app::worker_handoff::workload_profile::CapsuleHandoffFacts::from(&capsule));
+    }
+    drop(guard);
+    ryeos_app::worker_handoff::workload_profile::handoff_workload_profile_id(facts)
 }
 
 fn credential_contract_from_capsule(

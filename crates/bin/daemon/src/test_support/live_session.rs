@@ -362,6 +362,7 @@ pub fn plant(state_path: &Path, fixture: &FastFixture, gates: &Path) -> Result<(
     let worker_body = format!(
         r#"category: "live-session-fixture"
 version: "1.0.0"
+workload_profile: "worker:local-inference/persistent"
 executor_id: "@subprocess"
 description: "A persistent session that holds a turn until the test releases it."
 execution_protocol: {protocol}

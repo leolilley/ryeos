@@ -3528,15 +3528,16 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Shard 1 runs the session-secret suite and half of the handoff tests other
     # than the acceptance matrix (or, in a merge gate that selected only them,
-    # the authority smoke tests); shard 7 runs the other half. Shards 2 to 6
-    # split the matrix's cases. Both splits are by measured time
+    # the authority smoke tests); shard 7 runs the other half. Shards 2 to 6 and 8 to 12
+    # split the matrix's cases (each case runs under three workload profiles, about
+    # eight minutes, so ten shards keep each under about forty). Both splits are by measured time
     # (handoff-matrix-shards.py); shard 2 also runs the Claude Code follow
     # suite and shard 3 the launch thread acts suite. The report job below checks that every case and every test ran
     # exactly once.
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6, 7]') }}
+        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]') }}
     timeout-minutes: 60
     # A merge gate runs this job for a branch that touches operator authority or the trust store
     # (classify's process_scope_suites: then only the named smoke test), or that changes a source
@@ -3873,7 +3874,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/handoff-cases"
           # Shards 2 to SHARDS-1 hold the matrix cases; shard 1 and the last shard run
           # the suite's other tests.
-          python3 -I -B "$helper" plan --shards "$((SHARDS - 2))" --index "$((SHARD - 1))" > "$RUNNER_TEMP/handoff-cases/plan"
+          # Shard 7 is the other-tests half, so the matrix shards 8 and up take the
+          # indexes after shard 6's.
+          index=$((SHARD - 1)); [[ "$SHARD" -gt 7 ]] && index=$((SHARD - 2))
+          python3 -I -B "$helper" plan --shards "$((SHARDS - 2))" --index "$index" > "$RUNNER_TEMP/handoff-cases/plan"
           echo "shard $SHARD runs: $(tr '\n' ' ' < "$RUNNER_TEMP/handoff-cases/plan")"
           while IFS= read -r case_id; do
             [[ -n "$case_id" ]] || continue

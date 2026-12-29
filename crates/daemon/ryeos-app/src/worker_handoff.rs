@@ -435,6 +435,8 @@ impl WorkerHandoffPhase {
     }
 }
 
+pub mod workload_profile;
+
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     pub mod fault_profile;
@@ -2220,6 +2222,8 @@ pub struct WorkerSessionHandoffJobOperation {
     pub target_project_path: String,
     pub project_route_digest: String,
     pub target_credential_profile_id: String,
+    /// The workload profile the session ran under, read from the sealed capsule.
+    pub workload_profile_id: String,
     pub follow_delivery_reservation_attestation_hash: Option<String>,
 }
 
@@ -2245,6 +2249,7 @@ impl WorkerSessionHandoffJobOperation {
         target_project_path: String,
         project_route_digest: String,
         target_credential_profile_id: String,
+        workload_profile_id: String,
         follow_delivery_reservation_attestation_hash: Option<String>,
     ) -> anyhow::Result<Self> {
         let operation = Self {
@@ -2270,6 +2275,7 @@ impl WorkerSessionHandoffJobOperation {
             target_project_path,
             project_route_digest,
             target_credential_profile_id,
+            workload_profile_id,
             follow_delivery_reservation_attestation_hash,
         };
         operation.validate()?;
@@ -2313,8 +2319,12 @@ impl WorkerSessionHandoffJobOperation {
                 "target credential profile",
                 self.target_credential_profile_id.as_str(),
             ),
+            ("workload profile", self.workload_profile_id.as_str()),
         ] {
             label_value(label, value)?;
+        }
+        if self.workload_profile_id.len() > 256 {
+            bail!("worker handoff workload profile is not bounded");
         }
         for (label, path) in [
             ("source project path", self.source_project_path.as_str()),
@@ -4643,6 +4653,7 @@ mod tests {
             "/target/project".into(),
             "8".repeat(64),
             "credential:target".into(),
+            "worker:handoff-fixture/portable".to_owned(),
             None,
         )
         .unwrap();
@@ -5053,6 +5064,7 @@ mod tests {
             "/target/project".into(),
             "8".repeat(64),
             "credential:target".into(),
+            "worker:handoff-fixture/portable".to_owned(),
             None,
         )
         .unwrap();

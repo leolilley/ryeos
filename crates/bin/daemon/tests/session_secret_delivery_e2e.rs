@@ -378,6 +378,7 @@ fn plant_session_worker(
     let worker_body = format!(
         r#"category: "session-secret-fixture"
 version: "1.0.0"
+workload_profile: "worker:claude-code/portable"
 executor_id: "@subprocess"
 description: "Session worker that receives one delivered secret."
 execution_protocol: protocol:ryeos/core/structured_session
