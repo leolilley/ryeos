@@ -42,6 +42,7 @@ pub mod operator_identity;
 pub mod remote_delegation;
 pub mod role;
 pub mod role_gate;
+mod service_item;
 
 pub mod node_policy;
 pub mod offline_admission;

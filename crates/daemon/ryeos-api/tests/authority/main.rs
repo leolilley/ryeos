@@ -20,6 +20,7 @@ mod key_acts_by_capability;
 mod keyless_answers;
 mod keyless_claim;
 mod keyless_service_refusal;
+mod last_holder;
 mod live_acts_log;
 mod live_revoke_log;
 mod local_grant_reconciliation;

@@ -104,6 +104,8 @@ impl Applier<'_> {
                 ),
             ],
         };
+        let mut act = act;
+        self.judge_last_holder(std::slice::from_mut(&mut act))?;
         self.write(&mut log, act).map_err(ActRefusal::Failed)
     }
 }

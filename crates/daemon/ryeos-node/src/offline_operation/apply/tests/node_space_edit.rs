@@ -469,6 +469,7 @@ fn a_restored_role_is_not_blessed_by_a_maintenance_checkpoint() {
     {
         let lock = StateLock::acquire(&default_lock_path(fx.path())).unwrap();
         let report = ryeos_node_runtime::act_applier::Applier {
+            authorized_keys_dir: None,
             app_root: fx.path(),
             held: &lock,
             node_key: fx.node.signing_key(),
