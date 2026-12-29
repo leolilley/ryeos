@@ -473,7 +473,8 @@ systemd_control_checks() {
 }
 
 # The installed image's own mode, restored on every exit (smoke_exit calls it
-# before any command that runs the image as the account).
+# before any other cleanup). The image is the daemon, not the ryeos command the
+# account runs here, so the product's status reader stays usable as the account.
 IMAGE_RESTORE_PATH=""
 IMAGE_RESTORE_MODE=""
 restore_image_mode() {
@@ -514,7 +515,7 @@ launch_failure_check() {
   sudo -n systemctl start "$unit" || true
   record=""
   for _ in $(seq 1 60); do
-    record="$(sudo -n env "RYEOS_APP_ROOT=$APP_ROOT" timeout 20 "$image" node status --json 2>&1 || true)"
+    record="$(timeout 20 ryeos node status --json 2>&1 || true)"
     if grep -qiE 'permission denied|EACCES' <<<"$record"; then
       break
     fi
@@ -522,7 +523,7 @@ launch_failure_check() {
   done
   sudo -n systemctl stop "$unit" || true
   # The record again, through the same reader, once the unit no longer restarts it.
-  record="$(sudo -n env "RYEOS_APP_ROOT=$APP_ROOT" timeout 20 "$image" node status --json 2>&1 || true)"
+  record="$(timeout 20 ryeos node status --json 2>&1 || true)"
   echo "--- status read while the image refused its account (failure record)"
   printf '%s\n' "$record" | head -c 3000
   echo
