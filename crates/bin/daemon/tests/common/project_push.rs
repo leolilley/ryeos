@@ -340,6 +340,10 @@ async fn finish_upload(
 /// `mover` whole, then finishes the stale upload: its push-head still names
 /// the head it was opened against, which is no longer the head. The answer of
 /// that final push-head is returned whatever its status.
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; only the project restore one races a stale upload"
+)]
 pub async fn push_snapshot_as_after_head_moved(
     h: &DaemonHarness,
     key: Option<&lillux::crypto::Ed25519SigningKey>,
