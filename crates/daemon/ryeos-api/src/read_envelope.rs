@@ -357,10 +357,12 @@ impl CursorCodec {
     }
 
     fn invalid(&self, why: &str) -> HandlerError {
-        HandlerError::BadRequest(format!(
-            "{}_cursor_invalid: {why}; start again without a cursor",
-            self.read
-        ))
+        let code = format!("{}_cursor_invalid", self.read);
+        ryeos_app::handler_error::typed_refusal(
+            &code,
+            400,
+            format!("{code}: {why}; start again without a cursor"),
+        )
     }
 
     /// An opaque cursor for `position` under this filter and order key.

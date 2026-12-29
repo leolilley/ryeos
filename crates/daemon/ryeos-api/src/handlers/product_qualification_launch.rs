@@ -29,6 +29,7 @@ use crate::routes::response_modes::execute_mode::{
     ProjectRootNormalization, ResolveProjectContextRequest, create_isolated_no_project_workspace,
     resolve_project_context_off_thread,
 };
+use ryeos_app::handler_error::typed_refusal;
 
 pub type Request =
     ryeos_app::external_content::product_qualification::launch::ProductQualificationLaunchRequest;
@@ -179,10 +180,16 @@ pub fn state_pinned_qualification_logical_project(
         head_snapshot_hash,
     )
     .map_err(|error| match error {
-        ProjectSourceError::SnapshotNotCurrentHead { .. } => {
-            HandlerError::Conflict(format!("snapshot_not_current_head: {error}"))
-        }
-        other => HandlerError::BadRequest(format!("qualification_project_unresolvable: {other}")),
+        ProjectSourceError::SnapshotNotCurrentHead { .. } => typed_refusal(
+            "snapshot_not_current_head",
+            409,
+            format!("snapshot_not_current_head: {error}"),
+        ),
+        other => typed_refusal(
+            "qualification_project_unresolvable",
+            400,
+            format!("qualification_project_unresolvable: {other}"),
+        ),
     })
 }
 
@@ -818,6 +825,11 @@ pub const CONTENT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 mod tests {
     use super::*;
 
+    /// The sentence of a typed refusal's body.
+    fn error_text(body: &Value) -> &str {
+        body["error"].as_str().unwrap_or_default()
+    }
+
     #[test]
     fn content_launch_has_distinct_authority_and_no_product_coordinate_alias() {
         use ryeos_app::external_content::content_qualification::ContentQualificationLaunchRequest;
@@ -1041,9 +1053,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(&refused, HandlerError::Conflict(message)
-                if message.starts_with("snapshot_not_current_head:")
-                    && message.contains("current head: none")),
+            matches!(&refused, HandlerError::Structured { code, status, body }
+                if code == "snapshot_not_current_head" && *status == 409
+                    && error_text(body).starts_with("snapshot_not_current_head:")
+                    && error_text(body).contains("current head: none")),
             "{refused:?}"
         );
     }
@@ -1059,9 +1072,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(&refused, HandlerError::Conflict(message)
-                if message.starts_with("snapshot_not_current_head:")
-                    && message.contains(&fixture.head)),
+            matches!(&refused, HandlerError::Structured { code, status, body }
+                if code == "snapshot_not_current_head" && *status == 409
+                    && error_text(body).starts_with("snapshot_not_current_head:")
+                    && error_text(body).contains(&fixture.head)),
             "{refused:?}"
         );
     }
@@ -1084,9 +1098,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(&refused, HandlerError::BadRequest(message)
-                if message.starts_with("qualification_project_unresolvable:")
-                    && message.contains("project_manifest_missing")),
+            matches!(&refused, HandlerError::Structured { code, status, body }
+                if code == "qualification_project_unresolvable" && *status == 400
+                    && error_text(body).starts_with("qualification_project_unresolvable:")
+                    && error_text(body).contains("project_manifest_missing")),
             "{refused:?}"
         );
     }
@@ -1154,8 +1169,9 @@ mod tests {
         .await
         .unwrap_err();
         assert!(
-            matches!(&refused, HandlerError::Conflict(message)
-                if message.starts_with("snapshot_not_current_head:")),
+            matches!(&refused, HandlerError::Structured { code, status, body }
+                if code == "snapshot_not_current_head" && *status == 409
+                    && error_text(body).starts_with("snapshot_not_current_head:")),
             "{refused:?}"
         );
         assert!(
@@ -1336,9 +1352,10 @@ mod tests {
         .await
         .unwrap_err();
         assert!(
-            matches!(&refused, HandlerError::Conflict(message)
-                if message.starts_with("snapshot_not_current_head:")
-                    && message.contains("current head: none")),
+            matches!(&refused, HandlerError::Structured { code, status, body }
+                if code == "snapshot_not_current_head" && *status == 409
+                    && error_text(body).starts_with("snapshot_not_current_head:")
+                    && error_text(body).contains("current head: none")),
             "{refused:?}"
         );
         // The launcher's own head for its own project passes the same gate.
