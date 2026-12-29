@@ -134,6 +134,27 @@ impl RouteDispatchError {
         }
     }
 
+    /// The typed 403 for a route run whose principal acts for no identity,
+    /// answered before anything is stored.
+    pub fn no_identity_refusal() -> Self {
+        let refusal = ryeos_app::handler_error::typed_refusal(
+            "route_principal_has_no_identity",
+            403,
+            "the caller acts for no identity on this node, so no run is started for it",
+        );
+        match refusal {
+            ryeos_app::handler_error::HandlerError::Structured { status, code, body } => {
+                Self::Structured {
+                    code,
+                    status,
+                    body,
+                    thread_id: None,
+                }
+            }
+            other => Self::Internal(other.to_string()),
+        }
+    }
+
     /// The answer for a run the node refused to start because the caller acts
     /// for no identity: it keeps its own typed 403 and code, and nothing was
     /// stored for it. Any other failure is an internal one, as before.

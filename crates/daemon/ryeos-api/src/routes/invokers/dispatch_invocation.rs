@@ -604,6 +604,17 @@ impl CompiledDispatchInvoker {
             DispatchAuthority::FixedPrincipal { .. } => verified_caller_owner(&ctx),
             DispatchAuthority::CallerPrincipal => None,
         };
+        // A route principal that is not a key and has no verified caller to own
+        // the run starts nothing: refused typed here, before anything is stored.
+        if matches!(self.authority, DispatchAuthority::FixedPrincipal { .. })
+            && run_owner.is_none()
+            && matches!(
+                ctx.state.engine.trust_store.owner_for(&principal_id),
+                Err(ryeos_engine::trust::OwnerRefusal::NotAFingerprint(_))
+            )
+        {
+            return Err(RouteDispatchError::no_identity_refusal());
+        }
         let root_admission =
             root_admission.map(|admission| admission.with_run_owner(run_owner.clone()));
 
