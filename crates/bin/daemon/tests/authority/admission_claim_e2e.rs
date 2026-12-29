@@ -17,7 +17,10 @@ const SCOPES: &[&str] = &["ryeos.execute.service.threads/get"];
 fn token_file(state_path: &std::path::Path) -> std::path::PathBuf {
     state_path
         .join(".ryeos/node/admission/tokens")
-        .join(format!("{}.toml", lillux::cas::sha256_hex(TOKEN.as_bytes())))
+        .join(format!(
+            "{}.toml",
+            lillux::cas::sha256_hex(TOKEN.as_bytes())
+        ))
 }
 
 fn plant_token(state_path: &std::path::Path) -> anyhow::Result<()> {
