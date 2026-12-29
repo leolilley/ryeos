@@ -1855,8 +1855,10 @@ async fn signed_external_adapter_remains_admitted_after_real_daemon_restart() {
         configuration: &configuration,
     };
 
-    let (mut harness, _) = DaemonHarness::start_fast_with(
-        |state_path, _user_space, fixture| {
+    // Core only plus the workflow bundles: the standard selection also carries the shipped codex bundle,
+    // which declares `codex-hosted` as this fixture's bundle does, and a node refuses two owners of it.
+    let (mut harness, _) =
+        DaemonHarness::start_fast_core_only_with(|state_path, _user_space, fixture| {
             common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
             let (bundle, _, _) = signed_bundle::install_signed_test_bundle_with_guest_admission(
                 state_path,
@@ -1871,11 +1873,9 @@ async fn signed_external_adapter_remains_admitted_after_real_daemon_restart() {
                 &bundle,
                 fixture,
             )
-        },
-        |_| {},
-    )
-    .await
-    .expect("daemon must admit signed external adapter bundle");
+        })
+        .await
+        .expect("daemon must admit signed external adapter bundle");
 
     let manifest = harness
         .state_path

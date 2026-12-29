@@ -1,6 +1,6 @@
 file	count	reason	group	disposition
 crates/bin/daemon/tests/capacity_rollover_e2e.rs	1	runs 21 real service windows, about 14 minutes; set RYEOS_LONG_E2E=1 and run with --ignored	long-e2e	job:long-e2e:1
-crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	build synthetic adapter bins and set RYEOS_TEST_SYNTHETIC_BIN_DIR	pinned-binary	needs:pinned-binary
+crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	build synthetic adapter bins and set RYEOS_TEST_SYNTHETIC_BIN_DIR	pinned-binary	job:pinned-binary-ignored:1
 crates/bin/daemon/tests/external_adapter_restart_e2e.rs	2	requires a host-backed disposable harness plus exact Codex/producer/verifier binaries; current fast fixture refuses scope preflight	pinned-binary	needs:pinned-binary
 crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	requires an explicitly prepared disposable supervised node, pinned final installed image and exact signed fixture	pinned-binary	needs:pinned-binary
 crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	requires current populated signed core/standard daemon test artifacts	signed-artifacts	needs:signed-artifacts
