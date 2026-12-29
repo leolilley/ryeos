@@ -428,7 +428,7 @@ async fn a_non_operator_is_answered_a_stale_head_with_its_declared_code_and_fixe
     // The typed refusal's own text names both heads; a non-operator is told
     // the fixed sentence.
     assert!(text.contains("the service refused the request"), "{text}");
-    for hash in [&a, &b, &c] {
+    for hash in [&a, &b, &c, &mover.snapshot_hash, &stale.snapshot_hash] {
         assert!(
             !text.contains(hash.as_str()),
             "a hash reached the caller: {text}"
