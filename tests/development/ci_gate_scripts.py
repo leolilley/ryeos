@@ -535,6 +535,20 @@ class E2ESelection(unittest.TestCase):
         ):
             self.assertFalse(classify_mod.select_full_ci_suites(str(TOP), [path])["process_scope"][0], path)
 
+    def test_the_shipped_map_selects_process_scope_for_the_launch_failure_slot_the_root_test_runs(self):
+        # The native job's root group runs the dropped-account test of the launch-failure slot: a change to the
+        # slot, its tests or the launcher that uses it selects the job (a plain gate once skipped it).
+        for path in (
+            "crates/daemon/ryeos-node/src/launch_failure_slot.rs",
+            "crates/daemon/ryeos-node/src/launch_failure_slot_tests.rs",
+            "crates/daemon/ryeos-node/src/supervision.rs",
+        ):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertTrue(selected["process_scope"][0], path)
+        self.assertFalse(
+            classify_mod.select_full_ci_suites(str(TOP), ["crates/daemon/ryeos-node/src/status.rs"])["process_scope"][0]
+        )
+
     def test_the_shipped_map_selects_process_scope_for_a_file_naming_a_test_isolation_constructor(self):
         # The guest relay loopback test is no longer a listed path: it names
         # the constructor, and so does a fixture file nobody has listed.

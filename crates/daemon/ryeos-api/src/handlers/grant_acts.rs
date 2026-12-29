@@ -223,6 +223,7 @@ pub(super) fn run(
         .ok()
         .map(AuthorityLogPolicy::retention);
     Applier {
+        authorized_keys_dir: Some(&state.config.authorized_keys_dir),
         app_root: &state.config.app_root,
         held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),
@@ -242,8 +243,13 @@ fn refusal(refusal: ActRefusal) -> HandlerError {
         } => super::admission_claim::invalid_token_refusal(),
         ActRefusal::Refused { code, detail } => {
             let status = match code {
-                "grant_changed_since_gate" | "admission_claim_minter_changed" => 409,
-                "authority_unavailable" => 503,
+                "grant_changed_since_gate"
+                | "admission_claim_minter_changed"
+                | ryeos_node_runtime::act_applier::LAST_HOLDER_CODE
+                | ryeos_node_runtime::act_applier::SEAL_NOT_NEEDED_CODE => 409,
+                "authority_unavailable"
+                | ryeos_node_runtime::act_applier::POLICY_UNAVAILABLE_CODE
+                | ryeos_node_runtime::act_applier::HOLDERS_UNAVAILABLE_CODE => 503,
                 _ => 403,
             };
             HandlerError::Structured {
