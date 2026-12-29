@@ -403,7 +403,11 @@ pub(crate) fn prepare_receiver_source(
     activation_ref: &str,
     declaration_id: &str,
 ) -> Result<PreparedContentQualificationSource> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
+    crate::owned_operation::owner_authority(
+        state,
+        &context.fingerprint,
+        crate::owned_operation::OwnedOperation::ContentQualification,
+    )?;
     let realization = derive_admitted_realization(
         state,
         activation_ref,

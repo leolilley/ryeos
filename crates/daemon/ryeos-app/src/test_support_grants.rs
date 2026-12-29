@@ -89,6 +89,7 @@ fn register_granted_key_in_log_with(
         };
     let actor = format!("pid:v1:{}", "01".repeat(32)).parse().unwrap();
     Applier {
+        authorized_keys_dir: Some(&state.config.authorized_keys_dir),
         app_root: &state.config.app_root,
         held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),
