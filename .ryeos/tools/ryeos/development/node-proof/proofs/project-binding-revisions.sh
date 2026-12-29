@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-29T18:07:30Z:9c57615bb4e8992ed281a90d06bd07f3156fe53d7677da2a102681652fe82621:ed25519.+FZr0iUrAVWOh79PNNdpiwoiS++W3nESIM6SSeQq7COAO9U+8GQZN4CvC16qCyGrXTuE8OLFyAbbWWq7aMKnAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T19:03:30Z:5e7117ec809ad2a84d09f3e4f1333fd4664277857aa9cf4805e6f89fe04b6487:ed25519.LQkszEZsqTdxc6sBcYGdOHxTngG0X8zyb+XNMQoK7aHzIN7k69Si06/6zVMz8EvLlf4QLRE/lJxyj8Tm/in5AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -100,11 +100,26 @@ show() {
     tail -c 1200 "$file" | sed "s/^/    $label: /" | tee -a "$transcript" >&2 || true
 }
 
+# The node's own log, trimmed to the lines that name a failure, for a refusal
+# whose answer says only that the log has the cause.
+node_log_tail() {
+    local dir
+    dir="$(ls -dt /var/log/lillux-host-service/*/ 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$dir" ]]; then
+        { tail -n 400 "${dir}current" 2>/dev/null || sudo -n tail -n 400 "${dir}current" 2>/dev/null || printf 'service log unreadable\n'; } \
+            | sed 's/\x1b\[[0-9;]*m//g' | grep -E ' (ERROR|WARN) ' | tail -n 12 | cut -c1-500 \
+            | sed 's/^/    node log: /' | tee -a "$transcript" >&2 || true
+    else
+        printf '    node log: no host-service log directory\n' | tee -a "$transcript" >&2
+    fi
+}
+
 # fail STEP RC OUT ERR: print what a failed step answered and stop.
 fail() {
     note "FAIL $1 answered rc $2"
     show stdout "$3"
     show stderr "$4"
+    node_log_tail
     exit 1
 }
 
@@ -166,7 +181,7 @@ install -d "$root_dir"
 head -c 4096 /dev/urandom >"$root_dir/$file_name"
 expected_sha="$(sha256sum "$root_dir/$file_name" | cut -d' ' -f1)"
 rc=0
-RYEOS_TRANSPORT=socket run external-content import build-support "$file_name" file content 1048576 >"$work/import.json" 2>"$work/import.err" </dev/null || rc=$?
+RYEOS_TRANSPORT=socket run external-content import build-support "$file_name" file large_content 1048576 >"$work/import.json" 2>"$work/import.err" </dev/null || rc=$?
 staging_id="$(first_value "$work/import.json" staging_id)"
 request_digest="$(first_value "$work/import.json" request_digest)"
 manifest_hash="$(first_value "$work/import.json" manifest_hash)"
