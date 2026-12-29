@@ -4287,7 +4287,7 @@ jobs:
           # admit its throwaway key now, with only the grant the probe needs.
           core_tools="$RYEOS_SMOKE_PREFIX/share/ryeos/core/.ryeos/bin/x86_64-unknown-linux-gnu/ryeos-core-tools"
           "$core_tools" authorize-client --app-root "$RYEOS_APP_ROOT" --public-key "$raw_public" \
-            --scopes ryeos.execute.tool.proof/stacked --label ryeos-x107-workload-proof \
+            --scopes ryeos.execute.tool.proof/stacked,ryeos.read.project.live,ryeos.write.project.live --label ryeos-x107-workload-proof \
             --lifetime-secs "$proof_lifetime_secs"
           revoke_proof_key() {
             timeout 60 ryeos stop >/dev/null 2>&1 || true
@@ -4360,7 +4360,8 @@ jobs:
           # over its signed HTTP API, signed with a throwaway client key
           # admitted before the node started.
           audience="$(jq -er .principal_id "$RYEOS_APP_ROOT/.ryeos/node/identity/public-identity.json")"
-          body="$(jq -nc --arg pp "$proof_project" '{item_ref:"tool:proof/stacked",ref_bindings:{},project_path:$pp,parameters:{}}')"
+          # The same body the repo test deserializes as the daemon's own request type.
+          body="$(sed "s|@PROJECT@|$proof_project|" tests/e2e/execute-stream/workload-proof-body.json | jq -c .)"
           ts="$(date +%s)"; nonce="$(openssl rand -hex 16)"
           body_sha="$(printf '%s' "$body" | openssl dgst -sha256 -hex | awk '{print $2}')"
           canon="$(printf 'ryeos-request-v1\nPOST\n%s\n%s\n%s\n%s\n%s' /execute/stream "$body_sha" "$ts" "$nonce" "$audience")"
