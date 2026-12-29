@@ -252,6 +252,7 @@ pub fn entry_beyond_ceiling<'r>(
         conditions: capability.conditions.clone(),
         pass_on,
         max_hops: capability.max_hops,
+        hops: 0,
     };
     let held: Vec<Holding> = ceiling
         .capabilities
