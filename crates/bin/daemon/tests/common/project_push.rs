@@ -238,8 +238,16 @@ pub async fn push_snapshot_as(
     live_project: &str,
     captured: &CapturedSnapshot,
 ) -> Result<PushedHead> {
+    let project = pushed_project(live_project)?;
+    let (staging_id, expected_previous) = open_upload(h, key, &project).await?;
+    anyhow::ensure!(
+        captured.snapshot.parent_hashes == expected_previous.iter().cloned().collect::<Vec<_>>(),
+        "captured parent {:?} differs from the node's previous HEAD {:?}",
+        captured.snapshot.parent_hashes,
+        expected_previous
+    );
     let (status, response) =
-        push_snapshot_as_expecting(h, key, live_project, captured, None).await?;
+        finish_upload(h, key, &project, &staging_id, captured, expected_previous).await?;
     anyhow::ensure!(
         status.is_success(),
         "/push-head refused with {status}: {response}"
@@ -249,18 +257,13 @@ pub async fn push_snapshot_as(
     })
 }
 
-/// Like [`push_snapshot_as`], but the final push-head names `observed` as the
-/// head it saw, in place of the node's own answer, so a stale push can be
-/// sent. The snapshot's own parent is not checked against it. The answer of
-/// the final push-head is returned whatever its status.
-pub async fn push_snapshot_as_expecting(
+/// Opens an upload session for `project` and returns its staging id with the
+/// head the node recorded for it as the expected previous head.
+async fn open_upload(
     h: &DaemonHarness,
     key: Option<&lillux::crypto::Ed25519SigningKey>,
-    live_project: &str,
-    captured: &CapturedSnapshot,
-    observed: Option<Option<String>>,
-) -> Result<(reqwest::StatusCode, Value)> {
-    let project = pushed_project(live_project)?;
+    project: &Value,
+) -> Result<(String, Option<String>)> {
     let session = post_ok_as(
         h,
         key,
@@ -283,15 +286,19 @@ pub async fn push_snapshot_as_expecting(
         Some(Value::Null) => None,
         other => anyhow::bail!("objects/put returned no nullable previous HEAD: {other:?}"),
     };
-    anyhow::ensure!(
-        observed.is_some()
-            || captured.snapshot.parent_hashes
-                == expected_previous.iter().cloned().collect::<Vec<_>>(),
-        "captured parent {:?} differs from the node's previous HEAD {:?}",
-        captured.snapshot.parent_hashes,
-        expected_previous
-    );
-    let expected_previous = observed.unwrap_or(expected_previous);
+    Ok((staging_id, expected_previous))
+}
+
+/// Uploads `captured` into the open session and sends its push-head naming
+/// `expected_previous`. The answer is returned whatever its status.
+async fn finish_upload(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    project: &Value,
+    staging_id: &str,
+    captured: &CapturedSnapshot,
+    expected_previous: Option<String>,
+) -> Result<(reqwest::StatusCode, Value)> {
     let blobs: Vec<Value> = captured
         .blobs
         .iter()
@@ -327,6 +334,23 @@ pub async fn push_snapshot_as_expecting(
         }),
     )
     .await
+}
+
+/// Opens an upload session for `stale`, then moves the head by pushing
+/// `mover` whole, then finishes the stale upload: its push-head still names
+/// the head it was opened against, which is no longer the head. The answer of
+/// that final push-head is returned whatever its status.
+pub async fn push_snapshot_as_after_head_moved(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    live_project: &str,
+    stale: &CapturedSnapshot,
+    mover: &CapturedSnapshot,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let project = pushed_project(live_project)?;
+    let (staging_id, expected_previous) = open_upload(h, key, &project).await?;
+    push_snapshot_as(h, key, live_project, mover).await?;
+    finish_upload(h, key, &project, &staging_id, stale, expected_previous).await
 }
 
 /// The push target for the checkout at `live_project`: the project its

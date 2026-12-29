@@ -413,17 +413,15 @@ async fn a_non_operator_is_answered_a_stale_head_with_its_declared_code_and_fixe
         "the project path reached the caller: {text}"
     );
 
-    // project/push-head: the upload expected a head that has moved on.
-    let source = checkout("fourth")?;
-    let captured = project_push::capture_ai_only_snapshot(source.path(), Some(&c))?;
-    let (status, body) = project_push::push_snapshot_as_expecting(
-        &h,
-        Some(&key),
-        &live,
-        &captured,
-        Some(Some(a.clone())),
-    )
-    .await?;
+    // project/push-head: the upload was opened against head c, and another
+    // push moved the head on before it finished.
+    let stale_source = checkout("fourth")?;
+    let stale = project_push::capture_ai_only_snapshot(stale_source.path(), Some(&c))?;
+    let mover_source = checkout("fifth")?;
+    let mover = project_push::capture_ai_only_snapshot(mover_source.path(), Some(&c))?;
+    let (status, body) =
+        project_push::push_snapshot_as_after_head_moved(&h, Some(&key), &live, &stale, &mover)
+            .await?;
     assert_eq!(status.as_u16(), 409, "{body}");
     let text = body.to_string();
     assert!(text.contains("push_head_conflict"), "{text}");
@@ -440,6 +438,9 @@ async fn a_non_operator_is_answered_a_stale_head_with_its_declared_code_and_fixe
         !text.contains(live.as_str()),
         "the project path reached the caller: {text}"
     );
-    assert_eq!(observed_head(&h).await?.as_deref(), Some(c.as_str()));
+    assert_eq!(
+        observed_head(&h).await?.as_deref(),
+        Some(mover.snapshot_hash.as_str())
+    );
     Ok(())
 }
