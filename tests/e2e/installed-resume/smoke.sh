@@ -490,7 +490,7 @@ restore_image_mode() {
 # reader; then the mode is restored and a clean start leaves no failure.
 launch_failure_check() {
   [[ "$EXPECT_MANAGER" == systemd ]] || return 0
-  local unit_path unit image owner mode started failed_json record i
+  local unit_path unit image owner mode started failed_json record
   unit_path="$(ls /etc/systemd/system/ryeos-*.service)"
   unit="$(basename "$unit_path")"
   image="$(sed -n 's/^ExecStart="\([^"]*\)".*/\1/p' "$unit_path" | head -n 1)"
@@ -513,7 +513,7 @@ launch_failure_check() {
   started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   sudo -n systemctl start "$unit" || true
   record=""
-  for i in $(seq 1 60); do
+  for _ in $(seq 1 60); do
     record="$(sudo -n env "RYEOS_APP_ROOT=$APP_ROOT" timeout 20 "$image" node status --json 2>&1 || true)"
     if grep -qiE 'permission denied|EACCES' <<<"$record"; then
       break
