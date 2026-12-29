@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-27T22:08:32Z:b402585d2121cf8c98f8bd3beeee5ecc6aba954cf5d2809f1adbda2e7e7fae47:ed25519.0f0XKLFbgJTOQtucMzIrTfa33YTlUUVYdTVMi/B1igAYAibihwPsCEyrpOWG+EBjbi00WBvtN6xZmQNjbTHFCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T03:41:00Z:1bfda6e30a1f152cfc8550b69e3781ac01ff420400127fdcb9d194f834a47dc6:ed25519.AiwiboeOLc3c4y+M/ZtgfI5EgOdJMOmzIkSN5A9uGZkIZJU25fVBvCsmXGt8n5+5Lu3aMt4Jo4ykm+0mDhrjBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -157,7 +157,29 @@ class Merge(unittest.TestCase):
 
     def test_a_multi_record_report_is_refused(self):
         line = hms.REPORT_LINE + json.dumps({"schema": hms.REPORT_SCHEMA, "host": {"kind": "qualified"}, "records": [{"case_id": "a"}, {"case_id": "b"}]})
-        with self.assertRaisesRegex(hms.Fault, "has 2 records"):
+        with self.assertRaisesRegex(hms.Fault, "names 2 cases"):
+            hms.read_reports(self.logs(line))
+
+    def test_a_case_run_under_three_workloads_is_one_report_with_three_records(self):
+        records = [{"case_id": "a", "workload_profile_id": w} for w in ("x", "y", "z")]
+        line = hms.REPORT_LINE + json.dumps({"schema": hms.REPORT_SCHEMA, "host": {"kind": "qualified"}, "records": records})
+        found = hms.read_reports(self.logs(line))
+        self.assertEqual(len(found["a"]), 1)
+        merged = hms.merge(["a"], found)
+        self.assertEqual([r["workload_profile_id"] for r in merged["records"]], ["x", "y", "z"])
+
+    def test_a_case_missing_a_workload_the_others_ran_is_a_fault(self):
+        def report(case, workloads):
+            records = [{"case_id": case, "workload_profile_id": w} for w in workloads]
+            return hms.REPORT_LINE + json.dumps({"schema": hms.REPORT_SCHEMA, "host": {"kind": "qualified"}, "records": records})
+        found = hms.read_reports(self.logs(report("a", ["x", "y", "z"]) + "\n", report("b", ["x", "y"]) + "\n"))
+        with self.assertRaisesRegex(hms.Fault, "case b lacks workload profile.*z"):
+            hms.merge(["a", "b"], found)
+
+    def test_records_of_one_case_must_name_distinct_workloads(self):
+        records = [{"case_id": "a", "workload_profile_id": "x"}, {"case_id": "a", "workload_profile_id": "x"}]
+        line = hms.REPORT_LINE + json.dumps({"schema": hms.REPORT_SCHEMA, "host": {"kind": "qualified"}, "records": records})
+        with self.assertRaisesRegex(hms.Fault, "distinct workload"):
             hms.read_reports(self.logs(line))
 
 

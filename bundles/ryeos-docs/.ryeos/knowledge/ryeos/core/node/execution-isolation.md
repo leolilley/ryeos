@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T17:55:52Z:75003055f5adb1add605c39be848a98406d5127ce31750a384a611059f72e079:ed25519.yITQ8w80DgxZX+YbtDDA8F0iGWrFTeNRczvR35QOtOc5q7tZscM7lDPAFYvDqHYA7GagI2z22tJ9HWyFCSk4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T17:03:11Z:938214d0ee70bc479846f9c71527ad41e6907b8331132d1e09e8d73f86dee588:ed25519.txe3F0lA4Pr0Fl1SdSGCmexKb/Olc9wT1higkyGBccvj1iB6ztQ3kY5nYw5swv/XeK5dyEnUqwHH9p9r6E3mBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, isolation, security, subprocess, node-policy]
@@ -264,7 +264,7 @@ to the one class the node runs under:
 ```yaml
 schema: 1
 policy:
-  version: 12
+  version: 13
   host_classes:
     local:
       requires_capabilities: [accounting, storage:durable_root, time]
@@ -275,6 +275,7 @@ policy:
       backend: null
       proc_filesystem: empty
       host_direct: unavailable
+      on_program_change: record_and_run
   enclosure_inits: [{name: tini, sha256: "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3"}]
   filesystem:
     live_project:

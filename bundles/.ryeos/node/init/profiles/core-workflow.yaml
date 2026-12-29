@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T16:11:29Z:3a205f9de05466bb1295e791ca41604a96916831c45bfc6991e0c3fd3a8a63b3:ed25519.0B0MTdsXfwzbeBiPFu4KnnWgQLymOn7WPxsSRtWd9unL5amqH0gNcTiBn1DLs219chR2mMVPg8O8gNTtKsjNBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T19:17:59Z:606dca6a15f992d89555e8e8590c00d9439a19e8568c91ff399edce00f5c8b5e:ed25519.M6S55ijYObzTZco+31YFWHZ2FbV51g9STMGr4vwSW4sGMo85HTsbpTG0PFMC1Ox/qID4ZpReqRo0IdtxCkNQAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -377,7 +377,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 12
+      version: 13
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -402,6 +402,9 @@ policies:
           backend: null
           proc_filesystem: empty
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: refuse
         local:
           # A host whose supervisor delegates qualified per-job process scopes
           # (runit, or the OCI hook): jobs run sandboxed in their own scope.
@@ -422,6 +425,9 @@ policies:
             implementation: linux-lillux
           proc_filesystem: pid_namespace
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: record_and_run
       # Inits trusted to exit when their only child exits. When the node's
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves

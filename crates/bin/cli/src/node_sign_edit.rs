@@ -29,6 +29,13 @@ pub(crate) struct Args {
     #[arg(long)]
     key: Option<PathBuf>,
 
+    /// For a role file: ask to seal the node, so the edit is taken though
+    /// it leaves no live grant able to change roles. The node takes it only
+    /// where its `authority_change` policy states `node_may_be_sealed: true`,
+    /// and records what it sealed in the authority log.
+    #[arg(long)]
+    seal: bool,
+
     /// Print the result as JSON.
     #[arg(long)]
     json: bool,
@@ -46,6 +53,12 @@ pub(crate) fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> 
     if let Some(edit) = ryeos_node::offline_operation::node_space_edit::policy::read_policy_edit(
         &app_root, &args.file,
     )? {
+        if args.seal {
+            anyhow::bail!(
+                "--seal applies to a role file; {} is a policy member",
+                args.file.display()
+            );
+        }
         let queued = ryeos_node::offline_operation::node_space_edit::policy::queue_policy_edit(
             &app_root, &edit, &key,
         )?;
@@ -74,12 +87,14 @@ pub(crate) fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> 
         &args.file,
         &key,
         &lillux::time::iso8601_now(),
+        args.seal,
     )?;
     if args.json {
         crate::tty::write_json(&json!({
             "file": signed.file,
             "head": signed.head,
             "signer": signed.signer,
+            "seal": args.seal,
         }))?;
     } else {
         console.text(&format!(

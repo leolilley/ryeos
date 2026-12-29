@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T16:11:29Z:5f08b7ffb225fddad23b80fd528372cb853fd2ece9c0f7f592654ca902221f02:ed25519.QZS0jtMkHVpkcYKx0dLCONjjYQo97I0hdY0GjxeyhgU+4lWjhWYy2ZO6QfvaRLXGaMxEdvIVJdtMBMMwkfBMAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T19:17:59Z:d5aa5c39c16b22296fcbc610c0f165906a3868f73bf9267682905e3682d8a422:ed25519.uFWGCB1M6Q/mPFC5I5DObzWHqhki4OnqARV9BbG5F41K71q7jBULb3KstamX4Wpz9B+TLiogb2pSXWbtaKLSBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -467,7 +467,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 12
+      version: 13
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -496,6 +496,9 @@ policies:
           backend: null
           proc_filesystem: empty
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: refuse
         local:
           # Capabilities this node must prove on its host before it starts.
           # `ryeos node doctor` shows what the host proves and what is missing.
@@ -517,6 +520,9 @@ policies:
           # `host_authority: required` may run on the host, unconfined,
           # under an exact operator grant in the `host_access` section.
           host_direct: operator_granted
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: record_and_run
         local_direct:
           # A host the operator runs where the daemon is spawned directly,
           # without an administrator-owned host association. No delegated
@@ -536,6 +542,9 @@ policies:
           # `host_authority: required` may run on the host, unconfined,
           # under an exact operator grant in the `host_access` section.
           host_direct: operator_granted
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: record_and_run
       # Inits trusted to exit when their only child exits. When the node's
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves

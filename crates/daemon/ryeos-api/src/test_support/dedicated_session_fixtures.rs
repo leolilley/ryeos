@@ -53,6 +53,7 @@ pub fn store_capsule_with_contract(
     let exact_program_hash = ryeos_state::objects::canonical_value_digest(&exact_program).unwrap();
     let executable_blob_hash = "9".repeat(64);
     let capsule = AdmittedPersistentSessionCapsule {
+        workload_profile_id: None,
         external_candidate: None,
         schema: PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION,
         kind: PERSISTENT_SESSION_CAPSULE_KIND.to_owned(),

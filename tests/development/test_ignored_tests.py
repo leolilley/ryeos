@@ -81,6 +81,15 @@ class IgnoredTestsGuard(unittest.TestCase):
         self.assertTrue(any("asserts 3" in p for p in run(files, row, flow(1, 2))))
         self.assertTrue(any("no count assertion" in p for p in run(files, row, "jobs:\n  other:\n    x: 1\n")))
 
+    def test_a_job_that_reads_its_count_from_the_table_must_call_every_file_the_table_gives_it(self):
+        files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n', "crates/b.rs": '#[ignore = "x"]\nfn u() {}\n'}
+        rows = "crates/a.rs\t1\tx\tg\tjob:pj:1\ncrates/b.rs\t1\tx\tg\tjob:pj:1\n"
+        def flow(*names):
+            steps = "".join(f'          expect_ignored "$(ledger_count {n})" cargo test\n' for n in names)
+            return "jobs:\n  pj:\n    steps:\n      - run: |\n" + steps
+        self.assertEqual(run(files, rows, flow("crates/a.rs", "crates/b.rs")), [])
+        self.assertTrue(any("asserts 1" in p for p in run(files, rows, flow("crates/a.rs"))))
+
     def test_the_two_ui_jobs_must_assert_one_count(self):
         def flow(touched):
             return (
