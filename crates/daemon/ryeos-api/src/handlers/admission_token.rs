@@ -23,19 +23,6 @@ pub async fn handle(
     context: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &context)
-        .context("admission-token minting requires the configured local operator")?;
-    // A `remote_node` token admits a peer node, so only the local configured
-    // operator acting for itself may mint one: never a delegated request.
-    if request.class == ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
-        && context.delegated_via.is_some()
-    {
-        return Err(anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
-            "remote_node_token_operator_only",
-            403,
-            "a remote_node admission token is minted only by the local configured operator, never on a delegated request",
-        )));
-    }
     let params = request.into_params(state.config.app_root.clone())?;
     // The token names a role installed on this node, read live now, and the
     // grant a claim writes gives that role: the minter must hold every
@@ -53,8 +40,25 @@ pub async fn handle(
                 ),
             ))
         })?;
+    // The role is within the node's token ceiling, compared whole.
+    super::grant_terms::require_token_role_within_ceiling(&state, &role)
+        .map_err(anyhow::Error::new)?;
     super::grant_terms::require_caller_holds_role(&state, &context, &role)
         .map_err(anyhow::Error::new)?;
+    // A lifetime the token asks for is a request under the role's own: more
+    // is refused here, and a claim caps it again if the role narrows later.
+    let limit = super::grant_terms::role_lifetime_limit(&role).map_err(anyhow::Error::new)?;
+    if let Some(asked) = params.grant_lifetime_secs
+        && asked > limit.secs
+    {
+        return Err(anyhow::Error::new(super::grant_terms::lifetime_refusal(
+            ryeos_node_runtime::identity::GrantLifetimeError::ExceedsRoleLimit {
+                requested_secs: asked,
+                maximum_secs: limit.secs,
+                role: limit.role,
+            },
+        )));
+    }
     // The token's direct scopes are passed on by the minter too: one it could
     // not pass on is refused here, typed, rather than claimed dead.
     super::grant_terms::require_caller_holds(&state, &context, &params.scopes)

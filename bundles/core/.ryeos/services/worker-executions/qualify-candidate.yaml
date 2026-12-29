@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:51Z:21f924ad8d0929e9433d0e2516c0fe85accc5caff6ce3e3ab3554bff8961049f:ed25519.h7x0MrJMxOKHYym9huAjw/z9yIRq0nW7NjE9Kdo9B6GMNioJFGRAIn8hSVBqtOCEgsWflB8mCfgfmVSAxPkhDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:00Z:a3ef720fea27d9b0fc4067fad496539a5a8a7d1323fb047a07828434a3163b95:ed25519.WBKFDdSwjFvb1RYdTD3dzVhSF/W6RKgezkmC/SAP5+rG9rctiJ2DBGMnBdQusY8Ex7ojaSjs8P3r8C/FgTzVAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: qualify-candidate
 kind: service
@@ -6,6 +6,7 @@ endpoint: worker-executions.qualify-candidate
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.worker-executions/qualify-candidate"]
 schema: {chain_root_id: string, candidate_snapshot_hash: string, candidate_validation_hash: string, evaluator_chain_root_id: string, evaluator_terminal_thread_id: string, evaluator_item_ref: string, integration: object?, integration_launch_id: string?}
 description: Adopt exact successful immutable evaluator testimony for one retained candidate (the daemon derives the evaluator capsule hash and the definition and parameters digests from the sealed evaluator thread and records them) and reserve its sole integration coordinate when required.

@@ -6367,7 +6367,7 @@ mod tests {
         core.data.projects = Some(
             serde_json::from_value(json!({
                 "version": 1,
-                "projects": [{"local_id": "p1", "name": "Alpha", "root": "/work/alpha"}]
+                "projects": [{"project_key": "p1", "name": "Alpha", "root": "/work/alpha"}]
             }))
             .unwrap(),
         );
@@ -6387,8 +6387,8 @@ mod tests {
             serde_json::from_value(json!({
                 "version": 1,
                 "projects": [
-                    {"local_id": "p1", "name": "Alpha", "root": "/work/alpha"},
-                    {"local_id": "p2", "name": "Beta", "root": "/work/beta"}
+                    {"project_key": "p1", "name": "Alpha", "root": "/work/alpha"},
+                    {"project_key": "p2", "name": "Beta", "root": "/work/beta"}
                 ]
             }))
             .unwrap(),

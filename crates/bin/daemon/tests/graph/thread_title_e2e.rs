@@ -48,9 +48,18 @@ fn capability(service: &str, scope: GrantScope) -> GrantCapability {
     capability
 }
 
+/// The file whose presence lets the planted tool end. A test writes it once the thread has
+/// been renamed (or, for a test that never renames, before it runs the tool).
+const RELEASE_FILE: &str = "release-title-tool";
+
+fn release_tool(project_dir: &Path) {
+    std::fs::write(project_dir.join(RELEASE_FILE), b"").expect("release the planted tool");
+}
+
 fn plant_title_tool(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let tool_dir = project_dir.join(".ryeos").join("tools").join("titled");
     std::fs::create_dir_all(&tool_dir)?;
+    let release = project_dir.join(RELEASE_FILE);
     let body = r#"#!/usr/bin/env python3
 # ryeos-tool:
 #   category: titled
@@ -60,14 +69,21 @@ fn plant_title_tool(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::R
 #   description: "print one json object"
 
 import json
+import os
 import time
 
-# Long enough for the test to rename the thread while it still runs: a
-# finished thread takes no more events.
-time.sleep(8)
+# Held open until the test says it has renamed the thread: a finished thread
+# takes no more events, and a fixed sleep let a slow runner end the thread
+# before the rename. The bound only stops a test that failed first from
+# leaving the tool running for ever.
+RELEASE = "@RELEASE@"
+deadline = time.time() + 120
+while not os.path.exists(RELEASE) and time.time() < deadline:
+    time.sleep(0.05)
 print(json.dumps({"msg": "ok"}))
-"#;
-    let signed = lillux::signature::sign_content(body, signer, "#", None);
+"#
+    .replace("@RELEASE@", release.to_str().expect("utf-8 project path"));
+    let signed = lillux::signature::sign_content(&body, signer, "#", None);
     std::fs::write(tool_dir.join("weekly_review.py"), signed)?;
     Ok(())
 }
@@ -129,6 +145,8 @@ async fn run_tool_as(
     key: &Ed25519SigningKey,
     project: &Path,
 ) -> (reqwest::StatusCode, Value) {
+    // No rename here: the tool may end as soon as it starts.
+    release_tool(project);
     let body = json!({
         "item_ref": TOOL,
         "ref_bindings": {},
@@ -187,16 +205,15 @@ async fn run_and_rename(
     rename_to: Option<&str>,
 ) -> (String, Option<String>) {
     let run = async {
-        let (status, run) = h
-            .post_execute(TOOL, project.to_str().unwrap(), json!({}))
+        // Not asserted here: when the rename fails, the run's own answer is
+        // what says how the thread ended, so it is reported with that failure.
+        h.post_execute(TOOL, project.to_str().unwrap(), json!({}))
             .await
-            .expect("run the tool");
-        assert!(status.is_success(), "run: {status} {run:#}");
-        run
+            .expect("run the tool")
     };
     let while_running = async {
         let mut thread_id = None;
-        for _ in 0..80 {
+        for _ in 0..300 {
             let listed = owner_service(h, LIST, json!({})).await;
             thread_id = listed["rows"]
                 .as_array()
@@ -215,6 +232,7 @@ async fn run_and_rename(
         let got = owner_service(h, GET, json!({"thread_id": thread_id})).await;
         assert_eq!(got["thread"]["title"], "weekly_review", "{got:#}");
         let mut rename_thread = None;
+        let mut rename_failure = None;
         if let Some(title) = rename_to {
             let (status, renamed) = h
                 .post_execute(
@@ -224,16 +242,55 @@ async fn run_and_rename(
                 )
                 .await
                 .expect("rename");
-            assert!(
-                status.is_success(),
-                "rename: {status} {renamed:#}\n{}",
-                h.stderr_tail(40)
-            );
-            rename_thread = renamed["thread"]["thread_id"].as_str().map(str::to_owned);
+            if status.is_success() {
+                rename_thread = renamed["thread"]["thread_id"].as_str().map(str::to_owned);
+            } else {
+                // The thread's own record at this moment says whether it had
+                // ended, and how.
+                let record = h
+                    .post_execute(
+                        &format!("service:{GET}"),
+                        ".",
+                        json!({"thread_id": thread_id}),
+                    )
+                    .await
+                    .map_or_else(
+                        |error| format!("not read: {error:#}"),
+                        |(record_status, record)| format!("{record_status} {record:#}"),
+                    );
+                // The thread's own events say how the tool ended (its exit,
+                // its error), and its result says what it answered.
+                let mut reads = String::new();
+                for service in ["events/replay", "threads/result"] {
+                    let read = h
+                        .post_execute(
+                            &format!("service:{service}"),
+                            ".",
+                            json!({"thread_id": thread_id}),
+                        )
+                        .await
+                        .map_or_else(
+                            |error| format!("not read: {error:#}"),
+                            |(read_status, read)| format!("{read_status} {read:#}"),
+                        );
+                    reads.push_str(&format!("{service} when the rename failed: {read}\n"));
+                }
+                rename_failure = Some(format!(
+                    "rename: {status} {renamed:#}\nthe thread's record when the rename failed: {record}\n{reads}{}",
+                    h.stderr_tail(40)
+                ));
+            }
         }
-        (thread_id, rename_thread)
+        // The rename is answered: the tool may end now.
+        release_tool(project);
+        (thread_id, rename_thread, rename_failure)
     };
-    let (run, (thread_id, rename_thread)) = tokio::join!(run, while_running);
+    let ((run_status, run), (thread_id, rename_thread, rename_failure)) =
+        tokio::join!(run, while_running);
+    if let Some(failure) = rename_failure {
+        panic!("{failure}\nthe run's own answer: {run_status} {run:#}");
+    }
+    assert!(run_status.is_success(), "run: {run_status} {run:#}");
     assert_eq!(run["thread"]["thread_id"], thread_id.as_str(), "{run:#}");
     (thread_id, rename_thread)
 }

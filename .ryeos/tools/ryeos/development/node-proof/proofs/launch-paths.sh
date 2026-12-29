@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:19Z:846949bd3f0ff516ddda5b5d041bbdb58cb570b06ad7894ccf2450ecc80a1277:ed25519./JBHInyRYETC3cUfLkGoYYt84XqkmjBGoE60lOTk29Mt/w4zMBGpd10BSCndxJ3YiKHSt8TaE/+QyCJ21uZwCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T08:19:13Z:a49c5a3896f5ebfe9b96d8752668e1f5143f9e7a34fad84cdbdc9378526e41c5:ed25519.OWueirfyS5TfnU16FbSWTgiIJRI1jZdSaZ5aMpGoyQBiGgS5d/JdcqOTUXRivZ6ovLywfJmZuJBhdxLw5tTJBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -199,7 +199,7 @@ note "stub listening on 127.0.0.1:8000 (pid $stub_pid)"
 
 tool="ryeos/core/identity/public_key"
 reads="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list"
-services="$reads,ryeos.execute.service.events/replay,ryeos.execute.service.threads/input,ryeos.execute.service.scheduler/register,ryeos.execute.service.scheduler/show_fires,ryeos.execute.service.scheduler/deregister"
+services="$reads,ryeos.execute.service.events/replay,ryeos.execute.service.threads/input,ryeos.act.thread.followup,ryeos.execute.service.scheduler/register,ryeos.execute.service.scheduler/show_fires,ryeos.execute.service.scheduler/deregister"
 launches="ryeos.execute.tool.$tool,ryeos.execute.tool.launchpaths/sleep,ryeos.execute.tool.launchpaths/echo,ryeos.execute.directive.launchpaths/run,ryeos.execute.directive.launchpaths/model,ryeos.execute.directive.launchpaths/recover,ryeos.read.project.live,ryeos.write.project.live,ryeos.use.vault.operator"
 make_key launcher
 make_key bare

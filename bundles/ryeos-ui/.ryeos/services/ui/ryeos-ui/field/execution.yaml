@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:128f014123baa23e7086a6e93845f667bb4b372e4e0becc482386cf8351362e9:ed25519.wtQBp/is5EC7nqxq1tflXRS28HHNlEwpIvApML5a0yWllJShuaHkD9syOrW6dMFdDddsMCrVj7QggDuiLWh6Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:828daef559de32fc57990e4803564ada773e2eabf57fd6c82049be24227d6b0f:ed25519.B5h1WoP+28fAI42w9v4lnT91tmhFYc90Lxq/nQEa7KL/vVnb688w8UPFGQYEiL4HyedghZtq2RR9Fp4gdXlUAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/execution"]
 name: ryeos-ui/field/execution
@@ -11,6 +11,7 @@ owner:
   when_absent: collection
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

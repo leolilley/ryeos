@@ -10,7 +10,6 @@ use ryeos_runtime::{
 };
 
 use crate::error::CliError;
-use crate::lifecycle_commands;
 use crate::presenter::Presenter;
 
 /// CLI struct for clap argument parsing.
@@ -44,14 +43,20 @@ pub struct Cli {
 /// Handle every help form. Returns `None` when the invocation is not help.
 ///
 /// Help never resolves the default app root. Its command list comes from the
-/// install beside the binary (or the built-in verbs); node-backed features
-/// run only when a node is explicitly selected (`--app-root`, or a readable
-/// `RYEOS_APP_ROOT`).
-async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(), CliError>> {
-    let is_help = cli.rest.iter().any(|t| t == "--help" || t == "-h")
-        || cli.rest == ["commands"]
-        || cli.rest.first().is_some_and(|token| token == "help");
-    if !is_help {
+/// install beside the binary; node-backed features run only when a node is
+/// explicitly selected (`--app-root`, or a readable `RYEOS_APP_ROOT`). The
+/// verbs `help`, `help --all` and `commands` are items of that package, run
+/// through `help_screens`, and answer when the package cannot be read too.
+async fn run_help(
+    cli: &Cli,
+    console: &crate::tty::Console,
+    package: &crate::help_source::PackageCommands,
+) -> Option<Result<(), CliError>> {
+    let help = crate::help_source::HelpCommands::from_package(package);
+    let rest = crate::help_source::without_app_root_flag(&cli.rest);
+    let form = crate::help_screens::form_for(&rest, &help);
+    let help_flag = rest.iter().position(|t| t == "--help" || t == "-h");
+    if form.is_none() && help_flag.is_none() {
         return None;
     }
     let app_root = crate::help_source::explicit_app_root(&cli.rest);
@@ -66,68 +71,26 @@ async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(),
             app_root,
             project_path,
         });
-    let rest = crate::help_source::without_app_root_flag(&cli.rest);
-    if let Some(help_idx) = rest.iter().position(|t| t == "--help" || t == "-h") {
+    if let Some(help_idx) = help_flag {
         let command_tokens = &rest[..help_idx];
         return Some(if command_tokens.is_empty() {
-            crate::help::print_quick_help(console).map_err(CliError::from)
+            crate::help::print_quick_help(console, &help).map_err(CliError::from)
         } else {
-            crate::help::print_command_help(
-                console,
-                command_tokens,
-                &crate::help_source::load_help_commands(),
-                node,
-            )
+            crate::help::print_command_help(console, command_tokens, &help, node)
         });
     }
-
-    if rest == ["commands"] {
-        return Some(
-            crate::help::print_help(console, &crate::help_source::load_help_commands(), node)
-                .map_err(CliError::from),
-        );
-    }
-
-    // Explicit `ryeos help` is the bounded interactive command browser. Its
-    // plain and redirected forms preserve deterministic one-shot output.
-    if rest.first().is_some_and(|token| token == "help") {
-        let force_plain = rest.iter().any(|token| token == "--plain");
-        let exhaustive = rest.iter().any(|token| token == "--all");
-        let help_tokens = rest[1..]
-            .iter()
-            .filter(|token| !matches!(token.as_str(), "--plain" | "--all"))
-            .cloned()
-            .collect::<Vec<_>>();
-        if exhaustive && !help_tokens.is_empty() {
-            return Some(Err(CliError::Local {
-                detail: "`ryeos help --all` cannot be combined with command tokens".to_string(),
-                fix: "run `ryeos help --all` alone, or `ryeos help <command>`".into(),
-            }));
-        }
-        let help = crate::help_source::load_help_commands();
-        if !exhaustive
-            && !force_plain
-            && console.capabilities().interactive()
-            && crate::tty::help_flow::supported_geometry()
-        {
-            return Some(
-                crate::tty::help_flow::run(
-                    console,
-                    &help,
-                    node.map(|node| node.app_root),
-                    project_path,
-                    (!help_tokens.is_empty()).then_some(help_tokens.as_slice()),
-                )
-                .await,
-            );
-        }
-        return Some(if help_tokens.is_empty() {
-            crate::help::print_help(console, &help, node).map_err(CliError::from)
-        } else {
-            crate::help::print_command_help(console, &help_tokens, &help, node)
-        });
-    }
-    None
+    let form = form?;
+    Some(
+        crate::help_screens::run(
+            form,
+            &rest,
+            app_root.as_deref(),
+            project_path,
+            &help,
+            console,
+        )
+        .await,
+    )
 }
 
 /// Main dispatch flow.
@@ -135,9 +98,25 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     // Help is presentation, including for lifecycle commands. It reads the
     // command list from the install beside this binary and never resolves an
     // app root, a project or a node identity, so it is handled first.
-    if let Some(result) = run_help(&cli, console).await {
+    let package = crate::help_source::load_installed_package_commands();
+    if let Some(result) = run_help(&cli, console, &package).await {
         return result;
     }
+
+    // With no installed package, a verb that neither this binary nor the
+    // selected node's verified snapshot holds is refused here, naming where
+    // the package was looked for. With a package installed nothing is read.
+    let selected_app_root =
+        crate::help_source::explicit_app_root(&cli.rest).unwrap_or_else(discover_app_root);
+    crate::package_dispatch::refuse_package_verb_without_install(
+        &cli.rest,
+        &package,
+        crate::help_source::installed_share_dir().as_deref(),
+        &selected_app_root,
+        &crate::package_dispatch::FsReads,
+        &crate::node_descriptors::load_verified_snapshot,
+    )?;
+    let load_package = || package.clone();
 
     // 1. Project root
     let body_project_path = cli
@@ -169,36 +148,54 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     ryeos_engine::control_directory::refuse_superseded_control_directory(&project_root)
         .map_err(|refused| CliError::ProjectResolution(refused.to_string()))?;
 
+    // A package item finds its node where the verb's own `--app-root` names
+    // it, as the verb did when it was a built-in, else where the CLI looks.
+    let package_app_root =
+        crate::help_source::explicit_app_root(&cli.rest).unwrap_or_else(|| app_root.clone());
+
+    // Items that resolve from the installed package (the lifecycle verbs
+    // among them) run before any built-in and before any node config loads,
+    // with or without a node. See `package_dispatch`.
+    if let Some(result) = crate::package_dispatch::dispatch_package_items(
+        &package_app_root,
+        cli.project.as_deref(),
+        &cli.rest,
+        &load_package,
+        &crate::package_dispatch::FsReads,
+        crate::package_dispatch::BOOTSTRAP_HANDLERS,
+        console,
+    )? {
+        print_package_result(result, console, &cli.rest)?;
+        return Ok(());
+    }
+
     // 3. Hardcoded lifecycle/bootstrap commands (must work before daemon exists):
     //      ryeos identity                   — print local node identity
     //      ryeos init                       — bootstrap operator state
     //      ryeos setup                      — configure provider/model state
     //      ryeos start/stop                 — manage the local daemon
     //      ryeos node status                — inspect lifecycle state
-    if lifecycle_commands::try_dispatch(&cli.rest, console).await? {
+    // With no node (no `<app_root>/.ryeos/node`), a command runs from the
+    // installed package's verified command items or is refused there; with a
+    // node, the node's own registry below is the only path.
+    if !cli.rest.is_empty()
+        && let Some(result) = crate::package_dispatch::dispatch_before_node(
+            &package_app_root,
+            cli.project.as_deref(),
+            &cli.rest,
+            &load_package,
+            &crate::package_dispatch::FsReads,
+            crate::package_dispatch::BOOTSTRAP_HANDLERS,
+            console,
+        )?
+    {
+        print_package_result(result, console, &cli.rest)?;
         return Ok(());
     }
 
     if should_show_tty_screen(&cli.rest, console.capabilities().tty()) {
         let screen = tty_screen_for(&cli.rest);
         crate::tty::run(console, &app_root, cli.project.as_deref(), screen).await?;
-        return Ok(());
-    }
-
-    // With no node (no `<app_root>/.ryeos/node`), a command runs from the
-    // installed package's verified command items or is refused there; with a
-    // node, the node's own registry below is the only path.
-    if !cli.rest.is_empty()
-        && let Some(result) = crate::package_dispatch::dispatch_before_node(
-            &app_root,
-            &cli.rest,
-            &crate::help_source::load_installed_package_commands,
-            &crate::package_dispatch::FsReads,
-            crate::package_dispatch::BOOTSTRAP_HANDLERS,
-        )?
-    {
-        let mut presenter = Presenter::for_console(console);
-        print_result(result, &mut presenter, &cli.rest, 0)?;
         return Ok(());
     }
 
@@ -225,68 +222,17 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         return Ok(());
     }
 
-    // Past help: offline and daemon dispatch require verified node config.
-    let snapshot = match &snapshot {
-        Ok(snapshot) => snapshot,
-        Err(err) => {
-            return Err(CliError::from_local_chain(
-                Some("load verified node config"),
-                err.as_ref(),
-                format!("{err:#}"),
-                crate::error::fix::NODE,
-            ));
-        }
-    };
-    let node_policy =
-        crate::node_descriptors::load_verified_policy_snapshot(&app_root).map_err(|error| {
-            CliError::from_local_chain(
-                Some("load verified node policy"),
-                error.as_ref(),
-                format!("{error:#}"),
-                crate::error::fix::NODE,
-            )
-        })?;
-    let command_registration = node_policy
-        .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()
-        .map_err(|error| CliError::Local {
-            detail: format!("load command-registration policy: {error:#}"),
-            fix: crate::error::fix::NODE.into(),
-        })?;
-    let command_registration_policy = command_registration.runtime_policy();
+    // Past help: offline and daemon dispatch require verified node config,
+    // loaded and refused exactly as a package command's context loads it.
+    let node_config = crate::package_dispatch::NodeCommandConfig::load(&app_root, snapshot)?;
+    let snapshot = &node_config.snapshot;
+    let command_registration_policy = &node_config.registration;
 
     // `--project` and `--no-project` are global selectors when written before
     // the command, while descriptor binding also accepts them after the
     // command. Normalize the global no-project choice into the same tail form
     // so every dispatch path observes one data-driven project policy.
     let dispatch_rest = rest_with_global_no_project(&cli.rest, cli.no_project);
-
-    // `codex login device` is a client composite: it sequences verified node
-    // commands and needs the terminal for the device code and confirmation.
-    // Every step is an ordinary signed request the daemon authorizes itself.
-    if crate::codex_device_login::matches(&cli.rest) {
-        return crate::codex_device_login::run(
-            &cli.rest[crate::codex_device_login::TOKENS.len()..],
-            &app_root,
-            snapshot,
-            &command_registration_policy,
-            console,
-        )
-        .await;
-    }
-
-    // `external-content product publish` is a client composite too: it
-    // sequences the verified produce, capture, admit and push commands.
-    if crate::product_publish::matches(&cli.rest) {
-        return crate::product_publish::run(
-            &cli.rest[crate::product_publish::TOKENS.len()..],
-            &app_root,
-            cli.project.as_deref(),
-            snapshot,
-            &command_registration_policy,
-            console,
-        )
-        .await;
-    }
 
     // Node-registered client handlers own local byte-oriented UX that cannot
     // be represented as an `/execute` JSON result. The verified command is
@@ -297,7 +243,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         console,
         &app_root,
         snapshot,
-        &command_registration_policy,
+        command_registration_policy,
         cli.project.as_deref(),
     )
     .await?
@@ -338,7 +284,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     let resolved = resolve_command_for_daemon(
         &dispatch_rest,
         snapshot,
-        &command_registration_policy,
+        command_registration_policy,
         cli.project.as_deref(),
     )?;
     let mut presenter = Presenter::for_console(console);
@@ -685,7 +631,7 @@ async fn try_dispatch_client_handler(
                 snapshot,
                 "remote-delegate.yaml",
             )?;
-            crate::client_handlers::remote_delegate(app_root, &parameters)
+            crate::client_handlers::remote_delegate(app_root, &matched.command, &parameters)
                 .await
                 .map(ClientHandlerOutcome::json)
         }
@@ -899,6 +845,20 @@ fn insert_source_observation_scope(
         body["validation_scope"] =
             serde_json::to_value(scope).expect("closed validation scope serialization cannot fail");
     }
+}
+
+/// A package item's result: a handler that rendered its own output returns
+/// null, which prints nothing.
+fn print_package_result(
+    result: Value,
+    console: &crate::tty::Console,
+    rest: &[String],
+) -> Result<(), CliError> {
+    if result.is_null() {
+        return Ok(());
+    }
+    let mut presenter = Presenter::for_console(console);
+    print_result(result, &mut presenter, rest, 0)
 }
 
 fn should_show_tty_screen(rest: &[String], stdout_is_tty: bool) -> bool {
@@ -1176,6 +1136,20 @@ fn resolve_command_for_daemon(
     command_registration_policy: &ryeos_runtime::CommandRegistrationPolicy,
     default_project: Option<&Path>,
 ) -> Result<CliResolvedExecute, CliError> {
+    // A typed command the registry does not know but the node set aside is
+    // named as set aside; every other refusal (a bad argument of a registered
+    // command, a malformed registry) stays as it is.
+    if let Ok(registry) =
+        CommandRegistry::from_records(&snapshot.commands, command_registration_policy)
+        && registry.resolve(rest).is_err()
+        && let Some(command) =
+            ryeos_app::node_config::set_aside_command(&snapshot.unadmitted_commands, rest)
+    {
+        return Err(CliError::Local {
+            detail: command.set_aside_text(),
+            fix: command.fix(),
+        });
+    }
     resolve_command_for_daemon_with_commands(
         rest,
         &snapshot.commands,
@@ -2735,6 +2709,69 @@ mod tests {
         }
     }
 
+    fn snapshot_with_set_aside(
+        commands: Vec<CommandDef>,
+    ) -> ryeos_app::node_config::NodeConfigSnapshot {
+        ryeos_app::node_config::NodeConfigSnapshot {
+            stale_bindings: Vec::new(),
+            unadmitted_commands: vec![ryeos_app::node_config::UnadmittedCommand {
+                bundle: "core".into(),
+                item: "status".into(),
+                tokens: s(&["status"]),
+                required_caps: vec!["ryeos.register.command.status".into()],
+                file: "status.yaml".into(),
+                digest: "d".into(),
+            }],
+            external_execution: Vec::new(),
+            runtime_snapshot_production: Vec::new(),
+            guest_runtime_materialization: Vec::new(),
+            runtime_snapshot_qualification: Vec::new(),
+            bundles: Vec::new(),
+            routes: Vec::new(),
+            commands,
+        }
+    }
+
+    // No admit step runs: a node started before `ryeos init` has registered
+    // nothing, and the typed command is named as set aside with its repair.
+    #[test]
+    fn a_set_aside_command_is_named_where_the_registry_has_no_match() {
+        let policy = ryeos_runtime::CommandRegistrationPolicy::default();
+        let snapshot = snapshot_with_set_aside(Vec::new());
+        let Err(CliError::Local { detail, fix }) =
+            resolve_command_for_daemon(&s(&["status", "--json"]), &snapshot, &policy, None)
+        else {
+            panic!("a local refusal");
+        };
+        assert!(
+            detail.contains("is set aside") && detail.contains("bundle `core`"),
+            "{detail}"
+        );
+        assert!(fix.contains("ryeos.register.command.status"), "{fix}");
+        let Err(CliError::Local { detail, .. }) =
+            resolve_command_for_daemon(&s(&["other"]), &snapshot, &policy, None)
+        else {
+            panic!("a local refusal");
+        };
+        assert!(!detail.contains("is set aside"), "{detail}");
+    }
+
+    // A registered command that fails on its own argument is never reported
+    // as set aside, even when a set-aside command has the same tokens.
+    #[test]
+    fn a_registered_command_with_a_bad_argument_is_not_reported_as_set_aside() {
+        let policy = ryeos_runtime::CommandRegistrationPolicy::default();
+        let mut registered = direct_execute_command();
+        registered.name = "status".into();
+        registered.tokens = s(&["status"]);
+        let snapshot = snapshot_with_set_aside(vec![registered]);
+        let error =
+            resolve_command_for_daemon(&s(&["status", "--no-such-flag"]), &snapshot, &policy, None)
+                .err()
+                .expect("a bad argument is refused");
+        assert!(!format!("{error:?}").contains("is set aside"), "{error:?}");
+    }
+
     #[test]
     fn local_artifact_handler_requires_exact_registered_core_command() {
         let root = tempfile::tempdir().unwrap();
@@ -2742,6 +2779,7 @@ mod tests {
         let expected = core.join(".ryeos/node/commands/artifact-export.yaml");
         let snapshot = ryeos_app::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: Vec::new(),
             runtime_snapshot_production: Vec::new(),
             guest_runtime_materialization: Vec::new(),
@@ -2997,86 +3035,13 @@ mod tests {
     }
 
     #[test]
-    fn authored_external_binding_command_uses_only_canonical_project_selection() {
+    fn authored_external_binding_commands_use_only_canonical_project_selection() {
         let tmp = tempfile::tempdir().unwrap();
-        let command: CommandDef = serde_yaml::from_str(include_str!(concat!(
+        let selected_command: CommandDef = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ryeos/node/commands/external-content-bind.yaml"
+            "/../../../bundles/core/.ryeos/node/commands/external-content-bind-selected.yaml"
         )))
         .unwrap();
-        let mut project_args = s(&[
-            "external-content",
-            "bind",
-            "stage",
-            "request",
-            "manifest",
-            "tool:fixture/build",
-            "pinned_project",
-            "snapshot",
-            "--project",
-        ]);
-        project_args.push(tmp.path().to_str().unwrap().into());
-        let resolved = resolve_command_for_daemon_with_commands(
-            &project_args,
-            std::slice::from_ref(&command),
-            &ryeos_runtime::CommandRegistrationPolicy::default(),
-            None,
-        )
-        .unwrap();
-        assert_eq!(resolved.item_ref, "service:external-content/bind");
-        assert_eq!(
-            resolved.parameters["project_path"],
-            tmp.path().to_str().unwrap()
-        );
-        assert_eq!(resolved.parameters["project_snapshot_hash"], "snapshot");
-        let installed = resolve_command_for_daemon_with_commands(
-            &s(&[
-                "external-content",
-                "bind",
-                "stage",
-                "request",
-                "manifest",
-                "worker:fixture/hosted",
-                "installed_bundle",
-                "--no-project",
-            ]),
-            std::slice::from_ref(&command),
-            &ryeos_runtime::CommandRegistrationPolicy::default(),
-            Some(tmp.path()),
-        )
-        .unwrap();
-        assert!(installed.parameters.get("project_path").is_none());
-        assert!(installed.parameters.get("project_snapshot_hash").is_none());
-
-        let identity = format!("pid:v1:{}/fixture", "c".repeat(64));
-        let project_product = resolve_command_for_daemon_with_commands(
-            &s(&[
-                "external-content",
-                "bind",
-                "stage",
-                "request",
-                "manifest",
-                "project_product",
-                "--project-identity",
-                identity.as_str(),
-                "--no-project",
-            ]),
-            std::slice::from_ref(&command),
-            &ryeos_runtime::CommandRegistrationPolicy::default(),
-            Some(tmp.path()),
-        )
-        .unwrap();
-        assert_eq!(
-            project_product.parameters["consumer_kind"],
-            "project_product"
-        );
-        assert_eq!(
-            project_product.parameters["project_identity"],
-            identity.as_str()
-        );
-        assert!(project_product.parameters.get("consumer_ref").is_none());
-        assert!(project_product.parameters.get("project_path").is_none());
-
         let selections = serde_json::json!([{
             "declaration_id":"runtime",
             "witness_hash":"a".repeat(64),
@@ -3085,7 +3050,47 @@ mod tests {
         }]);
         let selections_arg = selections.to_string();
         let product_owner = format!("fp:{}", "b".repeat(64));
-        let selected = resolve_command_for_daemon_with_commands(
+        let mut project_args = s(&[
+            "external-content",
+            "bind-selected",
+            "stage",
+            "request",
+            "manifest",
+            "tool:fixture/build",
+            "pinned_project",
+            "snapshot",
+            "--product-selections",
+            &selections_arg,
+            "--product-owner-principal",
+            &product_owner,
+            "--project",
+        ]);
+        project_args.push(tmp.path().to_str().unwrap().into());
+        let resolved = resolve_command_for_daemon_with_commands(
+            &project_args,
+            std::slice::from_ref(&selected_command),
+            &ryeos_runtime::CommandRegistrationPolicy::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(resolved.item_ref, "service:external-content/bind-selected");
+        assert_eq!(
+            resolved.parameters["project_path"],
+            tmp.path().to_str().unwrap()
+        );
+        assert_eq!(resolved.parameters["project_snapshot_hash"], "snapshot");
+        assert_eq!(resolved.parameters["product_selections"], selections);
+        assert_eq!(
+            resolved.parameters["product_owner_principal"],
+            product_owner
+        );
+
+        let installed_command: CommandDef = serde_yaml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/core/.ryeos/node/commands/external-content-bind.yaml"
+        )))
+        .unwrap();
+        let installed = resolve_command_for_daemon_with_commands(
             &s(&[
                 "external-content",
                 "bind",
@@ -3093,24 +3098,52 @@ mod tests {
                 "request",
                 "manifest",
                 "worker:fixture/hosted",
-                "installed_bundle",
-                "--product-selections",
-                &selections_arg,
-                "--product-owner-principal",
-                &product_owner,
-                "--no-project",
             ]),
-            std::slice::from_ref(&command),
+            std::slice::from_ref(&installed_command),
             &ryeos_runtime::CommandRegistrationPolicy::default(),
             Some(tmp.path()),
         )
         .unwrap();
-        assert_eq!(selected.parameters["product_selections"], selections);
         assert_eq!(
-            selected.parameters["product_owner_principal"],
-            product_owner
+            installed.item_ref,
+            "service:external-content/bind-installed"
         );
-        assert!(selected.parameters.get("project_path").is_none());
+        assert_eq!(
+            installed.parameters["consumer_ref"],
+            "worker:fixture/hosted"
+        );
+        assert!(installed.parameters.get("project_path").is_none());
+        assert!(installed.parameters.get("consumer_kind").is_none());
+
+        let identity = format!("pid:v1:{}/fixture", "c".repeat(64));
+        let project_product_command: CommandDef = serde_yaml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/core/.ryeos/node/commands/external-content-bind-project-product.yaml"
+        )))
+        .unwrap();
+        let project_product = resolve_command_for_daemon_with_commands(
+            &s(&[
+                "external-content",
+                "bind-project-product",
+                "stage",
+                "request",
+                "manifest",
+                identity.as_str(),
+            ]),
+            std::slice::from_ref(&project_product_command),
+            &ryeos_runtime::CommandRegistrationPolicy::default(),
+            Some(tmp.path()),
+        )
+        .unwrap();
+        assert_eq!(
+            project_product.item_ref,
+            "service:external-content/bind-project-product"
+        );
+        assert_eq!(
+            project_product.parameters["project_identity"],
+            identity.as_str()
+        );
+        assert!(project_product.parameters.get("project_path").is_none());
     }
 
     #[test]

@@ -205,6 +205,7 @@ fn plant_provider_file(
     let body = format!(
         r#"family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{base_url}"

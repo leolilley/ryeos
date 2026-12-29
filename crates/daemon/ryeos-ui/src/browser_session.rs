@@ -203,9 +203,9 @@ impl AdmittedBindingAttachment {
                 (Some(_), None) => {
                     ryeos_client_base::ui::binding::UiBindingSubject::UnregisteredProject
                 }
-                (_, Some(local_id)) => {
+                (_, Some(project_key)) => {
                     ryeos_client_base::ui::binding::UiBindingSubject::RegisteredProject {
-                        local_id: local_id.clone(),
+                        local_id: project_key.clone(),
                     }
                 }
             },
@@ -266,6 +266,12 @@ pub enum AttachmentStoreError {
     Capacity,
     PresentationInvalid,
     PresentationConflict,
+}
+
+impl From<crate::binding_principal::BindingHasNoPrincipal> for AttachmentStoreError {
+    fn from(_: crate::binding_principal::BindingHasNoPrincipal) -> Self {
+        Self::PrincipalMismatch
+    }
 }
 
 impl std::fmt::Display for AttachmentStoreError {
@@ -903,7 +909,7 @@ impl BrowserSessionStore {
         let session_id = uuid::Uuid::new_v4().to_string();
         let now = Instant::now();
         let timing = ctx.timing;
-        let principal_id = ctx.compiled_binding.binding.principal_id.clone();
+        let principal_id = ctx.compiled_binding.binding.named_principal()?.to_owned();
         let attachment_id = uuid::Uuid::new_v4().to_string();
         let attachment = build_attachment(
             attachment_id.clone(),
@@ -2779,7 +2785,7 @@ fn build_attachment(
     if !binding.root_is_kind(candidate.presentation.definition.expected_kind()) {
         return Err(AttachmentStoreError::AttachmentStale);
     }
-    if binding.principal_id != session_principal_id {
+    if binding.named_principal()? != session_principal_id {
         return Err(AttachmentStoreError::PrincipalMismatch);
     }
     if binding.node_policy_generation_digest != current_policy_generation_digest {
@@ -2807,7 +2813,7 @@ fn build_attachment(
         .is_some_and(|id| {
             project_query_identity.is_none()
                 || id.is_empty()
-                || id.len() > ryeos_client_base::surface::view_sets::MAX_PROJECT_LOCAL_ID_BYTES
+                || id.len() > ryeos_client_base::surface::view_sets::MAX_PROJECT_KEY_BYTES
                 || id.trim() != id
                 || id.chars().any(char::is_control)
         })
@@ -2994,7 +3000,7 @@ pub(crate) mod tests {
                 project_authority: Some(authority),
                 seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
             },
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             &"22".repeat(32),
         )
         .unwrap();
@@ -3018,15 +3024,17 @@ pub(crate) mod tests {
                 uuid::Uuid::new_v4().to_string(),
                 2,
                 BindingAttachmentCandidate {
-                    registered_project_id: Some("x".repeat(
-                        ryeos_client_base::surface::view_sets::MAX_PROJECT_LOCAL_ID_BYTES + 1
-                    )),
+                    registered_project_id: Some(
+                        "x".repeat(
+                            ryeos_client_base::surface::view_sets::MAX_PROJECT_KEY_BYTES + 1
+                        )
+                    ),
                     compiled_binding: attachment.compiled_binding.clone(),
                     presentation: attachment.presentation.clone(),
                     project_authority: attachment.project_authority.clone(),
                     seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
                 },
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                 &"22".repeat(32)
             )
             .is_err()
@@ -3058,7 +3066,7 @@ pub(crate) mod tests {
                 project_authority: None,
                 seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
             },
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             &"22".repeat(32),
         )
         .unwrap();
@@ -3079,7 +3087,7 @@ pub(crate) mod tests {
                     project_authority: None,
                     seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
                 },
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                 &"22".repeat(32)
             )
             .is_err()
@@ -3134,7 +3142,7 @@ pub(crate) mod tests {
             }] },
         };
         let proof = admission::SavedSurfaceAdmission::reusable(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57".into(),
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7".into(),
             identity.clone(),
             None,
             vec![None],
@@ -3503,7 +3511,7 @@ pub(crate) mod tests {
                 },
             };
             let proof = admission::SavedSurfaceAdmission::reusable(
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57".into(),
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7".into(),
                 identity,
                 None,
                 vec![None, None],
@@ -3959,7 +3967,7 @@ pub(crate) mod tests {
             },
         };
         let proof = admission::SavedSurfaceAdmission::projectless_fixture(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             identity.clone(),
         );
         let request = uuid::Uuid::new_v4().to_string();
@@ -4058,7 +4066,7 @@ pub(crate) mod tests {
             .unwrap()
             .thread = "T-next".into();
         let later = admission::SavedSurfaceAdmission::projectless_fixture(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             later,
         );
         let before = store.get_session(&id).unwrap();
@@ -4153,8 +4161,10 @@ pub(crate) mod tests {
             binding: crate::compiled_binding::CompiledUiBinding {
                 view_sets: Default::default(),
                 contract_revision: crate::UI_BINDING_CONTRACT_REVISION.to_string(),
-                principal_id: "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
-                    .to_string(),
+                principal: crate::binding_principal::Principal::Named(
+                    "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
+                        .to_string(),
+                ),
                 signer_project: ryeos_engine::contracts::LogicalProject::Absent(
                     ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered,
                 ),
@@ -4170,6 +4180,7 @@ pub(crate) mod tests {
                 },
                 views: BTreeMap::new(),
                 sources: BTreeMap::new(),
+                published_sources: Default::default(),
                 affordances: BTreeMap::new(),
                 surface_route: None,
                 attenuated: Vec::new(),
@@ -4794,7 +4805,7 @@ pub(crate) mod tests {
         let mut wrong_principal = candidate();
         Arc::make_mut(&mut wrong_principal.compiled_binding)
             .binding
-            .principal_id = "fp:foreign".into();
+            .principal = crate::binding_principal::Principal::Named("fp:foreign".into());
         assert_eq!(
             store
                 .publish_surface(
@@ -5598,7 +5609,7 @@ pub(crate) mod tests {
         assert_eq!(listed[0].session_id, session_id);
         assert_eq!(
             listed[0].principal_id,
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
         );
         assert_eq!(listed[0].granted_caps, vec!["ui.read"]);
         let rendered = serde_json::to_string(&listed).unwrap();
@@ -5789,7 +5800,7 @@ pub(crate) mod tests {
             .expect("publish");
         assert_eq!(published.binding_generation, 2);
         assert!(store.has_retained_attachment_for_project(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             "project-a"
         ));
     }
@@ -5811,7 +5822,7 @@ pub(crate) mod tests {
         let (session_id, token) = mint(&store, context);
 
         assert!(store.has_retained_attachment_for_project(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             "project-pending"
         ));
         store.consume_launch_token(&token).expect("activate");
@@ -5826,7 +5837,7 @@ pub(crate) mod tests {
             .expect("revoke active attachment");
         assert!(
             !store.has_retained_attachment_for_project(
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                 "project-pending"
             ),
             "activated replay token must not retain independently revocable project authority"

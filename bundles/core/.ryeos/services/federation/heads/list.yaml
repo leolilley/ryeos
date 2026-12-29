@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:46Z:8b0df9448104d38c76f1ab0861a6ce471956ac20c400014958021432997635ef:ed25519.NPKhn+86BhgjjQhphS2tN2nfdnKG+uC+etXYI05tqOWliTpw5E9nn4Y9E2rAMLhDGbSPBjpuhFvcw9pC0cpyDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:d23afcc31815ebb709f12fc326816cf1a1ea3d749d1491c47292bc216573baad:ed25519.RpgFMr1mO9hP6sCPFn5mOG9/A9uvq6sX/5JdLFGE1OeRIVHiuaeSslAoz2kAP6Y2NZXlhET+ixHZk9zDqOIfDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: federation.heads.list
 owner:
@@ -7,6 +7,7 @@ owner:
   when_absent: node_wide
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.federation/heads/list"]
 schema:
   prefix: string?

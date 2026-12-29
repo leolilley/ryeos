@@ -1005,10 +1005,10 @@ fn validate_project_manifest_path_inner(
                 }
             }
             ProjectAiPathClass::UnknownAiPath => {
-                anyhow::bail!(
-                    "AI-only project manifest path '{}' is under .ryeos but outside sync_include",
-                    rel_path
-                );
+                return Err(ProjectPathOutsideSyncTable {
+                    path: rel_path.to_owned(),
+                }
+                .into());
             }
             ProjectAiPathClass::NonAiPath => {
                 anyhow::bail!(
@@ -1021,6 +1021,29 @@ fn validate_project_manifest_path_inner(
 
     Ok(())
 }
+
+/// A path under `.ryeos` that no root of the node's sync table covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPathOutsideSyncTable {
+    pub path: String,
+}
+
+impl ProjectPathOutsideSyncTable {
+    pub const CODE: &'static str = "project_root_not_in_sync_table";
+}
+
+impl std::fmt::Display for ProjectPathOutsideSyncTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: AI-only project manifest path '{}' is under .ryeos but outside this node's sync table",
+            Self::CODE,
+            self.path
+        )
+    }
+}
+
+impl std::error::Error for ProjectPathOutsideSyncTable {}
 
 /// Classify a relative path for AI-only project sync diagnostics.
 ///
@@ -1191,7 +1214,10 @@ mod tests {
                 "never-deploy secret prefix",
             ),
             (".ryeos/node/routes/apply.yaml", "node-owned runtime prefix"),
-            (".ryeos/services/project/apply.yaml", "outside sync_include"),
+            (
+                ".ryeos/services/project/apply.yaml",
+                "project_root_not_in_sync_table",
+            ),
         ] {
             let err = validate_project_manifest_paths(
                 &manifest(&[path]),
@@ -1748,3 +1774,7 @@ mod tests {
         .unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "project_sync_shrink_tests.rs"]
+mod shrink_tests;

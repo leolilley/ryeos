@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T09:40:05Z:e576e60e3eee71df8ab2f700f920a6e92c9c0436d3f472d021c56b9b4cea1c31:ed25519.ghGWBuYU3sP6sBA2QJSwSEYFlz5oaug2MdF/Ih1KSXS1I1XN/pM3Arogw9cJr6FsbKBiLP+eUFaWjA1Fg44qBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T08:40:18Z:630df115c0254ae9067d0f3b997ba113434c2b2563c3eaf93bb934db68cda898:ed25519.QRMb41hIVP7IwQISqroSK47mLaOrlK6Y6CGnugitLRjWBU7Zw/OsbUcXUVtRflUmhya6thqavRJf0xnZN4VpDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -107,6 +107,7 @@ DETECTORS = ("D2", "D3", "D3b", "D4", "D4b", "D5", "D6", "D7", "D8", "fresh-inst
 DETECTOR_HELP = (", ".join(DETECTORS) + ", or `none: <reason>` (a non-empty reason); "
                  "several may be joined with \", \" except `none:`")
 NOTES_DIR = "release-notes"
+MANY_DETECTORS = "`Detector:` lines"
 
 
 def git(*args: str) -> str:
@@ -151,6 +152,22 @@ def start_tag(to: str, version: str | None) -> str:
     if best is None:
         raise SystemExit(f"error: no earlier release tag is reachable from {to}")
     return best[1]
+
+
+def next_rc(to: str, version: str) -> str | None:
+    """The next rc after the newest `v<version>-rc.N` tag reachable from `to`, for a stable `version`.
+
+    A stable range starts at the previous stable tag, where one clean-cut entry covers every cut, so
+    it never asks whether each cut has its own entry. The next rc starts at that rc tag and needs one."""
+    match = VERSION_ARG.match(version)
+    if not match or match.group(4) is not None:
+        return None
+    newest = None
+    for tag in git("tag", "--merged", to, "--list", f"v{version}-rc.*").split():
+        found = RELEASE_TAG.match(tag)
+        if found and found.group(4) is not None and (newest is None or int(found.group(4)) > newest):
+            newest = int(found.group(4))
+    return None if newest is None else f"{version}-rc.{newest + 1}"
 
 
 # ----------------------------------------------------------------- cut readers
@@ -600,25 +617,28 @@ def entries(files: dict[str, str]) -> tuple[dict[str, bool], dict[str, str | Non
     found: dict[str, bool] = {}
     problems: dict[str, str | None] = {}
     for text in files.values():
-        current, steps, awaiting, in_cuts, detector = None, False, False, False, None
+        current, steps, awaiting, in_cuts, detector, labels = None, False, False, False, None, 0
         for line in text.splitlines() + ["### "]:
             heading = re.match(r"^(#{1,3})\s+(.*?)\s*$", line)
             if heading:
                 if current is not None:
                     found[current] = found.get(current, False) or steps
-                    problem = detector_problem(detector)
+                    problem = (f"the entry has {labels} {MANY_DETECTORS}; one entry names one detector, so a note with no `### <id>` heading of its own was read into this one"
+                               if labels > 1 else detector_problem(detector))
                     problems[current] = None if problems.get(current, "x") is None else problem
                 if heading.group(1) != "###":
                     in_cuts = heading.group(1) == "##" and heading.group(2) == CUTS_SECTION
                 current = heading.group(2) if heading.group(1) == "###" and heading.group(2) and in_cuts else None
                 steps = awaiting = False
-                detector = None
+                detector, labels = None, 0
                 continue
             if current is None:
                 continue
             labelled = re.match(r"^Detector:\s*(.*)$", line)
-            if labelled and detector is None:
-                detector = labelled.group(1)
+            if labelled:
+                labels += 1
+                if detector is None:
+                    detector = labelled.group(1)
                 continue
             label = re.match(r"^Operator steps:\s*(.*)$", line)
             if label:
@@ -635,7 +655,7 @@ def detail(cut: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("report", "check", "notes-body"))
+    parser.add_argument("command", choices=("report", "check", "notes-body", "next-rc"))
     parser.add_argument("--to", required=True)
     parser.add_argument("--version")
     args = parser.parse_args()
@@ -644,6 +664,11 @@ def main() -> int:
     if args.command == "notes-body" and not args.version:
         parser.error("notes-body needs --version")
     to = git("rev-parse", "--verify", f"{args.to}^{{commit}}").strip()
+    if args.command == "next-rc":
+        if not args.version:
+            parser.error("next-rc needs --version")
+        print(next_rc(to, args.version) or "")
+        return 0
     if args.command == "notes-body":
         sys.stdout.write(notes_body(to, args.version))
         return 0
@@ -689,6 +714,9 @@ def main() -> int:
     for cut in undetected:
         refusals.append(f"the entry for `{cut}`: {detector_problems[cut]}; the `Detector:` line names how "
                         f"`ryeos node upgrade` detects this cut; allowed: {DETECTOR_HELP}")
+    for cut, problem in sorted(detector_problems.items()):
+        if problem and MANY_DETECTORS in problem and cut not in found:
+            refusals.append(f"the entry for `{cut}`: {problem}")
     for duplicate in duplicates:
         refusals.append(f"a note is written twice in {PENDING}: {duplicate}")
     for refusal in refusals:

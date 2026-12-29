@@ -86,6 +86,11 @@ def validate(manifest: dict) -> None:
             raise SystemExit(f"imports must be a list for {route}")
         path = PACKAGE / filename
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if set(asset["sha256"]) == {"0"}:
+            raise SystemExit(
+                f"asset digest for {filename} is a placeholder of zeros; the package build "
+                "writes the real one (--refresh-digests) and that is what is committed"
+            )
         if digest != asset["sha256"]:
             raise SystemExit(
                 f"asset digest mismatch for {filename}: manifest={asset['sha256']} actual={digest}"

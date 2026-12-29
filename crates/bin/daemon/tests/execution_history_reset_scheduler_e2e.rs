@@ -610,7 +610,12 @@ fn scheduler_state_entries(h: &DaemonHarness) -> Result<Vec<PathBuf>> {
 /// Start a Core-only node and stop it in order, requiring that it holds no
 /// scheduler state.
 async fn stopped_core_only_node() -> Result<DaemonHarness> {
-    let (mut h, _fixture) = DaemonHarness::start_fast_core_only_prepared().await?;
+    let (mut h, _fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
+        // A node initialized by `ryeos init` holds its genesis in the
+        // authority log, which the replacement's init judges against.
+        common::fast_fixture::log_genesis_for_operator(state_path)
+    })
+    .await?;
     h.stop_gracefully().await?;
     let present = scheduler_state_entries(&h)?;
     anyhow::ensure!(
@@ -939,39 +944,34 @@ async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()>
         observe(&runtime, MAIN)?.is_some(),
         "a scheduling-selected boot must construct scheduler.sqlite3"
     );
-    let fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 5_000,
+    let (status, body) = common::schedule_at::register_at(
+        5_000,
+        serde_json::json!({
+            "schedule_id": REMEDY_SCHEDULE_ID,
+            "item_ref": "directive:test/hello",
+            "ref_bindings": {"model": "directive:test/hello"},
+            "schedule_type": "at",
+            "expression": "",
+            "params": {},
+            "timezone": "UTC",
+            "overlap_policy": "skip",
+            "misfire_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "capabilities": ["ryeos.execute.directive.test/*"],
+            "execution_policy": {
+                "schema_version": 2,
+                "ownership": "daemon_owned",
+                "recovery": "restart_recoverable",
+                "response": "accepted",
+                "target": {"kind": "here"},
+                "environment": {"kind": "none"},
+                "project": {"kind": "projectless"}
+            },
+        }),
+        |params| h.post_execute("service:scheduler/register", ".", params),
     )
-    .unwrap();
-    let (status, body) = h
-        .post_execute(
-            "service:scheduler/register",
-            ".",
-            serde_json::json!({
-                "schedule_id": REMEDY_SCHEDULE_ID,
-                "item_ref": "directive:test/hello",
-                "ref_bindings": {"model": "directive:test/hello"},
-                "schedule_type": "at",
-                "expression": fire_at,
-                "params": {},
-                "timezone": "UTC",
-                "overlap_policy": "skip",
-                "misfire_policy": "skip",
-                "lateness_grace_secs": 60,
-                "enabled": true,
-                "capabilities": ["ryeos.execute.directive.test/*"],
-                "execution_policy": {
-                    "schema_version": 2,
-                    "ownership": "daemon_owned",
-                    "recovery": "restart_recoverable",
-                    "response": "accepted",
-                    "target": {"kind": "here"},
-                    "environment": {"kind": "none"},
-                    "project": {"kind": "projectless"}
-                },
-            }),
-        )
-        .await?;
+    .await?;
     anyhow::ensure!(
         status.is_success(),
         "scheduler/register refused with {status}: {body}"
@@ -1318,7 +1318,12 @@ async fn a_node_crosses_a_runtime_epoch_cut_and_an_operational_schema_cut_togeth
 /// to include that cut.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> Result<()> {
-    let (mut h, _fixture) = DaemonHarness::start_fast_core_only_prepared().await?;
+    let (mut h, _fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
+        // A node initialized by `ryeos init` holds its genesis in the
+        // authority log, which the replacement's init judges against.
+        common::fast_fixture::log_genesis_for_operator(state_path)
+    })
+    .await?;
     // A real thread under the predecessor epoch: a core tool launched and run
     // to its end.
     let (status, body) = h

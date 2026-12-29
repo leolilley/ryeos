@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:09Z:75099f5b011ffe77162b62aa0904caedf06b45d7e6aafc4619df53b963dfee46:ed25519.RzKOknGQklb/BVW3vZFS+x5z71UA5lPehDhPHDaM/O/c6nXBBYTLcbRZqmmLLUA/oGF1r+2btp9OI8I44F8+Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:31:57Z:efc62ae8cbeb6cc45d11795a5407133e8ade13659ec8fe0a2352e84353d66b78:ed25519.fBAXS2rF/kK0VSB13ahLb8mxEIddnnfrXEVHerWyqQQI2hPpxIsbsRViIMCgG53RA4SRdoxTLl1TQLqGBN0EDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: home-hero
 title: Project
 version: "1.0.0"
@@ -24,7 +24,7 @@ affordances:
       ref: service:projects/open
       args:
         placement: { kind: new_surface }
-        local_id: "{record.local_id}"
+        project_key: "{record.project_key}"
         selection:
           kind: authored
           surface_ref: surface:ryeos/ui/project

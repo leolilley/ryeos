@@ -1,0 +1,39 @@
+# ryeos:signed:2026-12-25T00:50:32Z:519a8070efe841b07955f60f8e645d4a0f670c81b4d41e463255304189b68f45:ed25519.CJcMadu17cHTeuZf+BfJ5PBmGs5bIWWW/bQANlVq5n3HTlj4okpkGdzEjccqAYnRSY/k4bUSPUCCBSjdexZDDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, offline-operation, sign]
+description: "Sign an offline-operation request against a node's facts, without the node"
+help:
+  usage: "ryeos node offline-operation sign [OPTIONS] --operation <OPERATION>"
+  examples:
+    - "ryeos node offline-operation sign"
+  options:
+    - flag: --operation
+      summary: "The operation id, for example `node.policy-apply`"
+    - flag: --arguments
+      summary: "JSON file with the operation's arguments object. Defaults to `{}`"
+    - flag: --input
+      summary: "An input file for one of the operation's slots, as `slot=path`"
+    - flag: --expect
+      summary: "A result fact the request pins, as `fact=sha256`"
+    - flag: --facts
+      summary: "JSON file with the node's facts, as printed by `facts --json` for the signing key"
+    - flag: --from-node
+      summary: "App root of a node on this machine to read the facts from"
+    - flag: --node
+      summary: "The node's fingerprint, when the facts file does not carry it"
+    - flag: --signing-key
+      summary: "The signing key (PKCS#8 PEM). Defaults to the operator key under the app root"
+    - flag: --app-root
+      summary: "App root holding the default operator key"
+    - flag: --lifetime-minutes
+      summary: "How long the request stays valid, in minutes. Defaults to the node's recorded default; at most its recorded maximum"
+    - flag: --out
+      summary: "Write the delivery document here instead of printing it"
+    - flag: --stage-dir
+      summary: "Also write `request.json` and `inputs/<digest>` here, the files a platform delivers to a node that cannot start"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_offline_operation_sign
+  resolve: package
+  availability: any

@@ -159,6 +159,7 @@ fn verify_tree(root: &Path, trust: &TrustStore) -> (usize, usize) {
 
 #[test]
 fn the_output_tree_and_the_output_hold_no_private_key_material() {
+    ryeos_engine::skip_without_live_bundles!();
     let fixture = Fixture::new();
     let key = lillux::crypto::generate_signing_key();
     let needles = forbidden_needles(&key);
@@ -207,6 +208,7 @@ fn the_output_tree_and_the_output_hold_no_private_key_material() {
 
 #[test]
 fn sealed_bytes_verify_under_the_trust_document_the_step_wrote() {
+    ryeos_engine::skip_without_live_bundles!();
     let fixture = Fixture::new();
     let outcome = fixture
         .seal(lillux::crypto::generate_signing_key())
@@ -250,6 +252,7 @@ fn sealed_bytes_verify_under_the_trust_document_the_step_wrote() {
 
 #[test]
 fn with_the_key_gone_a_changed_byte_fails_and_no_other_key_vouches_for_the_seed() {
+    ryeos_engine::skip_without_live_bundles!();
     let fixture = Fixture::new();
     fixture
         .seal(lillux::crypto::generate_signing_key())

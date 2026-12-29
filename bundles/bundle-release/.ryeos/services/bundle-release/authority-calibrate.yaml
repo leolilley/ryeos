@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:25Z:d37efef04f099b0b7a4dac148bc9f939ef39a916ffd91e09dd70ca0746e601f0:ed25519.EzHMlZ4I74NiRjBV0Zyls15bUDdyoQz54FwquDrCpNsU43FzbFFwbSHv2UzUTxDr/vz54cOsktg5XH9+KZR9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:961923baabbc313db5b95415a401bdc5dc35f294f9f0aafa45f1e1daae97abd0:ed25519.pYGM5jM5IBG926R766qcXPgcoxz6mv+wbI3/lo78HJFYgQnOMk1E9ETZkPQOSYwpQqHCLtzH5ZH/OPUsxTFRAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: authority-calibrate
 version: "1.1.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.authority-calibrate
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

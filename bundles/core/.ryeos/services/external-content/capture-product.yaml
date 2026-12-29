@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T11:58:24Z:574f7972cbe4c6d5cf4ac537a0fb3f51fb6ad9312882ec861cf8f728264b8e3a:ed25519.EZOT5nNhn3D8MH7tmWnYc0LzFzmvOPppSv9U9LqqdOQ/j7sW4E5zPU77TyUe6MLmU7pJ41rAxhHgajSw/XEsAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:53Z:f2f960310a3588bbf421de4f1b054f38073b9337cb0414d048ab0a1694fc2138:ed25519.FDYR78yOh+8othJK4TpDaOhjvmaESa9MBxrFyn85ukswScCMvlmY2g/M0FoZth2nA/a/Rqk+IxvUKZLXf0VoDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.capture-product
 owner:
@@ -6,7 +6,9 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/capture-product"]
+exact_grant: true
 schema:
   chain_root_id: string
   thread_id: string

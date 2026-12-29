@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:57Z:0279a5e184f6084bae7a86446268476e2852f00e5ab1b0ec52407ae2d5e6b3d8:ed25519.sWsBxfy9Uw6fJzuVwWqgR/I1EIPOUa6W49bKD2w5KAIstoHSdIunIYF2UFIyqC2+iUrm6sNX1Tm6Ig9TRlFNBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T11:01:05Z:2ebea2c7fd626857a8f36ef6cf7ae14d32b8c81a825f48a079865575532e818a:ed25519.wvSbWnbRmG97KUYPKAbH4rhw5ggJjFvImwBNz6iTcAnQzMSehK7Hje2eYl9C+oCwTqdQ+bVvlIQzsHCenMyRBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/engine
 tags: [engine, composition, identity, hooks, recovery, field]
@@ -56,7 +56,7 @@ effective trust fold, and the complete `KindComposedView`. Paths, timestamps,
 resolver diagnostics, invocation inputs, raw payload bytes, and whole signature
 envelopes are excluded.
 
-The full captured hook plan is part of the composed view. Changing operator or
+The full captured hook plan is part of the composed view. Changing node or
 project hook policy therefore creates a new effective version for subsequent
 launches. The canonical item ref is the conceptual family used for comparing
 runs; the effective digest is the exact executable version. No weaker program
@@ -77,14 +77,14 @@ allowed result modes. Graph and directive event lists are not hard-coded in the
 launcher or callback service.
 
 The captured `ryeos.hooks.effective.v1` plan contains authored, builtin,
-infrastructure, context, operator, and project layers. Each layer carries its
+infrastructure, context, node, and project layers. Each layer carries its
 normalized definitions and exact dispatch grants. Configured policy comes from
 strictly signed config items:
 
 | Layer | Config identity | Required authority |
 |---|---|---|
 | builtin, infrastructure, context | `config:ryeos-runtime/hooks/base` | trusted bundle |
-| operator | `config:ryeos-runtime/hooks/operator` | trusted node |
+| node | `config:ryeos-runtime/hooks/node` | trusted node |
 | project | `config:ryeos-runtime/hooks/project` | trusted project |
 
 Configured definitions use `target: {kind, event}`. Capture validates every
@@ -107,7 +107,7 @@ value might happen to be allowed.
 Authored hooks use the launching program's admitted caps. Configured hooks use
 only their source layer's grants. Infrastructure is observer-only; graph hooks
 are observer-only at every layer. Directive authored, builtin, context,
-operator, and project hooks may use control only where the signed event permits
+node, and project hooks may use control only where the signed event permits
 it.
 
 The launcher derives exact callback authorizations from the captured plan. The
@@ -152,7 +152,7 @@ Admitted field facts are decoded from the sealed capsule. Current and admitted
 definitions share the same effective-definition core and topology builder.
 They join only when their effective digests match. Source-version and
 policy-source entities retain the separate source digests, signers, spaces,
-trust, layer, and contribution role so an operator can see why two effective
+trust, layer, and contribution role so the node's owner can see why two effective
 versions differ.
 
 Executable-source entities expose the admitted binding/content identities,

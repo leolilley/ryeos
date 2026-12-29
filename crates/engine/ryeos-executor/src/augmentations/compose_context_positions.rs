@@ -2512,6 +2512,7 @@ pub(crate) mod tests {
         ));
         let node_config = ryeos_app::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: Vec::new(),
             runtime_snapshot_production: Vec::new(),
             guest_runtime_materialization: Vec::new(),
@@ -2856,8 +2857,8 @@ pub(crate) mod tests {
                 std::fs::canonicalize("/bin/sh").expect("canonical shell executable");
             let deadline = Instant::now() + Duration::from_secs(5);
             let process_group = |pid: u32| {
-                let pid = libc::pid_t::try_from(pid).ok()?;
-                let pgid = unsafe { libc::getpgid(pid) };
+                let pid = i32::try_from(pid).ok()?;
+                let pgid = lillux::process_probe::process_group_of(pid).ok()??;
                 (pgid > 1).then_some(i64::from(pgid))
             };
             let (attached_pid, descendant_pid) = loop {

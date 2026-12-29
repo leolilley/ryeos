@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-21T13:54:44Z:cfec611c6c2c79bd10724746aaa7b89636cd60596b4d92e389cd7b32b8b8e776:ed25519.33nhwI0Y/+ZB/i97yb5EzX4PVA0ZkF4XkHK6HAoW8qQTZzfR1ksFzlgTrhRtbaH6l8vvo+x0+mCFf/6yB9rBCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:30Z:0289d4bbf50e55a7e5f5a554780eecff297e47c4025ad3d23ea5eae104f2739a:ed25519.S9EIoU9MDET3Pa8UKVGO1UtlrV9IakBSk4YwH24XNe+VzBdDkGAKF4uKm5n+D3RpxkO3mpyOjsPRQLLJAgxOCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "build-and-test"
@@ -89,7 +89,7 @@ It does all of this as one atomic authoring refresh:
 2. deletes derived bundle state: `.ryeos/bin`, `.ryeos/objects`, `.ryeos/refs`, stale
    `PUBLISHER_TRUST.toml`;
 3. stages binaries into `bundles/{core,knowledge,directive,graph}/.ryeos/bin/<triple>/`;
-4. runs `ryeos-core-tools build` for core and standard, which signs items and
+4. runs `ryeos-core-tools build` for each bundle in the set, which signs items and
    rebuilds CAS manifests.
 
 Hard rules:

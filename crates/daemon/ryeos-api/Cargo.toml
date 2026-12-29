@@ -91,6 +91,7 @@ tokio-tungstenite = { workspace = true }
 ryeos-node-runtime = { workspace = true, features = ["test-support"] }
 ryeos-node = { workspace = true, features = ["test-support"] }
 ryeos-graph-definition = { workspace = true }
+ryeos-tracing = { workspace = true, features = ["test-harness"] }
 rusqlite = { workspace = true }
 ryeos-app = { workspace = true, features = ["test-support"] }
 ryeos-engine = { workspace = true, features = ["test-support"] }

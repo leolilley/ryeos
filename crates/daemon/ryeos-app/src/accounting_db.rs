@@ -3895,9 +3895,9 @@ impl AccountingDb {
         // Same anchor and marker order as the stock open: only the first
         // initialization that will publish the marker may create the anchor.
         let anchor = Arc::new(if established_epoch {
-            AccountingAnchor::open_requiring_existing(runtime_directory.path(), &site_id, epoch)?
+            AccountingAnchor::open_requiring_existing_in(runtime_directory, &site_id, epoch)?
         } else {
-            AccountingAnchor::open_or_init(runtime_directory.path(), &site_id, epoch)?
+            AccountingAnchor::open_or_init_in(runtime_directory, &site_id, epoch)?
         });
         if marker.is_none() {
             write_initialized_marker(runtime_directory)?;

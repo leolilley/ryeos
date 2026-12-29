@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use ryeos_api::handlers::external_content_import;
+use ryeos_app::external_content::{ImportRequest, RetainedBindingImportRequest};
 use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::operator_external_content::{ImportRequest, RetainedBindingImportRequest};
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, NodeIdentity, WildcardPolicy};
 use ryeos_node_runtime::node_policy::sections::external_content::{
@@ -85,7 +85,7 @@ fn fixture_on(
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    let scopes = vec!["ryeos.execute.service.external-content/import".to_owned()];
+    let scopes = vec!["ryeos.execute.service.external-content/import-retained-binding".to_owned()];
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
@@ -107,7 +107,7 @@ fn fixture_on(
             Some(AuthorizedKeyPrincipalClass::LocalClient),
             None,
         ),
-        "ryeos.execute.service.external-content/import",
+        "ryeos.execute.service.external-content/import-retained-binding",
     );
     let authority = state.state_store.pinned_state_authority().unwrap();
     let guard = authority.acquire_exclusive_guard(true).unwrap();
@@ -130,13 +130,6 @@ fn fixture_on(
             "entry_count":1, "total_bytes":11,
         }))
         .unwrap();
-    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
-        operator.fingerprint(),
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )
-    .unwrap()
-    .unwrap();
     let binding = ExternalContentBinding::active(
         manifest.clone(),
         kind.to_owned(),
@@ -147,7 +140,7 @@ fn fixture_on(
         .unwrap(),
         state.identity.fingerprint().to_owned(),
         operator.fingerprint().to_owned(),
-        grant.source_file_hash,
+        "ryeos.execute.service.external-content/import-retained-binding".to_owned(),
     )
     .unwrap();
     let binding_hash = cas.store_object(&binding.to_value().unwrap()).unwrap();
@@ -178,81 +171,10 @@ fn fixture_on(
 }
 
 fn request(hash: &str, maximum_bytes: u64) -> ImportRequest {
-    request_with_owner(hash, maximum_bytes, None)
-}
-
-fn request_with_owner(
-    hash: &str,
-    maximum_bytes: u64,
-    binding_owner_principal: Option<String>,
-) -> ImportRequest {
     ImportRequest::RetainedBinding(RetainedBindingImportRequest {
         binding_hash: hash.to_owned(),
         maximum_bytes,
-        binding_owner_principal,
     })
-}
-
-fn replace_binding_with_remote_owner(
-    directory: &tempfile::TempDir,
-    state: &Arc<AppState>,
-    binding_hash: &str,
-) -> (String, String) {
-    let remote_origin = format!("site:{}", "c".repeat(64));
-    let remote = NodeIdentity::load(&directory.path().join("remote-principal.pem")).unwrap();
-    let scopes = vec!["ryeos.execute.service.external-content/activate".to_owned()];
-    ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
-        &state.config.authorized_keys_dir,
-        remote.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(remote.verifying_key().raw_bytes()),
-        &ryeos_node_runtime::identity::GrantContent::for_tests("remote binding owner", &scopes),
-        "2026-09-07T00:00:00Z",
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
-        &state.identity,
-        WildcardPolicy::Reject,
-        false,
-        Some(&remote_origin),
-        false,
-    )
-    .unwrap();
-    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
-        remote.fingerprint(),
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )
-    .unwrap()
-    .unwrap();
-    let authority = state.state_store.pinned_state_authority().unwrap();
-    let guard = authority.acquire_exclusive_guard(true).unwrap();
-    let cas = authority.cas_store().unwrap();
-    let previous =
-        ExternalContentBinding::from_value(&cas.get_object(binding_hash).unwrap().unwrap())
-            .unwrap();
-    let binding = ExternalContentBinding::active(
-        previous.manifest_hash,
-        previous.manifest_kind,
-        previous.consumer,
-        previous.target_node_fingerprint,
-        remote.fingerprint().to_owned(),
-        grant.source_file_hash.clone(),
-    )
-    .unwrap();
-    let replacement_hash = cas.store_object(&binding.to_value().unwrap()).unwrap();
-    let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(&state.identity);
-    state
-        .state_store
-        .with_state_db(|db| {
-            db.advance_generic_head_ref(
-                ryeos_state::objects::EXTERNAL_CONTENT_BINDING_HEAD_NAMESPACE,
-                &binding.binding_subject_id,
-                &replacement_hash,
-                Some(binding_hash),
-                &signer,
-                &guard,
-            )
-        })
-        .unwrap();
-    (remote.principal_id(), replacement_hash)
 }
 
 fn publish_binding_for_consumer(
@@ -272,7 +194,7 @@ fn publish_binding_for_consumer(
         consumer,
         source.target_node_fingerprint,
         source.authorized_by,
-        source.authorizer_grant_digest,
+        source.authorized_capability,
     )
     .unwrap();
     let binding_hash = cas.store_object(&binding.to_value().unwrap()).unwrap();
@@ -315,7 +237,10 @@ fn fixture_bundle_engine(
             "dev publisher",
         ),
         trusted_signer(publisher.verifying_key().clone(), "f05 fixture publisher"),
-    ]);
+    ])
+    // A node registry with no recorded succession: every key owns its own
+    // solo principal.
+    .with_succession_chain(&[]);
     let core = ryeos_engine::test_support::core_bundle_root();
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
     let ui = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui");
@@ -555,16 +480,16 @@ async fn bind_through_managed_activation_owner(
             ],
         };
     let state = Arc::new(state);
-    let binding = ryeos_app::operator_external_content::bind_managed_activation_component(
+    let binding = ryeos_app::external_content::bind_managed_activation_component(
         Arc::clone(&state),
         operator.fingerprint().to_owned(),
         &activation,
-        ryeos_app::operator_external_content::BindRequest {
+        ryeos_app::external_content::BindRequest {
             staging_id,
             request_digest,
             manifest_hash: manifest_hash.clone(),
             consumer_ref: Some("tool:test/source".to_owned()),
-            consumer_kind: ryeos_app::operator_external_content::BindConsumerKind::InstalledBundle,
+            consumer_kind: ryeos_app::external_content::BindConsumerKind::InstalledBundle,
             project_identity: None,
             project_snapshot_hash: None,
             project_path: None,
@@ -860,10 +785,10 @@ async fn exact_binding_reuse_preserves_manifest_and_independent_durable_stage() 
         let binding =
             ExternalContentBinding::from_value(&cas.get_object(&binding_hash).unwrap().unwrap())
                 .unwrap();
-        ryeos_app::operator_external_content::release(
+        ryeos_app::external_content::release(
             Arc::clone(&state),
             context.clone(),
-            ryeos_app::operator_external_content::ReleaseRequest {
+            ryeos_app::external_content::ReleaseRequest {
                 binding_subject_id: binding.binding_subject_id,
             },
         )
@@ -906,101 +831,7 @@ async fn exact_binding_reuse_preserves_manifest_and_independent_durable_stage() 
 }
 
 #[tokio::test]
-async fn local_operator_explicitly_imports_an_admitted_remote_owned_binding() {
-    // The remote principal is an operator here only as an active Operator-role
-    // signer of this node, so register its key before the state is shared.
-    let (directory, store_owner, mut built_state) = test_state::build_test_state();
-    let remote_key = NodeIdentity::create(&directory.path().join("remote-principal.pem")).unwrap();
-    test_state::add_operator_role_signer(
-        &mut built_state,
-        remote_key.signing_key(),
-        ryeos_engine::trust::SignerStatus::Active,
-    );
-    let (directory, _store_owner, state, context, original_hash, manifest_hash) =
-        fixture_on(false, (directory, store_owner, built_state));
-    let (remote_principal, binding_hash) =
-        replace_binding_with_remote_owner(&directory, &state, &original_hash);
-
-    let absent_owner = external_content_import::handle(
-        request(&binding_hash, 11),
-        context.clone(),
-        Arc::clone(&state),
-    )
-    .await
-    .unwrap_err();
-    assert!(format!("{absent_owner:#}").contains("declared binding operator"));
-
-    let wrong_owner = external_content_import::handle(
-        request_with_owner(&binding_hash, 11, Some(format!("fp:{}", "b".repeat(64)))),
-        context.clone(),
-        Arc::clone(&state),
-    )
-    .await
-    .unwrap_err();
-    assert!(format!("{wrong_owner:#}").contains("grant was revoked"));
-
-    let imported = external_content_import::handle(
-        request_with_owner(&binding_hash, 11, Some(remote_principal.clone())),
-        context.clone(),
-        Arc::clone(&state),
-    )
-    .await
-    .unwrap();
-    assert_eq!(imported["manifest_hash"], manifest_hash);
-
-    let remote_identity =
-        NodeIdentity::load(&directory.path().join("remote-principal.pem")).unwrap();
-    ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
-        &state.config.authorized_keys_dir,
-        remote_identity.fingerprint(),
-        &base64::engine::general_purpose::STANDARD
-            .encode(remote_identity.verifying_key().raw_bytes()),
-        &ryeos_node_runtime::identity::GrantContent::for_tests(
-            "changed remote binding owner",
-            &[
-                "ryeos.execute.service.external-content/activate".to_owned(),
-                "ryeos.execute.service.external-content/product".to_owned(),
-            ],
-        ),
-        "2026-09-07T00:00:01Z",
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
-        &state.identity,
-        WildcardPolicy::Reject,
-        false,
-        Some(&format!("site:{}", "c".repeat(64))),
-        false,
-    )
-    .unwrap();
-    let changed_grant = external_content_import::handle(
-        request_with_owner(&binding_hash, 11, Some(remote_principal.clone())),
-        context.clone(),
-        Arc::clone(&state),
-    )
-    .await
-    .unwrap_err();
-    assert!(format!("{changed_grant:#}").contains("grant changed"));
-
-    let mut remote_caller = context;
-    remote_caller.fingerprint = remote_principal;
-    remote_caller.authorized_key_class = Some(AuthorizedKeyPrincipalClass::RemotePrincipal);
-    remote_caller.authenticated_origin_site_id = Some(format!("site:{}", "c".repeat(64)));
-    let error = external_content_import::handle(
-        request_with_owner(&binding_hash, 11, Some(remote_caller.fingerprint.clone())),
-        remote_caller,
-        state,
-    )
-    .await
-    .unwrap_err();
-    // Refused by the binding's own rule (another key authorized it), not by
-    // the caller's class.
-    assert!(
-        !format!("{error:#}").contains("local_client configured operator"),
-        "{error:#}"
-    );
-}
-
-#[tokio::test]
-async fn binding_reuse_refuses_nonowner_remote_stale_grant_and_byte_overclaims() {
+async fn binding_reuse_refuses_stale_grant_and_byte_overclaims() {
     let (_tmp, _store_owner, state, context, hash, _) = fixture(false);
     for limit in [0, 10, 4097] {
         assert!(
@@ -1013,13 +844,6 @@ async fn binding_reuse_refuses_nonowner_remote_stale_grant_and_byte_overclaims()
             .is_err()
         );
     }
-    let mut foreign = context.clone();
-    foreign.fingerprint = format!("fp:{}", "b".repeat(64));
-    assert!(
-        external_content_import::handle(request(&hash, 11), foreign, Arc::clone(&state))
-            .await
-            .is_err()
-    );
     // A forwarded remote principal is judged as any key: by the scope its
     // proof holds, not by its class or origin, so it is no case of its own.
     assert!(
@@ -1038,7 +862,10 @@ async fn binding_reuse_refuses_nonowner_remote_stale_grant_and_byte_overclaims()
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
-        &ryeos_node_runtime::identity::GrantContent::for_tests("changed grant", &context.scopes),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "changed grant",
+            &["ryeos.execute.service.external-content/other".to_owned()],
+        ),
         "2026-09-07T00:00:01Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -1048,7 +875,7 @@ async fn binding_reuse_refuses_nonowner_remote_stale_grant_and_byte_overclaims()
     let error = external_content_import::handle(request(&hash, 11), context, state)
         .await
         .unwrap_err();
-    assert!(format!("{error:#}").contains("grant changed"));
+    assert!(format!("{error:#}").contains("no longer holds"));
 }
 
 #[tokio::test]
@@ -1070,7 +897,7 @@ async fn binding_reuse_rejects_lying_payloads_in_both_manifest_tiers() {
             previous.consumer,
             previous.target_node_fingerprint,
             previous.authorized_by,
-            previous.authorizer_grant_digest,
+            previous.authorized_capability,
         )
         .unwrap();
         let hash = cas.store_object(&binding.to_value().unwrap()).unwrap();
@@ -1145,10 +972,10 @@ async fn release_refuses_a_binding_namespace_at_another_epoch() {
     )
     .unwrap();
     let release = || {
-        ryeos_app::operator_external_content::release(
+        ryeos_app::external_content::release(
             Arc::clone(&state),
             context.clone(),
-            ryeos_app::operator_external_content::ReleaseRequest {
+            ryeos_app::external_content::ReleaseRequest {
                 binding_subject_id: binding.binding_subject_id.clone(),
             },
         )
@@ -1210,7 +1037,7 @@ fn project_consumer(manifest_hash: &str) -> ryeos_engine::resolution::Resolution
 
 fn project_bindings_request(
     project: &ryeos_state::project_identity::ProjectIdentity,
-) -> ryeos_app::operator_external_content::rebind::BindingsRequest {
+) -> ryeos_app::external_content::rebind::BindingsRequest {
     serde_json::from_value(json!({
         "consumer_kind": "project_product",
         "project_identity": project.to_string(),
@@ -1224,7 +1051,7 @@ fn project_bindings_request(
 fn rebind_request(
     prior_binding_hash: &str,
     snapshot_hash: &str,
-) -> ryeos_app::operator_external_content::rebind::RebindRequest {
+) -> ryeos_app::external_content::rebind::RebindRequest {
     serde_json::from_value(json!({
         "prior_binding_hash": prior_binding_hash,
         "project_snapshot_hash": snapshot_hash,
@@ -1244,7 +1071,7 @@ fn rebind_request(
 #[test]
 fn project_bindings_list_one_current_binding_per_project() {
     ryeos_engine::skip_without_live_bundles!();
-    use ryeos_app::operator_external_content::rebind::project_inventory;
+    use ryeos_app::external_content::rebind::project_inventory;
 
     let (_tmp, _store_owner, state, context, source_binding_hash, manifest_hash) =
         fixture_on(false, test_state::build_test_state_with_bundles());
@@ -1287,7 +1114,7 @@ fn project_bindings_list_one_current_binding_per_project() {
 
 #[test]
 fn rebind_refuses_a_project_product_binding_as_not_generation_scoped() {
-    use ryeos_app::operator_external_content::rebind::{RebindRefused, prior_binding};
+    use ryeos_app::external_content::rebind::{RebindRefused, prior_binding};
 
     let (_tmp, _store_owner, state, context, source_binding_hash, _manifest_hash) = fixture(false);
     let bound = publish_binding_for_consumer(
@@ -1307,7 +1134,7 @@ fn rebind_refuses_a_project_product_binding_as_not_generation_scoped() {
 
 #[test]
 fn rebind_refuses_an_installed_bundle_binding_as_not_generation_scoped() {
-    use ryeos_app::operator_external_content::rebind::{RebindRefused, prior_binding};
+    use ryeos_app::external_content::rebind::{RebindRefused, prior_binding};
 
     let (_tmp, _store_owner, state, context, source_binding_hash, _manifest_hash) = fixture(false);
     let error = prior_binding(

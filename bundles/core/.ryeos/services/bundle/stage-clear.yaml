@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T12:46:19Z:caea338c8c150758c69d2cb665bfa002ad6995248919513d614d357af91f2845:ed25519.L3UJdf7EMKRgjAAUxSehW+gp+A7QcPKX9rb0LOpNcZva1WZfEF2GePMo2Lf07Z7djdt6KXvC8f912rb3FaIeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:52Z:af89188dabdea00352ed3b8194f32d664c8ebfefbb033754f6d1e391916acb42:ed25519.qaPkUU/Yz+eR8A8S2vE0iHJngrIx8SaFr+xXMWDQWOvh7/EfriYAwJcwAH+DIKN1D3MJH3ga/imen9rE+HRtDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.stage-clear
 owner:
@@ -7,6 +7,7 @@ owner:
   when_absent: collection
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.bundle/stage-clear"]
 schema:
   digests: string[]?

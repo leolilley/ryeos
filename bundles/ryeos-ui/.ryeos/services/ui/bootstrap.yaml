@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-23T08:06:01Z:3dc909a85c77d931e156d55813f416d3477f95c202cdc7717ebf3b2292bf8ddc:ed25519.0fDxFxa7YEbWtvYHdnTm9507fM6asZ32MWsCHBQoiMIso4gh6e9bkfTZEfh9HCxA8M8naH3DWnCPi9bxW9D0AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: bootstrap
+version: "1.0.0"
+description: Returns the items the shell boots from, effective for the signed-in caller.
+endpoint: ui.bootstrap
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/items/*/requested_ref"
+    - "/items/*/canonical_ref"
+    - "/items/*/kind"
+    - "/items/*/trusted"
+    - "/items/*/trust_class"
+    - "/items/*/root_trust_class"
+    - "/items/*/composed_value"
+  free_text:
+    - "/items/*/unavailable"
+  max_items: 1024
+  max_result_bytes: 4194304

@@ -2,7 +2,8 @@
 //!
 //! The operator (the harness principal) lists every grant on the node and
 //! sees the grant of a second planted key, with who granted it. That second
-//! key, an ordinary principal, lists the grants and sees only its own row,
+//! key, an ordinary principal holding the capability at scope own, lists the
+//! grants and sees only its own row,
 //! with a total that counts only that row and without the granting authority.
 //! A grant label holding a node secret value is answered to the operator and
 //! withheld from that principal by the node's secret floor.
@@ -15,7 +16,7 @@ use anyhow::Result;
 use base64::Engine as _;
 use common::DaemonHarness;
 use common::build_signed_headers_for_bytes;
-use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
+use common::fast_fixture::{FastFixture, write_authorized_key_with_capabilities};
 use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
@@ -32,8 +33,38 @@ fn typed_fingerprint(key: &Ed25519SigningKey) -> String {
     )
 }
 
+/// The second key planted with the capability at scope any.
+fn plant_second_key_at_scope_any(
+    state_path: &Path,
+    _user: &Path,
+    fixture: &FastFixture,
+) -> Result<()> {
+    write_authorized_key_with_capabilities(
+        state_path,
+        &second_key(),
+        &fixture.node,
+        &[ryeos_node_runtime::grant_body::GrantCapability::any(
+            LIST_CAP,
+        )],
+    )
+}
+
 fn plant_second_key(state_path: &Path, _user: &Path, fixture: &FastFixture) -> Result<()> {
-    write_authorized_key_with_scopes(state_path, &second_key(), &fixture.node, &[LIST_CAP])
+    write_authorized_key_with_capabilities(
+        state_path,
+        &second_key(),
+        &fixture.node,
+        &[own_list_capability()],
+    )
+}
+
+/// The capability to list, held at scope own: the key reaches the grants of
+/// keys with its own owner and no other.
+fn own_list_capability() -> ryeos_node_runtime::grant_body::GrantCapability {
+    ryeos_node_runtime::grant_body::GrantCapability {
+        scope: ryeos_node_runtime::grant_body::GrantScope::Own,
+        ..ryeos_node_runtime::grant_body::GrantCapability::any(LIST_CAP)
+    }
 }
 
 async fn list_as_second_key(
@@ -128,6 +159,31 @@ async fn the_operator_lists_every_grant_and_a_second_key_only_its_own() -> Resul
     Ok(())
 }
 
+/// The scope the capability is held at decides what a key sees, not who it
+/// is: a key that is not the node's own, holding the capability at scope
+/// any, lists every grant.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_key_holding_the_capability_at_scope_any_lists_every_grant() -> Result<()> {
+    let (harness, _fixture) =
+        DaemonHarness::start_fast_with(plant_second_key_at_scope_any, |_| {}).await?;
+    let planted = typed_fingerprint(&second_key());
+
+    let (status, body) = harness
+        .post_execute("service:identity/grants/list", ".", json!({}))
+        .await?;
+    assert!(status.is_success(), "{status} {body}");
+    let all_rows = body["result"]["rows"].as_array().expect("rows").len();
+    assert!(all_rows >= 2, "{body}");
+
+    let (status, body) = list_as_second_key(&harness, json!({})).await?;
+    assert!(status.is_success(), "{status} {body}");
+    let all = &body["result"];
+    let rows = all["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), all_rows, "every grant on the node: {all}");
+    assert!(row_of(all, &planted).is_some(), "its own grant: {all}");
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_limit_out_of_range_is_a_typed_refusal() -> Result<()> {
     let (harness, _fixture) = DaemonHarness::start_fast_with(plant_second_key, |_| {}).await?;
@@ -175,10 +231,10 @@ fn plant_secret_label(state_path: &Path, _user: &Path, fixture: &FastFixture) ->
             .join("authorized_keys"),
         &lillux::signature::compute_fingerprint(&subject),
         &base64::engine::general_purpose::STANDARD.encode(subject.raw_bytes()),
-        &ryeos_node_runtime::identity::GrantContent::for_tests(
-            LABEL_SECRET,
-            &[LIST_CAP.to_owned()],
-        ),
+        &ryeos_node_runtime::identity::GrantContent {
+            capabilities: vec![own_list_capability()],
+            ..ryeos_node_runtime::identity::GrantContent::for_tests(LABEL_SECRET, &[])
+        },
         common::fast_fixture::FAST_FIXTURE_TIME,
         &ryeos_node_runtime::identity::GrantTerms {
             expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),

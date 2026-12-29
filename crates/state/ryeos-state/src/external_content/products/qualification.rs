@@ -2346,4 +2346,15 @@ pub mod test_support {
     pub fn launch_artifact_identity() -> crate::objects::AdmittedLaunchArtifactIdentity {
         super::tests::artifact_identity()
     }
+
+    /// A structurally valid product qualification whose product belongs to
+    /// `owner_principal`, for planting a node-signed record in a test node.
+    pub fn product_qualification_evidence(
+        owner_principal: &str,
+    ) -> anyhow::Result<super::ProductQualificationEvidence> {
+        let mut evidence = super::tests::evidence();
+        evidence.product_coordinate.owner_principal = owner_principal.to_owned();
+        evidence.validate()?;
+        Ok(evidence)
+    }
 }

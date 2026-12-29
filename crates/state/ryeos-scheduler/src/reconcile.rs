@@ -412,6 +412,12 @@ mod tests {
             Ok(self.outcomes.lock().unwrap().get(thread_id).cloned())
         }
 
+        fn reserve_dispatch_task(
+            &self,
+        ) -> std::result::Result<crate::DispatchTask, crate::DispatchClosed> {
+            Err(crate::DispatchClosed)
+        }
+
         fn submit_cancel(&self, _thread_id: &str) -> anyhow::Result<()> {
             Ok(())
         }

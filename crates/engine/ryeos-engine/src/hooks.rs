@@ -296,7 +296,7 @@ pub enum HookLayer {
     Builtin = 2,
     Infrastructure = 3,
     Context = 4,
-    Operator = 5,
+    Node = 5,
     Project = 6,
 }
 
@@ -306,7 +306,7 @@ impl HookLayer {
         Self::Builtin,
         Self::Infrastructure,
         Self::Context,
-        Self::Operator,
+        Self::Node,
         Self::Project,
     ];
 
@@ -324,7 +324,7 @@ impl HookLayer {
             Self::Builtin => "builtin",
             Self::Infrastructure => "infrastructure",
             Self::Context => "context",
-            Self::Operator => "operator",
+            Self::Node => "node",
             Self::Project => "project",
         }
     }
@@ -381,7 +381,7 @@ pub struct EffectiveHookPlan {
     pub builtin: EffectiveHookLayer,
     pub infrastructure: EffectiveHookLayer,
     pub context: EffectiveHookLayer,
-    pub operator: EffectiveHookLayer,
+    pub node: EffectiveHookLayer,
     pub project: EffectiveHookLayer,
     pub sources: Vec<HookSourceEvidence>,
 }
@@ -406,7 +406,7 @@ impl EffectiveHookPlan {
             HookLayer::Builtin => &self.builtin,
             HookLayer::Infrastructure => &self.infrastructure,
             HookLayer::Context => &self.context,
-            HookLayer::Operator => &self.operator,
+            HookLayer::Node => &self.node,
             HookLayer::Project => &self.project,
         }
     }
@@ -541,7 +541,7 @@ impl EffectiveHookPlan {
                     source.source_space == crate::contracts::ItemSpace::Bundle
                         && source.trust_class == crate::resolution::TrustClass::TrustedBundle
                 }
-                HookLayer::Operator => {
+                HookLayer::Node => {
                     source.source_space == crate::contracts::ItemSpace::Node
                         && source.trust_class == crate::resolution::TrustClass::TrustedNode
                 }
@@ -594,6 +594,72 @@ fn is_canonical_sha256(value: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
+/// The refusal of a launch on a node that still holds its own hooks under
+/// the layer's earlier name.
+pub const HOOK_LAYER_RENAMED: &str = "hook_layer_renamed";
+
+/// The input that captures the node hook source under its earlier item id,
+/// read only so a node that still holds it is refused rather than run with
+/// no node hooks.
+const RENAMED_NODE_HOOKS_INPUT: &str = "node_hooks_at_earlier_id";
+const RENAMED_NODE_HOOKS_ID: &str = "ryeos-runtime/hooks/operator";
+
+/// `<app_root>/.ryeos/config/ryeos-runtime/hooks/operator.yaml`: where a node
+/// held its own hooks before the layer took its present name. Every launch is
+/// refused while it is there; doctor and the upgrade plan report it first.
+pub fn renamed_node_hooks_file(app_root: &std::path::Path) -> std::path::PathBuf {
+    app_root
+        .join(crate::AI_DIR)
+        .join("config")
+        .join(format!("{RENAMED_NODE_HOOKS_ID}.yaml"))
+}
+
+/// The command that signs the node hook source under node trust: run from
+/// the node's app root, it signs the node-space item with the CLI's signing
+/// key.
+pub const NODE_HOOKS_SIGN_COMMAND: &str = "ryeos sign config:ryeos-runtime/hooks/node";
+
+/// What the node's owner does about [`renamed_node_hooks_file`]: the one
+/// text the launch refusal, doctor and the upgrade plan give. `app_root`
+/// prefixes the paths when the caller knows it (doctor, the upgrade plan);
+/// a launch names them from the app root. `node_file_present` says whether
+/// `node.yaml` already holds hooks, which a rename would overwrite.
+pub fn hook_layer_renamed_cure(
+    app_root: Option<&std::path::Path>,
+    node_file_present: bool,
+) -> String {
+    let old = match app_root {
+        Some(root) => renamed_node_hooks_file(root),
+        None => std::path::Path::new(crate::AI_DIR)
+            .join("config")
+            .join(format!("{RENAMED_NODE_HOOKS_ID}.yaml")),
+    };
+    let new = old.with_file_name("node.yaml");
+    let edit = if node_file_present {
+        format!(
+            "{} already holds node hooks, so do not rename over it: move every hook under \
+             the `operator:` key of {} into the `hooks` of its `node:` key (and the \
+             capabilities its `requires` declares), then delete {}",
+            new.display(),
+            old.display(),
+            old.display()
+        )
+    } else {
+        format!(
+            "rename {} to {} and rename its top key `operator:` to `node:`",
+            old.display(),
+            new.display()
+        )
+    };
+    format!(
+        "{edit}; then, in the node's app root, run `{NODE_HOOKS_SIGN_COMMAND}`, which signs \
+         it with the key `RYEOS_CLIENT_KEY` names, or with \
+         `.ryeos/node/operator/signing/private_key.pem` in the app root when it names none \
+         (an active signer of this node); until then every launch on this node is refused \
+         `{HOOK_LAYER_RENAMED}`"
+    )
+}
+
 /// Exact optional configured-source inputs captured for every hook-capable
 /// launch. Space/trust are source-owned and cannot be borrowed from the item
 /// being launched.
@@ -611,9 +677,20 @@ pub fn hook_source_declarations() -> BTreeMap<String, LaunchConfigInputDecl> {
             },
         ),
         (
-            "operator".to_string(),
+            "node".to_string(),
             LaunchConfigInputDecl::Item {
-                id: "ryeos-runtime/hooks/operator".to_string(),
+                id: "ryeos-runtime/hooks/node".to_string(),
+                required: false,
+                merge: ConfigMergeMode::FirstMatch,
+                allowed_spaces: vec![LaunchItemSpace::Node],
+                allowed_trust: vec![crate::resolution::TrustClass::TrustedNode],
+                other_spaces: LaunchConfigOtherSpaces::Refuse,
+            },
+        ),
+        (
+            RENAMED_NODE_HOOKS_INPUT.to_string(),
+            LaunchConfigInputDecl::Item {
+                id: RENAMED_NODE_HOOKS_ID.to_string(),
                 required: false,
                 merge: ConfigMergeMode::FirstMatch,
                 allowed_spaces: vec![LaunchItemSpace::Node],
@@ -686,10 +763,10 @@ struct BaseHookSourceWire {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct OperatorHookSourceWire {
+struct NodeHookSourceWire {
     category: String,
     schema: String,
-    operator: HookSourceLayerWire,
+    node: HookSourceLayerWire,
 }
 
 #[derive(Debug, Deserialize)]
@@ -732,7 +809,7 @@ pub fn capture_effective_hook_plan(
         builtin: EffectiveHookLayer::empty(),
         infrastructure: EffectiveHookLayer::empty(),
         context: EffectiveHookLayer::empty(),
-        operator: EffectiveHookLayer::empty(),
+        node: EffectiveHookLayer::empty(),
         project: EffectiveHookLayer::empty(),
         sources: Vec::new(),
     };
@@ -767,18 +844,26 @@ pub fn capture_effective_hook_plan(
             plan.sources.push(source_evidence(layer, contributor)?);
         }
     }
-    if let Some((value, contributor)) = present_item_snapshot(snapshots, "operator")? {
-        let source: OperatorHookSourceWire = serde_json::from_value(value.clone())
-            .map_err(|error| HookPlanError(format!("decode operator hook source: {error}")))?;
-        validate_source_header(&source.category, &source.schema, "operator")?;
-        plan.operator = layer_from_wire(
+    if present_item_snapshot(snapshots, RENAMED_NODE_HOOKS_INPUT)?.is_some() {
+        let node_file_present = present_item_snapshot(snapshots, "node")?.is_some();
+        return Err(HookPlanError(format!(
+            "{HOOK_LAYER_RENAMED}: this node holds its own hooks under the layer's earlier \
+             name; {}",
+            hook_layer_renamed_cure(None, node_file_present)
+        )));
+    }
+    if let Some((value, contributor)) = present_item_snapshot(snapshots, "node")? {
+        let source: NodeHookSourceWire = serde_json::from_value(value.clone())
+            .map_err(|error| HookPlanError(format!("decode node hook source: {error}")))?;
+        validate_source_header(&source.category, &source.schema, "node")?;
+        plan.node = layer_from_wire(
             owner_kind,
-            HookLayer::Operator,
-            source.operator,
+            HookLayer::Node,
+            source.node,
             known_event_contracts,
         )?;
         plan.sources
-            .push(source_evidence(HookLayer::Operator, contributor)?);
+            .push(source_evidence(HookLayer::Node, contributor)?);
     }
     if let Some((value, contributor)) = present_item_snapshot(snapshots, "project")? {
         let source: ProjectHookSourceWire = serde_json::from_value(value.clone())
@@ -993,7 +1078,7 @@ mod tests {
     }
 
     fn absent_snapshots() -> BTreeMap<String, LaunchConfigSnapshotWire> {
-        ["base", "operator", "project"]
+        ["base", "node", "node_hooks_at_earlier_id", "project"]
             .into_iter()
             .map(|name| {
                 (
@@ -1009,7 +1094,7 @@ mod tests {
             .collect()
     }
 
-    fn operator_snapshot(value: Value) -> LaunchConfigSnapshotWire {
+    fn node_snapshot(value: Value) -> LaunchConfigSnapshotWire {
         LaunchConfigSnapshotWire::Item {
             present: true,
             value: Some(value),
@@ -1017,7 +1102,7 @@ mod tests {
             contributors: vec![LaunchConfigContributorWire {
                 space: ItemSpaceWire::Node,
                 root_label: "node".to_string(),
-                canonical_id: "ryeos-runtime/hooks/operator".to_string(),
+                canonical_id: "ryeos-runtime/hooks/node".to_string(),
                 content_digest: "c".repeat(64),
                 trust_class: TrustClassWire::TrustedNode,
                 signer_fingerprint: "d".repeat(64),
@@ -1087,8 +1172,7 @@ mod tests {
         }))
         .unwrap();
 
-        let projected =
-            layer_from_wire("graph", HookLayer::Operator, wire, &known_events()).unwrap();
+        let projected = layer_from_wire("graph", HookLayer::Node, wire, &known_events()).unwrap();
         assert_eq!(projected.hooks.len(), 1);
         assert_eq!(projected.hooks[0].id, "graph-audit");
         assert_eq!(projected.hooks[0].event, "graph_completed");
@@ -1111,7 +1195,7 @@ mod tests {
         }))
         .unwrap();
         assert!(
-            layer_from_wire("graph", HookLayer::Operator, unknown_kind, &known_events())
+            layer_from_wire("graph", HookLayer::Node, unknown_kind, &known_events())
                 .unwrap_err()
                 .to_string()
                 .contains("unknown hook-capable kind")
@@ -1128,7 +1212,7 @@ mod tests {
         }))
         .unwrap();
         assert!(
-            layer_from_wire("graph", HookLayer::Operator, unknown_event, &known_events())
+            layer_from_wire("graph", HookLayer::Node, unknown_event, &known_events())
                 .unwrap_err()
                 .to_string()
                 .contains("unknown event")
@@ -1226,15 +1310,200 @@ mod tests {
     }
 
     #[test]
+    fn a_node_whose_only_hooks_are_at_the_earlier_path_is_refused_and_never_runs_without_them() {
+        let events = known_events();
+        let mut snapshots = absent_snapshots();
+        snapshots.insert(
+            RENAMED_NODE_HOOKS_INPUT.to_string(),
+            node_snapshot(serde_json::json!({
+                "category": HOOK_SOURCE_CATEGORY,
+                "schema": HOOK_SOURCE_SCHEMA,
+                "operator": {
+                    "requires": {"capabilities": {"declared": []}},
+                    "hooks": []
+                }
+            })),
+        );
+        let error = capture_effective_hook_plan(
+            "graph",
+            events.get("graph").unwrap().clone(),
+            &events,
+            None,
+            Vec::new(),
+            &snapshots,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.starts_with(HOOK_LAYER_RENAMED), "{error}");
+        assert!(error.contains("hooks/operator.yaml"), "{error}");
+        assert!(error.contains("hooks/node.yaml"), "{error}");
+        // The launch gives the one shared repair text, naming the command.
+        assert!(
+            error.ends_with(&hook_layer_renamed_cure(None, false)),
+            "{error}"
+        );
+        assert!(error.contains(NODE_HOOKS_SIGN_COMMAND), "{error}");
+        // The same snapshots without the earlier file capture a plan.
+        snapshots.insert(
+            RENAMED_NODE_HOOKS_INPUT.to_string(),
+            absent_snapshots().remove(RENAMED_NODE_HOOKS_INPUT).unwrap(),
+        );
+        capture_effective_hook_plan(
+            "graph",
+            events.get("graph").unwrap().clone(),
+            &events,
+            None,
+            Vec::new(),
+            &snapshots,
+        )
+        .unwrap();
+    }
+
+    fn audit_hooks() -> Value {
+        serde_json::json!({
+            "requires": {"capabilities": {"declared": ["ryeos.execute.tool.test/audit"]}},
+            "hooks": [{
+                "id": "audit",
+                "target": {"kind": "graph", "event": "graph_completed"},
+                "result": "observation",
+                "action": {"item_id": "tool:test/audit"}
+            }]
+        })
+    }
+
+    fn hook_source(key: &str, body: Value) -> Value {
+        let mut source = serde_json::json!({
+            "category": HOOK_SOURCE_CATEGORY,
+            "schema": HOOK_SOURCE_SCHEMA,
+        });
+        source[key] = body;
+        source
+    }
+
+    fn capture_with(
+        snapshots: &BTreeMap<String, LaunchConfigSnapshotWire>,
+    ) -> Result<EffectiveHookPlan, HookPlanError> {
+        let events = known_events();
+        capture_effective_hook_plan(
+            "graph",
+            events.get("graph").unwrap().clone(),
+            &events,
+            None,
+            vec!["ryeos.execute.tool.test/audit".to_string()],
+            snapshots,
+        )
+    }
+
+    /// Applying the cure as written (the earlier source's body moved under
+    /// the `node:` key of `node.yaml`, the earlier file gone, the item signed
+    /// under node trust) gives a plan whose node layer holds the same hooks.
+    #[test]
+    fn applying_the_cure_keeps_the_nodes_hooks() {
+        let mut before = absent_snapshots();
+        before.insert(
+            RENAMED_NODE_HOOKS_INPUT.to_string(),
+            node_snapshot(hook_source("operator", audit_hooks())),
+        );
+        let refused = capture_with(&before).unwrap_err().to_string();
+        assert!(refused.contains("rename"), "{refused}");
+        let mut after = absent_snapshots();
+        after.insert(
+            "node".to_string(),
+            node_snapshot(hook_source("node", audit_hooks())),
+        );
+        let plan = capture_with(&after).unwrap();
+        let ids: Vec<&str> = plan
+            .node
+            .hooks
+            .iter()
+            .map(|hook| hook.id.as_str())
+            .collect();
+        assert_eq!(ids, ["audit"]);
+        assert_eq!(
+            plan.node.dispatch_caps,
+            vec!["ryeos.execute.tool.test/audit".to_string()]
+        );
+    }
+
+    /// With `node.yaml` already present the launch says to merge, never to
+    /// rename over it, and the merged source keeps both sets of hooks.
+    #[test]
+    fn a_node_holding_both_files_is_told_to_merge_and_the_merge_keeps_both() {
+        let mut both = absent_snapshots();
+        both.insert(
+            RENAMED_NODE_HOOKS_INPUT.to_string(),
+            node_snapshot(hook_source("operator", audit_hooks())),
+        );
+        let mut kept = audit_hooks();
+        kept["hooks"][0]["id"] = "kept".into();
+        both.insert(
+            "node".to_string(),
+            node_snapshot(hook_source("node", kept.clone())),
+        );
+        let refused = capture_with(&both).unwrap_err().to_string();
+        assert!(refused.contains("do not rename over it"), "{refused}");
+        assert!(
+            refused.ends_with(&hook_layer_renamed_cure(None, true)),
+            "{refused}"
+        );
+        let mut merged = kept;
+        merged["hooks"]
+            .as_array_mut()
+            .unwrap()
+            .push(audit_hooks()["hooks"][0].clone());
+        let mut after = absent_snapshots();
+        after.insert(
+            "node".to_string(),
+            node_snapshot(hook_source("node", merged)),
+        );
+        let plan = capture_with(&after).unwrap();
+        let ids: Vec<&str> = plan
+            .node
+            .hooks
+            .iter()
+            .map(|hook| hook.id.as_str())
+            .collect();
+        assert_eq!(ids, ["kept", "audit"]);
+    }
+
+    #[test]
+    fn the_node_hook_layer_keeps_its_place_space_and_trust() {
+        assert_eq!(HookLayer::Node.as_str(), "node");
+        assert_eq!(HookLayer::Node.precedence(), 5);
+        assert!(HookLayer::Context.precedence() < HookLayer::Node.precedence());
+        assert!(HookLayer::Node.precedence() < HookLayer::Project.precedence());
+        let declarations = hook_source_declarations();
+        let LaunchConfigInputDecl::Item {
+            id,
+            allowed_spaces,
+            allowed_trust,
+            ..
+        } = &declarations["node"]
+        else {
+            panic!("the node hook source is an item input");
+        };
+        assert_eq!(id, "ryeos-runtime/hooks/node");
+        assert_eq!(allowed_spaces, &vec![LaunchItemSpace::Node]);
+        assert_eq!(
+            allowed_trust,
+            &vec![crate::resolution::TrustClass::TrustedNode]
+        );
+        assert_eq!(
+            serde_json::to_value(HookLayer::Node).unwrap(),
+            serde_json::json!("node")
+        );
+    }
+
+    #[test]
     fn capture_rejects_duplicate_ids_across_authored_and_configured_layers() {
         let events = known_events();
         let mut snapshots = absent_snapshots();
         snapshots.insert(
-            "operator".to_string(),
-            operator_snapshot(serde_json::json!({
+            "node".to_string(),
+            node_snapshot(serde_json::json!({
                 "category": HOOK_SOURCE_CATEGORY,
                 "schema": HOOK_SOURCE_SCHEMA,
-                "operator": {
+                "node": {
                     "requires": {"capabilities": {"declared": ["ryeos.execute.tool.test/audit"]}},
                     "hooks": [{
                         "id": "audit",

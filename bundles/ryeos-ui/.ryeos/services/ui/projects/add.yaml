@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:61e2d1e0263c81aad606e4281788a44a139521586154597f38fa72a42bc57cf7:ed25519.SzSmti9Xjr1SVQKbm4pXzOOunN4tsidskDAgV6Jlt/fA4TziJfl+RizrA+ssLPIvgGx50xEOuDeE/Z38gVFjAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:6a022d90d67832636339ac0bb68b114f2ac8ed748ede3cada7200774b19135fb:ed25519.x2yGH5uG/AsMv6LycbUXnjPjRDzF1tXtcewGP2voRqE3kvgfEYAtA4L2WRwHXqtRte2zzVcRSby2C4xjpxtzDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.projects/add"]
 name: projects/add
@@ -8,6 +8,7 @@ endpoint: ui.projects.add
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 disclosure:
   free_text:

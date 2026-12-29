@@ -1550,10 +1550,10 @@ fn deliver_to_inbox(
             limits: ryeos_node::offline_operation::limits::read(hosted_state)?
                 .context("the hosted node records offline limits")?,
             lifetime_minutes: None,
-            remote: Some(ryeos_node::offline_operation::sign::RemoteSigner {
+            grant: ryeos_node::offline_operation::sign::SignerGrant {
                 grant_digest: lillux::sha256_hex(&grant),
-                origin_site_id: site_of(&common::fast_fixture::node_signing_key()),
-            }),
+                origin_site_id: Some(site_of(&common::fast_fixture::node_signing_key())),
+            },
         },
         &operator,
     )?;
@@ -1660,6 +1660,7 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
             "label": "origin node",
             "class": "remote_node",
             "origin_site_id": origin_site,
+            "lifetime_secs": 86_400,
         }),
         &[],
     )?;
@@ -1703,6 +1704,7 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
             "class": "remote_principal",
             "origin_site_id": origin_site,
             "merge_scopes": true,
+            "lifetime_secs": 86_400,
         }),
         &[],
     )?;

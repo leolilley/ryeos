@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T00:11:17Z:081d1b8e58e8e9049db1f231b880495a38d3bb213df84557bd5bbd70d34b178d:ed25519.FyECZimodEwiqzpCjbW//i8yDzAL2vZHjJ4OTRmOGdMcPXjQxtLQrG9eC3Y73gjkbP9/648SBoKEp++hqzq+BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T03:30:36Z:50c2179c7cbdf0ad6280815ab4090415b3ffcee3e14721b6a84a7ef81d5c3343:ed25519.L9Ksf5RfPrceWEQfKiOTfTKW3aQbshMwtUsV0/TbSA94SlUZPMVa9uYnJan0qQeuuGekyMreS75PWD43UJsAAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The full role: every capability at scope any, including one a bundle
 # installed later adds. An owner may replace the wildcard with a list.
 # The wildcard needs a key not held in a browser's non-extractable store;
@@ -18,4 +18,19 @@ capabilities:
     conditions:
       - fact: custody
         accepted: [file, hardware_store, node_volume_file]
+# The longest delegation a holder of this role may sign for a remote, in
+# seconds (30 days). The delegate service reads it; it has no default.
+limits:
+  delegation_lifetime_secs: 2592000
+  # The longest grant a holder of this role may issue, in seconds (365
+  # days). A request that states no lifetime gets this limit.
+  issued_grant_lifetime_secs: 31536000
 expiry_required: false
+# How long a grant made through a token or a self-enrolment under this role
+# lasts, in seconds (365 days). A grant the first holder holds is not ended by
+# it; only an issuing act reads it.
+lifetime_secs: 31536000
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: leaver

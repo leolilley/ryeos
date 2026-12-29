@@ -18,8 +18,9 @@ use ryeos_runtime::grant_check::{CallerGrant, Target};
 use ryeos_state::principal_id::PrincipalId;
 
 use crate::condition::{ConditionUnmet, RequestFacts, judge_all, key_custody, names_custody};
-use crate::grant_body::IssueKind;
-use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant, refuse_moved_genesis_holder};
+use crate::identity::{
+    AuthorizedKeyError, NodeIdentity, VerifiedAuthorizedKeyGrant, refuse_moved_genesis_holder,
+};
 use crate::issuer_chain::{IssuerRefusal, judge_grant, mark_broken};
 use crate::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
 use crate::role::Role;
@@ -76,6 +77,18 @@ pub fn judge_offline_signer(
         code: refusal.code(),
         detail: refusal.to_string(),
     })?;
+    // A recorded end ends what an offline operation can use: its leaver roles
+    // are roles, and roles are not read offline.
+    if let Some(ends_at) = grant.ends_at.filter(|ends| now >= *ends) {
+        let ended = AuthorizedKeyError::Ended {
+            fingerprint: grant.fingerprint.clone(),
+            ended_at: lillux::time::iso8601_from_unix_secs(ends_at),
+        };
+        return Err(OfflineRefusal::Refused {
+            code: ended.code(),
+            detail: ended.to_string(),
+        });
+    }
     let facts = RequestFacts {
         custody: names_custody(&grant.content.conditions)
             .then(|| {
@@ -109,7 +122,7 @@ pub fn judge_offline_signer(
             Err(no_role_offline(name))
         })
         .map_err(|refusal| OfflineRefusal::Unavailable(refusal.to_string()))?;
-    if grant.issued.kind == IssueKind::PassedOn {
+    if grant.issued.kind.stands_on_issuer() {
         caller = judge_issuers(authorized_keys_dir, node, now, &trust, &direct, caller)?;
     }
     Authorizer::new()
@@ -128,6 +141,72 @@ pub fn judge_offline_signer(
                 detail: grant_refusal.to_string(),
             },
         })
+}
+
+/// What a stopped node holds for the signer of `grant`, by the live rule: its
+/// direct capabilities and every role it names, read as the live engine reads
+/// them, with the conditions judged against the facts the node can verify
+/// without its daemon. A role that cannot be read holds nothing. An entry whose
+/// condition is unmet stays, so the check can name the condition.
+pub fn signer_caller_grant(
+    app_root: &Path,
+    authorized_keys_dir: &Path,
+    node: &NodeIdentity,
+    now: u64,
+    grant: &VerifiedAuthorizedKeyGrant,
+    local_socket: bool,
+) -> Result<CallerGrant, OfflineRefusal> {
+    let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
+        OfflineRefusal::Unavailable(format!("load the signer registry: {error}"))
+    })?;
+    let fingerprint = &grant.fingerprint;
+    let identity = trust
+        .owner_for(fingerprint)
+        .ok()
+        .map(|owner| owner.principal);
+    let facts = RequestFacts {
+        custody: names_custody_in(grant)
+            .then(|| {
+                key_custody(
+                    app_root,
+                    node.fingerprint(),
+                    &trust,
+                    fingerprint,
+                    grant.issued.custody,
+                )
+            })
+            .flatten(),
+        algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
+        local_socket,
+        ..RequestFacts::default()
+    };
+    let roles = OfflineRoles::load(app_root, node, trust.clone());
+    let mut caller =
+        crate::role_gate::caller_grant_from(&grant.content, identity, &facts, |name| {
+            roles.read(name).map_err(|cause| {
+                crate::role_gate::RoleRefusal::Source(
+                    ryeos_engine::role_source::RoleSourceRefusal::Unknown {
+                        name: format!("{name}: {cause}"),
+                    },
+                )
+            })
+        })
+        .map_err(|refusal| OfflineRefusal::Unavailable(refusal.to_string()))?;
+    if grant.issued.kind.stands_on_issuer() {
+        caller = judge_issuers(authorized_keys_dir, node, now, &trust, grant, caller)?;
+    }
+    Ok(caller)
+}
+
+/// Whether the grant's own conditions, or any entry's, name the key's custody.
+fn names_custody_in(grant: &VerifiedAuthorizedKeyGrant) -> bool {
+    names_custody(&grant.content.conditions)
+        || grant
+            .content
+            .capabilities
+            .iter()
+            .any(|capability| names_custody(&capability.conditions))
+        || !grant.content.roles.is_empty()
 }
 
 /// Mark each entry of the presented grant whose issuer no longer holds it,
@@ -195,6 +274,10 @@ struct OfflineRoles {
     roots: Option<ryeos_engine::item_resolution::ResolutionRoots>,
     trust: TrustStore,
     node_fingerprint: String,
+    /// What the node's log, opened with its chain verified, records of the
+    /// node-space role files; `None` when the log does not open, so every
+    /// node-space role is refused.
+    logged: Option<crate::authority_log::node_roles::OpenedLogRoles>,
     unreadable: Option<String>,
     refusal: std::cell::RefCell<Option<String>>,
 }
@@ -205,16 +288,23 @@ type RoleSources = (
 );
 
 impl OfflineRoles {
-    fn load(app_root: &Path, node_fingerprint: &str, trust: TrustStore) -> Self {
+    fn load(app_root: &Path, node: &NodeIdentity, trust: TrustStore) -> Self {
         let (kinds, roots, unreadable) = match Self::build(app_root, &trust) {
             Ok((kinds, roots)) => (Some(kinds), Some(roots), None),
             Err(cause) => (None, None, Some(cause)),
         };
+        // The caller holds the node's state lock; the log is read with its
+        // whole chain verified, not from a bare head file.
+        let logged = Some(crate::authority_log::node_roles::OpenedLogRoles::open(
+            app_root,
+            node.verifying_key(),
+        ));
         Self {
             kinds,
             roots,
             trust,
-            node_fingerprint: node_fingerprint.to_owned(),
+            node_fingerprint: node.fingerprint().to_owned(),
+            logged,
             unreadable,
             refusal: std::cell::RefCell::new(None),
         }
@@ -254,18 +344,14 @@ impl OfflineRoles {
         Ok((kinds, roots))
     }
 
-    fn read(&self, name: &str) -> Result<Role, String> {
-        let hold_nothing = |code: &str, cause: String| {
-            self.refusal
-                .borrow_mut()
-                .get_or_insert_with(|| format!("{code}: {cause}"));
-            Ok(Role::holding_nothing(name))
-        };
+    /// The role `name` as the installed bundles provide it, or the typed
+    /// code and cause of why it cannot be read.
+    fn try_read(&self, name: &str) -> Result<Role, (String, String)> {
         let (Some(kinds), Some(roots)) = (&self.kinds, &self.roots) else {
-            return hold_nothing(
-                "roles_unreadable",
+            return Err((
+                "roles_unreadable".to_owned(),
                 self.unreadable.clone().unwrap_or_default(),
-            );
+            ));
         };
         match ryeos_engine::role_source::read_role_in(
             kinds,
@@ -273,14 +359,53 @@ impl OfflineRoles {
             &self.trust,
             name,
             &self.node_fingerprint,
+            self.logged
+                .as_ref()
+                .map(|logged| logged as &dyn ryeos_engine::role_source::NodeRoleRecord),
         ) {
-            Ok(source) => match Role::parse(name, &source.body) {
-                Ok(role) => Ok(role),
-                Err(error) => hold_nothing("role_unreadable", error.to_string()),
-            },
-            Err(refusal) => hold_nothing(refusal.code(), refusal.to_string()),
+            Ok(source) => Role::parse(name, &source.body)
+                .map_err(|error| ("role_unreadable".to_owned(), error.to_string())),
+            Err(refusal) => Err((refusal.code().to_owned(), refusal.to_string())),
         }
     }
+
+    fn read(&self, name: &str) -> Result<Role, String> {
+        Ok(self.try_read(name).unwrap_or_else(|(code, cause)| {
+            self.refusal
+                .borrow_mut()
+                .get_or_insert_with(|| format!("{code}: {cause}"));
+            Role::holding_nothing(name)
+        }))
+    }
+}
+
+/// The roles `grant` names that the installed bundles cannot provide now,
+/// each with why. A role that cannot be read holds nothing, so a grant whose
+/// roles are listed here holds less than it was issued.
+pub fn unreadable_grant_roles(
+    app_root: &Path,
+    node: &NodeIdentity,
+    grant: &VerifiedAuthorizedKeyGrant,
+) -> Result<Vec<(String, String)>, OfflineRefusal> {
+    let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
+        OfflineRefusal::Unavailable(format!("load the signer registry: {error}"))
+    })?;
+    let roles = OfflineRoles::load(app_root, node, trust);
+    let mut unreadable = Vec::new();
+    for name in &grant.content.roles {
+        match roles.try_read(name) {
+            Ok(_) => {}
+            // A failure of the machine at this moment says nothing about the
+            // role: the caller retries and does not repair.
+            Err((code, cause)) if code == "role_unavailable" => {
+                return Err(OfflineRefusal::Unavailable(format!(
+                    "installed_roles_unavailable: role `{name}`: {cause}; run the command again"
+                )));
+            }
+            Err((code, cause)) => unreadable.push((name.clone(), format!("{code}: {cause}"))),
+        }
+    }
+    Ok(unreadable)
 }
 
 /// The conditions a grant passing each of `names` on at scope any through
@@ -305,7 +430,7 @@ pub fn offline_pass_on_conditions(
     })?;
     let issuer = crate::identity::identity_of_key(&trust, issuer_key)
         .map_err(|error| OfflineRefusal::Unavailable(format!("{error:#}")))?;
-    let roles = OfflineRoles::load(app_root, node.fingerprint(), trust.clone());
+    let roles = OfflineRoles::load(app_root, node, trust.clone());
     let mut source = DirectoryIssuerGrants::new(
         authorized_keys_dir,
         node,
@@ -335,6 +460,7 @@ pub fn offline_pass_on_conditions(
             conditions: carried.clone(),
             pass_on: true,
             max_hops: None,
+            hops: 0,
         };
         if !issuer_holds(&issuer, &held, &passed) {
             let mut detail = format!(

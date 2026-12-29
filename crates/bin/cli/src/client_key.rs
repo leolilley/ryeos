@@ -43,38 +43,6 @@ pub fn operator_key_required(fingerprint: &str, trust: &TrustStore) -> Result<()
     ))
 }
 
-/// Require that the key this process acts with is the node's active operator
-/// signer. With no key selected the operator key is the key, and this passes.
-pub fn require_operator_key(app_root: &Path) -> Result<(), CliError> {
-    if std::env::var_os(CLIENT_KEY_ENV).is_none() {
-        return Ok(());
-    }
-    let path = client_signing_key_path(app_root)?;
-    let key = lillux::crypto::load_signing_key(&path).map_err(|error| {
-        refusal(
-            format!(
-                "client_key_unreadable: the key {} selected by {CLIENT_KEY_ENV} cannot be \
-                 loaded: {error:#}",
-                path.display()
-            ),
-            format!(
-                "point {CLIENT_KEY_ENV} at a readable key file, or unset it to act as the operator"
-            ),
-        )
-    })?;
-    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
-    let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
-        refusal(
-            format!(
-                "operator_key_required: the node's signer registry cannot be read to check the \
-                 selected key: {error}"
-            ),
-            crate::error::fix::NODE,
-        )
-    })?;
-    operator_key_required(&fingerprint, &trust)
-}
-
 /// Check that a loaded key is an active operator signer under `trust`.
 fn require_active_operator(
     key: &lillux::crypto::Ed25519SigningKey,

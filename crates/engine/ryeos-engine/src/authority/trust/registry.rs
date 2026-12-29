@@ -953,7 +953,10 @@ pub fn verify_node_signed_text(
     ) {
         return Err(TrustError::RecordTampered {
             path: path.to_path_buf(),
-            reason: "carries an invalid node signature".to_string(),
+            reason: format!(
+                "carries an invalid node signature: {}",
+                super::node_signature::node_signature_refusal(&header, node_key)
+            ),
         });
     }
     Ok(lillux::signature::strip_signature_lines_with_envelope(

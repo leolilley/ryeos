@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T01:39:48Z:89293fd78ffc56781abc8648d036ff9fba7b31b07d655b45453017cd66106ef1:ed25519.TRg8e340RcJ+h5F8L6xdj1WfFHLerRAFYlLW0LR/T1srkh+7Mj/pM0BkjVX5yxJs68bhAthTSPTQi5tGt9JHCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, host, retire]
+description: "Retire a stopped node's host service, or every orphaned one"
+help:
+  usage: "ryeos node host retire --confirm [--app-root <DIR> | --orphaned]"
+  examples:
+    - "ryeos node host retire"
+  options:
+    - flag: --app-root
+      summary: "App root whose host service to retire (defaults to the normal local node)"
+    - flag: --orphaned
+      summary: "Retire every ryeos node service whose recorded app root no longer exists"
+    - flag: --confirm
+      summary: "Required acknowledgement that this removes a root-owned service association"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_host_retire
+  resolve: package
+  availability: any

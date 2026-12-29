@@ -40,6 +40,18 @@ pub(crate) enum RetainedLease {
     },
 }
 
+/// One realization's way into a launch, as the node reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExternalBindingRow {
+    pub(crate) how: &'static str,
+    pub(crate) id: String,
+    pub(crate) manifest_hash: String,
+    pub(crate) kind: String,
+    pub(crate) mount_root: String,
+    pub(crate) mount: String,
+    pub(crate) total_bytes: u64,
+}
+
 /// Descriptor-pinned materializations and their exact cache-generation
 /// leases. This value must live until the spawned process exits.
 pub(crate) struct BoundExternalRealizations {
@@ -230,6 +242,70 @@ impl BoundExternalRealizations {
 
     pub(crate) fn mounts(&self) -> &[ryeos_engine::isolation::IsolationReadOnlyMountAuthority] {
         &self.mounts
+    }
+
+    /// How each realization of this launch reached the process, one row per
+    /// realization in set order: mounted read-only from its cache generation,
+    /// mounted from the reference file the store holds, retained as a
+    /// reference descriptor, or copied into a private root.
+    pub(crate) fn binding_rows(&self) -> Vec<ExternalBindingRow> {
+        self.realized
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let from_generation = self
+                    .custody_generations
+                    .get(index)
+                    .is_some_and(Option::is_some);
+                let how = match (self.binding_mode, from_generation) {
+                    (ExternalRealizationBinding::IsolationMounts, true) => {
+                        "mounted_from_cache_generation"
+                    }
+                    (ExternalRealizationBinding::IsolationMounts, false) => {
+                        "mounted_from_reference_file"
+                    }
+                    (ExternalRealizationBinding::RetainedReferences, false) => {
+                        "retained_reference_descriptor"
+                    }
+                    (ExternalRealizationBinding::PrivateWorkspace, _) => "copied_into_private_root",
+                    (
+                        ExternalRealizationBinding::PrivateRuntimeView
+                        | ExternalRealizationBinding::RetainedReferences,
+                        _,
+                    ) => "copied_into_private_runtime_view",
+                };
+                ExternalBindingRow {
+                    how,
+                    id: entry.id.clone(),
+                    manifest_hash: entry.manifest_hash.clone(),
+                    kind: format!("{:?}", entry.kind),
+                    mount_root: format!("{:?}", entry.mount_root),
+                    mount: entry.mount.clone(),
+                    total_bytes: entry.total_bytes,
+                }
+            })
+            .collect()
+    }
+
+    /// The node's own line for each realization of a launch: how it reached
+    /// the process, so a reader of the node log sees a mount or a copy and
+    /// does not infer it from the absence of copied bytes.
+    pub(crate) fn emit_binding_metrics(&self, thread_id: &str) {
+        for row in self.binding_rows() {
+            tracing::info!(
+                target: "ryeos.metrics",
+                operation = "external_realization_binding",
+                thread_id,
+                binding = row.how,
+                realization = %row.id,
+                manifest_hash = %row.manifest_hash,
+                kind = %row.kind,
+                mount_root = %row.mount_root,
+                mount = %row.mount,
+                total_bytes = row.total_bytes,
+                "external realization binding"
+            );
+        }
     }
 
     pub(crate) fn sealed_set_env(&self) -> &str {
@@ -4816,6 +4892,123 @@ mod tests {
             decoded.realizations["harness"],
             delivered[0].inherited_descriptor().unwrap()
         );
+    }
+
+    /// Collects the events one closure emits, as their fields rendered to text.
+    #[derive(Clone, Default)]
+    struct EventCapture(std::sync::Arc<std::sync::Mutex<Vec<BTreeMap<String, String>>>>);
+
+    struct FieldCollector<'a>(&'a mut BTreeMap<String, String>);
+
+    impl tracing::field::Visit for FieldCollector<'_> {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_owned(), value.to_owned());
+        }
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(field.name().to_owned(), format!("{value:?}"));
+        }
+    }
+
+    impl tracing::Subscriber for EventCapture {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut fields = BTreeMap::new();
+            event.record(&mut FieldCollector(&mut fields));
+            fields.insert("target".into(), event.metadata().target().to_owned());
+            self.0.lock().unwrap().push(fields);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn each_binding_reports_how_its_realization_reached_the_process() {
+        let root = tempfile::tempdir().unwrap();
+        let (_state_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let image = tempfile::tempdir().unwrap();
+        // Different bytes: the store keys content by hash, so a reference to
+        // bytes it already owns would resolve to the owned copy.
+        write_executable(&image.path().join("harness"), &[5u8; 4096]);
+        write_executable(&image.path().join("harness-ref"), &[6u8; 4096]);
+        let (owned, _) = large_file_realization(&state, image.path(), "harness", false);
+        let (referenced, _) = large_file_realization(&state, image.path(), "harness-ref", true);
+        let expected = owned.iter().next().unwrap().clone();
+        for (set, binding, how) in [
+            (
+                &owned,
+                ExternalRealizationBinding::IsolationMounts,
+                "mounted_from_cache_generation",
+            ),
+            (
+                &referenced,
+                ExternalRealizationBinding::IsolationMounts,
+                "mounted_from_reference_file",
+            ),
+            (
+                &referenced,
+                ExternalRealizationBinding::RetainedReferences,
+                "retained_reference_descriptor",
+            ),
+            (
+                &owned,
+                ExternalRealizationBinding::RetainedReferences,
+                "copied_into_private_runtime_view",
+            ),
+            (
+                &owned,
+                ExternalRealizationBinding::PrivateRuntimeView,
+                "copied_into_private_runtime_view",
+            ),
+            (
+                &owned,
+                ExternalRealizationBinding::PrivateWorkspace,
+                "copied_into_private_root",
+            ),
+        ] {
+            let view = tempfile::tempdir().unwrap();
+            let budget = PrivateMaterializationBudget::new(1024 * 1024);
+            let bound = bind_external_realization_set_with(
+                &state,
+                set.clone(),
+                view.path(),
+                binding,
+                Some(&budget),
+            )
+            .unwrap()
+            .unwrap();
+            let rows = bound.binding_rows();
+            assert_eq!(rows.len(), 1, "{binding:?}");
+            assert_eq!(rows[0].how, how, "{binding:?}");
+            assert_eq!(rows[0].id, expected.id);
+            assert_eq!(rows[0].mount, expected.mount);
+            assert_eq!(rows[0].total_bytes, expected.total_bytes);
+            assert_eq!(
+                rows[0].manifest_hash,
+                set.iter().next().unwrap().manifest_hash
+            );
+            let capture = EventCapture::default();
+            tracing::subscriber::with_default(capture.clone(), || {
+                bound.emit_binding_metrics("T-test");
+            });
+            let events = capture.0.lock().unwrap();
+            assert_eq!(events.len(), 1, "{binding:?}");
+            let event = &events[0];
+            assert_eq!(event["target"], "ryeos.metrics");
+            assert_eq!(event["operation"], "external_realization_binding");
+            assert_eq!(event["thread_id"], "T-test");
+            assert_eq!(event["binding"], how);
+            assert_eq!(event["mount"], expected.mount);
+            assert_eq!(event["total_bytes"], expected.total_bytes.to_string());
+            assert_eq!(event["manifest_hash"], rows[0].manifest_hash);
+        }
     }
 
     #[test]

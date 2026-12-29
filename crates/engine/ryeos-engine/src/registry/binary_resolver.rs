@@ -317,13 +317,7 @@ pub fn capture_bundle_binary_ref(
     } = verified;
 
     #[cfg(unix)]
-    let handle = {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
-            .open(&identity.absolute_path)
-    };
+    let handle = lillux::executable_checks::open_read_no_follow(&identity.absolute_path);
     #[cfg(not(unix))]
     let handle = std::fs::OpenOptions::new()
         .read(true)
@@ -444,7 +438,6 @@ pub fn capture_bundle_payload_for_target(
 
 #[cfg(target_os = "linux")]
 fn validate_captured_executable(handle: &std::fs::File, path: &Path) -> Result<(), EngineError> {
-    use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::PermissionsExt as _;
 
     let metadata = handle.metadata().map_err(|error| {
@@ -463,7 +456,7 @@ fn validate_captured_executable(handle: &std::fs::File, path: &Path) -> Result<(
             path.display()
         )));
     }
-    if mode & (libc::S_ISUID | libc::S_ISGID) != 0 {
+    if lillux::executable_checks::has_set_id_bits(mode) {
         return Err(EngineError::Internal(format!(
             "refuse executable {}: setuid and setgid files are forbidden",
             path.display()
@@ -472,26 +465,20 @@ fn validate_captured_executable(handle: &std::fs::File, path: &Path) -> Result<(
 
     // An exact byte digest does not cover Linux file capabilities. Refuse the
     // xattr before copying the verified bytes into the unprivileged memfd.
-    let result = unsafe {
-        libc::fgetxattr(
-            handle.as_raw_fd(),
-            c"security.capability".as_ptr(),
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if result >= 0 {
-        return Err(EngineError::Internal(format!(
-            "refuse executable {}: Linux file capabilities are forbidden",
-            path.display()
-        )));
-    }
-    let error = std::io::Error::last_os_error();
-    if error.raw_os_error() != Some(libc::ENODATA) {
-        return Err(EngineError::Internal(format!(
-            "inspect Linux file capabilities on {}: {error}",
-            path.display()
-        )));
+    match lillux::executable_checks::has_file_capabilities(handle) {
+        Ok(true) => {
+            return Err(EngineError::Internal(format!(
+                "refuse executable {}: Linux file capabilities are forbidden",
+                path.display()
+            )));
+        }
+        Ok(false) => {}
+        Err(error) => {
+            return Err(EngineError::Internal(format!(
+                "inspect Linux file capabilities on {}: {error}",
+                path.display()
+            )));
+        }
     }
     Ok(())
 }
@@ -2338,15 +2325,10 @@ mod tests {
             .unwrap();
         assert_eq!(bytes, b"placeholder-binary\n");
 
-        let seals = unsafe {
-            libc::fcntl(
-                retained.inherited_descriptor().unwrap() as i32,
-                libc::F_GET_SEALS,
-            )
-        };
-        let required =
-            libc::F_SEAL_SEAL | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE;
-        assert_eq!(seals & required, required);
+        let seals =
+            lillux::descriptor_seals::memfd_seals(retained.inherited_descriptor().unwrap() as i32)
+                .unwrap();
+        assert!(lillux::descriptor_seals::is_fully_sealed(seals));
         assert_ne!(retained.file_identity().unwrap().mode() & 0o111, 0);
         captured.source_proof.signed_sidecar.push(b'!');
         assert!(
@@ -2875,14 +2857,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn full_bundle_executor_manifest_rejects_special_ai_entry() {
-        use std::os::unix::ffi::OsStrExt as _;
-
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let (fingerprint, key) = write_resolver_fixture(&bundle, "demo");
         let fifo_path = bundle.join(crate::AI_DIR).join("unexpected.fifo");
-        let fifo = std::ffi::CString::new(fifo_path.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        lillux::tree_entry::test_support::make_fifo(&fifo_path).unwrap();
 
         let error = verify_bundle_executor_manifest(&bundle, &trust_store_for(&fingerprint, &key))
             .expect_err("special entries in .ryeos must be refused");

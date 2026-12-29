@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-22T09:27:30Z:4bb48283ef75d73cf4d5ce7f1b2748d5927e7d444ebe6ebdadf850b32a003842:ed25519.jcrQkEPEqnV+RkaUe8AGts4y7cvwvPXaHUFzskZBeJJTsLhP8YDrtDREADIyz7Ay7VrZDr5u9sOV1WAu2SG8Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-28T08:06:01Z:6801947ac19cecd52d0a7cf02bbab3e24e1701839143d9d5ea8601f2695c3192:ed25519.YJl4uSlxEI7QGijHy6BRy2ghhvBse5yCcFgcgdF749Z50YughKisso5Ezevz+LVKjJO5Hx8TIXVND7pzRI99BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -114,6 +114,14 @@ those stages and their exact retained evidence during operational integration.
   attestations, immutable-tag conflicts, and required dependency availability.
 - The node-binaries archive is built by the `node-binaries-artifact` Bake target
   from the `standard-pair` stage in that same solve; do not build it separately.
+  It also carries `share/ryeos/binaries.yaml`, the signed record of its
+  `ryeosd` (`ryeos binaries record`, run in that stage with the publisher key
+  that signed the bundles); the build fails without it and `ryeos-install.sh`
+  copies it beside the bundles.
+  Under `controller/` it also holds the hosted-controller `ryeosd` and its own
+  record, recorded in the same stage: `build-controller-from-release` takes both
+  from the release, never compiling `ryeosd`, and verifies the record with
+  `ryeos binaries verify` before they enter the image.
 - One release uses one BuildKit Bake solve. Its internal, non-installable
   `release-artifacts` publication set compiles and signs the union required by
   the native archive and all release images exactly once. The archive,
@@ -317,31 +325,53 @@ git ls-remote --tags origin "vX.Y.Z[-rc.N]"
 ### Taking the release on an existing node
 
 Nothing upgrades a node on its own: a new package or binary changes nothing on
-an initialized node until its operator acts. The steps for each release are in
-that release's notes (`release-notes/v<version>.md`): first its upgrade
-section (for example "Upgrading an installed node from rc.1"), then each
-`## Cuts` entry. There is no single upgrade command yet. In outline:
+an initialized node until its owner acts. One command takes a node from the
+release it runs to the release just installed, and checks the way as it goes:
+`ryeos node upgrade`. Each release's notes (`release-notes/v<version>.md`) say
+what that release changes, first in its upgrade section (for example
+"Upgrading an installed node from rc.1"), then in each `## Cuts` entry; the
+command finds what applies to this node, so the notes are what to read, not
+what to run by hand.
 
-1. install the new release's binaries and bundle tree (the package upgrade or
-   the release archive); this is the source `ryeos init` points at in step 3;
-2. stop the node (`ryeos stop`);
-3. run `ryeos init` over it with the new bundle source, adding the replace
-   flags (`--replace-substrate-identity` with
-   `--confirm-substrate-identity-replacement`, and
-   `--replace-node-policy-generation` with
-   `--confirm-node-policy-generation-replacement`) and the new
-   `--substrate-image-digest` where the notes say so;
-4. if the host-service binding schema moved, retire the host association and
-   set it up again (`ryeos node host retire`, then `ryeos node host setup`).
-   Setup needs all four values again (`--node-memory-bytes`,
+1. Install the new release's binaries and bundle tree (the package upgrade or
+   the release archive). `ryeos node upgrade` reads the bundle tree beside the
+   running `ryeos` (`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`), or the
+   one named with `--source`.
+2. Stop the node (`ryeos stop`). The apply never stops a running daemon: it
+   refuses `upgrade_node_running`.
+3. Print the plan: `ryeos node upgrade --app-root <app> --dry-run`. The
+   detectors only read. The plan lists, in a fixed order, the commands that
+   bring this node onto the new install (retire and set up the host
+   association, one `ryeos init` that replaces what the new install replaces,
+   the runtime-store epoch reset, `ryeos node doctor`, `ryeos start`), with a
+   plan digest `sha256:<hex>`. A dry run changes nothing, even with
+   `--confirm`.
+4. Apply exactly that plan: `ryeos node upgrade --app-root <app> --confirm
+   sha256:<hex>`, plus any of these the plan's steps need. Each destructive or
+   trust-bearing step has its own flag and is refused `upgrade_flag_required`
+   without it: `--reset-execution-history` (discards the node's execution
+   history), `--replace-node-policy-generation` (with `--keep-section` or
+   `--reset-section` for each section the plan names) and
+   `--replace-substrate-identity`. If the host association has to be set up
+   again, the four values of that setup (`--node-memory-bytes`,
    `--node-processes`, `--controller-reserve-bytes`,
-   `--controller-oom-score-adj`); the node does not print them, so keep the
-   values the first setup used;
-5. start it (`ryeos start`);
-6. run `ryeos node doctor`.
+   `--controller-oom-score-adj`) go on this command; the node does not print
+   them, so keep the values the first setup used. The apply holds the node's
+   upgrade lock for its length. If the node changed since the plan was
+   printed, the apply refuses `upgrade_plan_changed` and runs nothing: print
+   the plan again.
+5. The plan's last two steps are `ryeos node doctor` and `ryeos start`, so
+   the apply ends with the node started and its health report printed. Read
+   the report; a finding in it is the next thing to cure.
 
-Follow the release notes' entries in order rather than this outline whenever
-they differ.
+`ryeos start` runs the same detectors read-only before it does anything else.
+A node that needs an upgrade does not start: it refuses `node_upgrade_required`
+and names the first finding, so a node on old state is never started by
+accident.
+
+A node made with rc.1 is not upgraded this way: it has no genesis record, so
+`ryeos node reset authorization` refuses `reset_genesis_missing`. It is set up
+again, and the release notes name the steps for it.
 
 ## Interrupted release recovery
 

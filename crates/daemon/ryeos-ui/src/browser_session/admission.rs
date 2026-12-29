@@ -17,7 +17,7 @@ use ryeos_client_base::surface::saved_surfaces::SavedSurfaceOrigin;
 /// together with the exact pinned directory authority its candidate must carry.
 pub struct RegisteredProjectSurfaceAdmission {
     pub principal_id: String,
-    pub local_id: String,
+    pub project_key: String,
     pub root: String,
     pub authority: Arc<lillux::PinnedDirectory>,
 }
@@ -29,7 +29,7 @@ impl RegisteredProjectSurfaceAdmission {
         candidate: &BindingAttachmentCandidate,
     ) -> bool {
         self.principal_id == principal_id
-            && candidate.registered_project_id.as_deref() == Some(self.local_id.as_str())
+            && candidate.registered_project_id.as_deref() == Some(self.project_key.as_str())
             && candidate.compiled_binding.binding.project_root.as_deref()
                 == Some(self.root.as_str())
             && candidate
@@ -106,7 +106,7 @@ impl SavedSurfaceTabAdmission {
                             origin
                                 .project
                                 .as_ref()
-                                .is_some_and(|reference| reference.local_id == proof.local_id)
+                                .is_some_and(|reference| reference.project_key == proof.project_key)
                                 && proof.matches_candidate(principal, candidate)
                         }
                         None => origin.project.is_none() && projectless(candidate),

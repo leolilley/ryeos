@@ -1,9 +1,11 @@
-# ryeos:signed:2026-12-18T16:25:04Z:603e72f5dc4af8f7af73573ed94ced78ab7c9e7c8f0d735a4ac0556651ca317b:ed25519.A0J9tmuOLsnbpWLaSoagALB7HfRrenGH67I1NkOQPtqjPZQyTipIjXqzg/cwWqZI+tAHqhFbVSucHZS/DelxBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T06:23:53Z:2df572728d354769a69a192faf900c654505237d6cfd020e3ca01d21001cb138:ed25519.eJE3hft+EH5Us1m07Wuqzpm78Izw8uVYnlW8JDILpoXId8K4xvi+D7/Ii37XWmR5DaIPRPz+vTwJ22WZRqgCCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: ui/assets
 path: /ui/assets/{asset}
 methods:
   - GET
 auth: none
+required_caps:
+  - ryeos.serve.route.ui/assets
 limits:
   body_bytes_max: 0
   timeout_ms: 5000

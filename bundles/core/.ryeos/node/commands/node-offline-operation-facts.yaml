@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T00:50:31Z:f47ef14b4f673f23ba853012260cbfff514fb83e0f42d083fe82124f47575069:ed25519.pL4Jsn75Zv3WDyAZTJgra9VHFFU0NKHNATPiI3KUiUsZeCZg1srjpGRYDkITJMpU4NmfDMmuruG3WzTEQsZIBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, offline-operation, facts]
+description: "Print the node facts a signed offline-operation request is signed against; works with the daemon stopped; --remote reads a remote's through this node"
+help:
+  usage: "ryeos node offline-operation facts [OPTIONS]"
+  examples:
+    - "ryeos node offline-operation facts"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --remote
+      summary: "Read the facts of the remote of this name through this operator's own node. The stored delegation for it must lend `ryeos.execute.service.offline-operations/facts`"
+    - flag: --signing-key
+      summary: "The key that will sign requests (PKCS#8 PEM): the facts name the authority it holds on the node, and with --remote it also authenticates the call to this operator's node. Defaults to the operator key under the app root"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_offline_operation_facts
+  resolve: package
+  availability: any

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-21T02:18:47Z:6be0733da784fc6113d34c9ce75bbfd010fc8bb894a2e6873502c85ac91655e0:ed25519.L3UHcw0r9MHZqCn46r4kAsTKq+kWJhnbE4X2H43MzS6QuMXXVkKF1Dt3Ic2v5MF0rA+y1OHQHuAMfskOQlEODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T07:52:40Z:778145394f17f0ba16d2f104c7b7f216afd7536c0da41ae424335954f82f7210:ed25519.9fOuNlHQwoENPwTzGtOOtxGX5gXUA+Obf7FYP0xpOrKPZIaeaMTQlTiEtWlBbK+X3oXGMTGL7P8BHxTgoCLiDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -17,7 +17,7 @@
 #   vault      ceilings name principals explicitly: each member writes and
 #              lists only its own name, the operator writes and lists only
 #              the name listed for it, and every other write is refused;
-#   publications refused to both members;
+#   publications listed to both members as their own, an empty list;
 #   threads, results  L1 and L2 each read their own; A and B (scope own)
 #              are refused NotFound on L1's thread and result, byte-identical
 #              to a thread id that does not exist, and L1's thread is in no
@@ -194,11 +194,12 @@ expect_same "vault: B lists only its own name" "IH3_B_NAME" "$(names_of b)"
 # one name listed for it and neither member-only name.
 expect_same "vault: the operator lists only the name listed for it" "IH3_OP_NAME" "$(names_of operator)"
 
-# publications
+# publications: the list holds only the caller's own publications, so a member
+# who published nothing is answered an empty list, as every other member is.
 for who in a b; do
     got="$(as_key "$who" publication/list '{}')"
-    [[ "$got" == 403\ *publication_signer_not_operator* ]] \
-        && pass "publications: $who is refused publication_signer_not_operator" \
+    [[ "$got" == '200 {"publications":[]}' ]] \
+        && pass "publications: $who lists only its own publications, none: $got" \
         || fail_check "publications: $who got '${got:0:200}'"
 done
 
@@ -297,7 +298,7 @@ files                      | IH-11 M3 (seat only)
 vault names                | proved here (sealed_vault_names, A and B)
 records                    | operator-only by ruling; open dated gap (operator check and empty tier owed since 29 Nov, IH-102), not proved for members; members hold no records scope here
 revisions                  | proved here (revisions/list, A and B)
-publications list          | proved here (refused to A and B)
+publications list          | proved here (A and B each list their own: none)
 invocation results         | proved here for thread results (threads/result); UI invocation results IH-11 M3; carried by ui_two_principal_reads.rs::another_principals_seat_reads_none_of_its_execution_occurrence, ::another_principals_seat_reads_none_of_its_field_execution
 preferences, saved views   | IH-11 M3 (seat only)
 members' own threads       | IH-11 M3 (members cannot launch on a hosted node in M2)

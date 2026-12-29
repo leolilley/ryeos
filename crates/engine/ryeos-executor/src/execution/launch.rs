@@ -1732,7 +1732,7 @@ fn validate_secure_cache_directory(
                 directory.path().display()
             ),
         })?;
-        let daemon_uid = unsafe { libc::geteuid() };
+        let daemon_uid = lillux::process_probe::effective_user_id();
         let mode = metadata.mode() & 0o7777;
         if metadata.uid() != daemon_uid || mode & 0o022 != 0 {
             return Err(MaterializationError::MaterializationFailed {
@@ -3871,16 +3871,13 @@ fn require_sender_covers_sealed_caps(
 
 /// Apply a [`CapabilityPolicy`] to the freshly-resolved cap sources, returning the
 /// caps the launch should actually run with (callback token + envelope + launch
-/// metadata all consume the result). `child_execute_cap` is the canonical execute
-/// cap for the item being launched (`ryeos.execute.<kind>.<bare_id>`); only the
-/// follow-child policy consults it (admission gate).
+/// metadata all consume the result).
 fn apply_capability_policy(
     declared: Vec<String>,
     runtime_manifest: Vec<String>,
     policy: CapabilityPolicy<'_>,
     item_ref: &str,
     caller_principal: &str,
-    child_execute_cap: &str,
 ) -> Result<Vec<String>, BuildAndLaunchError> {
     match policy {
         CapabilityPolicy::RootAdmission { caller_scopes } => apply_root_admission(
@@ -3913,7 +3910,7 @@ fn apply_capability_policy(
             declared,
             runtime_manifest,
             item_ref,
-            child_execute_cap,
+            caller_principal,
         ),
     }
 }
@@ -3957,48 +3954,23 @@ fn apply_follow_child_hybrid(
     declared: Vec<String>,
     runtime_manifest: Vec<String>,
     item_ref: &str,
-    child_execute_cap: &str,
+    caller_principal: &str,
 ) -> Result<Vec<String>, BuildAndLaunchError> {
-    let parent_matches_value = |required: &str| {
-        parent_effective_caps
-            .iter()
-            .any(|grant| ryeos_runtime::authorizer::cap_matches(grant, required))
-    };
-    let parent_covers_pattern = |required: &str| {
-        parent_effective_caps
-            .iter()
-            .any(|grant| ryeos_state::capability::pattern_covers(grant, required))
-    };
-
-    // Admission: the parent must itself hold execute authority over the child
-    // item — a follow child may only run what the parent could have dispatched.
-    if !parent_matches_value(child_execute_cap) {
-        return Err(BuildAndLaunchError::CapabilityRejected {
-            reason: format!(
-                "follow-child admission denied for `{item_ref}`: parent lacks execute authority \
-                 `{child_execute_cap}` — refusing to launch a child the parent cannot itself \
-                 dispatch"
-            ),
-        });
-    }
-
     let mut effective: BTreeSet<String> = BTreeSet::new();
 
     // Delegated authority: every child-declared grant must be covered by the
-    // parent, and is kept at the child's exact shape (never widened to the
-    // parent's wildcard).
-    for cap in declared {
-        if !parent_covers_pattern(&cap) {
-            return Err(BuildAndLaunchError::CapabilityRejected {
-                reason: format!(
-                    "follow-child capability escalation for `{item_ref}`: child declares delegated \
-                     cap `{cap}` not covered by the parent's authority — a follow child cannot \
-                     hold delegated authority the parent lacks"
-                ),
-            });
-        }
-        effective.insert(cap);
+    // parent, judged by the same check, and refused with the same typed code
+    // and message, as a root launch whose caller lacks it. A kept grant stays
+    // at the child's exact shape (never widened to the parent's wildcard).
+    let uncovered = uncovered_by_caller(parent_effective_caps, &declared);
+    if !uncovered.is_empty() {
+        return Err(caller_capability_not_covered(
+            item_ref,
+            caller_principal,
+            &uncovered,
+        ));
     }
+    effective.extend(declared);
 
     // A state home is the exception: it was opened for the parent's caller, and
     // a follow child has no caller of its own to present the `use` cap. The
@@ -4824,7 +4796,7 @@ async fn prepare_managed_launch_authority_in_mode(
             metadata_template.is_some(),
         )
         .map_err(BuildAndLaunchError::Internal)?;
-        ryeos_app::state_store::require_operator_rebindable(source, names).map_err(|error| {
+        ryeos_app::state_store::require_rebindable(source, names).map_err(|error| {
             BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
                 &format!("{error:#}"),
@@ -5761,18 +5733,28 @@ async fn prepare_managed_launch_authority_in_mode(
             )
             .map_err(state_home_launch_error)?,
         );
-        let child_execute_cap = ryeos_runtime::authorizer::canonical_cap(
-            &params.resolved.resolved_item.canonical_ref.kind,
-            &params.resolved.resolved_item.canonical_ref.bare_id,
-            "execute",
-        );
+        // A follow child may only run what its parent could have dispatched:
+        // the parent's capabilities are judged by the same check, against the
+        // same kind projection, that a callback child and a follow's own spawn
+        // use, so the two never disagree on the capability or on the refusal.
+        if let CapabilityPolicy::FollowChildHybrid {
+            parent_effective_caps,
+        } = &params.capability_policy
+        {
+            super::runtime_dispatch::enforce_callback_caps(
+                &params.resolved.item_ref,
+                parent_effective_caps,
+                &params.state.authorizer,
+                &params.state.engine.kinds,
+            )
+            .map_err(|error| BuildAndLaunchError::LaunchPreparation(Box::new(error)))?;
+        }
         apply_capability_policy(
             composed_effective_caps,
             runtime_capability_caps,
             params.capability_policy,
             &params.resolved.item_ref,
             params.acting_principal,
-            &child_execute_cap,
         )?
     };
     // The launch is judged again here, on every path that reaches a managed
@@ -5840,7 +5822,7 @@ async fn prepare_managed_launch_authority_in_mode(
         super::admitted_trust::validate_hook_plan_current_trust(engine, current_trust_store, &plan)
             .map_err(BuildAndLaunchError::Internal)?;
 
-        ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
+        ryeos_app::external_content::product_composition::admit_root_product_selections(
             params.state,
             &params.resolved.current_site_id,
             engine,
@@ -6319,9 +6301,19 @@ async fn prepare_managed_launch_authority_in_mode(
             Some(identity) => Some(identity),
             None => ryeos_app::launch_metadata::ResumeContext::live_root_identity_for(
                 &project_authority,
+                params.provenance,
             )
             .map_err(BuildAndLaunchError::Internal)?,
         };
+        // A continuation keeps the workspace its source was confined to.
+        let confined_workspace =
+            match metadata_template.and_then(|template| template.resume_context.as_ref()) {
+                Some(resume) => resume.confined_workspace.clone(),
+                None => params
+                    .provenance
+                    .confined_workspace()
+                    .map(Path::to_path_buf),
+            };
         metadata = metadata
             .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
             .with_admitted_artifact_identity(admitted_artifact_identity)
@@ -6372,6 +6364,7 @@ async fn prepare_managed_launch_authority_in_mode(
                 executor_ref: Some(executor_ref.clone()),
                 runtime_ref: Some(selected_runtime.canonical_ref.to_string()),
                 live_root_identity,
+                confined_workspace,
             });
         // A continuation keeps the authority that covered its seed (the
         // admitting principal, or the operator follow-up's sender); a fresh
@@ -6703,15 +6696,13 @@ fn seal_rebound_launch_metadata(
                 "operator rebind successor produced no admitted launch capsule"
             ))
         })?;
-    ryeos_app::state_store::require_operator_rebindable(source_capsule, names).map_err(
-        |error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
-                super::launch_rebind::REBIND_NOT_PERMITTED,
-                &format!("{error:#}"),
-                names,
-            ))
-        },
-    )?;
+    ryeos_app::state_store::require_rebindable(source_capsule, names).map_err(|error| {
+        BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
+            super::launch_rebind::REBIND_NOT_PERMITTED,
+            &format!("{error:#}"),
+            names,
+        ))
+    })?;
     if !source_capsule
         .same_rebound_continuation_admission(&successor_capsule, names)
         .map_err(BuildAndLaunchError::Internal)?
@@ -10814,7 +10805,7 @@ pub async fn prepare_operator_rebind_successor_launch(
         .admitted_launch_capsule(source_thread_id)?
         .ok_or_else(|| anyhow::anyhow!("source {source_thread_id} has no admitted launch capsule"))
         .map_err(rebind_refused(super::launch_rebind::REBIND_NOT_PERMITTED))?;
-    ryeos_app::state_store::require_operator_rebindable(&source_capsule, names)
+    ryeos_app::state_store::require_rebindable(&source_capsule, names)
         .map_err(rebind_refused(super::launch_rebind::REBIND_NOT_PERMITTED))?;
     // The seed comes from the runtime database's working copy. It must still
     // describe the capsule the state store rooted, or nothing is derived from
@@ -13129,15 +13120,36 @@ async fn launch_follow_child_with_claim(
     // authority, envelope and managed-runtime launch across its awaits; it
     // lives on the heap so building it inside a runtime worker never costs
     // that worker's stack.
-    let result = Box::pin(launch_claimed_follow_child(
-        &state,
-        thread,
-        provenance_override,
-        parent_context,
-        launch_handoff,
-        prepared_child,
-    ))
-    .await;
+    #[cfg(feature = "test-support")]
+    let planted_refusal = super::fault_injection::take(super::fault_injection::Site::FollowLaunch)
+        .is_some()
+        .then(|| {
+            BuildAndLaunchError::LaunchPreparation(Box::new(
+                DispatchError::LaunchPreparationFailed {
+                    code: "follow_launch_planted_refusal".to_owned(),
+                    message: "a test seam refused this follow child's launch".to_owned(),
+                    classification: "configuration".to_owned(),
+                    binding: None,
+                    details: Box::new(std::collections::BTreeMap::new()),
+                },
+            ))
+        });
+    #[cfg(not(feature = "test-support"))]
+    let planted_refusal: Option<BuildAndLaunchError> = None;
+    let result = match planted_refusal {
+        Some(refusal) => Err(refusal),
+        None => {
+            Box::pin(launch_claimed_follow_child(
+                &state,
+                thread,
+                provenance_override,
+                parent_context,
+                launch_handoff,
+                prepared_child,
+            ))
+            .await
+        }
+    };
 
     match result {
         Ok(native) => Ok(SuccessorLaunchOutcome::Launched(native)),
@@ -13175,13 +13187,16 @@ fn settle_claimed_launch_failure(
     if error.node_report_unreadable() {
         return error;
     }
-    match finalize_failed_and_kick_follow(
-        state,
-        thread_id,
-        chain_root_id,
-        launch_owner,
-        json!({ "error": error.to_string() }),
-    ) {
+    // A launch refused while it was being prepared leaves the typed failure
+    // a claimed root's refusal leaves (`launch_refusal_failure`), so a
+    // waiting follow parent reads the refusal's own code from its child.
+    let stored = match &error {
+        BuildAndLaunchError::LaunchPreparation(dispatch_error) => {
+            launch_refusal_failure(thread_id, dispatch_error.as_ref())
+        }
+        _ => json!({ "error": error.to_string() }),
+    };
+    match finalize_failed_and_kick_follow(state, thread_id, chain_root_id, launch_owner, stored) {
         Ok(()) => error,
         Err(cleanup_error) => BuildAndLaunchError::Internal(anyhow::anyhow!(
             "{launch} failed: {error}; terminal cleanup also failed: {cleanup_error}"
@@ -14604,13 +14619,11 @@ mod tests {
         );
     }
 
-    /// Test shim over the two-source [`apply_capability_policy`]. `child_execute_cap`
-    /// is irrelevant to the non-follow policies, so they pass a placeholder.
+    /// Test shim over the two-source [`apply_capability_policy`].
     fn apply_policy(
         declared: &[&str],
         runtime_manifest: &[&str],
         policy: CapabilityPolicy<'_>,
-        child_execute_cap: &str,
     ) -> Result<Vec<String>, BuildAndLaunchError> {
         apply_capability_policy(
             caps(declared),
@@ -14618,7 +14631,6 @@ mod tests {
             policy,
             "i",
             "fp:caller",
-            child_execute_cap,
         )
     }
 
@@ -14643,7 +14655,6 @@ mod tests {
             CapabilityPolicy::RootAdmission {
                 caller_scopes: &scopes,
             },
-            "",
         )
         .unwrap();
         assert_eq!(
@@ -14664,7 +14675,6 @@ mod tests {
             CapabilityPolicy::RootAdmission {
                 caller_scopes: &granted,
             },
-            "",
         )
         .unwrap();
         assert_eq!(out, caps(&[STATE_ACCESS]));
@@ -14682,7 +14692,6 @@ mod tests {
                 CapabilityPolicy::RootAdmission {
                     caller_scopes: &scopes,
                 },
-                "",
             )
             .unwrap_err();
             let (code, message) = refusal_parts(error);
@@ -14701,8 +14710,7 @@ mod tests {
                 &[STATE_ACCESS],
                 CapabilityPolicy::RootAdmission {
                     caller_scopes: &wildcard,
-                },
-                "",
+                }
             )
             .is_ok()
         );
@@ -14718,7 +14726,6 @@ mod tests {
             CapabilityPolicy::FollowChildHybrid {
                 parent_effective_caps: &parent_with,
             },
-            execute,
         )
         .unwrap();
         assert_eq!(kept, caps(&[STATE_ACCESS]));
@@ -14735,7 +14742,6 @@ mod tests {
                 CapabilityPolicy::FollowChildHybrid {
                     parent_effective_caps: &parent,
                 },
-                execute,
             )
             .unwrap_err();
             let (code, _) = refusal_parts(error);
@@ -14749,13 +14755,8 @@ mod tests {
         // minted after the caller check; a continuation has no caller scopes
         // and must neither re-judge them nor drift.
         let sealed = caps(&[STATE_ACCESS]);
-        let out = apply_policy(
-            &[],
-            &[STATE_ACCESS],
-            CapabilityPolicy::ExactPinned(&sealed),
-            "",
-        )
-        .unwrap();
+        let out =
+            apply_policy(&[], &[STATE_ACCESS], CapabilityPolicy::ExactPinned(&sealed)).unwrap();
         assert_eq!(out, sealed);
     }
 
@@ -14814,7 +14815,6 @@ mod tests {
             CapabilityPolicy::RootAdmission {
                 caller_scopes: &scopes,
             },
-            "",
         )
         .unwrap_err();
         let (code, message) = refusal_parts(error);
@@ -14881,7 +14881,6 @@ mod tests {
             CapabilityPolicy::RootAdmission {
                 caller_scopes: &scopes,
             },
-            "",
         )
         .unwrap();
         assert_eq!(out, caps(&["ryeos.execute.tool.echo"]));
@@ -14896,7 +14895,6 @@ mod tests {
             CapabilityPolicy::RootAdmission {
                 caller_scopes: &scopes,
             },
-            "",
         )
         .unwrap();
         assert_eq!(out, caps(&["ryeos.get.vault.child/oauth"]));
@@ -14907,8 +14905,7 @@ mod tests {
                 &[],
                 CapabilityPolicy::RootAdmission {
                     caller_scopes: &scopes,
-                },
-                "",
+                }
             )
             .is_err()
         );
@@ -14959,7 +14956,6 @@ mod tests {
             &["ryeos.execute.tool.echo"],
             &["ryeos.get.vault.child/oauth"],
             CapabilityPolicy::ExactPinned(&sealed),
-            "",
         )
         .unwrap();
         assert_eq!(out, sealed);
@@ -14967,7 +14963,6 @@ mod tests {
             &["ryeos.execute.tool.echo", "ryeos.execute.tool.extra"],
             &["ryeos.get.vault.child/oauth"],
             CapabilityPolicy::ExactPinned(&sealed),
-            "",
         )
         .unwrap_err();
         assert!(error.to_string().contains("continuation capability drift"));
@@ -14987,21 +14982,13 @@ mod tests {
     fn capability_policy_exact_pinned_requires_equality() {
         // Equal set (order-insensitive, across both sources) → ok.
         let pinned = caps(&["b", "a"]);
-        let out = apply_policy(&["a"], &["b"], CapabilityPolicy::ExactPinned(&pinned), "").unwrap();
+        let out = apply_policy(&["a"], &["b"], CapabilityPolicy::ExactPinned(&pinned)).unwrap();
         assert_eq!(out, caps(&["a", "b"]));
         // Drift (narrower OR wider) → rejected.
         let narrower = caps(&["a"]);
-        assert!(
-            apply_policy(
-                &["a", "b"],
-                &[],
-                CapabilityPolicy::ExactPinned(&narrower),
-                ""
-            )
-            .is_err()
-        );
+        assert!(apply_policy(&["a", "b"], &[], CapabilityPolicy::ExactPinned(&narrower)).is_err());
         let wider = caps(&["a", "b", "c"]);
-        assert!(apply_policy(&["a", "b"], &[], CapabilityPolicy::ExactPinned(&wider), "").is_err());
+        assert!(apply_policy(&["a", "b"], &[], CapabilityPolicy::ExactPinned(&wider)).is_err());
     }
 
     #[test]
@@ -15046,8 +15033,6 @@ mod tests {
     // child's exact shape; manifest runtime caps are preserved without parent
     // coverage; the parent must imply the child's execute cap (admission).
 
-    const CHILD_EXEC: &str = "ryeos.execute.tool.echo";
-
     fn hybrid(parent: &[String]) -> CapabilityPolicy<'_> {
         CapabilityPolicy::FollowChildHybrid {
             parent_effective_caps: parent,
@@ -15059,13 +15044,7 @@ mod tests {
         // parent execute.tool.* covers child-declared execute.tool.echo; the child
         // keeps its exact shape, NOT the parent wildcard.
         let parent = caps(&["ryeos.execute.tool.*"]);
-        let out = apply_policy(
-            &["ryeos.execute.tool.echo"],
-            &[],
-            hybrid(&parent),
-            CHILD_EXEC,
-        )
-        .unwrap();
+        let out = apply_policy(&["ryeos.execute.tool.echo"], &[], hybrid(&parent)).unwrap();
         assert_eq!(out, caps(&["ryeos.execute.tool.echo"]));
     }
 
@@ -15074,13 +15053,7 @@ mod tests {
         // parent execute.* covers the child cap, but the result is still the
         // child's exact cap — the broad parent grant is never copied in.
         let parent = caps(&["ryeos.execute.*"]);
-        let out = apply_policy(
-            &["ryeos.execute.tool.echo"],
-            &[],
-            hybrid(&parent),
-            CHILD_EXEC,
-        )
-        .unwrap();
+        let out = apply_policy(&["ryeos.execute.tool.echo"], &[], hybrid(&parent)).unwrap();
         assert_eq!(out, caps(&["ryeos.execute.tool.echo"]));
     }
 
@@ -15089,17 +15062,11 @@ mod tests {
         // parent has only the exact execute.tool.echo; a child-declared wildcard
         // execute.tool.* is wider than the parent grant → rejected.
         let parent = caps(&["ryeos.execute.tool.echo"]);
-        assert!(apply_policy(&["ryeos.execute.tool.*"], &[], hybrid(&parent), CHILD_EXEC).is_err());
+        assert!(apply_policy(&["ryeos.execute.tool.*"], &[], hybrid(&parent)).is_err());
 
         let narrow_parent = caps(&["ryeos.execute.tool.echo", "ryeos.get.vault.?"]);
         assert!(
-            apply_policy(
-                &["ryeos.get.vault.*"],
-                &[],
-                hybrid(&narrow_parent),
-                CHILD_EXEC
-            )
-            .is_err(),
+            apply_policy(&["ryeos.get.vault.*"], &[], hybrid(&narrow_parent)).is_err(),
             "single-character value matching must not authorize a broader delegated pattern"
         );
     }
@@ -15109,13 +15076,7 @@ mod tests {
         // parent can execute the child AND holds the delegated tool.echo; only the
         // child's declared cap lands in the run-set (admission cap is not added).
         let parent = caps(&["ryeos.execute.tool.echo", "ryeos.execute.tool.echo"]);
-        let out = apply_policy(
-            &["ryeos.execute.tool.echo"],
-            &[],
-            hybrid(&parent),
-            "ryeos.execute.tool.echo",
-        )
-        .unwrap();
+        let out = apply_policy(&["ryeos.execute.tool.echo"], &[], hybrid(&parent)).unwrap();
         assert_eq!(out, caps(&["ryeos.execute.tool.echo"]));
     }
 
@@ -15125,13 +15086,7 @@ mod tests {
         // the delegated `tool.echo` the child declares. The run-set is exactly the
         // child's declared cap — the execute-child admission grant is NOT inherited.
         let parent = caps(&["ryeos.execute.directive.child", "ryeos.execute.tool.echo"]);
-        let out = apply_policy(
-            &["ryeos.execute.tool.echo"],
-            &[],
-            hybrid(&parent),
-            "ryeos.execute.directive.child",
-        )
-        .unwrap();
+        let out = apply_policy(&["ryeos.execute.tool.echo"], &[], hybrid(&parent)).unwrap();
         assert_eq!(out, caps(&["ryeos.execute.tool.echo"]));
     }
 
@@ -15142,21 +15097,66 @@ mod tests {
         let parent = caps(&["ryeos.execute.tool.echo"]);
         // Parent's execute authority is over the child item itself, but it lacks
         // the *delegated* grant the child declares.
-        let out = apply_policy(
-            &["ryeos.execute.service.threads/get"],
-            &[],
-            hybrid(&parent),
-            CHILD_EXEC,
-        );
-        assert!(out.is_err());
+        let out = apply_policy(&["ryeos.execute.service.threads/get"], &[], hybrid(&parent));
+        let (code, message) = refusal_parts(out.unwrap_err());
+        assert_eq!(code, "caller_capability_not_covered");
+        assert!(message.contains("`ryeos.execute.service.threads/get`"));
     }
 
     #[test]
-    fn follow_hybrid_admission_denied_when_parent_cannot_execute_child() {
-        // parent holds no execute authority over the child item → admission denied
-        // before any run-set is computed.
-        let parent = caps(&["ryeos.execute.tool.other"]);
-        assert!(apply_policy(&[], &[], hybrid(&parent), CHILD_EXEC).is_err());
+    fn follow_and_root_refuse_an_uncovered_cap_with_one_code_and_text() {
+        // The same declared caps, held by a parent (follow) and by a caller
+        // (root admission): the same refusal, naming the same caps.
+        let declared = [
+            "ryeos.execute.tool.echo",
+            "ryeos.execute.service.bundle/list",
+            "ryeos.fetch.knowledge.x/y",
+        ];
+        let held = caps(&["ryeos.execute.tool.echo"]);
+        let follow = apply_policy(&declared, &[], hybrid(&held)).unwrap_err();
+        let root = apply_policy(
+            &declared,
+            &[],
+            CapabilityPolicy::RootAdmission {
+                caller_scopes: &held,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(refusal_parts(follow), refusal_parts(root));
+    }
+
+    #[test]
+    fn a_child_keeps_the_authority_its_own_manifest_grants_and_the_parent_need_not_hold_it() {
+        // The one coverage judgment the follow and inline (root admission)
+        // paths share: the parent covers the child's declared cap, holds none
+        // of the manifest runtime authority the child's own signed manifest
+        // grants, and the child is admitted with both in its effective set.
+        let declared = ["ryeos.execute.tool.echo"];
+        let manifest = ["ryeos.append.bundle-events.echo/some_event"];
+        let held = caps(&["ryeos.execute.tool.echo"]);
+        assert!(!held.iter().any(|cap| cap == manifest[0]));
+        let expected = caps(&[declared[0], manifest[0]]);
+        let follow = apply_policy(&declared, &manifest, hybrid(&held)).unwrap();
+        let inline = apply_policy(
+            &declared,
+            &manifest,
+            CapabilityPolicy::RootAdmission {
+                caller_scopes: &held,
+            },
+        )
+        .unwrap();
+        for admitted in [follow, inline] {
+            let mut admitted = admitted;
+            admitted.sort();
+            let mut expected = expected.clone();
+            expected.sort();
+            assert_eq!(admitted, expected);
+        }
+        // The same parent still refuses a declared cap it lacks, whatever the
+        // manifest grants.
+        let lacking =
+            apply_policy(&["ryeos.execute.tool.other"], &manifest, hybrid(&held)).unwrap_err();
+        assert_eq!(refusal_parts(lacking).0, "caller_capability_not_covered");
     }
 
     fn write_materializer_fixture(
@@ -16024,7 +16024,6 @@ mod tests {
     #[test]
     fn full_hash_detects_same_size_rewrite_with_restored_mtime() {
         let _guard = materializer_test_guard();
-        use std::os::unix::ffi::OsStrExt as _;
         use std::os::unix::fs::MetadataExt as _;
 
         let tmp = tempfile::tempdir().unwrap();
@@ -16052,21 +16051,12 @@ mod tests {
         let mut corrupt = fixture.bytes.clone();
         corrupt[0] ^= 0xff;
         std::fs::write(&pinned.path, &corrupt).unwrap();
-        let path = std::ffi::CString::new(pinned.path.as_os_str().as_bytes()).unwrap();
-        let times = [
-            libc::timespec {
-                tv_sec: 0,
-                tv_nsec: libc::UTIME_OMIT,
-            },
-            libc::timespec {
-                tv_sec: before.mtime(),
-                tv_nsec: before.mtime_nsec(),
-            },
-        ];
-        assert_eq!(
-            unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0) },
-            0
-        );
+        lillux::tree_entry::test_support::set_modification_time(
+            &pinned.path,
+            before.mtime(),
+            before.mtime_nsec(),
+        )
+        .unwrap();
         let tampered = std::fs::metadata(&pinned.path).unwrap();
         assert_eq!(tampered.len(), before.len());
         assert_eq!(tampered.mtime(), before.mtime());
@@ -16194,7 +16184,6 @@ mod tests {
             &["ryeos.execute.tool.echo"],
             &["ryeos.get.vault.child-bundle/oauth"],
             hybrid(&parent),
-            CHILD_EXEC,
         )
         .unwrap();
         assert_eq!(
@@ -16604,6 +16593,7 @@ mod tests {
                 executor_ref: None,
                 runtime_ref: None,
                 live_root_identity: None,
+                confined_workspace: None,
             },
         )
     }

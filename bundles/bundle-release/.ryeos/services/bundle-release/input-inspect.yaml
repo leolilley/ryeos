@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:17cab2a594008dc0784a2c15b353405f1dfd2ce482525a8777589128274af770:ed25519.gl+4d3Q/BTXjE37wyuW7pRw9TQ8gFl6rWiONea1udSuqn9h2rNa2vwyhthUP/NVcui0EcCNgTwXxZBvtWeyXAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:93266c93ce73eab95ae7ae5e66ad24a1b62439b5a5f343fc2acb7eab18e6d950:ed25519.kDtOUiK6U6kjN68/OBuW2o41tPXAuiXTrxtmRTN5K/l1eseskFywdOJnsxlgAy4Zi7c0y6lXFm2atLC3mQPzAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: input-inspect
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.input-inspect
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

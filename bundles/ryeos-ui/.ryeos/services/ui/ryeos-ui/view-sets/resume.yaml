@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:08Z:fd1158509699b6ff31ea235541b60dcdf8b70cf8ffea3d823450f69fed60ba36:ed25519.SHKpPliqXu5bTFcVBAd8i94sZx1vp71HHE2nouwtBSsWiRfh3TWrQE94W5xGfzZxFO4Uhuz2Y8bna5I/kIfyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:fcd1bf707d5ead7f905bb6472516836c72d155b09d79e198cec928a2146d5274:ed25519.bY0VkJOYNRtPgkZOIAQQmnzjc9D6FrjjUejZ1irYENNaWd/MBUJbl2CG6+cIGEXxbYqpuDarE8yPkD4qQY11Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/view-sets/resume"]
 name: ryeos-ui/view-sets/resume
@@ -9,6 +9,7 @@ owner:
   record_kind: thread
   of: caller
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 record_thread: false
 ui_dispatch: session_local

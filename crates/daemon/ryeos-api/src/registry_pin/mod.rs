@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub use high_water::{Admission, admit_index, high_water_path};
+pub use high_water::{Admission, admit_index, check_index, high_water_path};
 
 #[cfg(test)]
 mod tests;

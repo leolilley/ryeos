@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:08Z:54d10a66e95759155eb83dbec4a79c31d835a8dc0f5f348ed559dbb1fb8d44de:ed25519.cPLsw1gzWiO4u4ZANDkZL7zxvGmIKYVxqFkrW5AevPSyRgJYbGgWLzeyEQMk1Qr6QkwwGNn/Z/oSRhEcg7CwBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:59a6af0c3677576d8a8dd792a699d23b9b1a322aa13203d90c5263d0d6b33177:ed25519.HuHJAaSMstLY8TWmZQ/U/9YOeLGYjUPEdD2dNywi+mtMKl2MJ1TC6yf6NXJO+0OS+fCM0kXbPZXzIVOlthMaBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: seat-close
 version: "1.0.0"
@@ -8,6 +8,7 @@ owner:
   record_kind: thread
   of: caller
 issues_authority: false
+requires_fresh_act: false
 # Lifecycle routes preserve the authenticated browser context directly.
 # session_local is reserved for invocation through a compiled UI binding.
 ui_dispatch: verified

@@ -112,6 +112,15 @@ pub fn extract_handler_error(err: &anyhow::Error) -> Option<HandlerError> {
         if let Some(refusal) = typed_operator_refusal(e) {
             return Some(refusal);
         }
+        if let Some(refusal) = e.downcast_ref::<
+            ryeos_node_runtime::node_policy::sections::bundle_publication::CatalogUploaderRefusal,
+        >() {
+            return Some(typed_refusal(
+                refusal.code(),
+                refusal.status(),
+                refusal.message(),
+            ));
+        }
         // A remote node's HTTP refusal is found by type, never by its text, so no handler has to
         // remember to map it: the peer's status, typed code and body reach the caller as sent.
         if let Some(http) = e.downcast_ref::<crate::remote_http_error::RemoteHttpError>() {
@@ -197,7 +206,7 @@ pub fn principal_vault_unavailable_error(error: &crate::vault::VaultReadError) -
 /// testimony: 409 because the request is well formed and conflicts with the
 /// testimony the node holds; only a different selection cures it.
 pub fn selected_qualification_handler_error(
-    refusal: &crate::operator_external_content::qualification_testimony::SelectedQualificationRefused,
+    refusal: &crate::external_content::qualification_testimony::SelectedQualificationRefused,
 ) -> HandlerError {
     HandlerError::Structured {
         code: refusal.code().to_owned(),
@@ -258,9 +267,7 @@ fn typed_operator_refusal(error: &(dyn std::error::Error + 'static)) -> Option<H
     {
         return Some(missing.handler_error());
     }
-    if let Some(refused) =
-        error.downcast_ref::<crate::operator_external_content::rebind::RebindRefused>()
-    {
+    if let Some(refused) = error.downcast_ref::<crate::external_content::rebind::RebindRefused>() {
         return Some(refused.handler_error());
     }
     if let Some(refusal) =
@@ -269,12 +276,12 @@ fn typed_operator_refusal(error: &(dyn std::error::Error + 'static)) -> Option<H
         return Some(delegation_handler_error(refusal));
     }
     if let Some(refused) = error
-        .downcast_ref::<crate::operator_external_content::qualification_testimony::SelectedQualificationRefused>()
+        .downcast_ref::<crate::external_content::qualification_testimony::SelectedQualificationRefused>()
     {
         return Some(selected_qualification_handler_error(refused));
     }
     if let Some(immutable) = error
-        .downcast_ref::<crate::operator_external_content::qualification_testimony::AcceptedTestimonyImmutable>()
+        .downcast_ref::<crate::external_content::qualification_testimony::AcceptedTestimonyImmutable>()
     {
         return Some(HandlerError::Structured {
             code: immutable.code().to_owned(),
@@ -490,7 +497,7 @@ mod project_shadow_tests {
     #[test]
     fn selected_qualification_refusal_maps_to_409_non_retryable() {
         let refusal = anyhow::Error::new(
-            crate::operator_external_content::qualification_testimony::SelectedQualificationRefused::new(
+            crate::external_content::qualification_testimony::SelectedQualificationRefused::new(
                 "remote product testimony differs from the selected qualification",
             ),
         )
@@ -562,6 +569,30 @@ mod project_shadow_tests {
                 }
                 other => panic!("expected the typed refusal, got {other:?}"),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod catalog_uploader_refusal_tests {
+    use super::*;
+    use ryeos_node_runtime::node_policy::sections::bundle_publication::CatalogUploaderRefusal;
+
+    #[test]
+    fn a_catalog_uploader_refusal_in_the_chain_answers_its_own_code_and_status() {
+        for refusal in [
+            CatalogUploaderRefusal::NotListed,
+            CatalogUploaderRefusal::Frozen,
+        ] {
+            let error = anyhow::Error::new(refusal).context("catalog upload");
+            let Some(HandlerError::Structured { code, status, body }) =
+                extract_handler_error(&error)
+            else {
+                panic!("{refusal:?} was not recovered from the chain");
+            };
+            assert_eq!(code, refusal.code());
+            assert_eq!(status, refusal.status());
+            assert_eq!(body["error"], refusal.message());
         }
     }
 }

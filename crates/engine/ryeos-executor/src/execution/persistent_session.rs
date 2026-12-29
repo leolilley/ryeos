@@ -35,6 +35,10 @@ use ryeos_state::objects::{
 mod custody;
 #[cfg(test)]
 mod guest_relay_loopback_tests;
+mod program_check;
+#[cfg(test)]
+mod program_check_tests;
+mod program_refusal;
 
 use super::external_structured_session_relay::{
     ExternalStructuredSessionRelayCursor, ExternalStructuredSessionRelayPump,
@@ -1072,7 +1076,15 @@ pub(crate) fn admit_or_verify_prepared_sessions(
                     "persistent-session dependency admission failed"
                 );
             })
-            .with_context(|| format!("admit persistent-session dependency `{name}`"))?;
+            .with_context(|| format!("admit persistent-session dependency `{name}`"))
+            .map_err(|error| {
+                error.context(program_refusal::AdmittingWorkerItem(
+                    dependency
+                        .captured_verified_subject()
+                        .map(|subject| subject.resolved.canonical_ref.to_string())
+                        .unwrap_or_else(|_| name.clone()),
+                ))
+            })?;
             admitted_sessions.insert(name.clone(), hash);
             publications.extend(admitted_publications);
         }
@@ -1097,6 +1109,8 @@ pub(crate) fn classify_prepared_session_admission_error(
     // typed, so a session admission names the same code a launch does.
     super::external_content::classify_quarantined_large_object(error)
         .or_else(|| classify_executor_identity_refusal(error))
+        .or_else(|| program_refusal::classify_missing_program(error))
+        .or_else(|| program_refusal::classify_unrunnable_program(error))
 }
 
 /// The stable code of a launch refused because a worker executable's bytes or
@@ -1534,7 +1548,7 @@ fn prepare_product_selections(
             anyhow!("product selection requires retained local operator authority")
         })?;
         if recovered {
-            ryeos_app::operator_external_content::product_composition::verify_recovered_selections(
+            ryeos_app::external_content::product_composition::verify_recovered_selections(
                 state,
                 &resolution,
                 subject,
@@ -1558,7 +1572,7 @@ fn prepare_product_selections(
             }
             let qualification_project_context_resolver =
                 super::project_source::qualification_project_context_resolver(state);
-            ryeos_app::operator_external_content::product_composition::select_products_with_project_context_resolver(
+            ryeos_app::external_content::product_composition::select_products_with_project_context_resolver(
                 state,
                 context,
                 engine,
@@ -2193,7 +2207,7 @@ fn admit_session_capsule(
             &dependency.captured_verified_subject()?.resolved.kind,
             &mut resolution,
         )?;
-        ryeos_app::operator_external_content::product_composition::select_products(
+        ryeos_app::external_content::product_composition::select_products(
             state,
             context,
             engine,
@@ -2310,6 +2324,14 @@ fn admit_session_capsule(
             .intersect(outer_network_authority_ceiling),
         outer_resource_authority_ceiling,
     );
+    program_check::refuse_unrunnable_program(
+        plan.verified_program(),
+        session
+            .workspace_authority
+            .filesystem_ceiling()
+            .intersect(outer_filesystem_authority_ceiling),
+        environment,
+    )?;
     engine
         .admit_execution_target(
             plan.target_requirement(),
@@ -5389,6 +5411,7 @@ mod tests {
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
                 effective_blob_file_bytes: 32 * 1024 * 1024,
+                effective_manifest_bytes: 1024 * 1024,
             }],
             products: Vec::new(),
             partition_identity: String::new(),
@@ -5843,6 +5866,41 @@ mod tests {
             bin: "worker-adapter".to_owned(),
         });
         assert!(classify_prepared_session_admission_error(&other).is_none());
+    }
+
+    #[test]
+    fn a_missing_worker_program_is_refused_typed_naming_the_item_and_the_path() {
+        use ryeos_engine::error::EngineError;
+        let missing = anyhow::Error::new(EngineError::BinNotFound {
+            bin: "local-route-worker".to_owned(),
+            searched: "/bundle/bin/x86_64-unknown-linux-gnu/local-route-worker".to_owned(),
+        })
+        .context("admit persistent-session dependency `session_worker`")
+        .context(program_refusal::AdmittingWorkerItem(
+            "worker:fixture/route".to_owned(),
+        ));
+        let dispatch = classify_prepared_session_admission_error(&missing).unwrap();
+        assert_eq!(
+            dispatch.code(),
+            program_refusal::WORKER_PROGRAM_MISSING_CODE
+        );
+        assert_eq!(dispatch.http_status(), axum::http::StatusCode::NOT_FOUND);
+        let text = dispatch.to_string();
+        assert!(text.contains("worker:fixture/route"), "{text}");
+        assert!(
+            text.contains("/bundle/bin/x86_64-unknown-linux-gnu/local-route-worker"),
+            "{text}"
+        );
+        // The item is not recorded on the error: left unclassified, never given
+        // an invented binding.
+        let no_item = anyhow::Error::new(EngineError::BinNotFound {
+            bin: "local-route-worker".to_owned(),
+            searched: "/p".to_owned(),
+        });
+        assert!(classify_prepared_session_admission_error(&no_item).is_none());
+        // Text that only looks like the engine's message is not classified.
+        let text_only = anyhow::anyhow!("binary `x` not found in bundle (searched: /p)");
+        assert!(classify_prepared_session_admission_error(&text_only).is_none());
     }
 
     #[test]

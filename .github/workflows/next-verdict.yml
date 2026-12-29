@@ -28,6 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read
   contents: read
   statuses: write
 
@@ -106,8 +107,22 @@ jobs:
           set -euo pipefail
           python3 -B tests/development/ignored_tests.py
           python3 -I .ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --check-e2e-coverage
+      # The merge that made this commit was compiled by a merge check on the same tree. Take that
+      # compile only when it is proved (same tree, same cargo line from the arguments file at this
+      # tree, no bundle overlay, no failed twin); any doubt compiles below. The secret scan and the
+      # policy checks above always run here. Test: tests/development/test_reuse_merge_check.py.
+      - name: Look for a proved merge check
+        id: reuse
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/reuse-merge-check.py \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+
       - name: Compile the workspace
         id: compile
+        if: ${{ steps.reuse.outputs.reused != 'true' }}
         run: |
           set -euo pipefail
           read -r -a args < .github/merge-check-cargo-args
@@ -120,10 +135,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JOB_STATUS: ${{ job.status }}
           STEPS_JSON: ${{ toJSON(steps) }}
+          REUSED: ${{ steps.reuse.outputs.reused }}
+          REUSED_RUN: ${{ steps.reuse.outputs.run }}
         run: |
           failed="$(printf '%s' "$STEPS_JSON" | python3 -c 'import json,sys; s=json.load(sys.stdin); print(",".join(k for k,v in s.items() if v.get("outcome")=="failure"))')"
           case "$JOB_STATUS" in
-            success) state=success; desc="compile and policy passed (not a test verdict)";;
+            success)
+              state=success
+              if [ "$REUSED" = true ]; then
+                desc="compile proved by merge check run ${REUSED_RUN}; policy passed (not a test verdict)"
+              else
+                desc="compiled here; policy passed (not a test verdict)"
+              fi;;
             failure) state=failure; desc="failed at: ${failed:-unknown} (not a test verdict)";;
             *) state=error; desc="run ${JOB_STATUS}; no verdict (not a test verdict)";;
           esac

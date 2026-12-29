@@ -634,11 +634,18 @@ async fn endorsement_list_shows_a_key_the_endorsers_record_adds_only_that_owners
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::operator_default(),
             );
-            authorize_local_client(
+            // C reads at scope own: only the endorsements whose project its
+            // principal speaks for, and no ledger head.
+            common::fast_fixture::write_authorized_key_with_capabilities(
                 state_path,
-                fixture,
                 &key_c,
-                &["ryeos.execute.service.endorsements/list"],
+                &fixture.node,
+                &[ryeos_node_runtime::grant_body::GrantCapability {
+                    scope: ryeos_node_runtime::grant_body::GrantScope::Own,
+                    ..ryeos_node_runtime::grant_body::GrantCapability::any(
+                        "ryeos.execute.service.endorsements/list",
+                    )
+                }],
             )?;
             // B's principal record adds C; C is not a signer.
             ryeos_engine::trust::pin_principal_record_for_tests(

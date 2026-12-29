@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:43Z:add97d36971f1ebba72a8f5bc0510502e5a06fc811ca687620f49e5571be3d7e:ed25519.CoJe5wa7PSWsZEUhr45H3xGZREaCdCJzzp2IK4/MMxmBzZ1un5Zx+u0RJU2r18CciG3JZ077wyT+jfAClZIuCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:52Z:a4e7c6a2d18581d24a6d358cf00759a8e2b1d047bd7f963f29eb5eb4c390531e:ed25519.0FOzR10gYZVevQoySU8rOvafYfLggc7ebk3zpJv7AdcIUM2lOR1PLaat6VJEWZcVgtt74PMGD4zIV06XHYUxBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "dispatch"
 kind: service
@@ -6,6 +6,7 @@ endpoint: commands.dispatch
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.commands/dispatch"]
 schema:
   tokens: array

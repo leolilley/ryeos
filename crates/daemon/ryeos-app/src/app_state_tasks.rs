@@ -17,7 +17,9 @@
 //! owned (a launch claim, for one) is released by its own drop, so nothing is
 //! left claimed.
 
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::panic::Location;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -33,10 +35,30 @@ tokio::task_local! {
     static TRACKED: ();
 }
 
+/// How a tracked task is named: the label its spawner gave it, or the source
+/// line that admitted it when none was given.
+enum Label {
+    Named(String),
+    Site(&'static Location<'static>),
+}
+
+impl Label {
+    fn text(&self) -> String {
+        match self {
+            Self::Named(name) => name.clone(),
+            Self::Site(site) => format!("{}:{}", site.file(), site.line()),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Counts {
     closed: bool,
     live: usize,
+    /// What each live member is, by admission order, so a task still running
+    /// at the join deadline can be named.
+    labels: BTreeMap<u64, Label>,
+    next_id: u64,
 }
 
 #[derive(Default)]
@@ -50,6 +72,10 @@ struct Inner {
 pub struct AppStateTasks {
     inner: Arc<Inner>,
 }
+
+/// The refusal code of a request that arrives after shutdown closed the
+/// tracker, or that is still waiting when it does.
+pub const SHUTDOWN_REFUSAL_CODE: &str = "daemon_shutting_down";
 
 /// A request arrived after shutdown closed the tracker.
 #[derive(Debug)]
@@ -65,12 +91,13 @@ impl std::error::Error for AppStateTasksClosed {}
 
 /// Decrements the live count when dropped. It is declared before the future
 /// inside the wrapper, so it drops after the future and its captures.
-struct Member(Arc<Inner>);
+struct Member(Arc<Inner>, u64);
 
 impl Drop for Member {
     fn drop(&mut self) {
         let mut counts = self.0.counts.lock().unwrap_or_else(|p| p.into_inner());
         counts.live = counts.live.saturating_sub(1);
+        counts.labels.remove(&self.1);
         if counts.live == 0 {
             self.0.idle.notify_waiters();
         }
@@ -105,24 +132,55 @@ impl AppStateTasksReservation {
 
 impl AppStateTasks {
     /// Take a place in the tracker, or learn that shutdown has closed it.
+    #[track_caller]
     pub fn reserve(&self) -> Result<AppStateTasksReservation, AppStateTasksClosed> {
+        self.admit(Label::Site(Location::caller()))
+    }
+
+    /// As `reserve`, naming the task so a join that ends with it still live
+    /// can say what it is (a UDS request owner is named by its method).
+    pub fn reserve_labelled(
+        &self,
+        label: impl Into<String>,
+    ) -> Result<AppStateTasksReservation, AppStateTasksClosed> {
+        self.admit(Label::Named(label.into()))
+    }
+
+    fn admit(&self, label: Label) -> Result<AppStateTasksReservation, AppStateTasksClosed> {
         let mut counts = self.inner.counts.lock().unwrap_or_else(|p| p.into_inner());
         if counts.closed {
             return Err(AppStateTasksClosed);
         }
         counts.live += 1;
+        let id = counts.next_id;
+        counts.next_id += 1;
+        counts.labels.insert(id, label);
         drop(counts);
         Ok(AppStateTasksReservation {
-            member: Member(Arc::clone(&self.inner)),
+            member: Member(Arc::clone(&self.inner), id),
         })
     }
 
+    #[track_caller]
     pub fn spawn<F>(&self, future: F) -> Result<JoinHandle<F::Output>, AppStateTasksClosed>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
         Ok(self.reserve()?.spawn(future))
+    }
+
+    /// `spawn` for a task named by its spawner.
+    pub fn spawn_labelled<F>(
+        &self,
+        label: impl Into<String>,
+        future: F,
+    ) -> Result<JoinHandle<F::Output>, AppStateTasksClosed>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        Ok(self.reserve_labelled(label)?.spawn(future))
     }
 
     /// Admission stays open through the running-thread drain, so a runtime that
@@ -177,12 +235,68 @@ impl AppStateTasks {
         }
     }
 
+    /// Run `work` unless the tracker closes first. A request that writes
+    /// nothing uses this so shutdown can end it at any moment: it answers with
+    /// [`AppStateTasksClosed`] instead of holding the join to the end of its
+    /// own timeout. Closing wins over work that is ready at the same time.
+    pub async fn unless_closed<F: std::future::Future>(
+        &self,
+        work: F,
+    ) -> Result<F::Output, AppStateTasksClosed> {
+        tokio::select! {
+            biased;
+            () = self.closed() => Err(AppStateTasksClosed),
+            output = work => Ok(output),
+        }
+    }
+
     /// Whether the calling code runs inside a task this tracker (or any
     /// tracker) admitted. A task spawned bare from such a task is not.
     /// Feature-only, read by the qualification boundary alone.
     #[cfg(feature = "crash-qualification-test-support")]
     pub fn running_in_tracked_task() -> bool {
         TRACKED.try_with(|_| ()).is_ok()
+    }
+
+    /// What each task still live is, in admission order: its spawner's label,
+    /// or the `file:line` that admitted it. For a log and a custody record that
+    /// name what outlived the join; it changes nothing about admission or the
+    /// wait.
+    pub fn live_labels(&self) -> Vec<String> {
+        self.inner
+            .counts
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .labels
+            .values()
+            .map(Label::text)
+            .collect()
+    }
+
+    /// The live tasks' labels grouped with a count each, in first-seen order,
+    /// at most `max_groups` groups and then "and N more": a bounded line for a
+    /// record a person reads (`runtime.get_thread x3, runtime.mark_running`).
+    pub fn live_label_summary(&self, max_groups: usize) -> String {
+        let mut groups: Vec<(String, usize)> = Vec::new();
+        for label in self.live_labels() {
+            match groups.iter_mut().find(|(seen, _)| *seen == label) {
+                Some((_, count)) => *count += 1,
+                None => groups.push((label, 1)),
+            }
+        }
+        let hidden = groups.len().saturating_sub(max_groups);
+        let mut parts: Vec<String> = groups
+            .into_iter()
+            .take(max_groups)
+            .map(|(label, count)| match count {
+                1 => label,
+                count => format!("{label} x{count}"),
+            })
+            .collect();
+        if hidden > 0 {
+            parts.push(format!("and {hidden} more"));
+        }
+        parts.join(", ")
     }
 
     pub fn live(&self) -> usize {
@@ -194,10 +308,34 @@ impl AppStateTasks {
     }
 }
 
+/// Feature-only hold slot for a task the tracker admitted: see the module.
+#[cfg(feature = "crash-qualification-test-support")]
+pub mod phase_hold;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn a_blocked_request_ends_soon_after_the_tracker_closes() {
+        let owners = AppStateTasks::default();
+        // Work that would block for a day: only the close can end it.
+        let blocked = owners.unless_closed(tokio::time::sleep(Duration::from_secs(86_400)));
+        let closer = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            owners.close_and_join(Duration::from_millis(10)).await;
+        };
+        let (ended, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(blocked, closer)
+        })
+        .await
+        .expect("a close ends the blocked request promptly");
+        assert!(matches!(ended, Err(AppStateTasksClosed)));
+        // Work that finishes first is not refused.
+        let open = AppStateTasks::default();
+        assert_eq!(open.unless_closed(async { 7 }).await.ok(), Some(7));
+    }
 
     #[tokio::test]
     async fn close_and_join_waits_for_a_task_and_for_what_it_captured() {
@@ -229,6 +367,73 @@ mod tests {
             1,
             "the captured clone is gone once the join returns"
         );
+    }
+
+    #[tokio::test]
+    async fn a_task_still_live_at_the_deadline_is_named_by_where_it_was_admitted() {
+        let owners = AppStateTasks::default();
+        let (release, gate) = oneshot::channel::<()>();
+        let admitted_at = line!() + 2;
+        let handle = owners
+            .spawn(async move {
+                let _ = gate.await;
+            })
+            .expect("open tracker admits");
+        let quick = owners.spawn(async {}).expect("open tracker admits");
+        quick.await.expect("finished");
+
+        assert_eq!(owners.close_and_join(Duration::from_millis(20)).await, 1);
+        let sites = owners.live_labels();
+        assert_eq!(sites.len(), 1, "only the parked task is named: {sites:?}");
+        assert!(
+            sites[0].ends_with(&format!("app_state_tasks.rs:{admitted_at}")),
+            "{sites:?}"
+        );
+
+        release.send(()).expect("task is waiting");
+        handle.await.expect("task finished");
+        assert!(owners.live_labels().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_labelled_task_still_live_at_the_deadline_is_named_by_its_label() {
+        let owners = AppStateTasks::default();
+        let (release, gate) = oneshot::channel::<()>();
+        let handle = owners
+            .spawn_labelled("runtime.spawn_follow_child", async move {
+                let _ = gate.await;
+            })
+            .expect("open tracker admits");
+
+        assert_eq!(owners.close_and_join(Duration::from_millis(20)).await, 1);
+        assert_eq!(owners.live_labels(), vec!["runtime.spawn_follow_child"]);
+
+        release.send(()).expect("task is waiting");
+        handle.await.expect("task finished");
+        assert!(owners.live_labels().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_live_summary_groups_counts_and_caps() {
+        let owners = AppStateTasks::default();
+        let (release, _) = tokio::sync::broadcast::channel::<()>(1);
+        let mut handles = Vec::new();
+        for label in ["a", "b", "a", "c", "a", "d"] {
+            let mut gate = release.subscribe();
+            handles.push(
+                owners
+                    .spawn_labelled(label, async move {
+                        let _ = gate.recv().await;
+                    })
+                    .expect("open tracker admits"),
+            );
+        }
+        assert_eq!(owners.live_label_summary(8), "a x3, b, c, d");
+        assert_eq!(owners.live_label_summary(2), "a x3, b, and 2 more");
+        drop(release);
+        for handle in handles {
+            handle.await.expect("task finished");
+        }
     }
 
     #[cfg(feature = "crash-qualification-test-support")]

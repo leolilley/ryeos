@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:31:19Z:b7a356bb0d45ee9852b1c4df1f47e751d43cdf85b666e4f31863c5ae7b46e9f5:ed25519.+hzJRWFnJmwAQmfbPFei8B5pK61nhfDB5lgwUxQGZKmN8yrKr8voQ+JbLIRMWVn97kkPNRp+nqZBS1PKQKhcBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:59:38Z:2659889e16b74688088ce8429447aab755d33ed9a62288da30a1ace6a5930618:ed25519.TupzGAb/MmqJqD3cn/FBxxKyX7Vyqt20ivGeWsw60m8C1D3J/VjgLZkXscUUdEhxszrS6CuWFFfGGKUGESeNAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Open one short-lived RyeOS-owned Codex credential-enrollment execution.
@@ -7,6 +7,12 @@ config:
   environment_binding: null
   required_credential_state: any
   route_set: enrollment
+  # The thread act each route of the set is, as the word a service
+  # item's capability clause maps to a capability.
+  route_acts:
+    credential.account.read: none
+    credential.login.cancel: none
+    credential.login.start: none
   allowed_effect_classes:
     - credential_read
     - credential_write

@@ -27,8 +27,10 @@ pub const DELEGATION_SCHEMA: &str = "ryeos.remote_delegation.v1";
 /// Request header carrying the base64 of the signed delegation JSON.
 pub const DELEGATION_HEADER: &str = "x-ryeos-delegation";
 
-/// Longest lifetime node A accepts when it stores a delegation.
-pub const MAX_DELEGATION_LIFETIME_SECS: u64 = 30 * 24 * 60 * 60;
+/// The named role limit that bounds the delegations node A stores: the
+/// longest lifetime, in seconds, of a delegation signed by a holder of the
+/// role. The delegate service is the reader.
+pub const DELEGATION_LIFETIME_LIMIT: &str = "delegation_lifetime_secs";
 
 /// Capability a principal needs on node A to store a delegation.
 pub const DELEGATE_CAP: &str = "ryeos.execute.service.remote/delegate";
@@ -36,6 +38,49 @@ pub const DELEGATE_CAP: &str = "ryeos.execute.service.remote/delegate";
 const SIGNING_DOMAIN: &str = "ryeos-remote-delegation-v1";
 const STORE_SCHEMA_VERSION: u32 = 1;
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
+
+/// The longest delegation a caller may sign, and the role that gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelegationLimit {
+    pub secs: u64,
+    pub role: String,
+}
+
+/// A caller's roles set no delegation limit.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "delegation_lifetime_limit_missing: no role of the caller's grant that gives {DELEGATE_CAP} \
+     declares `{DELEGATION_LIFETIME_LIMIT}`; the node's owner sets it in the role"
+)]
+pub struct DelegationLimitMissing;
+
+/// The delegation limit of the roles that give the caller the delegate
+/// capability at scope any: the largest `delegation_lifetime_secs` among
+/// them, with the role that carries it. A grant's authority is the union of
+/// its roles, so the limit that comes with a capability is that of the role
+/// giving it. A direct grant entry carries no limit.
+pub fn delegation_limit(
+    roles: &[crate::role::Role],
+) -> Result<DelegationLimit, DelegationLimitMissing> {
+    roles
+        .iter()
+        .filter(|role| {
+            role.capabilities.iter().any(|capability| {
+                capability.scope == crate::grant_body::GrantScope::Any
+                    && ryeos_state::capability::grant_matches(&capability.name, DELEGATE_CAP)
+            })
+        })
+        .filter_map(|role| {
+            role.limits
+                .get(DELEGATION_LIFETIME_LIMIT)
+                .map(|secs| DelegationLimit {
+                    secs: *secs,
+                    role: role.name.clone(),
+                })
+        })
+        .max_by_key(|limit| limit.secs)
+        .ok_or(DelegationLimitMissing)
+}
 
 /// A delegation this node will not honour, with the cure each refusal names.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -681,6 +726,59 @@ pub fn is_revoked(
 
 #[cfg(test)]
 mod tests {
+    fn role(name: &str, capability: &str, scope: &str, limit: Option<u64>) -> crate::role::Role {
+        let limits = limit
+            .map(|secs| format!("limits:\n  {DELEGATION_LIFETIME_LIMIT}: {secs}\n"))
+            .unwrap_or_default();
+        let body = format!(
+            "capabilities:\n  - name: \"{capability}\"\n    scope: {scope}\n{limits}expiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n"
+        );
+        crate::role::Role::parse(name, &serde_yaml::from_str(&body).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_delegation_limit_is_the_largest_among_the_roles_that_give_the_capability() {
+        let roles = [
+            role("small", DELEGATE_CAP, "any", Some(3_600)),
+            role("large", "*", "any", Some(86_400)),
+            // Gives nothing that meets the capability, so its limit counts for nothing.
+            role(
+                "other",
+                "ryeos.execute.service.threads/list",
+                "any",
+                Some(999_999),
+            ),
+            // Gives it only at scope own.
+            role("own", DELEGATE_CAP, "own", Some(999_999)),
+        ];
+        let limit = delegation_limit(&roles).unwrap();
+        assert_eq!(limit.secs, 86_400);
+        assert_eq!(limit.role, "large");
+    }
+
+    #[test]
+    fn a_role_that_gives_the_capability_but_sets_no_limit_leaves_the_limit_missing() {
+        let roles = [role("silent", DELEGATE_CAP, "any", None)];
+        let refusal = delegation_limit(&roles).unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .starts_with("delegation_lifetime_limit_missing"),
+            "{refusal}"
+        );
+        // No roles at all: a direct grant entry carries no limit.
+        assert_eq!(delegation_limit(&[]).unwrap_err(), DelegationLimitMissing);
+    }
+
+    #[test]
+    fn a_role_naming_a_limit_no_reader_declares_is_refused() {
+        let mut named = role("typo", DELEGATE_CAP, "any", Some(1));
+        assert!(named.refuse_undeclared_limits().is_ok());
+        named.limits.insert("delegation_lifetime".to_owned(), 5);
+        let error = named.refuse_undeclared_limits().unwrap_err();
+        assert_eq!(error.field, "limits.delegation_lifetime");
+    }
+
     use super::*;
     use lillux::crypto::Ed25519SigningKey;
 

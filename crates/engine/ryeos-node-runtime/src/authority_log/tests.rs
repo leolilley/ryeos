@@ -10,14 +10,14 @@ const RETENTION: Retention = Retention {
     max_bytes: 1 << 30,
 };
 
-struct Node {
+pub(super) struct Node {
     _dir: tempfile::TempDir,
-    root: PathBuf,
-    lock: StateLock,
-    key: lillux::crypto::Ed25519SigningKey,
+    pub(super) root: PathBuf,
+    pub(super) lock: StateLock,
+    pub(super) key: lillux::crypto::Ed25519SigningKey,
 }
 
-fn node() -> Node {
+pub(super) fn node() -> Node {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     let lock = StateLock::acquire(&default_lock_path(&root)).unwrap();
@@ -50,7 +50,7 @@ impl Node {
         AuthorityLog::open(&self.root, &self.lock, &self.key, &RETENTION, now).unwrap()
     }
 
-    fn plant(&self, times: &[u64]) -> AuthorityLog {
+    pub(super) fn plant(&self, times: &[u64]) -> AuthorityLog {
         let mut log = self.open(times.first().copied().unwrap_or(0));
         for (index, time) in times.iter().enumerate() {
             log.append(
@@ -66,11 +66,11 @@ impl Node {
         log
     }
 
-    fn log_path(&self) -> PathBuf {
+    pub(super) fn log_path(&self) -> PathBuf {
         authority_log_dir(&self.root).join("log.jsonl")
     }
 
-    fn vk(&self) -> lillux::crypto::PublicKey {
+    pub(super) fn vk(&self) -> lillux::crypto::PublicKey {
         self.key.public_key()
     }
 }
@@ -485,4 +485,396 @@ fn an_append_keeps_the_window_the_head_states() {
     )
     .unwrap();
     assert_eq!(log.head().unwrap().body.envelope_window_secs, WINDOW);
+}
+
+fn position_of(log: &AuthorityLog, seq: u64) -> (u64, String, String) {
+    let entry = log
+        .entries()
+        .iter()
+        .find(|entry| entry.envelope.seq == seq)
+        .unwrap();
+    (
+        seq,
+        entry.envelope.hash().unwrap(),
+        entry.body.as_ref().unwrap().after.clone().unwrap(),
+    )
+}
+
+#[test]
+fn a_recorded_position_holds_with_its_body_with_only_its_envelope_and_behind_a_checkpoint() {
+    use super::position::PositionRefusal;
+    let node = node();
+    let mut log = node.plant(&[10, 20, 5_000]);
+    let (seq, hash, grant) = position_of(&log, 1);
+    log.position_holds(seq, &hash, &grant).unwrap();
+    // A wrong grant digest or envelope hash does not hold while the body is.
+    assert_eq!(
+        log.position_holds(seq, &hash, &"f".repeat(64)),
+        Err(PositionRefusal::GrantDiffers)
+    );
+    assert_eq!(
+        log.position_holds(seq, &"e".repeat(64), &grant),
+        Err(PositionRefusal::EnvelopeDiffers)
+    );
+    // After the body trim only the envelope is held.
+    log.trim(
+        &node.lock,
+        &node.key,
+        &identity(0),
+        retention(100, 100_000, 1 << 30),
+        5_100,
+    )
+    .unwrap();
+    assert_eq!(log.entries()[0].read_body(|_| true), BodyRead::NotRetained);
+    log.position_holds(seq, &hash, &grant).unwrap();
+    assert_eq!(
+        log.position_holds(seq, &"e".repeat(64), &grant),
+        Err(PositionRefusal::EnvelopeDiffers)
+    );
+    // After the envelope trim a checkpoint covers it.
+    log.trim(
+        &node.lock,
+        &node.key,
+        &identity(0),
+        retention(100, 1_000, 1 << 30),
+        5_200,
+    )
+    .unwrap();
+    assert!(log.entries().iter().all(|entry| entry.envelope.seq != seq));
+    log.position_holds(seq, &hash, &grant).unwrap();
+    // A position the log never had is refused, and one past the head too.
+    assert_eq!(
+        log.position_holds(1_000, &hash, &grant),
+        Err(PositionRefusal::PastHead)
+    );
+}
+
+fn digest(n: u64) -> String {
+    format!("{n:064x}")
+}
+
+/// A grant act on `key` held by identity `subject`; no `after` ends the grant.
+fn grant_act(key: &str, subject: u8, after: Option<u64>) -> Body {
+    Body {
+        actor: identity(1),
+        subject: Some(identity(subject)),
+        act: serde_json::json!({"issue": "offline", "key": key}),
+        before: None,
+        after: after.map(digest),
+    }
+}
+
+fn append(node: &Node, log: &mut AuthorityLog, now: u64, kind: &str, body: Body) {
+    log.append(&node.lock, &node.key, &RETENTION, now, kind, body)
+        .unwrap();
+}
+
+fn trim_at(node: &Node, log: &mut AuthorityLog, body: u64, envelope: u64, now: u64) {
+    log.trim(
+        &node.lock,
+        &node.key,
+        &identity(0),
+        retention(body, envelope, 1 << 30),
+        now,
+    )
+    .unwrap();
+}
+
+fn found(log: &AuthorityLog, n: u64) -> Option<(u64, String)> {
+    log.grant_position(&digest(n)).unwrap()
+}
+
+#[test]
+fn a_grant_in_force_is_found_after_its_body_and_then_its_envelope_are_trimmed() {
+    use super::position::PositionRefusal;
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    append(&node, &mut log, 20, "policy_change", act(1, None, 90));
+    let before = found(&log, 1).expect("found live");
+    // The body window passes: the grant entry's body stays.
+    trim_at(&node, &mut log, 100, 100_000, 5_000);
+    assert!(log.entries()[0].body.is_some());
+    assert_eq!(log.entries()[1].read_body(|_| true), BodyRead::NotRetained);
+    assert_eq!(found(&log, 1), Some(before.clone()));
+    // The envelope window passes: the entry is gone, the checkpoint names it.
+    append(&node, &mut log, 6_000, "policy_change", act(1, None, 91));
+    trim_at(&node, &mut log, 100, 1_000, 7_000);
+    assert!(
+        log.entries()
+            .iter()
+            .all(|entry| entry.envelope.seq != before.0)
+    );
+    assert_eq!(found(&log, 1), Some(before.clone()));
+    log.position_holds(before.0, &before.1, &digest(1)).unwrap();
+    // The retained hash and digest are judged, not only the coverage.
+    assert_eq!(
+        log.position_holds(before.0, &"e".repeat(64), &digest(1)),
+        Err(PositionRefusal::EnvelopeDiffers)
+    );
+    assert_eq!(
+        log.position_holds(before.0, &before.1, &digest(2)),
+        Err(PositionRefusal::GrantDiffers)
+    );
+    // A digest the log never held is still not found.
+    assert_eq!(found(&log, 99), None);
+}
+
+#[test]
+fn a_holder_from_genesis_survives_three_trims_across_two_envelope_windows() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    let first = found(&log, 1).unwrap();
+    for (round, now) in [3_000_u64, 6_000, 9_000].into_iter().enumerate() {
+        append(
+            &node,
+            &mut log,
+            now - 500,
+            "policy_change",
+            act(1, None, 50 + round as u64),
+        );
+        trim_at(&node, &mut log, 100, 1_000, now);
+        assert_eq!(found(&log, 1), Some(first.clone()), "after trim {round}");
+    }
+    // The earlier checkpoints are dropped; only the newest carries it.
+    let checkpoints = log
+        .entries()
+        .iter()
+        .filter(|entry| entry.envelope.kind == CHECKPOINT_KIND)
+        .count();
+    assert_eq!(checkpoints, 1);
+}
+
+#[test]
+fn a_superseded_digest_is_not_found_once_trimmed_and_the_new_one_is() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    append(
+        &node,
+        &mut log,
+        20,
+        "grant_issue",
+        grant_act("fp:a", 2, Some(2)),
+    );
+    trim_at(&node, &mut log, 100, 1_000, 5_000);
+    assert_eq!(found(&log, 1), None);
+    assert!(found(&log, 2).is_some());
+}
+
+#[test]
+fn two_keys_of_one_identity_and_a_role_act_each_stay_findable() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    append(
+        &node,
+        &mut log,
+        20,
+        "grant_issue",
+        grant_act("fp:b", 2, Some(2)),
+    );
+    // A role act on the same identity carries an `after` of its own.
+    append(&node, &mut log, 30, "role_change", act(1, Some(2), 3));
+    trim_at(&node, &mut log, 100, 1_000, 5_000);
+    assert!(found(&log, 1).is_some() && found(&log, 2).is_some());
+    assert_eq!(found(&log, 3), None);
+}
+
+#[test]
+fn an_ended_grant_keeps_nothing() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    append(
+        &node,
+        &mut log,
+        20,
+        "grant_issue",
+        grant_act("fp:b", 2, Some(2)),
+    );
+    append(
+        &node,
+        &mut log,
+        30,
+        "grant_withdraw",
+        grant_act("fp:a", 2, None),
+    );
+    trim_at(&node, &mut log, 100, 1_000, 5_000);
+    assert_eq!(found(&log, 1), None);
+    assert!(found(&log, 2).is_some());
+    let checkpoint = super::store::newest_checkpoint(log.entries()).expect("a checkpoint");
+    assert_eq!(checkpoint.retained.len(), 1);
+    assert_eq!(checkpoint.retained[0].key, "fp:b");
+}
+
+#[test]
+fn a_checkpoint_in_an_old_form_is_refused_with_a_typed_code() {
+    let node = node();
+    let mut log = node.open(10);
+    append(&node, &mut log, 10, "policy_change", act(1, None, 1));
+    append(
+        &node,
+        &mut log,
+        20,
+        CHECKPOINT_KIND,
+        Body {
+            actor: identity(0),
+            subject: None,
+            act: serde_json::json!({
+                "trimmed_through": 0, "trimmed_hash": GENESIS_PREV, "trimmed_count": 0,
+                "trimmed_from_time": 0, "trimmed_to_time": 0, "envelope_window_secs": 1
+            }),
+            before: None,
+            after: None,
+        },
+    );
+    drop(log);
+    let error = AuthorityLog::open(&node.root, &node.lock, &node.key, &RETENTION, 30)
+        .map(|_| ())
+        .unwrap_err();
+    match error.downcast_ref::<LogError>() {
+        Some(LogError::CheckpointOldForm { .. }) => {}
+        other => panic!("expected the old-form code, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_topped_up_grant_stays_findable_through_both_trims() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    append(
+        &node,
+        &mut log,
+        20,
+        crate::act_applier::TOP_UP_KIND,
+        Body {
+            act: serde_json::json!({"files": [{
+                "file": ".ryeos/node/auth/authorized_keys/a.toml",
+                "change": "put",
+                "before": digest(1),
+                "after": digest(2),
+            }]}),
+            ..grant_act("fp:a", 2, Some(2))
+        },
+    );
+    append(&node, &mut log, 6_000, "policy_change", act(1, None, 91));
+    trim_at(&node, &mut log, 100, 1_000, 7_000);
+    // The top-up's grant is the one in force; the genesis one is superseded.
+    assert_eq!(found(&log, 1), None);
+    assert!(found(&log, 2).is_some());
+}
+
+#[test]
+fn the_grants_directory_is_the_one_the_layout_builds_relative_to_an_app_root() {
+    let root = std::path::Path::new("/n");
+    let built = ryeos_engine::roots::RuntimeRoot::new(root.to_path_buf()).authorized_keys_dir();
+    let relative = super::grant_keep::grants_dir();
+    assert_eq!(root.join(&relative), built);
+    assert!(relative.is_relative());
+}
+
+#[test]
+fn a_rotation_ends_the_retired_grant_and_keeps_the_new_one_findable() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:old", 2, Some(1)),
+    );
+    let directory = super::grant_keep::grants_dir();
+    let file = |name: &str, change: &str, before: Option<u64>, after: Option<u64>| {
+        serde_json::json!({
+            "file": directory.join(format!("{name}.toml")),
+            "change": change,
+            "before": before.map(digest),
+            "after": after.map(digest),
+        })
+    };
+    // A rotation removes the old key's grant file and puts the new key's.
+    append(
+        &node,
+        &mut log,
+        20,
+        crate::act_applier::ROTATE_KIND,
+        Body {
+            actor: identity(1),
+            subject: Some(identity(2)),
+            act: serde_json::json!({
+                "retired": "fp:old",
+                "issued": "fp:new",
+                "files": [file("old", "remove", Some(1), None), file("new", "put", None, Some(2))],
+            }),
+            before: None,
+            after: Some(digest(2)),
+        },
+    );
+    append(&node, &mut log, 6_000, "policy_change", act(1, None, 91));
+    trim_at(&node, &mut log, 100, 1_000, 7_000);
+    assert_eq!(found(&log, 1), None);
+    assert!(found(&log, 2).is_some());
+}
+
+#[test]
+fn a_policy_generation_is_found_by_the_entry_whose_act_names_it() {
+    let node = node();
+    let mut log = node.open(10);
+    let change = |generation: &str| Body {
+        actor: identity(1),
+        subject: None,
+        act: serde_json::json!({"change": "offline", "generation": generation}),
+        before: None,
+        // The file a policy change writes is the policies tree, so its
+        // digest is not the generation's.
+        after: Some(digest(7)),
+    };
+    append(&node, &mut log, 10, "policy_change", change("sha256:g1"));
+    append(&node, &mut log, 20, "policy_change", change("sha256:g2"));
+    let first = log.policy_position("sha256:g1").expect("g1 is written");
+    let second = log.policy_position("sha256:g2").expect("g2 is written");
+    assert!(first.0 < second.0);
+    assert_eq!(first.1, log.entries()[0].envelope.hash().unwrap());
+    // A generation no entry wrote has no position.
+    assert_eq!(log.policy_position("sha256:init"), None);
 }

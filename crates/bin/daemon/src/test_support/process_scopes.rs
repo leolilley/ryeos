@@ -194,6 +194,18 @@ pub fn tempdir() -> Result<tempfile::TempDir> {
     Ok(directory)
 }
 
+/// Hand a tree the test filled in after creating it (a project with planted
+/// items) to the node account, so the node can write beside what the test
+/// wrote. [`tempdir`] hands over only the empty directory. Nothing without the
+/// real mode.
+pub fn hand_over(path: &Path) -> Result<()> {
+    if required() {
+        let (uid, gid) = account()?;
+        chown_tree(&[path.to_path_buf()], uid, gid)?;
+    }
+    Ok(())
+}
+
 /// Provision the delegation and protected binding for the node at
 /// `state_path` and make `owned` (every tree the node reads or writes) belong
 /// to the node account. Called once, before the first start.

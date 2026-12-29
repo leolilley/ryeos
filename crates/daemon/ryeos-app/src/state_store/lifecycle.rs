@@ -214,7 +214,7 @@ pub(super) fn ensure_current_external_content_bindings(state: &StateDb) -> Resul
     let current_epoch = ryeos_state::objects::EXTERNAL_CONTENT_BINDING_SCHEMA_EPOCH;
     if epoch != Some(current_epoch) {
         bail!(
-            "external-content binding epoch is {}, expected {current_epoch}; stop the daemon and run `ryeos node reset external-content-bindings --dry-run`, then `ryeos node reset external-content-bindings --confirm`",
+            "external-content binding epoch is {}, expected {current_epoch}; stop the daemon and run `ryeos node reset external-content-bindings --dry-run`, then `ryeos node reset external-content-bindings --confirm`, then bind each consumer again",
             epoch.map_or_else(|| "absent".to_owned(), |value| value.to_string())
         );
     }

@@ -56,6 +56,12 @@ pub async fn handle(
                 ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
         })
         .map_err(|error| HandlerError::Internal(error.to_string()))?;
+    ryeos_directive_definition::require_reviewed_field(
+        &req.provider_id,
+        &effective.source.path.display().to_string(),
+        &effective.composed_value,
+    )
+    .map_err(HandlerError::Internal)?;
     let provider: ryeos_directive_definition::ProviderConfig =
         serde_json::from_value(effective.composed_value)
             .map_err(|error| HandlerError::Internal(error.to_string()))?;

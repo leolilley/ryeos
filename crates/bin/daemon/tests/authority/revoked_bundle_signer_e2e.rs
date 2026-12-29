@@ -95,7 +95,10 @@ fn plant_second_publisher_bundle(
         std::fs::write(path, sign(body))?;
     }
     std::fs::write(root.join(".ryeos/manifest.yaml"), sign(&manifest))?;
-    register_presigned_fixture_bundle(state_path, BUNDLE, &root, fixture)
+    register_presigned_fixture_bundle(state_path, BUNDLE, &root, fixture)?;
+    // The node serves the keyless route only once its limits are named.
+    common::public_routes::name_planted_keyless_routes(state_path, &fixture.node)?;
+    Ok(())
 }
 
 async fn get_signed(h: &DaemonHarness, path: &str) -> (u16, Value) {
@@ -147,7 +150,11 @@ async fn sign_operation(h: &DaemonHarness, operation: &str, arguments: Value) ->
             limits: ryeos_node::offline_operation::limits::from_report(&report)
                 .expect("the node records offline limits"),
             lifetime_minutes: None,
-            remote: None,
+            grant: ryeos_node::offline_operation::sign::signer_authority(
+                &report,
+                report["signer"]["fingerprint"].as_str().expect("signer"),
+            )
+            .expect("the signing key holds a grant on the node"),
         },
         &key,
     )

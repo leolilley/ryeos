@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T00:50:32Z:d71a011760150b4a5c5c1802e7599aba3e808669b8799b24ab924d74e789aa20:ed25519.JHk86rq8P7Di90zuWrt6MqOhZ61iDvsdjt9RWwVu7U6IrJuzvVl/OPpv9KX7SDKgKAx3uROaRwUvtibsTnkyAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, reset, authorization]
+description: "Discard grants and recreate the local operator authorization"
+help:
+  usage: "ryeos node reset authorization --confirm [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node reset authorization"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --confirm
+      summary: "Required acknowledgement that every existing authorization is discarded"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_reset_authorization
+  resolve: package
+  availability: any

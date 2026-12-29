@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-23T02:23:54Z:5a0926b5e63d4dbf77d6060310587f77b3954b9c7a3b343d6894f8a37fdcd6f8:ed25519.3xVrNoleeNv870oDmt1+Q0277IGK8UAMR9xnaw45GDH3Ec78o5CzfMV2AhwDv2RgEYAc8kj68elOUNkFONaYAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The role a person keeps from the end of a grant until its data period ends:
+# they read their own part of the authority log and nothing else. The acts to
+# export and to erase their own data are added here by the rows that build
+# them. A leaver role names no leaver role of its own, so the roles never
+# chain. An owner may replace this list.
+capabilities:
+  - name: ryeos.execute.service.authority-log/read
+    scope: own
+expiry_required: false
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: none

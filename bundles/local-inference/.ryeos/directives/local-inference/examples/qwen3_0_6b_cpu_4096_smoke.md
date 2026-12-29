@@ -1,6 +1,6 @@
-<!-- ryeos:signed:2026-12-18T16:24:56Z:574de0e5808ff7e39a64816b53627165fd38d223716ff6f709b2944e7b510026:ed25519.iS2yPlQETJIk74HrCJOsijNUWLCzU31QHdnlULIA+9A01r7pI/OGVxvzBZZPfLNdyzu90/d5LEeg0McOL5+mBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-24T08:58:33Z:7e5770da3f4440a8f8dfe97eaa3c03787674cf43300c7b2f44fd3b2373e3455a:ed25519.d/Z2d4XWFvBK4+thpiLfCmww4SF2TFtrhWzYS6EPxDp7gwy0xu+57/ny1y8xbBML0oNZo5BBTih5WNsefAlIAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
-description: "Acceptance probe for the exact Qwen3 0.6B CPU / nproc 4096 profile."
+description: "Acceptance probe for the exact Qwen3 0.6B CPU / nproc 4096 profile. This is a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model."
 version: "1.0.0"
 model:
   provider: qwen3-0.6b-cpu-4096

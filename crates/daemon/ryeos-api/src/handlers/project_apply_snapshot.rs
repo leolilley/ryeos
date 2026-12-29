@@ -306,7 +306,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         &ctx,
         Path::new(&req.project_path),
     )?;
-    let project_path = admitted.canonical;
+    let (project_path, project_directory) = admitted.into_parts();
     let canonical_project_path = project_path
         .to_str()
         .ok_or_else(|| {
@@ -317,7 +317,6 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             )
         })?
         .to_owned();
-    let project_directory = admitted.directory;
     project_directory.ensure_path_binding()?;
     let project_hash = ryeos_state::refs::deployed_project_key(&canonical_project_path);
     let apply_lock = project_apply_lock(&project_hash);
@@ -383,7 +382,8 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             req.project_name,
             declared.map_or_else(|| "no name".to_owned(), |name| name.to_string()))).into());
     }
-    ryeos_state::project_sync::validate_project_tree_paths(&tree, &policy, &state.sync_include)?;
+    ryeos_state::project_sync::validate_project_tree_paths(&tree, &policy, &state.sync_include)
+        .map_err(crate::handlers::sync_table::typed_sync_table_refusal)?;
     ryeos_state::project_sync::validate_project_tree_against_target_ignore(
         &tree,
         &target_ignore.matcher,
@@ -1562,6 +1562,7 @@ fn create_apply_job(state: &AppState, operation: &ApplyOperation) -> Result<Sync
     }
     let job = state.state_store.with_state_db(|db| {
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: operation.job_id.clone(),
             operation_type: APPLY_OPERATION_TYPE.to_owned(),
             operation: serde_json::to_value(operation)?,
@@ -2982,6 +2983,7 @@ mod tests {
         let third_job_id = third_operation.job_id.clone();
         let insert_running_job = |operation: &ApplyOperation| {
             let job = ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: operation.job_id.clone(),
                 operation_type: APPLY_OPERATION_TYPE.to_owned(),
                 operation: serde_json::to_value(operation).unwrap(),
@@ -4453,6 +4455,7 @@ schedules:
             "00000000-0000-4000-8000-0000000000aa",
         );
         let job = ryeos_state::NewSyncJob {
+            project_identity: None,
             job_id: operation.job_id.clone(),
             operation_type: APPLY_OPERATION_TYPE.to_owned(),
             operation: serde_json::to_value(&operation).unwrap(),
@@ -4567,6 +4570,7 @@ schedules:
 
     fn insert_planned_job(state: &AppState, operation: &Value, job_id: &str, roots: Vec<String>) {
         let job = ryeos_state::NewSyncJob {
+            project_identity: None,
             job_id: job_id.to_owned(),
             operation_type: APPLY_OPERATION_TYPE.to_owned(),
             operation: operation.clone(),

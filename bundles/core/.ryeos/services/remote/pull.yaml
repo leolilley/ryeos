@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:49Z:7887821179b7d143917ea1f07d3c2005bcf5d901baa384ea34d320fdd2bf9daa:ed25519.tC+zcBLX4mzD8nQwx2srZIYpbQJwD/uZP7hmK6C3VZEZ2cebUZp3hpc7CVTX5KTrBYMA4AASUQ+7GUCQOpJtAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:9674ef16b6d4da85d519e50eee1f0bbd346e94308649ca5c67fba509e0d66df3:ed25519.uPU8Z7wkkjegWyAeQNIhc3yQAH8c+llKznZ8ig0a4bnsSZu4cZElvshOCLmje/vh8ySZW+iyoggXmEMRese7Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.pull
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/pull"]
 schema:
   remote: string?

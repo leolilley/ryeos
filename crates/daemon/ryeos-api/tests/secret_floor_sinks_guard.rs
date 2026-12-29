@@ -50,6 +50,10 @@ const SERVES_NOTHING_THE_FLOOR_COULD_MATCH: &[(&str, &str)] = &[
         "invokes only the self-enrol and renew services for a key that holds no grant; their answer is the scopes and expiry of the grant the node has just written for that key, never stored run output",
     ),
     (
+        "crates/daemon/ryeos-api/src/routes/response_modes/cors_policy.rs",
+        "answers a browser's pre-request and sets the allow-origin and Vary headers from the node policy; reads no record and serves no run output",
+    ),
+    (
         "crates/daemon/ryeos-api/src/routes/response_modes/frame_policy.rs",
         "sets the frame-ancestors directive and X-Frame-Options on a response header map; reads the node policy and serves no record or run output",
     ),

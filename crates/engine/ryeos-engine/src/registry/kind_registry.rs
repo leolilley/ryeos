@@ -4977,11 +4977,26 @@ fn parse_thread_profile(
         });
     }
 
-    serde_yaml::from_value::<ThreadProfileDecl>(tp_value.clone())
-        .map(Some)
-        .map_err(|e| EngineError::SchemaLoaderError {
+    let declared = serde_yaml::from_value::<ThreadProfileDecl>(tp_value.clone()).map_err(|e| {
+        EngineError::SchemaLoaderError {
             reason: format!("{display}: invalid `execution.thread_profile`: {e}"),
-        })
+        }
+    })?;
+    // A kind whose acts come from each item has no kind-level interrupt or
+    // follow-up fact; a stale key would keep looking authoritative.
+    if declared.acts_from_item {
+        for key in ["supports_interrupt", "supports_operator_followup"] {
+            if tp_value.get(key).is_some() {
+                return Err(EngineError::SchemaLoaderError {
+                    reason: format!(
+                        "{display}: thread_profile_stale_act_key: `{key}` is declared beside \
+                         `acts_from_item: true`; the acts come from each item, so the key is refused"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(Some(declared))
 }
 
 fn validate_method_runtime_config_requirements(
@@ -6486,6 +6501,73 @@ execution:
             err.to_string().contains("thread_profile") && err.to_string().contains("mapping"),
             "expected mapping-only thread_profile rejection, got: {err}"
         );
+    }
+
+    #[test]
+    fn a_kind_reading_its_acts_from_the_item_refuses_a_stale_supports_interrupt() {
+        let yaml = "\
+launch_trust:
+  allowed_spaces: [bundle, project]
+  allowed_trust: [trusted_bundle, trusted_project]
+execution:
+  thread_profile:
+    name: worker_run
+    root_executable: true
+    supports_continuation: true
+    supports_interrupt: false
+    acts_from_item: true
+  delegate:
+    via: runtime_registry
+";
+        let err = parse_exec(yaml).unwrap_err();
+        assert!(
+            err.to_string().contains("thread_profile_stale_act_key")
+                && err.to_string().contains("supports_interrupt"),
+            "expected the stale key to be refused, got: {err}"
+        );
+    }
+
+    #[test]
+    fn a_kind_reading_its_acts_from_the_item_refuses_a_stale_supports_operator_followup() {
+        let yaml = "\
+launch_trust:
+  allowed_spaces: [bundle, project]
+  allowed_trust: [trusted_bundle, trusted_project]
+execution:
+  thread_profile:
+    name: worker_run
+    root_executable: true
+    supports_continuation: true
+    supports_operator_followup: false
+    acts_from_item: true
+  delegate:
+    via: runtime_registry
+";
+        let err = parse_exec(yaml).unwrap_err();
+        assert!(
+            err.to_string().contains("thread_profile_stale_act_key")
+                && err.to_string().contains("supports_operator_followup"),
+            "expected the stale key to be refused, got: {err}"
+        );
+    }
+
+    #[test]
+    fn a_kind_reading_its_acts_from_the_item_loads_without_the_two_keys() {
+        let yaml = "\
+launch_trust:
+  allowed_spaces: [bundle, project]
+  allowed_trust: [trusted_bundle, trusted_project]
+execution:
+  thread_profile:
+    name: worker_run
+    root_executable: true
+    supports_continuation: true
+    acts_from_item: true
+  delegate:
+    via: runtime_registry
+";
+        let tp = parse_exec(yaml).unwrap().unwrap().thread_profile.unwrap();
+        assert!(tp.acts_from_item);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:17Z:7ff6fa1a56d9c976e75736224f421e80157c932ec2cc6eafd3ab8db971bdeb56:ed25519.GYHbH9Re6/P8B9H7yeelSndqsrvxj93bsSfy93uBnvMnoVZLfnJDwhuNQ7qSO0W0BdcccTDEgsHe73ucfAyiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T06:34:28Z:8a374197e2fa487ed1ecde25db1ccdd94fe10670eb3f8757aad0848d3f78ecb7:ed25519.WgfHTtMzJB7GN9NKDzzoV8OEKClN5nqTH3MIlCrY+ya5ywXIs2p86ict+5b79+1hBsRzWUmBwqKjJ7dOyrJWAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Initialise a throwaway node from a worktree's bundles and check it admits them.
 
 External development host tool; it grants no RyeOS authority and spends
@@ -58,7 +58,7 @@ def free_port() -> int:
 
 def init_command(ryeos: Path, app_root: Path, source: Path, profile: str, host_class: str,
                  trust_file: Path, port: int, socket_path: Path) -> list[str]:
-    return [str(ryeos), "init", "--json", "--app-root", str(app_root), "--source", str(source),
+    return [str(ryeos), "init", "--json", "--confirm-plan", "--app-root", str(app_root), "--source", str(source),
             "--node-profile", profile, "--host-class", host_class, "--trust-file", str(trust_file),
             "--bind", f"127.0.0.1:{port}", "--uds-path", str(socket_path),
             "--substrate-image-digest", native_substrate(ryeos), "--substrate-protocol", "1"]

@@ -149,7 +149,11 @@ async fn sign_apply(
             limits: ryeos_node::offline_operation::limits::from_report(&report)
                 .expect("the node records offline limits"),
             lifetime_minutes: None,
-            remote: None,
+            grant: ryeos_node::offline_operation::sign::signer_authority(
+                &report,
+                report["signer"]["fingerprint"].as_str().expect("signer"),
+            )
+            .expect("the signing key holds a grant on the node"),
         },
         key,
     )
@@ -259,11 +263,18 @@ async fn publish_bundle(
         &lillux::time::iso8601_from_unix_secs(now),
         read_bound,
     );
-    let signature = record.sign_operator(&fixture.user).expect("sign");
+    let signature = record.sign_as_owner(&fixture.user).expect("sign");
     let (status, published) = service(
         a,
         "service:publication/publish",
-        json!({ "record": record, "signature": signature }),
+        json!({
+            "record": record,
+            "signature": signature,
+            "signer": format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&fixture.user.public_key())
+            ),
+        }),
     )
     .await;
     assert_eq!(status, 200, "{bundle}: {published:#}");
@@ -485,7 +496,7 @@ const LANE_REFUSALS: &[(&str, &[&str], LaneFiles, &str)] = &[
         &["service"],
         &[(
             ".ryeos/services/lane/demo.yaml",
-            b"kind: service\nendpoint: lane.demo\nowner: {none: true}\nissues_authority: false\navailability: local\nlocal_execute: tool:lane/demo\nrequired_caps: []\ndescription: \"a service item\"\ndisclosure: {}\n",
+            b"kind: service\nendpoint: lane.demo\nowner: {none: true}\nissues_authority: false\nrequires_fresh_act: false\navailability: local\nlocal_execute: tool:lane/demo\nrequired_caps: []\ndescription: \"a service item\"\ndisclosure: {}\n",
         )],
         "publication_lane_kind_refused",
     ),
@@ -821,8 +832,8 @@ async fn a_stage_whose_record_names_another_publication_than_its_evidence_is_ref
             schema: ryeos_node_runtime::node_policy::sections::bundle_staging::CURRENT_SCHEMA,
             max_node_bytes: 2 * 1024 * 1024 * 1024,
             max_node_stages: 64,
-            max_key_bytes: 512 * 1024 * 1024,
-            max_key_stages: 16,
+            max_owner_bytes: 512 * 1024 * 1024,
+            max_owner_stages: 16,
         },
     );
     area.commit(temp, record, &evidence, &caps, node.signing_key())

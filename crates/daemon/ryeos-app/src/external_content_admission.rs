@@ -212,10 +212,10 @@ fn require_admission_binding(
     manifest_hash: &str,
     consumer: &ryeos_state::objects::ExternalContentConsumerAuthority,
 ) -> anyhow::Result<ryeos_state::objects::ExternalContentBinding> {
-    crate::operator_external_content::require_active_binding(state, cas, manifest_hash, consumer)
-        .map_err(|error| {
+    crate::external_content::require_active_binding(state, cas, manifest_hash, consumer).map_err(
+        |error| {
             if error
-                .downcast_ref::<crate::operator_external_content::BindingNotActive>()
+                .downcast_ref::<crate::external_content::BindingNotActive>()
                 .is_some()
             {
                 return ExternalContentBindingUnavailable {
@@ -226,7 +226,8 @@ fn require_admission_binding(
                 .into();
             }
             error
-        })
+        },
+    )
 }
 
 /// The consumer named in refusals: its item ref, or the project identity of a
@@ -728,7 +729,8 @@ fn launch_capture_budget(state: &AppState) -> anyhow::Result<LaunchCaptureBudget
     .naming_bound_fields(
         Some("content_tier.max_file_bytes"),
         Some("content_tier.max_total_bytes"),
-    ))
+    )
+    .bounding_manifest(tier.max_manifest_bytes as u64))
 }
 
 /// Check storage-tier grants without changing the exact consumer binding.
@@ -948,7 +950,7 @@ fn preview_retained_external_content(
             declaration.id
         ),
     }
-    let binding = crate::operator_external_content::active_binding_from_store(
+    let binding = crate::external_content::active_binding_from_store(
         &state.state_store,
         &cas,
         digest,
@@ -958,7 +960,7 @@ fn preview_retained_external_content(
     drop(guard);
     match binding {
         Some((binding_digest, binding)) => {
-            crate::operator_external_content::require_current_binding_authorizer(state, &binding)?;
+            crate::external_content::require_current_binding_authorizer(state, &binding)?;
             Ok((Some(digest.to_owned()), Some(binding_digest), "ready", true))
         }
         None => Ok((Some(digest.to_owned()), None, "missing_binding", false)),

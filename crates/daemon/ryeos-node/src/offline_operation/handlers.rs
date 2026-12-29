@@ -386,8 +386,9 @@ pub struct AuthorizeClientArguments {
     /// stopped while the operation applies, which that change requires.
     #[serde(default)]
     pub allow_semantic_conversion: bool,
-    /// Requested grant lifetime in seconds. Absent: the class maximum of the
-    /// node's signed authorization policy. Above that maximum: refused.
+    /// The grant's lifetime in seconds. A stopped node reads no role, so the
+    /// request states it: absent or zero is refused, and a lifetime that ends
+    /// after the signer's own grant is refused.
     #[serde(default)]
     pub lifetime_secs: Option<u64>,
 }
@@ -1075,6 +1076,9 @@ fn plan_policy_apply(
     if section == ryeos_node_runtime::node_policy::sections::host_access::SECTION_NAME {
         check_host_access_signers(app_root, &trust_store, &body)?;
     }
+    if section == ryeos_node_runtime::node_policy::sections::caller_roles::SECTION_NAME {
+        crate::init::genesis::require_caller_roles_body_installed(app_root, &body)?;
+    }
     // Every member but this section's must be the file the authority log's
     // head records (the files on disk, before the log records any) and keep
     // its signature; this section's own file is replaced whole.
@@ -1758,6 +1762,7 @@ pub(crate) fn reset_execution_history_for_test(
         host: &BareHost,
         node: &node,
         arrived_local: false,
+        receipt: None,
     })
 }
 
@@ -1818,10 +1823,22 @@ pub(super) fn reset_external_content_bindings(ctx: &HandlerContext<'_>) -> Resul
     }))
 }
 
+pub(super) fn reset_bundle_events(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let _: EmptyArguments = ctx.arguments()?;
+    let config = config(ctx)?;
+    let reset = ryeos_app::offline_native::reset_bundle_events(&config, ctx.state_lock, false)
+        .context("reset bundle events through the offline native host")?;
+    Ok(json!({
+        "heads": reset.heads,
+        "unrecognised": reset.unrecognised,
+        "native_connections": reset.facts.tickets_issued,
+    }))
+}
+
 pub(super) fn purge_quarantined_large_objects(ctx: &HandlerContext<'_>) -> Result<Value> {
     let _: EmptyArguments = ctx.arguments()?;
     let config = config(ctx)?;
-    let purged = ryeos_app::operator_external_content::purge_quarantined_large_objects(
+    let purged = ryeos_app::external_content::purge_quarantined_large_objects(
         &config,
         ctx.state_lock,
         false,
@@ -1831,6 +1848,24 @@ pub(super) fn purge_quarantined_large_objects(ctx: &HandlerContext<'_>) -> Resul
 }
 
 // ── Grants, remotes and bundles ──────────────────────────────────────────
+
+/// The expiry of a grant issued on a stopped node: the lifetime the request
+/// states, ending no later than the signer's own grant. No role is read.
+fn signer_bound_expiry(
+    ctx: &HandlerContext<'_>,
+    stated_secs: Option<u64>,
+    now: u64,
+) -> Result<ryeos_node_runtime::identity::GrantExpiry> {
+    let signer = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &ctx.request.signer_fingerprint,
+        &super::envelope::authorized_keys_dir(ctx.app_root),
+        ctx.node,
+    )
+    .context("read the signer's grant")?
+    .context("the signer's grant is not on this node")?;
+    ryeos_node_runtime::issued_grant_lifetime::expiry_stated(stated_secs, signer.expires_at, now)
+        .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))
+}
 
 pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: AuthorizeClientArguments = ctx.arguments()?;
@@ -1846,21 +1881,6 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
         "grant_is_operator: the configured operator's grant is managed by `ryeos init` and \
          `ryeos node reset authorization`; it cannot be written through node.authorize-client"
     );
-    let class = match arguments.class {
-        GrantClass::RemoteNode => {
-            ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
-        }
-        GrantClass::RemotePrincipal => {
-            ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemotePrincipal
-        }
-    };
-    // The grant's lifetime is bounded by the node's signed policy; the
-    // request's signer and digest are the evidence of who asked.
-    let policy =
-        ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::load_offline(
-            ctx.app_root,
-            ctx.node,
-        )?;
     // Read once: it dates the grant's signed `created_at` and its expiry.
     let issued_at = lillux::time::unix_secs_now();
     // The signer passes the grant on from what it holds; the grant is held by
@@ -1868,9 +1888,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     let terms = ryeos_node_runtime::identity::GrantTerms {
-        expires_at: policy
-            .expiry_for(class, arguments.lifetime_secs, issued_at)
-            .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))?,
+        expires_at: signer_bound_expiry(ctx, arguments.lifetime_secs, issued_at)?,
         authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
             &ctx.request.signer_fingerprint,
             Some(ctx.request_digest.to_owned()),
@@ -1939,7 +1957,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     super::act::apply(
         ctx,
         ryeos_node_runtime::act_applier::Act {
-            kind: "grant_issue".to_owned(),
+            kind: ryeos_node_runtime::act_applier::GRANT_ISSUE_KIND.to_owned(),
             actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
             subject: Some(subject_identity),
             act: json!({
@@ -1990,10 +2008,20 @@ pub struct ProjectRegistrationArguments {
     /// the node key or of the authoring key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// Only for `node.project.move`: the absolute path the checkout
+    /// registered at `path` now lives at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 impl ProjectRegistrationArguments {
     pub fn validate(&self) -> Result<()> {
+        if let Some(to) = &self.to {
+            ensure!(
+                Path::new(to).is_absolute() && to.len() <= 4096 && !to.contains(['\0', '\n', '\r']),
+                "the new project path must be an absolute path"
+            );
+        }
         ensure!(
             Path::new(&self.path).is_absolute()
                 && self.path.len() <= 4096
@@ -2058,6 +2086,7 @@ fn registration_owner(
 pub(super) fn project_register(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: ProjectRegistrationArguments = ctx.arguments()?;
     arguments.validate()?;
+    ensure!(arguments.to.is_none(), "only a move names a new path");
     let owner = registration_owner(ctx, arguments.owner.as_deref())?;
     let (path, declared) =
         crate::project_registry::inspect_checkout(ctx.app_root, Path::new(&arguments.path))?;
@@ -2092,6 +2121,7 @@ pub(super) fn project_register(ctx: &HandlerContext<'_>) -> Result<Value> {
 pub(super) fn project_unregister(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: ProjectRegistrationArguments = ctx.arguments()?;
     arguments.validate()?;
+    ensure!(arguments.to.is_none(), "only a move names a new path");
     let owner = registration_owner(ctx, arguments.owner.as_deref())?;
     // A checkout that was deleted can still be unregistered: the path is then
     // taken as given, and the name must be stated.
@@ -2115,6 +2145,53 @@ pub(super) fn project_unregister(ctx: &HandlerContext<'_>) -> Result<Value> {
             node: ctx.node,
             request_digest: ctx.request_digest,
             path: &path,
+            identity: &identity,
+        })?;
+    Ok(serde_json::to_value(outcome)?)
+}
+
+/// `node.project.move`: the checkout registered at `path` now lives at `to`.
+/// The registration keeps the checkout's id, so what is keyed by it stays in
+/// place. The old path is taken as given (the folder is already gone); the
+/// new one must be a checkout declaring the registered name.
+pub(super) fn project_move(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: ProjectRegistrationArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let to = arguments
+        .to
+        .as_deref()
+        .context("project_move_target_required: state the new path with `to`")?;
+    let owner = registration_owner(ctx, arguments.owner.as_deref())?;
+    let (to, declared) = crate::project_registry::inspect_checkout(ctx.app_root, Path::new(to))?;
+    let declared = declared.with_context(|| {
+        format!(
+            "project_manifest_missing: {} has no {}; a registered checkout's name is the `name:` of its manifest",
+            to.display(),
+            ryeos_state::project_identity::PROJECT_DECLARATION_PATH
+        )
+    })?;
+    let name = match &arguments.name {
+        Some(name) => ryeos_state::project_identity::ProjectName::new(name.as_str())?,
+        None => declared.clone(),
+    };
+    ensure!(
+        name == declared,
+        "project_name_mismatch: {} declares `{declared}`, not `{name}`",
+        to.display()
+    );
+    let from =
+        match crate::project_registry::inspect_checkout(ctx.app_root, Path::new(&arguments.path)) {
+            Ok((from, _)) => from,
+            Err(_) => PathBuf::from(&arguments.path),
+        };
+    let identity = ryeos_state::project_identity::ProjectIdentity::new(owner, name);
+    let outcome =
+        crate::project_registry::move_checkout(&crate::project_registry::RegistrationMove {
+            app_root: ctx.app_root,
+            node: ctx.node,
+            request_digest: ctx.request_digest,
+            from: &from,
+            to: &to,
             identity: &identity,
         })?;
     Ok(serde_json::to_value(outcome)?)
@@ -2406,14 +2483,18 @@ pub(super) fn bundle_replace(ctx: &HandlerContext<'_>) -> Result<Value> {
         }
     };
     let before = registration_digest()?;
-    let mut result = ctx.host.replace_bundle(super::host::BundleReplace {
-        app_root: ctx.app_root,
-        state_lock: ctx.state_lock,
-        node: ctx.node,
-        name: &arguments.name,
-        archive: ctx.inputs.require("archive")?,
-        preserve_runtime_artifacts: arguments.preserve_runtime_artifacts,
-    })?;
+    let installer = super::bundle_admission::OfflineInstaller::of(ctx)?;
+    let mut result = {
+        ctx.host.replace_bundle(super::host::BundleReplace {
+            app_root: ctx.app_root,
+            state_lock: ctx.state_lock,
+            node: ctx.node,
+            name: &arguments.name,
+            archive: ctx.inputs.require("archive")?,
+            preserve_runtime_artifacts: arguments.preserve_runtime_artifacts,
+            admission: installer.admission(),
+        })?
+    };
     // The registration digests before and after, so a receipt reader sees
     // what was replaced without re-deriving it.
     let after = registration_digest()?;
@@ -2763,9 +2844,7 @@ pub(super) fn bundle_state_remove_prepare(ctx: &HandlerContext<'_>) -> Result<Pr
         &arguments.bundle_id,
         arguments.namespace.as_deref(),
     )?;
-    Ok(Prepared {
-        discarded_grant_digests: vec![digest],
-    })
+    Ok(Prepared::discarding(vec![digest]))
 }
 
 pub(super) fn bundle_state_remove_effect(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -2822,9 +2901,7 @@ pub(super) fn authorization_reset_prepare(ctx: &HandlerContext<'_>) -> Result<Pr
     }
     // The operator must be known before the receipt promises the swap.
     operator_public(ctx)?;
-    Ok(Prepared {
-        discarded_grant_digests: digests,
-    })
+    Ok(Prepared::discarding(digests))
 }
 
 pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -3023,12 +3100,11 @@ pub(super) fn authorization_revoke_prepare(ctx: &HandlerContext<'_>) -> Result<P
             anyhow::bail!("{}: {error}", error.code());
         }
     }
-    Ok(Prepared {
-        discarded_grant_digests: plan
-            .into_iter()
+    Ok(Prepared::discarding(
+        plan.into_iter()
             .filter_map(|step| step.grant_digest)
             .collect(),
-    })
+    ))
 }
 
 pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -3083,7 +3159,7 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
         }
         let receipt = &withdrawal.receipt;
         acts.push(ryeos_node_runtime::act_applier::Act {
-            kind: "grant_withdraw".to_owned(),
+            kind: ryeos_node_runtime::act_applier::GRANT_WITHDRAW_KIND.to_owned(),
             actor: actor.clone(),
             subject: super::act::identity_of(ctx, &receipt.fingerprint).ok(),
             act: json!({
@@ -3283,6 +3359,7 @@ managed_activation:
                 host: &BareHost,
                 node: &node,
                 arrived_local: false,
+                receipt: None,
             })
         };
         // A node whose bindings already match its bundles: the effect and its
@@ -3367,6 +3444,7 @@ managed_activation:
             host: &BareHost,
             node: &node,
             arrived_local: false,
+            receipt: None,
         })
         .unwrap_err();
         assert!(
@@ -3377,6 +3455,65 @@ managed_activation:
             super::super::table::lookup("node.external-execution.snapshot-qualification-compose")
                 .unwrap();
         assert!(spec.slot("launch_shape").is_some_and(|slot| slot.required));
+    }
+
+    #[test]
+    fn a_caller_roles_apply_naming_a_role_the_node_lacks_is_refused_with_nothing_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        crate::init::run_init(&crate::InitOptions {
+            app_root: state.clone(),
+            bind: None,
+            uds_path: None,
+            source_dir: workspace_root().join("bundles"),
+            trust_files: vec![workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml")],
+            node_profile: Some("core".to_owned()),
+            host_class: Some("local".to_owned()),
+            substrate_identity: Some(
+                crate::SubstrateIdentity::new(
+                    format!("sha256:{}", "1".repeat(64)),
+                    1,
+                    Some("core".to_owned()),
+                    Some("local".to_owned()),
+                )
+                .unwrap(),
+            ),
+            replace_node_policy_generation: false,
+            policy_carry: Default::default(),
+            replace_substrate_identity: false,
+            confirm_substrate_identity_replacement: false,
+            invalidate_bindings: Vec::new(),
+            skip_preflight: true,
+        })
+        .expect("initial generation");
+        let policies = ryeos_node_runtime::node_policy::generation::policy_directory(&state);
+        let before = ryeos_node_runtime::act_applier::tree_digest(&policies).unwrap();
+        let body = |no_key: &str| {
+            format!(
+                "schema: 1\nno_key: {no_key}\nunknown_key:\n  token: null\n  listed: null\n  open: null\n"
+            )
+            .into_bytes()
+        };
+        // The core profile installs no UI, so the UI's no-key role is one this
+        // node lacks, as is a role no bundle ships.
+        for missing in ["no-key-ui", "no-such-role"] {
+            let refusal = format!(
+                "{:#}",
+                prospective_policy_apply_digest(&state, "caller_roles", &body(missing))
+                    .unwrap_err()
+            );
+            assert!(
+                refusal.contains("caller_role_unknown") && refusal.contains(missing),
+                "{refusal}"
+            );
+        }
+        prospective_policy_apply_digest(&state, "caller_roles", &body("no-key"))
+            .expect("a role the node installs is accepted");
+        assert_eq!(
+            ryeos_node_runtime::act_applier::tree_digest(&policies).unwrap(),
+            before,
+            "nothing is written"
+        );
     }
 
     #[test]
@@ -3393,7 +3530,9 @@ managed_activation:
             host_class: Some("local".to_owned()),
             substrate_identity: Some(
                 crate::SubstrateIdentity::new(
-                    format!("sha256:{}", "1".repeat(64)),
+                    lillux::Sha256Digest::from_bare_hex(&"1".repeat(64))
+                        .unwrap()
+                        .to_string(),
                     1,
                     Some("standard".to_owned()),
                     Some("local".to_owned()),
@@ -3447,6 +3586,7 @@ managed_activation:
             host: &BareHost,
             node: &node,
             arrived_local: true,
+            receipt: None,
         };
         let logged = || {
             ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, node.verifying_key())

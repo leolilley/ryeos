@@ -317,7 +317,7 @@ impl StandalonePublisherPolicy {
     ) -> anyhow::Result<Self> {
         section.validate()?;
         let catalog = section.require_catalog(namespace)?;
-        anyhow::ensure!(!catalog.frozen, "catalog is frozen");
+        catalog.ensure_not_frozen()?;
         let policy = Self {
             schema: "ryeos.standalone_bundle_publisher_policy.v2".into(),
             core_seed_qualification_policy: catalog.core_seed_qualification_policy.clone(),

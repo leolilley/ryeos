@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:39Z:a2eacab5c1b1b43e60f68bcd06a2f12c1fa9b552567e7ba6ea008365e2a9f30d:ed25519.znAl/xqH8o+F/jTG1uCDpoK72QSf/adgHQ3pzNl3KfDuxjIRoj9dzY39ga1U0twMaefaff9eEdAQnqmpsuZxCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T17:12:42Z:538a151187ef77e1478f9f88d8f8735f9a593197a2ab42f067007a209e6224f6:ed25519.OX18XI2PTXbM6YFpJg3KdTAv2bJvaTPXcCRdr876M0KR5xP5cyVyeQU2JX5KSx6dKyKRpxv+6ppwhiYAUadpDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/service"
 inventory_policy:
   admission:
@@ -62,6 +62,9 @@ composed_value_contract:
       type: single
       prim: sequence
       elements: { type: single, prim: string }
+    # True: the capability is met only by a grant entry that names it
+    # exactly; a wildcard entry never covers it.
+    exact_grant: { type: single, prim: boolean }
     description: { type: single, prim: string }
     record_thread: { type: single, prim: boolean }
     # Both are required of every service item. They are declared optional here
@@ -82,6 +85,19 @@ composed_value_contract:
       enum: [not_found, forbidden]
     # The loader requires `issues_authority` too and has no default for it.
     issues_authority: { type: single, prim: boolean }
+    # Required, no default (`service_requires_fresh_act_missing`,
+    # `service_requires_fresh_act_invalid`): `true` when the service may be
+    # reached only by the person's own act, never by a call from inside a run.
+    requires_fresh_act: { type: single, prim: boolean }
+    # Optional: capabilities request values add to `required_caps`, a list
+    # of clauses, one per request field. A value clause is `{request_field,
+    # applies, cases: [{value, adds}], other_value, absent}`; a present clause
+    # is `{request_field, applies, present: {adds, must_be_named}, absent}`
+    # and adds its capability whenever the field exists, whatever its value.
+    # The gate judges every clause in the same check. A malformed clause is
+    # refused, typed (`service_capability_clause_*`), by service admission
+    # and the startup catalog check; nothing in it is defaulted.
+    capability_by_value: { type: single, prim: sequence }
     result_retention:
       type: single
       prim: string
@@ -150,6 +166,13 @@ composed_value_contract:
     # integer. They are part of the signed definition, so no request raises
     # them; the executor hands them to the handler with its context.
     limits: { type: single, prim: mapping }
+    # For a service that labels the bytes it returns: the media type of each
+    # file extension (lower-case keys, no dot), and the type of every other
+    # name. Both are required of such a service and neither has a default in
+    # code (`service_media_types_missing`); the table is bounded by
+    # `limits.max_media_types`.
+    media_types: { type: single, prim: mapping }
+    default_media_type: { type: single, prim: string }
 metadata:
   rules:
     name:
@@ -167,6 +190,9 @@ metadata:
     required_caps:
       from: path_string_seq
       key: required_caps
+    exact_grant:
+      from: path_value
+      key: exact_grant
     description:
       from: path
       key: description
@@ -182,6 +208,12 @@ metadata:
     issues_authority:
       from: path_value
       key: issues_authority
+    requires_fresh_act:
+      from: path_value
+      key: requires_fresh_act
+    capability_by_value:
+      from: path_value
+      key: capability_by_value
     state_access:
       from: path
       key: state_access
@@ -203,3 +235,9 @@ metadata:
     limits:
       from: path_value
       key: limits
+    media_types:
+      from: path_value
+      key: media_types
+    default_media_type:
+      from: path
+      key: default_media_type

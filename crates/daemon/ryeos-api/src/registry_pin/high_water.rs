@@ -57,6 +57,80 @@ fn guard_for(path: &Path) -> Arc<Mutex<()>> {
         .clone()
 }
 
+/// Read the registry's high-water under its lock. A present file that cannot
+/// be read is refused and never reset.
+fn read_seen(path: &Path) -> Result<Option<HighWater>, RegistryError> {
+    let unreadable = |reason: String| RegistryError::HighWaterUnreadable {
+        path: path.to_path_buf(),
+        reason,
+    };
+    match lillux::read_optional_regular_file_bounded_no_follow(path, MAX_HIGH_WATER_BYTES)
+        .map_err(|error| unreadable(format!("{error:#}")))?
+    {
+        Some(bytes) => {
+            let seen: HighWater = serde_json::from_slice(&bytes)
+                .map_err(|error| unreadable(format!("not a high-water record: {error}")))?;
+            if !lillux::valid_hash(&seen.entries_digest) {
+                return Err(unreadable(
+                    "entries_digest is not a SHA-256 digest".to_owned(),
+                ));
+            }
+            Ok(Some(seen))
+        }
+        None => Ok(None),
+    }
+}
+
+/// The one comparison of an index with the high-water: a lower sequence is a
+/// rollback, the same sequence with another digest is equivocation, the same
+/// sequence and digest is unchanged, anything newer (or a first sight) is an
+/// advance. Admitting writes after it; checking does not.
+fn judge_against(
+    seen: Option<&HighWater>,
+    name: &str,
+    sequence: u64,
+    entries_digest: &str,
+) -> Result<Admission, RegistryError> {
+    let Some(seen) = seen else {
+        return Ok(Admission::Advanced);
+    };
+    if sequence < seen.sequence {
+        return Err(RegistryError::IndexRollback {
+            name: name.to_owned(),
+            served: sequence,
+            seen: seen.sequence,
+        });
+    }
+    if sequence == seen.sequence {
+        if entries_digest == seen.entries_digest {
+            return Ok(Admission::Unchanged);
+        }
+        return Err(RegistryError::IndexEquivocation {
+            name: name.to_owned(),
+            sequence,
+            seen_digest: seen.entries_digest.clone(),
+            served_digest: entries_digest.to_owned(),
+        });
+    }
+    Ok(Admission::Advanced)
+}
+
+/// What admitting an index would do, judged by the same comparison as
+/// [`admit_index`], with nothing written: `Advanced` says the index is newer
+/// than (or the first of) what this node has seen, and the high-water is
+/// unchanged. The same refusals as admitting.
+pub fn check_index(
+    app_root: &Path,
+    name: &str,
+    sequence: u64,
+    entries_digest: &str,
+) -> Result<Admission, RegistryError> {
+    let path = high_water_path(app_root, name)?;
+    let guard = guard_for(&path);
+    let _held = guard.lock().unwrap_or_else(|p| p.into_inner());
+    judge_against(read_seen(&path)?.as_ref(), name, sequence, entries_digest)
+}
+
 /// Compare an index's `sequence` and `entries_digest` with the registry's
 /// high-water and advance it. `.ryeos/state` must already exist.
 ///
@@ -73,45 +147,10 @@ pub fn admit_index(
     let path = high_water_path(app_root, name)?;
     let guard = guard_for(&path);
     let _held = guard.lock().unwrap_or_else(|p| p.into_inner());
-    let unreadable = |reason: String| RegistryError::HighWaterUnreadable {
-        path: path.clone(),
-        reason,
-    };
-    let seen =
-        match lillux::read_optional_regular_file_bounded_no_follow(&path, MAX_HIGH_WATER_BYTES)
-            .map_err(|error| unreadable(format!("{error:#}")))?
-        {
-            Some(bytes) => {
-                let seen: HighWater = serde_json::from_slice(&bytes)
-                    .map_err(|error| unreadable(format!("not a high-water record: {error}")))?;
-                if !lillux::valid_hash(&seen.entries_digest) {
-                    return Err(unreadable(
-                        "entries_digest is not a SHA-256 digest".to_owned(),
-                    ));
-                }
-                Some(seen)
-            }
-            None => None,
-        };
-    if let Some(seen) = &seen {
-        if sequence < seen.sequence {
-            return Err(RegistryError::IndexRollback {
-                name: name.to_owned(),
-                served: sequence,
-                seen: seen.sequence,
-            });
-        }
-        if sequence == seen.sequence {
-            if entries_digest == seen.entries_digest {
-                return Ok(Admission::Unchanged);
-            }
-            return Err(RegistryError::IndexEquivocation {
-                name: name.to_owned(),
-                sequence,
-                seen_digest: seen.entries_digest.clone(),
-                served_digest: entries_digest.to_owned(),
-            });
-        }
+    if judge_against(read_seen(&path)?.as_ref(), name, sequence, entries_digest)?
+        == Admission::Unchanged
+    {
+        return Ok(Admission::Unchanged);
     }
     let record = HighWater {
         sequence,

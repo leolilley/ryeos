@@ -77,7 +77,8 @@ pub async fn handle(
         &ctx,
         std::path::Path::new(&req.source),
     )?
-    .canonical;
+    .into_parts()
+    .0;
     let ai_dir = source.join(".ryeos");
     if !ai_dir.is_dir() {
         return Err(HandlerError::BadRequest(format!(
@@ -266,8 +267,17 @@ async fn run_entry(
                 return outcome;
             }
         };
+    // Each smoke entry is its own launch, so it admits the source itself and
+    // is built on the directory that admission opened.
+    let admitted = match ryeos_app::live_project_path::admit_handler_live_path(state, ctx, source) {
+        Ok(admitted) => admitted,
+        Err(error) => {
+            outcome.error = Some(format!("admit smoke execution project: {error:#}"));
+            return outcome;
+        }
+    };
     let provenance = match ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-        source.to_path_buf(),
+        admitted,
         state.engine.clone(),
         resolved_authority.project,
     ) {

@@ -119,7 +119,7 @@
     "version": 1,
     "projects": [
      {
-      "local_id": "prj_ryeos",
+      "project_key": "pid:v1:leolilley/ryeos/0123456789abcdef0123456789abcdef",
       "name": "ryeos",
       "root": "/home/fixture/ryeos-next",
       "added_at": "2026-11-12T07:03:00Z",

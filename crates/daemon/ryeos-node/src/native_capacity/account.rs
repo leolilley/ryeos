@@ -674,20 +674,19 @@ fn initialize_control_file(
     )
 }
 
-/// The operators whose signatures the capacity documents may carry: the
-/// operator that signed the issuance and every operator the node signer
-/// registry links to it by succession. The links are read from the node-signed
-/// key-event log, never from a capacity document. A revoked operator breaks
-/// the chain at its link: it and every operator after it are refused.
+/// The keys a capacity document is verified against: every key the node's
+/// signer registry records, whatever its status now, and the key that signed
+/// the issuance. A document was judged when it was made, so verifying it
+/// asks only which key signed it; a key retired by a rotation or revoked
+/// since still verifies what it signed.
 #[derive(Debug, Clone)]
 pub(crate) struct OperatorLineage {
     /// The node key that signs apply-time documents, and the node whose
     /// requests authorize them.
     node_key: PublicKey,
-    members: Vec<(String, PublicKey)>,
-    /// Operators the walk reached but may not trust, with the revoked link
-    /// that cut them off.
-    broken: Vec<(String, String)>,
+    /// The key that signed the issuance.
+    issuing: (String, PublicKey),
+    registry: Vec<(String, PublicKey)>,
 }
 
 impl OperatorLineage {
@@ -697,14 +696,23 @@ impl OperatorLineage {
         Ed25519SigningKey::from_seed(&[8; 32])
     }
 
+    /// The seal the node of [`Self::test_node_key`] puts on a document a key
+    /// signed, over `canonical`.
+    #[cfg(test)]
+    pub(crate) fn test_node_seal(canonical: &[u8]) -> Option<String> {
+        Some(crate::offline_operation::contract::encode_signature(
+            &Self::test_node_key().sign(canonical),
+        ))
+    }
+
     /// A lineage of one operator, the issuer, with no successors, on the
     /// node whose key is [`Self::test_node_key`].
     #[cfg(test)]
     pub(crate) fn single(fingerprint: &str, key: &PublicKey) -> Self {
         Self {
             node_key: Self::test_node_key().public_key(),
-            members: vec![(fingerprint.to_owned(), key.clone())],
-            broken: Vec::new(),
+            issuing: (fingerprint.to_owned(), key.clone()),
+            registry: vec![(fingerprint.to_owned(), key.clone())],
         }
     }
 
@@ -722,116 +730,53 @@ impl OperatorLineage {
         let view = crate::trust_registry::load_view(app_root)?;
         let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
             .context("load the pinned node key for capacity document verification")?;
-        Self::build(
-            &document.body.operator_fingerprint,
-            &view.records,
-            &view.chain,
-            node_key,
-        )
+        Self::build(&document.body.operator_fingerprint, &view.records, node_key)
     }
 
-    /// Walk the succession events from `issuing`.
+    /// The keys `records` hold, with `issuing`, the issuance's signer.
     pub(crate) fn build(
         issuing: &str,
         records: &[ryeos_engine::trust::SignerRecord],
-        chain: &[ryeos_engine::trust::TrustEvent],
         node_key: PublicKey,
     ) -> Result<Self> {
-        use ryeos_engine::trust::{SignerRole, SignerStatus};
-        let record = |fingerprint: &str| records.iter().find(|r| r.fingerprint == fingerprint);
-        let issuer = record(issuing)
-            .filter(|r| r.role == SignerRole::Operator)
-            .with_context(|| {
-                format!(
-                    "capacity_operator_chain_broken: the capacity issuance names operator \
-                     {issuing}, which is not an operator in this node's signer registry. The \
-                     account cannot be verified; restore the registry from a backup of the \
-                     node state"
+        let mut registry = Vec::with_capacity(records.len());
+        for record in records {
+            let key = record.verifying_key().map_err(|error| {
+                anyhow::anyhow!(
+                    "signer record {} has no usable key: {error}",
+                    record.fingerprint
                 )
             })?;
-        ensure!(
-            issuer.status != SignerStatus::Revoked,
-            "capacity_operator_chain_broken: the operator {issuing} that issued this node's \
-             capacity account is revoked, so nothing it signed verifies. Revocation is \
-             terminal; initialize a fresh app root"
-        );
-        let mut members = vec![(
-            issuing.to_owned(),
-            issuer.verifying_key().map_err(anyhow::Error::msg)?,
-        )];
-        let mut broken: Vec<(String, String)> = Vec::new();
-        // Each entry is an operator to expand and the revoked link above it.
-        let mut frontier: Vec<(String, Option<String>)> = vec![(issuing.to_owned(), None)];
-        // The succession graph is the one every consumer reads; the policy
-        // here is capacity's own: a revoked link cuts it and everything
-        // after it, because the question is whether signatures verify.
-        let graph = ryeos_engine::trust::SuccessionGraph::build(records, chain);
-        while let Some((current, cut_by)) = frontier.pop() {
-            for node in graph.successors(&current) {
-                let Some(successor) =
-                    record(&node.fingerprint).filter(|r| r.role == SignerRole::Operator)
-                else {
-                    continue;
-                };
-                if members.iter().any(|(f, _)| *f == successor.fingerprint)
-                    || broken.iter().any(|(f, _)| *f == successor.fingerprint)
-                {
-                    continue;
-                }
-                let cut = cut_by.clone().or_else(|| {
-                    (successor.status == SignerStatus::Revoked)
-                        .then(|| successor.fingerprint.clone())
-                });
-                match &cut {
-                    None => members.push((
-                        successor.fingerprint.clone(),
-                        successor.verifying_key().map_err(anyhow::Error::msg)?,
-                    )),
-                    Some(link) => broken.push((successor.fingerprint.clone(), link.clone())),
-                }
-                frontier.push((successor.fingerprint.clone(), cut));
-            }
+            registry.push((record.fingerprint.clone(), key));
         }
+        let issuing_key = registry
+            .iter()
+            .find(|(recorded, _)| recorded == issuing)
+            .map(|(_, key)| key.clone())
+            .with_context(|| {
+                format!(
+                    "capacity_issuer_unknown: the capacity issuance names key {issuing}, which \
+                     this node's signer registry does not record. The account cannot be \
+                     verified; restore the registry from a backup of the node state"
+                )
+            })?;
         Ok(Self {
             node_key,
-            members,
-            broken,
+            issuing: (issuing.to_owned(), issuing_key),
+            registry,
         })
     }
 
-    /// The issuing operator.
+    /// The key that signed the issuance.
     pub(crate) fn issuing(&self) -> (&str, &PublicKey) {
-        let (fingerprint, key) = &self.members[0];
-        (fingerprint, key)
-    }
-
-    /// The key of the operator that signed a document naming `fingerprint`.
-    pub(crate) fn resolve(&self, fingerprint: &str) -> Result<&PublicKey> {
-        if let Some((_, key)) = self.members.iter().find(|(f, _)| f == fingerprint) {
-            return Ok(key);
-        }
-        let issuing = self.issuing().0;
-        if let Some((_, link)) = self.broken.iter().find(|(f, _)| f == fingerprint) {
-            anyhow::bail!(
-                "capacity_operator_chain_broken: operator {fingerprint} succeeded the issuing \
-                 operator {issuing} through operator {link}, which is revoked in the signer \
-                 registry. Documents signed past a revoked link do not verify. Revocation is \
-                 terminal; initialize a fresh app root"
-            );
-        }
-        anyhow::bail!(
-            "capacity_operator_chain_broken: a capacity document is signed by operator \
-             {fingerprint}, which the signer registry does not link to the issuing operator \
-             {issuing} by succession. Rotate operators only with `ryeos node operator rotate`, \
-             which records the succession"
-        )
+        (&self.issuing.0, &self.issuing.1)
     }
 
     /// Verify a capacity document's signature and the authority it names:
     /// the operator's own signature, or the node's under an embedded
-    /// operator-signed request for one of `operations`. The operator that
-    /// consented must be a member of the lineage, and must be the one the
-    /// body names.
+    /// operator-signed request for one of `operations`. The signing key is
+    /// looked up among every key the registry records, and must be the one
+    /// the body names.
     pub(crate) fn verify_document(
         &self,
         canonical: &[u8],
@@ -840,8 +785,30 @@ impl OperatorLineage {
         request: Option<&SignedRequest>,
         operations: &[&str],
         claimed_operator: &str,
+        node_seal: Option<&str>,
     ) -> Result<()> {
-        let lookup = |fingerprint: &str| self.resolve(fingerprint).cloned();
+        // A document a key signed is trusted only as one this node installed:
+        // a registry key alone (an item signer, say) cannot place one.
+        crate::apply_authority::require_node_seal(
+            authority,
+            node_seal,
+            &self.node_key,
+            canonical,
+            CAPACITY_DOCUMENT_UNSEALED,
+            "the capacity document",
+        )?;
+        let lookup = |fingerprint: &str| -> Result<PublicKey> {
+            self.registry
+                .iter()
+                .find(|(recorded, _)| recorded == fingerprint)
+                .map(|(_, key)| key.clone())
+                .with_context(|| {
+                    format!(
+                        "apply_authority_signer_unknown: no key {fingerprint} is recorded in \
+                         this node's signer registry"
+                    )
+                })
+        };
         let established = crate::apply_authority::verify(
             canonical,
             signature,
@@ -862,12 +829,10 @@ impl OperatorLineage {
         );
         Ok(())
     }
-
-    /// Refuse a capacity operation signed by an operator outside the lineage.
-    pub(crate) fn require_member(&self, fingerprint: &str) -> Result<()> {
-        self.resolve(fingerprint).map(|_| ())
-    }
 }
+
+/// The refusal of a key-signed capacity document this node never sealed.
+pub(crate) const CAPACITY_DOCUMENT_UNSEALED: &str = "capacity_document_unsealed";
 
 /// Resealing preserves an already operator-signed issuance. It never adopts
 /// unsigned records, creates missing stores, or derives a grant from a ceiling.
@@ -1321,6 +1286,10 @@ pub(crate) struct ReissuanceDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) request: Option<SignedRequest>,
     pub(crate) signature: String,
+    /// The node's seal over the canonical body, written as it installs a
+    /// document a key signed; a node-signed document carries none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) node_seal: Option<String>,
 }
 
 /// Refuse, by name and with its cure, a capacity document of a shape this
@@ -1395,6 +1364,7 @@ pub(crate) fn verify_reissuance_document(
         document.request.as_ref(),
         REISSUANCE_OPERATIONS,
         &body.operator_fingerprint,
+        document.node_seal.as_deref(),
     )?;
     Ok(body)
 }
@@ -2753,10 +2723,7 @@ mod issuance_digest_tests {
 
     mod lineage {
         use super::*;
-        use ryeos_engine::trust::{
-            SignerRecord, SignerRole, SignerScope, SignerStatus, TRUST_EVENT_SCHEMA, TrustEvent,
-            TrustEventKind,
-        };
+        use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
 
         fn key(seed: u8) -> Ed25519SigningKey {
             Ed25519SigningKey::from_seed(&[seed; 32])
@@ -2776,21 +2743,6 @@ mod issuance_digest_tests {
             )
         }
 
-        /// The event the registry writes when `old` is succeeded by `new`.
-        fn succession(seq: u64, old: &Ed25519SigningKey, new: &Ed25519SigningKey) -> TrustEvent {
-            TrustEvent {
-                schema: TRUST_EVENT_SCHEMA.to_owned(),
-                seq,
-                previous: None,
-                kind: TrustEventKind::Succeeded,
-                signer: fp(new),
-                record_digest: "0".repeat(64),
-                request_digest: format!("{seq:064x}"),
-                operator: fp(old),
-                predecessor: Some(fp(old)),
-            }
-        }
-
         fn sign_reissue(operator: &Ed25519SigningKey, signer: &str) -> Vec<u8> {
             let body = ReissuanceBody {
                 schema: REISSUANCE_SCHEMA.to_owned(),
@@ -2803,7 +2755,10 @@ mod issuance_digest_tests {
                 previous_reissuance_digest: None,
                 reason: "rotation".to_owned(),
                 issued_at: "2026-10-14T00:00:00Z".to_owned(),
-                authority: Authority::Operator,
+                authority: Authority::Key {
+                    key_fingerprint: signer.to_owned(),
+                    grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
+                },
             };
             let canonical = lillux::canonical_json(&serde_json::to_value(&body).unwrap()).unwrap();
             let signature = operator.sign(canonical.as_bytes());
@@ -2814,6 +2769,7 @@ mod issuance_digest_tests {
                     "ed25519:{}",
                     base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
                 ),
+                node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
             })
             .unwrap()
         }
@@ -2823,7 +2779,7 @@ mod issuance_digest_tests {
         }
 
         #[test]
-        fn one_rotation_admits_the_successor() {
+        fn a_key_retired_by_rotation_still_verifies_what_it_signed() {
             let (a, b) = (key(1), key(2));
             let records = [
                 record(&a, SignerStatus::Retired),
@@ -2832,133 +2788,60 @@ mod issuance_digest_tests {
             let lineage = OperatorLineage::build(
                 &fp(&a),
                 &records,
-                &[succession(1, &a, &b)],
                 OperatorLineage::test_node_key().public_key(),
             )
             .unwrap();
             assert_eq!(lineage.issuing().0, fp(&a));
-            lineage.require_member(&fp(&b)).unwrap();
-            // The issuing operator's own documents and the successor's both verify.
             verify(&lineage, &sign_reissue(&a, &fp(&a))).unwrap();
             verify(&lineage, &sign_reissue(&b, &fp(&b))).unwrap();
-            // A document claiming the successor's name but signed by another key does not.
-            assert!(verify(&lineage, &sign_reissue(&a, &fp(&b))).is_err());
         }
 
         #[test]
-        fn two_rotations_walk_the_whole_chain() {
-            let (a, b, c) = (key(1), key(2), key(3));
+        fn a_revoked_key_still_verifies_what_it_signed_and_the_account_still_opens() {
+            // Revocation ends what the key may sign from then on, which the
+            // apply judges; what it signed while its grant held stays valid.
+            let (a, b) = (key(1), key(2));
             let records = [
-                record(&a, SignerStatus::Retired),
-                record(&b, SignerStatus::Retired),
-                record(&c, SignerStatus::Active),
+                record(&a, SignerStatus::Revoked),
+                record(&b, SignerStatus::Revoked),
             ];
-            // Out of order on purpose: the walk follows links, not sequence.
-            let events = [succession(2, &b, &c), succession(1, &a, &b)];
             let lineage = OperatorLineage::build(
                 &fp(&a),
                 &records,
-                &events,
                 OperatorLineage::test_node_key().public_key(),
             )
             .unwrap();
-            for member in [&a, &b, &c] {
-                verify(&lineage, &sign_reissue(member, &fp(member))).unwrap();
-            }
+            verify(&lineage, &sign_reissue(&a, &fp(&a))).unwrap();
+            verify(&lineage, &sign_reissue(&b, &fp(&b))).unwrap();
         }
 
         #[test]
-        fn an_operator_the_registry_does_not_link_is_refused() {
-            let (a, b, stranger) = (key(1), key(2), key(9));
-            let records = [
-                record(&a, SignerStatus::Retired),
-                record(&b, SignerStatus::Active),
-                record(&stranger, SignerStatus::Active),
-            ];
+        fn a_key_the_registry_does_not_record_is_refused() {
+            let (a, stranger) = (key(1), key(9));
+            let records = [record(&a, SignerStatus::Active)];
             let lineage = OperatorLineage::build(
                 &fp(&a),
                 &records,
-                &[succession(1, &a, &b)],
                 OperatorLineage::test_node_key().public_key(),
             )
             .unwrap();
             let error = verify(&lineage, &sign_reissue(&stranger, &fp(&stranger))).unwrap_err();
-            let text = format!("{error:#}");
-            assert!(text.contains("capacity_operator_chain_broken"), "{text}");
-            assert!(text.contains("ryeos node operator rotate"), "{text}");
-            // A successor with no succession event is not linked by its role alone.
-            let unlinked = OperatorLineage::build(
-                &fp(&a),
-                &records,
-                &[],
-                OperatorLineage::test_node_key().public_key(),
-            )
-            .unwrap();
-            assert!(unlinked.require_member(&fp(&b)).is_err());
-        }
-
-        #[test]
-        fn a_revoked_link_breaks_the_chain_and_names_it() {
-            let (a, b, c) = (key(1), key(2), key(3));
-            let records = [
-                record(&a, SignerStatus::Retired),
-                record(&b, SignerStatus::Revoked),
-                record(&c, SignerStatus::Active),
-            ];
-            let events = [succession(1, &a, &b), succession(2, &b, &c)];
-            let lineage = OperatorLineage::build(
-                &fp(&a),
-                &records,
-                &events,
-                OperatorLineage::test_node_key().public_key(),
-            )
-            .unwrap();
-            // Before the revoked link still verifies.
-            verify(&lineage, &sign_reissue(&a, &fp(&a))).unwrap();
-            // The revoked operator and the one after it do not, and the refusal
-            // names the revoked link.
-            for broken in [&b, &c] {
-                let error = verify(&lineage, &sign_reissue(broken, &fp(broken))).unwrap_err();
-                let text = format!("{error:#}");
-                assert!(text.contains("capacity_operator_chain_broken"), "{text}");
-                assert!(text.contains(&fp(&b)), "{text}");
-                assert!(text.contains("revoked"), "{text}");
-            }
-            assert!(lineage.require_member(&fp(&c)).is_err());
-        }
-
-        #[test]
-        fn a_revoked_issuing_operator_breaks_the_whole_account() {
-            let a = key(1);
-            let records = [record(&a, SignerStatus::Revoked)];
-            let error = OperatorLineage::build(
-                &fp(&a),
-                &records,
-                &[],
-                OperatorLineage::test_node_key().public_key(),
-            )
-            .unwrap_err();
-            assert!(format!("{error:#}").contains("capacity_operator_chain_broken"));
-        }
-
-        #[test]
-        fn an_issuer_that_is_not_a_registry_operator_breaks_the_chain() {
-            let a = key(1);
-            let publisher = SignerRecord::new(
-                &a.public_key(),
-                "publisher",
-                SignerRole::Publisher,
-                SignerScope::publisher_default(),
-                SignerStatus::Active,
+            assert!(
+                format!("{error:#}").contains("apply_authority_signer_unknown"),
+                "{error:#}"
             );
-            let error = OperatorLineage::build(
-                &fp(&a),
-                &[publisher],
-                &[],
-                OperatorLineage::test_node_key().public_key(),
-            )
-            .unwrap_err();
-            assert!(format!("{error:#}").contains("capacity_operator_chain_broken"));
+            // A key that signs under another's name is refused too.
+            let error = verify(&lineage, &sign_reissue(&stranger, &fp(&a))).unwrap_err();
+            assert!(format!("{error:#}").contains("signature"), "{error:#}");
+        }
+
+        #[test]
+        fn an_issuer_the_registry_does_not_record_is_refused_by_name() {
+            let a = key(1);
+            let error =
+                OperatorLineage::build(&fp(&a), &[], OperatorLineage::test_node_key().public_key())
+                    .unwrap_err();
+            assert!(format!("{error:#}").contains("capacity_issuer_unknown"));
         }
     }
 
@@ -2978,7 +2861,10 @@ mod issuance_digest_tests {
             previous_reissuance_digest: None,
             reason: "exhausted".to_owned(),
             issued_at: "2026-10-14T00:00:00Z".to_owned(),
-            authority: Authority::Operator,
+            authority: Authority::Key {
+                key_fingerprint: fingerprint.clone(),
+                grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
+            },
         };
         let sign = |body: &ReissuanceBody, key: &Ed25519SigningKey| {
             let canonical = lillux::canonical_json(&serde_json::to_value(body).unwrap()).unwrap();
@@ -2990,6 +2876,7 @@ mod issuance_digest_tests {
                     "ed25519:{}",
                     base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
                 ),
+                node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
             })
             .unwrap()
         };

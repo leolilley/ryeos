@@ -60,8 +60,8 @@ class IgnoredTestsGuard(unittest.TestCase):
 
     def test_a_job_row_sum_that_differs_from_the_jobs_assert_fails(self):
         files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n'}
-        row = "crates/a.rs\t1\tx\tg\tjob:ui-ignored-tests:1\n"
-        flow = "jobs:\n  ui-ignored-tests:\n    env:\n      EXPECTED: \"2\"\n"
+        row = "crates/a.rs\t1\tx\tg\tjob:test-shard:1\n"
+        flow = "jobs:\n  test-shard:\n    env:\n      EXPECTED: \"2\"\n"
         problems = run(files, row, flow)
         self.assertTrue(any("asserts 2" in p for p in problems), problems)
         self.assertEqual(run(files, row, flow.replace('"2"', '"1"')), [])
@@ -71,10 +71,20 @@ class IgnoredTestsGuard(unittest.TestCase):
         problems = run(files, "crates/a.rs\t1\tx\tg\tjob:no-such-job:1\n", "jobs:\n  other:\n    x: 1\n")
         self.assertTrue(any("no count assertion" in p for p in problems), problems)
 
+    def test_the_socket_authority_job_must_assert_the_rows_sum(self):
+        files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n#[ignore = "x"]\nfn u() {}\n'}
+        row = "crates/a.rs\t2\tx\tg\tjob:socket-authority-ignored:2\n"
+        def flow(*counts):
+            steps = "".join(f"          expect_ignored {n} cargo test -p a\n" for n in counts)
+            return "jobs:\n  socket-authority-ignored:\n    steps:\n      - run: |\n" + steps
+        self.assertEqual(run(files, row, flow(1, 1)), [])
+        self.assertTrue(any("asserts 3" in p for p in run(files, row, flow(1, 2))))
+        self.assertTrue(any("no count assertion" in p for p in run(files, row, "jobs:\n  other:\n    x: 1\n")))
+
     def test_the_two_ui_jobs_must_assert_one_count(self):
         def flow(touched):
             return (
-                "jobs:\n  ui-ignored-tests:\n    env:\n      EXPECTED: \"3\"\n"
+                "jobs:\n  test-shard:\n    env:\n      EXPECTED: \"3\"\n"
                 f"  touched-ui-ignored:\n    env:\n      EXPECTED: \"{touched}\"\n"
             )
 

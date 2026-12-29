@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:49Z:092a858ee144a4f6a436f05364b417944a944e79afd66056f8d513d0c78dd258:ed25519.11lZ8/8W6Fq/RUstZl/5I2cFkY1AIc8X+l9Q9plubjEE4BicrirFhRYxOqAuyVi2fkZLbZ/O/+mTEiAocnirCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T06:02:22Z:300a46fbcb8a2dadf6f1ddf390ba1c6569c427a29e5a5d9e7e296ddfdb8faff0:ed25519.v+oW2+vtSI3ts00FIWc1m6/sQZuPNoUaEO9MdqEYBoRoNhRm4o7N3nYZjgVdON2RcZ34UnMr62FvDm21QcFQBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.sync-project-ai
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/sync-project-ai"]
 schema:
   remote: string?
@@ -18,6 +19,8 @@ disclosure:
     - "/push/tree_entries"
     - "/push/blobs_uploaded"
     - "/push/blobs_skipped"
+    - "/push/objects_uploaded"
+    - "/push/objects_skipped"
     - "/expected_deployed_hash"
     - "/apply/project_hash"
     - "/apply/snapshot_hash"

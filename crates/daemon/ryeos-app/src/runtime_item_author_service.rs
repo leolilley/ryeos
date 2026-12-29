@@ -507,6 +507,7 @@ impl RuntimeItemAuthorService {
         )?;
         if candidate_root.is_none() {
             announce(revised_event(
+                heads,
                 project_root,
                 &canonical.to_string(),
                 Some(item_revision::file_digest(signed.as_bytes())),
@@ -624,6 +625,7 @@ impl RuntimeItemAuthorService {
         )?;
         if let Some(announce) = announce {
             announce(revised_event(
+                heads,
                 target.project_root,
                 &target.canonical.to_string(),
                 None,
@@ -649,15 +651,19 @@ impl RuntimeItemAuthorService {
 /// the identity the announcement carries is stamped by whoever announces it,
 /// from the registration that admitted the checkout.
 fn revised_event(
+    heads: &RevisionHeads,
     project_root: &Path,
     item_ref: &str,
     digest: Option<String>,
     revision: u64,
 ) -> RevisedAt {
-    let checkout = RevisionHeads::project_key(project_root)
-        .unwrap_or_else(|_| project_root.display().to_string());
+    let key = heads.key_for(project_root).map_or_else(
+        |_| project_root.display().to_string(),
+        |key| key.to_string(),
+    );
     RevisedAt {
-        checkout,
+        key,
+        root: project_root.to_path_buf(),
         item_ref: item_ref.to_owned(),
         digest,
         revision,

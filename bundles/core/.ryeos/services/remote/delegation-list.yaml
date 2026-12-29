@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:48Z:84f1856be5790f2f2adee165354676870f3058a174fd714a4ed2b81f33375760:ed25519.k1MG/ac288SWDqeqLVBiY/k+88x5METOOWUyVwj6V5UzWb4TIYfaIjEm8lsZHbjEYjhEFXH5xFGIARqYFTvFCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:c288b2dde22ca6fbd94ef97cb1a988556864b304ec27b8c2b0c4fe0f5fae6aff:ed25519.emmagcTlIR/7aywYkLWoPs/m+vNEGUH3oV+tQ1Dh7WuGRcxf8VUtj+bCPDKJ22Mbe2SJnGAErPN051KySDd7BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.delegation-list
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/delegation-list"]
 schema: {}
 description: "List the delegations stored for the caller, with their remotes, scopes and expiry"

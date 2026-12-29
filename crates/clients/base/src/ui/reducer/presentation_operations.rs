@@ -1045,7 +1045,7 @@ mod tests {
                 affordance["invoke"]["args"]["creation_request_id"],
                 "{record.creation_request_id}"
             );
-            let row = json!({"id":"saved", "local_id":"project-exact", "expected_revision":1,
+            let row = json!({"id":"saved", "project_key":"project-exact", "expected_revision":1,
                 "view_set_expected_revision":2,
                 "surface_ref":"surface:test/example", "fresh_subjects":{}});
             let Some(crate::ui::content::AffordanceInvoke::Service { args, .. }) =
@@ -1089,14 +1089,14 @@ mod tests {
         assert!(
             !crate::ui::content::affordance_eligibility(
                 project_open,
-                &json!({"local_id":"current", "registered":false}),
+                &json!({"project_key":"current", "registered":false}),
             )
             .enabled
         );
         assert!(
             crate::ui::content::affordance_eligibility(
                 project_open,
-                &json!({"local_id":"project-exact", "registered":true}),
+                &json!({"project_key":"project-exact", "registered":true}),
             )
             .enabled
         );
@@ -1113,7 +1113,7 @@ mod tests {
                 "input":{"id":"message","submit":"route"}, "affordances":[{
                 "id":"open", "producer":"selection", "presentation_operation":"surface_opening",
                 "invoke":{"plane":"rye","ref":"service:test/open","args":{
-                    "placement":{"kind":"new_surface"},"local_id":"{record.local_id}","creation_request_id":"{record.creation_request_id}"
+                    "placement":{"kind":"new_surface"},"project_key":"{record.project_key}","creation_request_id":"{record.creation_request_id}"
                     ,"selection":{"kind":"authored","surface_ref":"surface:test/new-surface"}
                 }}
             }]}}
@@ -1278,7 +1278,7 @@ mod tests {
                 origin,
                 "view:test/open",
                 "open",
-                &json!({"local_id":"project-exact"})
+                &json!({"project_key":"project-exact"})
             )
             .is_empty()
         );
@@ -1359,7 +1359,7 @@ mod tests {
                 &origin,
                 "view:test/open",
                 "open",
-                &json!({"local_id":"project-exact"})
+                &json!({"project_key":"project-exact"})
             )
             .is_empty()
         );
@@ -1391,7 +1391,7 @@ mod tests {
             &origin,
             "view:test/open",
             "open",
-            &json!({"local_id":"another"}),
+            &json!({"project_key":"another"}),
         );
         core.request_surface_close(&surface);
         assert_eq!(

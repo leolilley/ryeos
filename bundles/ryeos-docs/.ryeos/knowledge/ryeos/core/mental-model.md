@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:58Z:fd4c2cad5d3d61cef9ba72f13af1739759940a7340219fd5c7b2237fd14556ad:ed25519.8VmSc9TjTOpcsBB3PtFUh0En3N5QUS+iZX7H6jRSDCshQPd4rf4MktcraWqoWI9bZaD06Gog3sz+XL4B3CQpDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:20Z:003f64961d1630b2e5c558d7fc85d5e7206b3a756aaae6cdcd9b8c4c19bd9076:ed25519.f0nvjwWBuF8efUA1PUCWYchN0MPMuA9qIWSDVRWsMfRSAMZYC5avmXJGgpEQOeue9tEX1NrUWgQckNML7o+fBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, architecture, overview]
@@ -120,23 +120,25 @@ When you `fetch` or `execute` an item, the engine checks project first,
 then all installed bundles.
 
 ### Bundles
-A **bundle** is a signed, self-contained `.ryeos/` tree. Two bundles ship
-with the system:
-- **core** — engine/control-plane kinds, parsers, handlers, protocols,
-  tools, verbs, routes, and services
-- **standard** — workflow kinds, workflow handlers/parsers, runtimes,
-  model providers/routing, and thread/scheduler/events services
+A **bundle** is a signed, self-contained `.ryeos/` tree. Each one owns a
+separate part of the system:
+
+- **core**: the engine and control-plane layer. Core kinds, parsers, handlers,
+  protocols, tools and services, including the thread, event and command
+  services.
+- **directive**: the directive kind and runtime, model providers and model
+  routing.
+- **graph**: the graph kind and runtime.
+- **knowledge**: the knowledge kind and runtime, and context composition.
+- **scheduling**: durable schedules and the scheduler services.
+- **ryeos-docs**: this reference knowledge.
+
+There is no `standard` bundle. `standard` is a node profile: a signed list of
+the bundles a node is set up with, together with its policies. It includes all
+of the bundles above, plus the interface and worker bundles its `exact_bundles`
+field names. Other profiles select other sets.
 
 Additional bundles can be installed via `ryeos bundle install`.
-
-Current split:
-
-- **Core** owns the engine/control-plane layer: core kinds, parsers,
-  protocols, services, tools, route/verb/alias descriptors, remote/vault/CAS
-  services, and node bootstrap metadata.
-- **Standard** owns the workflow layer: directive/graph/knowledge kinds,
-  workflow composers and parser, directive/graph/knowledge runtimes, model
-  routing/provider configs, and thread/scheduler/events/commands services.
 
 ### Signing
 Every item carries an Ed25519 signature in a header comment. The signature

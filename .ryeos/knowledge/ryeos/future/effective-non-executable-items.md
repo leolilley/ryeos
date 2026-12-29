@@ -22,7 +22,7 @@ tags:
 
 ## Purpose
 
-This note captures the agreed advanced path for RyeOS TUI/surface work: make non-executable items first-class effective items instead of letting API, CLI, TUI, or web code invent parallel resolution behavior.
+This note captures the agreed advanced path for ryeos TUI/surface work: make non-executable items first-class effective items instead of letting API, CLI, TUI, or web code invent parallel resolution behavior.
 
 The immediate trigger was the TUI/surface architecture work. `surface:<id>` and `client:<id>` need to be real signed Rye items, but they should not be executable runtimes. They need resolution, verification, parser dispatch, composition, provenance, and policy diagnostics; they do not need thread records or execution plans.
 

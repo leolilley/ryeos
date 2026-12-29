@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:51Z:881fc54ceb3b6e33cf767cc7dfaee0adde16adf4056f2101192b949fecf0626c:ed25519.khJjgKNh5KgTjibixtyE8S4XRj/CRuvZ8xovc2CJf8VGQjI9+BsJvTovHi60z532GCDls6spmI8jmdQkkwDeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:dcf8718d9ec1453e72f1de27e3b9486480cb2f7f46295e0b0e8aff0b0914205f:ed25519.6pvQR+T7oiQw2twmibyxg7U1omd+UAmXIhZwNNWa74O/3wupQpwhPPMlQ8L/ck3vc0r9Y2jTKvCUPr0k5F6RCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: trust.show
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: both
 state_access: read_only_existing
 record_thread: false

@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:42Z:ceb4c75dbdf51861368b9e9e02d3a58198c036082a07918699887c0cca994b1d:ed25519.jF85nQwVNxE10/4RzBSQLKkLGSUjecuGou4XuHmYRRi/6OsD+Tm2rDoIBIyxNHB5XArBKVnYI8Dc475ZaRUyBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:71917238706e72f750490a777e5d1009580c046d7184fd4f377305aa2de5c8bd:ed25519.eNoRCGwqGy5EZ7AmBhL1jBkyuvQLEddOXBSwvtkfGa4wuBpnvKgadxKI+7opml3cyCCru5Gh3quFA8ycLPumCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: admission.attestations-for-subject
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.admission/attestations-for-subject"]
 schema:
   subject_hash: string

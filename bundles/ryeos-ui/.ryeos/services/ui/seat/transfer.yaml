@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:08Z:8534f7f047d182d842400a8fe81a7dd6d77319d2f767603ae1565e632a94952f:ed25519.No+3ZPudcMj+5CIlsZO5SqF3xXYpluFaUbY7tzWkwrUFslyoLn/1nNWlV+sOQde1ZGbfErzTjGpwfxI7oy8MBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:54a3c04f38a4199d4f6bd9d14530d2a1cd8ff1c1b5bba881de52d5805dfdc8a9:ed25519.HvI/cDDdXpUsYTbtkBxNCrss4/nvbT+uy4jKo+cAdmxHLgP9lfhjLcf8YjXIr5KGi44snvcXFzzvb/QMBhJlDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: seat-transfer
 version: "1.0.0"
@@ -8,6 +8,7 @@ owner:
   record_kind: thread
   of: caller
 issues_authority: false
+requires_fresh_act: false
 ui_dispatch: verified
 record_thread: false
 availability: daemon_only

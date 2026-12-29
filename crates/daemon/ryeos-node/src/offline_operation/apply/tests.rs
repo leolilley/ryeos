@@ -208,7 +208,7 @@ impl Fixture {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: self.node.fingerprint().to_owned(),
             signer_fingerprint: fingerprint(&self.operator),
-            signer_grant_digest: None,
+            signer_grant_digest: Some(self.grant_digest_of(&self.operator)),
             signer_origin_site_id: None,
             operation: operation.to_owned(),
             arguments,
@@ -218,6 +218,17 @@ impl Fixture {
             issued_at: stamp(-30),
             not_after: stamp(3600),
         }
+    }
+
+    /// The digest of `key`'s grant file on the node, which a request signed
+    /// by that key names.
+    fn grant_digest_of(&self, key: &Ed25519SigningKey) -> String {
+        lillux::sha256_hex(
+            &std::fs::read(
+                authorized_keys_dir(self.path()).join(format!("{}.toml", fingerprint(key))),
+            )
+            .unwrap(),
+        )
     }
 
     fn restart_body(&self) -> RequestBody {
@@ -236,12 +247,12 @@ impl Fixture {
 
     fn drop_bytes(&self, bytes: &[u8]) -> String {
         let name = lillux::sha256_hex(bytes);
-        // A request that names no grant digest is a local signer's: the
+        // A request that names no origin site is a local signer's: the
         // command wrote it into the inbox on this machine. A remote
-        // operator's request names the grant it was signed under and
+        // operator's request names the site its grant is bound to and
         // arrives over the network.
         let remote = SignedRequest::parse(bytes)
-            .map(|request| request.body.signer_grant_digest.is_some())
+            .map(|request| request.body.signer_origin_site_id.is_some())
             .unwrap_or(false);
         if !remote {
             self.store.record_local_arrival(&name).unwrap();
@@ -697,7 +708,17 @@ fn a_remote_request_without_a_grant_digest_is_refused() {
     body.signer_origin_site_id = None;
     fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
     fx.run();
-    assert_eq!(fx.only_refusal(), RefusalReason::GrantChanged);
+    assert_eq!(fx.only_refusal(), RefusalReason::GrantMissing);
+    // The receipt's closed code is the request's own refusal code.
+    assert_eq!(
+        serde_json::to_value(fx.refusals()[0].body.reason).unwrap(),
+        "offline_request_grant_missing"
+    );
+    let detail = fx.refusals()[0].body.detail.clone();
+    assert!(
+        detail.contains(crate::offline_operation::contract::GRANT_MISSING),
+        "{detail}"
+    );
 }
 
 #[test]
@@ -1640,7 +1661,7 @@ fn install_full_role(app_root: &Path) {
     std::fs::create_dir_all(&roles).unwrap();
     std::fs::write(
         roles.join("full.yaml"),
-        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n    pass_on: true\nexpiry_required: false\n",
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n    pass_on: true\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
     )
     .unwrap();
 }
@@ -1738,6 +1759,7 @@ fn the_receipt_is_in_the_ledger_before_the_grants_are_swapped() {
                 measured_preconditions: BTreeMap::new(),
                 result: json!({ "effect": "follows this receipt" }),
                 discarded_grant_digests: vec![grant],
+                signer_public_key: None,
             },
         )
         .unwrap();
@@ -2110,6 +2132,7 @@ fn a_node_that_died_between_the_receipt_and_the_intent_record_still_makes_the_ef
                 measured_preconditions: BTreeMap::new(),
                 result: json!({ "effect": "follows this receipt" }),
                 discarded_grant_digests: Vec::new(),
+                signer_public_key: None,
             },
         )
         .unwrap();
@@ -2221,11 +2244,14 @@ fn grant_arguments(key: &Ed25519SigningKey, scopes: &[&str], class: &str, merge:
         "class": class,
         "origin_site_id": SITE,
         "merge_scopes": merge,
+        "lifetime_secs": STATED_LIFETIME_SECS,
     })
 }
 
-/// The signed `authorization` policy member a grant operation reads: the
-/// shipped standard lifetimes, signed by the node.
+/// The lifetime a stopped node's grant request states: the request says how
+/// long it lives, since no role is read there.
+const STATED_LIFETIME_SECS: u64 = 2_592_000;
+
 /// The node's authorization and authority-log policy members, planted once:
 /// a second grant finds them as the node published them, so the start sees
 /// no policy file the log does not record.
@@ -2235,8 +2261,7 @@ fn plant_authorization_policy(fx: &Fixture) {
         return;
     }
     std::fs::create_dir_all(&directory).unwrap();
-    let body = "schema: 3\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
-                remote_principal: 2592000\nwarn_before_secs: 1209600\n";
+    let body = "schema: 4\nwarn_before_secs: 1209600\n";
     std::fs::write(
         directory.join("authorization.yaml"),
         lillux::signature::sign_content(body, fx.node.signing_key(), "#", None),
@@ -2247,6 +2272,19 @@ fn plant_authorization_policy(fx: &Fixture) {
     std::fs::write(
         directory.join("authority_log.yaml"),
         lillux::signature::sign_content(log, fx.node.signing_key(), "#", None),
+    )
+    .unwrap();
+}
+
+/// The signed `command_registration` policy member that admitting an
+/// installed bundle's command items reads: no claim rules, no source caps.
+fn plant_command_registration_policy(fx: &Fixture) {
+    plant_authorization_policy(fx);
+    let directory = ryeos_node_runtime::node_policy::generation::policy_directory(fx.path());
+    let body = "schema: 2\nclaim_rules: []\nsystem_source_caps: []\n";
+    std::fs::write(
+        directory.join("command_registration.yaml"),
+        lillux::signature::sign_content(body, fx.node.signing_key(), "#", None),
     )
     .unwrap();
 }
@@ -2302,7 +2340,7 @@ fn authorize_client_operation_bounds_the_lifetime_and_records_who_asked() {
 }
 
 #[test]
-fn authorize_client_operation_refuses_a_lifetime_above_the_class_maximum() {
+fn authorize_client_operation_without_a_stated_lifetime_is_refused() {
     let fx = fixture();
     let peer = lillux::crypto::generate_signing_key();
     let mut arguments = grant_arguments(
@@ -2311,9 +2349,13 @@ fn authorize_client_operation_refuses_a_lifetime_above_the_class_maximum() {
         "remote_principal",
         false,
     );
-    arguments["lifetime_secs"] = json!(2_592_000 + 1);
+    arguments.as_object_mut().unwrap().remove("lifetime_secs");
     let report = apply_grant(&fx, arguments);
     assert!(grant_failed(&report), "{:?}", report.stopped);
+    let Some(StopReason::HandlerFailed { error, .. }) = &report.stopped else {
+        panic!("expected a handler failure");
+    };
+    assert!(error.contains("offline_grant_lifetime_required"), "{error}");
     assert!(
         ryeos_node_runtime::identity::load_verified_authorized_key(
             &fingerprint(&peer),
@@ -2323,6 +2365,42 @@ fn authorize_client_operation_refuses_a_lifetime_above_the_class_maximum() {
         .unwrap()
         .is_none()
     );
+}
+
+#[test]
+fn authorize_client_operation_with_a_zero_lifetime_is_refused() {
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let mut arguments = grant_arguments(
+        &peer,
+        &["ryeos.execute.service.objects/get"],
+        "remote_principal",
+        false,
+    );
+    arguments["lifetime_secs"] = json!(0);
+    let report = apply_grant(&fx, arguments);
+    assert!(grant_failed(&report), "{:?}", report.stopped);
+}
+
+#[test]
+fn authorize_client_operation_issues_without_reading_any_role() {
+    let fx = fixture();
+    let roles = fx.path().join(".ryeos/node/roles");
+    std::fs::create_dir_all(&roles).unwrap();
+    // A role directory that cannot be read: an issue that read a role would
+    // fail; this one states its lifetime and reads none.
+    std::fs::write(roles.join("unreadable.yaml"), b"not a role").unwrap();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(
+            &peer,
+            &["ryeos.execute.service.objects/get"],
+            "remote_principal",
+            false,
+        ),
+    );
+    assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
 }
 
 #[test]
@@ -2620,6 +2698,7 @@ fn remote_pin_and_bundle_replace_hand_their_verified_input_to_the_host() {
     replace
         .inputs
         .insert("archive".to_owned(), fx.drop_input(&archive));
+    plant_command_registration_policy(&fx);
     fx.drop_request(&fx.sign(replace));
     let report = apply_pending_offline_operations(fx.path(), &host).unwrap();
     assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
@@ -3096,6 +3175,8 @@ mod apply_staged {
     };
     use crate::offline_operation::host::{StageReplace, StagedBundleApply};
 
+    mod stage_plan;
+
     const OPERATION: &str = "node.bundle.apply-staged";
     const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
     /// The publication record hash the plan tests give their stages.
@@ -3213,6 +3294,8 @@ mod apply_staged {
         content: &[u8],
         record_hash: Option<&str>,
     ) -> String {
+        // Admitting an installed bundle reads the node's signed policy.
+        plant_command_registration_policy(fx);
         let digest = tree_digest(
             name,
             &[TreeFile {
@@ -3309,7 +3392,8 @@ mod apply_staged {
         assert_eq!(result["outcome"], "applied");
         assert_eq!(result["staged_digest"], digest);
         assert_eq!(result["stage_policy_generation"], "4".repeat(64));
-        assert_eq!(result["current_policy_generation"], "absent");
+        // The planted members are not a complete generation.
+        assert_eq!(result["current_policy_generation"], "unreadable");
         assert_eq!(result["stage_removed"], true);
         assert_eq!(result["converged"], false);
         assert!(result["note"].as_str().unwrap().contains("not_after"));
@@ -4199,7 +4283,10 @@ mod apply_staged {
                 .iter()
                 .map(|applied| applied.operation.as_str())
                 .collect::<Vec<_>>(),
-            ["node.allow-restart"]
+            ["node.allow-restart"],
+            "{:?} {:?}",
+            report.refused,
+            report.stopped
         );
         let state_dir = RuntimeRoot::new(fx.path().to_path_buf()).state();
         assert!(
@@ -4458,4 +4545,12 @@ mod admission;
 
 mod act_log;
 
+mod log_repair;
+
 mod node_space_edit;
+
+mod apply_authority_judge;
+
+mod update_stages;
+
+mod update_refusals;

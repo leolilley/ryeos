@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:45dbfd06c6c893db4658ad8175c432abce3f9e5071e54a8f6879639ac0f4c9ed:ed25519.0mA347/V5YwntKVJq9XQDSn4P5BRaL+pUaMJGrPKFdyBnpj/5uHGAGosSH0dD0l+L1HRWefXnPYMvhjPfNImCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:cee8de85854b05d569dafdac0cdda5d843f0694a71a85497a63f4f6532c554bb:ed25519.Aw8MdswTN3c88NkES6ZT0e66X4mEJfCRz4drygG6HrWqNaByf517y7S6b3Qx13y0EzR2d4VI7dHMHqqrbAq5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: catalog-remote-publish
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.catalog-remote-publish
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/catalog-remote-publish"]
 result_retention: digest_only

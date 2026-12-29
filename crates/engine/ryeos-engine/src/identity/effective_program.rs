@@ -711,14 +711,14 @@ mod tests {
         let proof = crate::launch_config::node_dependency_proof_test_fixture(
             0,
             &node_root,
-            "config/ryeos-runtime/hooks/operator.yaml",
+            "config/ryeos-runtime/hooks/node.yaml",
         )
         .unwrap();
         std::fs::create_dir_all(node_root.ai_root.join("config/ryeos-runtime/hooks")).unwrap();
         std::fs::write(
             node_root
                 .ai_root
-                .join("config/ryeos-runtime/hooks/operator.yaml"),
+                .join("config/ryeos-runtime/hooks/node.yaml"),
             "changed after capture\n",
         )
         .unwrap();

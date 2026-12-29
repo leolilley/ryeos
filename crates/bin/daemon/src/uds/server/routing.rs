@@ -265,15 +265,31 @@ fn lifecycle_status(
     lifecycle: &ryeos_node::LifecycleResponse,
     state: Option<&AppState>,
 ) -> RpcResponse {
-    let window = (lifecycle.status == ryeos_node::LifecycleWireState::Running)
-        .then(|| state.and_then(live_service_window))
-        .flatten();
-    if window.is_none() {
+    if lifecycle.status != ryeos_node::LifecycleWireState::Running {
+        return RpcResponse::ok(request_id, json!(lifecycle));
+    }
+    let window = state.and_then(live_service_window);
+    let waiting = live_capacity_waiting();
+    if window.is_none() && waiting.is_none() {
         return RpcResponse::ok(request_id, json!(lifecycle));
     }
     let mut lifecycle = lifecycle.clone();
     lifecycle.service_window = window;
+    lifecycle.capacity_waiting = waiting;
     RpcResponse::ok(request_id, json!(lifecycle))
+}
+
+/// The launches held waiting for a free process scope, read live from the
+/// queue itself; nothing is read from the database.
+fn live_capacity_waiting() -> Option<ryeos_node::CapacityWaiting> {
+    ryeos_app::execution_resources::capacity_gate()
+        .waiting()
+        .map(
+            |(launches, longest_wait_seconds)| ryeos_node::CapacityWaiting {
+                launches,
+                longest_wait_seconds,
+            },
+        )
 }
 
 /// The running incarnation's headroom before its planned rollover, read live
@@ -407,12 +423,33 @@ fn application_unavailable(
     )
 }
 
+/// The answer to a callback that arrives after shutdown closed admission, or
+/// that was waiting when it closed: typed, retryable at the next start, and
+/// written before the request did anything durable.
+pub(super) fn shutting_down(
+    request_id: u64,
+    closed: &ryeos_app::app_state_tasks::AppStateTasksClosed,
+) -> RpcResponse {
+    RpcResponse::classified_err(
+        request_id,
+        ryeos_app::app_state_tasks::SHUTDOWN_REFUSAL_CODE,
+        closed.to_string(),
+        true,
+        json!({ "code": ryeos_app::app_state_tasks::SHUTDOWN_REFUSAL_CODE }),
+    )
+}
+
 fn rpc_result(request_id: u64, result: Result<serde_json::Value>) -> RpcResponse {
     match result {
         Ok(value) => RpcResponse::ok(request_id, value),
         // `{:#}` walks the anyhow cause chain so callers see the root cause,
         // not only a top-level handler context line.
         Err(err) => {
+            if let Some(closed) =
+                err.downcast_ref::<ryeos_app::app_state_tasks::AppStateTasksClosed>()
+            {
+                return shutting_down(request_id, closed);
+            }
             if let Some(dispatch) =
                 err.downcast_ref::<ryeos_executor::dispatch_error::DispatchError>()
             {
@@ -483,7 +520,11 @@ fn rpc_result(request_id: u64, result: Result<serde_json::Value>) -> RpcResponse
                     json!({ "code": refusal.code() }),
                 );
             }
-            RpcResponse::err(request_id, "request_failed", format!("{err:#}"))
+            RpcResponse::err(
+                request_id,
+                ryeos_runtime::callback::UNCLASSIFIED_CALLBACK_CODE,
+                format!("{err:#}"),
+            )
         }
     }
 }

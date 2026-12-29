@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T00:50:31Z:05888286c8996ae921c5af1fcca7d9a07c8f8c376d97b7a3f070cdbb5072ac19:ed25519.llwBDl6WfSQ1vUfSibiYefJ7skwsIviSkvudXqoaXaOIHx10BZY4J4LLEj9jgVAypeM6SQX0UXU3rKpEhNfuDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, capacity, reissue]
+description: "Open the next native-capacity epoch on a stopped node, under the operator key"
+help:
+  usage: "ryeos node capacity reissue [OPTIONS] --reason <REASON>"
+  examples:
+    - "ryeos node capacity reissue"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --reason
+      summary: "Why the operator opens another epoch; recorded in the signed document and the evidence log"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_capacity_reissue
+  resolve: package
+  availability: any

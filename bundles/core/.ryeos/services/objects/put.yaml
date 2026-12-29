@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:47Z:7349968d5c37095bfaefde556e2c93807164b2e994f490b7d82820e771dec91a:ed25519.u4bbbvuJKA95ma3e+JXbOIo1Ae289NDq3yy/dJRhGFJYdlRGsBcAE6WY2CWF6HxaJ7FTTwhxQCLNb2OLggzFDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:ad4dfcda2d6117c8c014eb221c3d0bf603efabb4130311f790eb0b9f4152ff91:ed25519.KPDuzhaUc0ceYwg3ke9X1CXxismRHjmEHkGioE6zTclE9lb4y5U3U5bObulDHzhjUq4w9Ki5ZXTDtNyJ4RY/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: objects.put
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.objects/put"]
 schema:
   staging_id: string?

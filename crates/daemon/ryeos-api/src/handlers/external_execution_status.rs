@@ -17,13 +17,9 @@ pub struct Request {}
 
 async fn status(
     _req: Request,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<serde_json::Value, HandlerError> {
-    // Node-wide: it names every operator's held profiles and capacity, so
-    // only this node's own configured operator may read it.
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)
-        .map_err(|_| HandlerError::Forbidden("local configured operator required".into()))?;
     let mut status =
         ryeos_app::external_execution_status::read(&state.state_store, &state.node_config)
             .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;

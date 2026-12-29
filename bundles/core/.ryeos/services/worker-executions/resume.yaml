@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:51Z:b8328f84d88a3e6652e99c56501ece428b87c1e3b8a6f036ae1e1b2200caa996:ed25519.OKZpEt1bQC0/rbPe0HSMXFnM6jZ4FT1bmL0QH5sgLwcNpUaU2nt9MGqQaVXP2s7VNGIa1XbrcRBQOyuGQgleDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:00Z:d59b7e9a3a1ed2082e2d9897593f0580cddc6d04657e7c1bbc83e0b8252045db:ed25519.wr298u6G0vocblnw35A4bQIeUg1evZQhkzi9pMlM6GCShXiHO0wgCgqlwct8imvTtFVRrz8s2AMUV+ufeBUPCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.resume
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.worker-executions/resume"]
 schema: {chain_root_id: string, manifest_ref: string}
 description: Continue one frozen portable worker execution from its authoritative checkpoint.

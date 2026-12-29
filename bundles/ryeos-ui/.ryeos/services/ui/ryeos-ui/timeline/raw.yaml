@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:1ce4ccbacf0b83e577a13ed5f10f1014d119f22021f5568362f5afcd94fd1b28:ed25519.ae7pHYR39rUTQ487R0/iRnTk9CkwgBJi1KG7rbOXRs8j3OOK6OEaOSZ2RVHXI7sKprbWwmKK3rt4gBJyOg3MDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:4cb04759a5b8ec0cfd154f25443fb0ec9bff5b90f69bef80d19be2b4ecc23dfc:ed25519.+BoxTO/2mQtoj5BncChMGXN5ns3AxtengtA07OUwK44iIrIyHl/WoB0p+bzxaJcT3Y60x3vQevGWv7YvqZu/Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/timeline/raw"]
 name: ryeos-ui/timeline/raw
@@ -10,6 +10,7 @@ owner:
   request_field: chain_root_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

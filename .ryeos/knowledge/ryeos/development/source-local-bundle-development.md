@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-19T22:38:09Z:56bb9c998850ae15c10e07709313de7ab66fee0f6e7b2621b9954d4003b90e0d:ed25519.yNgynB/X/773gRfRpUCkXYhmvs0KVgjg8QdRcdYihcsWmDpqGlmtXl6r5LsTadqmAmF4JiDBjcfG9WOy6Vz9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T20:15:03Z:85fbc20b925519bfb2019b0580acbc7c40b850eb1dd826a22be0b8a52aa84bcf:ed25519.62IawAIRt8ZvpOlb6iGVgIRWTHHyY2erfLGm7a6QDc6zXyBBFU2JX0T2WNxlLvD3Xp4ZLTSk9ieQc4xyDh5SDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -265,7 +265,7 @@ corrected bundle-set mapping and installer preflight the publisher executable
 before administrator authorization or node shutdown. Focused tests check that
 release-authority refuses a missing candidate while ordinary sets do not
 require it. A bounded architecture review confirms that the executable is
-excluded from `native_substrate_digest`: node substrate identity covers
+excluded from the node substrate digest: node substrate identity covers
 `ryeosd` and the CLI, while publication policy separately pins publisher
 bytes. Fresh operator evidence confirms the installed CLI, daemon, and
 publisher paths are byte-identical to their retained release candidates; the
@@ -1500,7 +1500,7 @@ from git, is therefore its own Cargo workspace with its own lock
 (`crates/clients/rune`), outside what the release chain vendors.
 
 Current release-authority acquisition (2026-12-07) used this entry and the
-crates.io-only root lock (sha256 `0a8ab6d2d5ba62b736e9495fa6b54bd5d71345e270c03036b59f3ae6879d8aa3`,
+crates.io-only root lock (sha256 `f899d4884514eaa3ac31fd3073aa5b44b7690c096bcb7fdf1cf751bc31e4a522`,
 437 locked registry entries). A node import under a declared `release-imports`
 root measured 1,199 entries, 75,087,660 bytes and manifest
 `6e1612da6f9dad50f6926fb3127086709f466370bcf723495380cd3fba88ed97`
@@ -2019,11 +2019,30 @@ project snapshot, and bind the staging
 capability to that pinned project consumer:
 
 ```bash
-ryeos --project <project-path> external-content bind \
+ryeos --project <project-path> external-content bind-selected \
   <staging_id> <request_digest> <manifest_hash> \
   tool:ryeos/development/<tool> pinned_project \
-  <project_snapshot_hash>
+  <project_snapshot_hash> --product-selections <json> \
+  --product-owner-principal <fp:hash>
 ```
+
+A Tool that declares no product selections is not a pinned-project consumer: a
+`pinned_project` bind for it is refused ("pinned-project binding is only for a
+consumer with product selections"). Bind it as a project product of the
+project's identity (`pid:v1:<owner>/<name>`; the snapshot answer's
+`owner_component` is `pid-v1-<owner hash>`), and launch the Tool pinned to the
+snapshot so the session has that identity:
+
+```bash
+ryeos external-content bind \
+  <staging_id> <request_digest> <manifest_hash> project_product \
+  --project-identity pid:v1:<owner>/<name> --no-project
+ryeos execute tool:<tool> --project <project-path> \
+  --project-snapshot <project_snapshot_hash>
+```
+
+A launch of the same Tool against the live project is refused with
+`external_content_project_identity_absent`.
 
 A pinned-project bind (and the bindings listing and rebind that share it) is
 accepted only for the snapshot that is the calling principal's current head for

@@ -50,7 +50,6 @@ impl Request {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
     req.validate()?;
     let outcome = push_product(
         &state,

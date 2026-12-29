@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-21T18:32:35Z:dc8b805ea5f19ee93c4a0106d43d5f4db73ce1252fc072b13fbb14ade434d056:ed25519.AloOBA90SWJWlFf77Mm4afCAXsjoEp5r1r7dN3lE1oJuE4kCfliMdYBShOxdcJYArugL80DJVRz1D8bYP0AECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:19:06Z:e7113cae202a5046c28b34dd840d998e4c836264918ec03af9ba1ba80c75478e:ed25519.RTi/lS/cRr2VVjGmERI4E/HuXwvFMfNxhdDOeUUnjRI/0I/96o7hKxViGYdeCppBDVSllzagzy95RFhSdiZzBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -75,8 +75,8 @@ read envelope, ordered by fingerprint and paged with `limit` (1 to 200, default
 50) and `cursor`. Each row carries the fingerprint, label, principal class,
 scopes, creation and expiry time and a `state` of `current`, `stale`, `invalid`
 or `revoked` (a revoked grant stays listed from its revocation tombstone). Each
-row also names the roles its grant gives (`roles`). The operator sees every grant and how it was issued (`issued`).
-Any other verified key sees only the grants of keys with its own owner (its own
+row also names the roles its grant gives (`roles`). A holder admitted at scope any sees every grant and how it was issued (`issued`).
+A holder at scope own sees only the grants of keys with its own owner (its own
 grant and those of the other keys its owner's principal record adds) and never `issued`; the page total counts only
 those rows. Coverage is `partial` with reason `revocation_ledger_unreadable`
 for every caller when any revocation tombstone on the node fails to verify:
@@ -119,11 +119,11 @@ scopes = ["ryeos.execute.service.threads/list"]
 expires_at_unix = 1767225600
 class = "remote_principal"        # local_client | remote_node | remote_principal
 origin_site_id = "site:home"      # remote_principal only
-grant_lifetime_secs = 86400       # optional; bounded by the authorization policy
+grant_lifetime_secs = 86400       # optional; bounded by the token role's lifetime_secs
 ```
 
 The minted grant takes the token's class and origin site, the claim's scopes,
-and an expiry bounded by the node's signed authorization policy. Its
+and an expiry bounded by the token role's `lifetime_secs`. Its
 `authorized_by` is the claimant and the digest of its signed claim, and its
 `[issued]` table is of kind `admission` with `evidence` naming the token. Tokens are a stored format with no reader for
 older versions: a token of any other version is refused with
@@ -176,10 +176,26 @@ wrong origin site, or without a valid co-signature is refused with
 | `objects/get-any` | `objects.get-any` | `ryeos.execute.service.objects/get-any` (operator only) |
 | `objects/closure/get` | `objects.closure.get` | `ryeos.execute.service.objects/closure/get` |
 | `objects/closure/describe` | `objects.closure.describe` | `ryeos.execute.service.objects/closure/describe` |
+| `tree/list` | `tree.list` | `ryeos.execute.service.tree/list` |
+| `blob/read` | `blob.read` | `ryeos.execute.service.blob/read` |
+| `tree/diff` | `tree.diff` | `ryeos.execute.service.tree/diff` |
+| `blob/diff` | `blob.diff` | `ryeos.execute.service.blob/diff` |
 
 Object services read and write the node CAS. Reads (`has`, `get`, closure)
 name a typed root and serve only what that root reaches; `objects/get-any` is
-the operator-only unscoped read. Remote push/pull, pushed HEAD execution, and
+the operator-only unscoped read. `tree/list` and `blob/read` read the caller's
+own project head by path instead of by hash: `tree/list` answers one directory
+of the captured tree (truncated past the item's `max_items`), and `blob/read`
+answers one file's bytes (refused past the item's `max_result_bytes`, with the
+size and the limit named). `tree/diff` and `blob/diff` compare two project
+snapshots, each side a typed root and optionally a snapshot digest that root
+reaches (a run's `thread_result`, a worker's `placement`, or a `project_head`
+alone for its head): `tree/diff` lists the paths added, removed and changed
+(a change of mode alone counts; a rename is a removed and an added path),
+stopping at the item's `max_items`; `blob/diff` answers the line hunks of one
+file, bounded by the item's `max_blob_bytes`, `max_diff_edits` and `max_hunks`.
+A digest the side's root does not reach is refused with the root scope code
+and the `side` that named it. Remote push/pull, pushed HEAD execution, and
 remote bundle install all depend on these services.
 Object fetch flows fail closed when requested hashes are missing.
 
@@ -351,6 +367,7 @@ The `threads/*`, `events/*` and `commands/*` services below are shipped by the c
 | `scheduler/resume` | `scheduler.resume` | `ryeos.execute.service.scheduler/resume` |
 | `scheduler/reauthorize` | `scheduler.reauthorize` | `ryeos.execute.service.scheduler/reauthorize` |
 | `scheduler/show_fires` | `scheduler.show_fires` | `ryeos.execute.service.scheduler/show_fires` |
+| `scheduler/next_fires` | `scheduler.next_fires` | `ryeos.execute.service.scheduler/next_fires` |
 
 `threads/run_chains` lists every chain of a run the caller owns: the root
 chain and each followed or spawned child chain at any depth, each with its

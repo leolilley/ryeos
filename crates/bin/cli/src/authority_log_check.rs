@@ -26,9 +26,10 @@ const PIN_SCHEMA: &str = "ryeos.authority-log-pin/v1";
     name = "ryeos node authority-log check",
     about = "Check the node's authority log against the head pinned before, and pin the new head",
     long_about = "Reads the node's authority log (service:authority-log/read) from the pinned sequence and checks it against the pin file: a head behind the pin is authority_log_rollback, a different entry at the pinned sequence authority_log_fork, a head signed by another key than the one pinned authority_log_node_key_changed. The pin moves only when the log extends it. The first check pins the node's public key and its head.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct Args {
+pub(crate) struct Args {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,

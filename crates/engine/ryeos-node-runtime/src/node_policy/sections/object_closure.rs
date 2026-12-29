@@ -32,6 +32,10 @@ pub struct NodeObjectClosurePolicy {
     pub max_total_blob_bytes: u64,
     pub max_response_bytes: u64,
     pub max_links_per_object: usize,
+    /// The most snapshots a restore reads walking back from the current head
+    /// to find the one it was asked to restore. Required, with no default in
+    /// code; zero is a valid setting and refuses every restore.
+    pub restore_history_walk_limit: u64,
     /// A signed, local-only aggregate for verifying retained realizations.
     /// Wire transfer continues to use the response-bounded fields above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,7 +100,7 @@ impl NodeObjectClosurePolicy {
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
-        if self.schema != 1 {
+        if self.schema != 2 {
             bail!("node object-closure policy schema is not current");
         }
         validate_usize_limit(
@@ -357,7 +361,7 @@ pub struct NodeObjectClosurePolicySection;
 
 impl NodePolicySection for NodeObjectClosurePolicySection {
     fn accepted_schemas(&self) -> &'static [u32] {
-        &[1]
+        &[2]
     }
 
     fn name(&self) -> &'static str {
@@ -382,7 +386,7 @@ mod tests {
 
     fn valid_policy() -> NodeObjectClosurePolicy {
         NodeObjectClosurePolicy {
-            schema: 1,
+            schema: 2,
             max_roots: 256,
             max_objects: 32_768,
             max_blobs: 32_768,
@@ -392,6 +396,7 @@ mod tests {
             max_total_blob_bytes: 128 * 1024 * 1024,
             max_response_bytes: 256 * 1024 * 1024,
             max_links_per_object: 100_000,
+            restore_history_walk_limit: 10_000,
             local_verification: None,
         }
     }
@@ -454,6 +459,36 @@ mod tests {
             .unwrap()
             .max_total_blob_bytes = LOCAL_VERIFICATION_MAX_TOTAL_BLOB_BYTES + 1;
         assert!(policy.validate().is_err());
+    }
+
+    #[test]
+    fn the_restore_walk_limit_is_required_and_zero_is_a_valid_setting() {
+        let mut body = serde_json::to_value(valid_policy()).unwrap();
+        let context = NodePolicyContext {
+            section: SECTION_NAME.to_owned(),
+            source_file: "/node/policies/object_closure.yaml".into(),
+            signer_fingerprint: "ab".repeat(32),
+        };
+        let section = NodeObjectClosurePolicySection;
+        assert!(section.parse(&context, &body).is_ok());
+
+        body["restore_history_walk_limit"] = serde_json::json!(0);
+        assert!(
+            section.parse(&context, &body).is_ok(),
+            "zero refuses restores, not the load"
+        );
+
+        body.as_object_mut()
+            .unwrap()
+            .remove("restore_history_walk_limit");
+        let error = section
+            .parse(&context, &body)
+            .err()
+            .expect("no default in code");
+        assert!(
+            format!("{error:#}").contains("restore_history_walk_limit"),
+            "{error:#}"
+        );
     }
 
     #[test]

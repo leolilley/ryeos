@@ -60,10 +60,10 @@ def asserted_counts(text):
     """The ignored-test count each counting CI job asserts, read from the workflow itself (never from the table)."""
     jobs = job_blocks(text)
     counts = {}
-    ui = [int(n) for n in re.findall(r'EXPECTED:\s*"(\d+)"', jobs.get("ui-ignored-tests", ""))]
+    ui = [int(n) for n in re.findall(r'EXPECTED:\s*"(\d+)"', jobs.get("test-shard", ""))]
     touched = [int(n) for n in re.findall(r'EXPECTED:\s*"(\d+)"', jobs.get("touched-ui-ignored", ""))]
     if ui:
-        counts["ui-ignored-tests"] = sum(ui)
+        counts["test-shard"] = sum(ui)
     if touched:
         counts["touched-ui-ignored"] = sum(touched)
     native = [int(n) for n in re.findall(r'/run-ignored"\s+(\d+)', jobs.get("process-scope-native", ""))]
@@ -72,6 +72,9 @@ def asserted_counts(text):
     long_e2e = [int(n) for n in re.findall(r"test result: ok\\\. (\d+) passed", jobs.get("long-e2e", ""))]
     if long_e2e:
         counts["long-e2e"] = sum(long_e2e)
+    sockets = [int(n) for n in re.findall(r"^\s*expect_ignored\s+(\d+)\s", jobs.get("socket-authority-ignored", ""), re.M)]
+    if sockets:
+        counts["socket-authority-ignored"] = sum(sockets)
     return counts
 
 
@@ -114,10 +117,10 @@ def check_job_counts(table, asserted):
 
 def check_ui_jobs_agree(asserted):
     """The branch gate's UI ignored-test job (touched-ui-ignored) runs the same tests as the full job
-    (ui-ignored-tests), so the two must assert one count: a count moved in only one is a test one run skips."""
-    full, touched = asserted.get("ui-ignored-tests"), asserted.get("touched-ui-ignored")
+    (a step of test-shard), so the two must assert one count: a count moved in only one is a test one run skips."""
+    full, touched = asserted.get("test-shard"), asserted.get("touched-ui-ignored")
     if full is not None and touched is not None and full != touched:
-        return [f"ci.yml asserts {full} ignored UI tests in ui-ignored-tests but {touched} in touched-ui-ignored"]
+        return [f"ci.yml asserts {full} ignored UI tests in test-shard but {touched} in touched-ui-ignored"]
     return []
 
 

@@ -166,7 +166,7 @@ def main():
             run("run", "--rm", "--runtime", "runc", "--network", "none", "--user", "10001:10001",
                 "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined",
                 "--mount", mount, "--entrypoint", "/usr/local/bin/ryeos", image["Id"],
-                "init", "--non-interactive", "--app-root", "/data/app", "--source", "/opt/ryeos",
+                "init", "--non-interactive", "--confirm-plan", "--app-root", "/data/app", "--source", "/opt/ryeos",
                 "--bind", "[::]:8000", *profile_args,
                 *publisher_trust_args(args.trust_source_publisher), capture=False)
             run("create", "--name", args.name, "--runtime", "ryeos-contained", "--user", "0:0",

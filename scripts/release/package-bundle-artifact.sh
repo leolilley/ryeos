@@ -275,9 +275,10 @@ while IFS= read -r -d '' staged_path; do
     fi
 done < <(find "$stage" -print0)
 
-# Do not pass --trust-file here. First prove that a fresh node refuses absence
-# of an explicit init profile; then prove every shipped profile solely under
-# the official public key embedded in the qualified ryeos binary.
+# Do not pass --trust-file here. First prove that a fresh non-interactive init
+# that does not confirm its plan is refused and writes nothing; then prove
+# every shipped profile solely under the official public key embedded in the
+# qualified ryeos binary.
 verify_app_root="$verify_tmp/verify-app"
 # This is a disposable verification node, not a deployable substrate. Supply
 # one fixed, syntactically valid identity so init reaches the profile gate.
@@ -285,17 +286,75 @@ verification_substrate_digest="sha256:$(printf '0%.0s' {1..64})"
 verification_substrate_protocol=1
 init_trust_args=()
 [[ -z "$init_trust_file" ]] || init_trust_args=(--trust-file "$init_trust_file")
+# Init is a command item of the installed package, which the binary finds beside
+# its own directory, so every init below runs from an installed layout over the
+# staged tree, as a person's does. A bare release binary finds no package and
+# would refuse for that reason instead of the one checked here.
+installed_ryeos="$(ryeos_installed_layout "$ryeos_bin" "$stage" "$verify_tmp/installed-ryeos")" || {
+    ryeos_term_fail "could not lay out an installed ryeos for the init checks"
+    exit 2
+}
 ryeos_term_update "verifying explicit policy requirement" "production init preflight"
-if "$ryeos_bin" init \
+preflight_log="$verify_tmp/verify-preflight.log"
+if "$installed_ryeos" init \
     --non-interactive \
     --app-root "$verify_app_root" \
     --source "$stage" \
     "${init_trust_args[@]+"${init_trust_args[@]}"}" \
     --substrate-image-digest "$verification_substrate_digest" \
-    --substrate-protocol "$verification_substrate_protocol" >/dev/null 2>&1; then
-    ryeos_term_fail "fresh production init accepted an absent node init profile"
+    --substrate-protocol "$verification_substrate_protocol" >"$preflight_log" 2>&1; then
+    ryeos_term_fail "fresh production init ran without a confirmed plan"
     exit 2
 fi
+# Only the refusal for the unconfirmed plan proves the plan is required: any
+# other failure (no package found, a bad flag) would pass the check without it.
+if ! grep -Eq 'init_plan_unconfirmed|run the same command with --confirm-plan' "$preflight_log"; then
+    sed 's/^/    /' "$preflight_log" >&2
+    ryeos_term_fail "fresh production init was refused, but not for its unconfirmed plan"
+    exit 2
+fi
+rm -f "$preflight_log"
+if [[ -e "$verify_app_root" ]]; then
+    ryeos_term_fail "fresh production init wrote $verify_app_root without a confirmed plan"
+    exit 2
+fi
+
+# A confirmed fresh init that names no profile takes the one the signed init
+# item names, under the official key, with that profile's policy generation.
+init_item="$stage/core/.ryeos/node/commands/init.yaml"
+item_profile="$(python3 -I - "$init_item" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]).read())
+print(doc["dispatch"]["settings"]["profile"])
+PY
+)" || {
+    ryeos_term_fail "the staged init item names no profile"
+    exit 2
+}
+ryeos_term_update "verifying the init item's profile" "$item_profile"
+default_app_root="$verify_tmp/verify-default"
+default_log="$verify_tmp/verify-default.log"
+if "$installed_ryeos" init \
+    --non-interactive \
+    --confirm-plan \
+    --app-root "$default_app_root" \
+    --source "$stage" \
+    "${init_trust_args[@]+"${init_trust_args[@]}"}" \
+    --substrate-image-digest "$verification_substrate_digest" \
+    --substrate-protocol "$verification_substrate_protocol" >"$default_log" 2>&1; then
+    ryeos_node_init_generation_matches \
+        "$stage/.ryeos/node/init/profiles/$item_profile.yaml" "$default_app_root" >&2 || {
+        ryeos_term_fail "a fresh init with no profile did not take the init item's $item_profile"
+        exit 2
+    }
+elif grep -q 'enforced_lane_admission_refused' "$default_log"; then
+    ryeos_term_update "this host cannot provide the enforced sandbox" "$item_profile not counted"
+else
+    sed 's/^/    /' "$default_log" >&2
+    ryeos_term_fail "a confirmed fresh init with no profile failed"
+    exit 2
+fi
+rm -rf "$default_app_root" "$default_log"
 
 # Every shipped profile under every host class it declares inits from the
 # staged tree on the compiled-in official pin, with the policy generation the

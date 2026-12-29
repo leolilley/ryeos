@@ -189,3 +189,47 @@ fn a_key_without_a_scope_any_grant_naming_an_unregistered_directory_is_refused()
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_confined_launch_is_readmitted_by_its_workspace_and_never_by_a_registration() {
+    use ryeos_executor::execution::runner::readmit_live_admission;
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let (_signing, fingerprint) = key_of(21);
+    let key = requested_by(&format!("fp:{fingerprint}"));
+    let workspace = tempfile::TempDir::new().unwrap();
+    let workspace_root = workspace.path().canonicalize().unwrap();
+    let project = workspace_root.join("checkout");
+    std::fs::create_dir_all(&project).unwrap();
+
+    // Nothing registers this folder to the key, and the confined walk
+    // admits it against the workspace the launch was sealed with.
+    readmit_live_admission(&state, &key, Some(&workspace_root), &project)
+        .expect("a confined launch is readmitted by its workspace");
+    // The same folder with no recorded workspace goes through registration,
+    // which refuses it: there is no fallback from one to the other.
+    let refusal = readmit_live_admission(&state, &key, None, &project).unwrap_err();
+    assert!(
+        refusal.to_string().starts_with(RESUME_PROJECT_NOT_ADMITTED),
+        "{refusal}"
+    );
+
+    // A root outside the sealed workspace is refused by the walk.
+    let elsewhere = tempfile::TempDir::new().unwrap();
+    let text = readmit_live_admission(&state, &key, Some(&workspace_root), elsewhere.path())
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("live_path_outside_workspace"), "{text}");
+
+    // A link put where the checkout was is refused too, and nothing is
+    // written through it.
+    let target = elsewhere.path().join("other");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::remove_dir(&project).unwrap();
+    std::os::unix::fs::symlink(&target, &project).unwrap();
+    let text = readmit_live_admission(&state, &key, Some(&workspace_root), &project)
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("live_path_outside_workspace"), "{text}");
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+}

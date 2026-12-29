@@ -393,7 +393,7 @@ pub(crate) fn transition_rebound_continuation_authority(
     let successor_capsule = successor.admitted_launch_capsule()?.ok_or_else(|| {
         anyhow::anyhow!("rebound continuation successor has no admitted launch capsule")
     })?;
-    ryeos_app::state_store::require_operator_rebindable(source_capsule, names)?;
+    ryeos_app::state_store::require_rebindable(source_capsule, names)?;
     if !source_capsule.same_rebound_continuation_admission(&successor_capsule, names)? {
         anyhow::bail!(
             "operator rebind continuation changed launch authority outside its rebound ref bindings"

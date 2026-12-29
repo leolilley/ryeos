@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-25T02:33:47Z:7b6264a2094208b528412cce58e47338ac5cc642aaef5efc53e95c6c2f7e4ea3:ed25519.bAau3gy5yaeYABERLVDuIhMPVAVfRxW0ywJEEZ/SmOykPZcx1pJDJkKeVRqt4CVqrS6YoEkHVdY1b2LU/Z5FCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, external-execution, recompose]
+description: "Re-pin a stopped node's bindings to its installed bundles after a payload change"
+help:
+  usage: "ryeos node external-execution recompose [--binding <BINDINGS>]... [--consumer-verifiers <CONSUMER_VERIFIERS>] [--dry-run] [--app-root <APP_ROOT>] [--json]"
+  examples:
+    - "ryeos node external-execution recompose --help"
+  options:
+    - flag: --binding
+      summary: "Binding to recompose, as `<section>/<id>` (repeatable). Without any, every binding whose pins `ryeos node doctor` fails is recomposed"
+    - flag: --consumer-verifiers
+      summary: "JSON file mapping scenario id to a consumer verifier selection: the running node's consumer qualification context derive output. Required when a qualification to recompose selects consumer verifiers"
+    - flag: --dry-run
+      summary: "Print what would be recomposed; publish nothing"
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_external_execution_recompose
+  resolve: package
+  availability: any

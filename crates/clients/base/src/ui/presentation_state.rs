@@ -280,8 +280,14 @@ mod tests {
                 .unwrap();
             descriptor
         };
-        let first = tab_descriptor("first", "registered-first");
-        let second = tab_descriptor("second", "registered-second");
+        let first = tab_descriptor(
+            "first",
+            "pid:v1:alice/first/0123456789abcdef0123456789abcdef",
+        );
+        let second = tab_descriptor(
+            "second",
+            "pid:v1:alice/second/0123456789abcdef0123456789abcdef",
+        );
         let tab = |descriptor: &UiBindingAttachment, id: &str, relationships, views| {
             UiReusableSurfaceTab {
                 saved_set_id: id.into(),
@@ -289,8 +295,8 @@ mod tests {
                 origin: crate::surface::saved_surfaces::SavedSurfaceOrigin {
                     surface_ref: descriptor.root_ref.clone(),
                     project: Some(crate::surface::view_sets::ParticularProjectRef {
-                        local_id: match &descriptor.subject {
-                            super::super::binding::UiBindingSubject::RegisteredProject { local_id } => local_id.clone(),
+                        project_key: match &descriptor.subject {
+                            super::super::binding::UiBindingSubject::RegisteredProject { local_id: project_key } => project_key.clone(),
                             _ => unreachable!(),
                         },
                     }),

@@ -646,8 +646,13 @@ fn launch_preparer_validation_request(
                         crate::runtime_registry::ContinuationRebind::Never => {
                             ryeos_handler_protocol::ContinuationRebindWire::Never
                         }
-                        crate::runtime_registry::ContinuationRebind::Operator => {
-                            ryeos_handler_protocol::ContinuationRebindWire::Operator
+                        crate::runtime_registry::ContinuationRebind::ByCapability => {
+                            ryeos_handler_protocol::ContinuationRebindWire::ByCapability
+                        }
+                        // A loaded runtime never states the old word (it is
+                        // refused at load); sealed is the safe reading.
+                        crate::runtime_registry::ContinuationRebind::SealedOldWord => {
+                            ryeos_handler_protocol::ContinuationRebindWire::Never
                         }
                     },
                 },

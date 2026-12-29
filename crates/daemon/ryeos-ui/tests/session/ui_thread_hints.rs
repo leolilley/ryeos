@@ -112,7 +112,8 @@ fn session(
     );
     Arc::make_mut(&mut context.compiled_binding)
         .binding
-        .principal_id = principal.to_string();
+        .principal =
+        ryeos_ui::binding_principal::Principal::Named((principal.to_string()).to_string());
     let (session_id, token) = mint_launch(state, context);
     let ui = get_ui_state(state).unwrap();
     assert_eq!(

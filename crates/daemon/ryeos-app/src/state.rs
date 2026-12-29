@@ -202,6 +202,9 @@ pub struct IsolationStatus {
 pub struct StatusResponse {
     /// Identity of the node serving this response, not a selected remote node.
     pub node_id: String,
+    /// The node's name, when it has one: a label from its signed public
+    /// identity, never an identity itself. `null` when unset.
+    pub node_name: Option<String>,
     pub version: String,
     /// Git revision the binary was built from. Injected at build time
     /// (`RYEOS_VCS_REF`) or derived from the local git short SHA; `"unknown"`
@@ -314,6 +317,9 @@ impl AppState {
             .observe_pending_transitions(pending_head_transitions.pending);
         Ok(StatusResponse {
             node_id: self.identity.fingerprint().to_owned(),
+            node_name: ryeos_node_runtime::node_name::read_node_name(
+                &ryeos_engine::trust::node_public_identity_path(&self.config.app_root),
+            ),
             version: self.daemon_build.version.to_string(),
             revision: self.daemon_build.revision.to_string(),
             build_date: self.daemon_build.build_date.to_string(),
@@ -403,9 +409,14 @@ pub mod test_support {
         ryeos_engine::trust::TrustStore::from_signers(signers).with_succession_chain(&[])
     }
 
-    /// The capabilities a shipped service item requires, read from its own
-    /// signed file in the workspace's bundles.
-    fn shipped_required_caps(service_ref: &str) -> Vec<String> {
+    /// What a shipped service item states about its callers, read from its
+    /// own signed file in the workspace's bundles by the gate's own parser.
+    fn shipped_gate_terms(
+        service_ref: &str,
+    ) -> (
+        crate::service_gate::GateTerms,
+        ryeos_runtime::grant_check::Target,
+    ) {
         let relative = format!(
             ".ryeos/services/{}.yaml",
             service_ref.trim_start_matches("service:")
@@ -421,13 +432,49 @@ pub mod test_support {
                 .expect("parse the item");
         // An item that declares none requires none: the gate asks nothing of
         // the caller's grant for it, so the check has nothing to judge.
-        item["required_caps"]
+        let required_caps = item["required_caps"]
             .as_sequence()
             .map(Vec::as_slice)
             .unwrap_or_default()
             .iter()
             .map(|cap| cap.as_str().expect("a capability name").to_owned())
-            .collect()
+            .collect();
+        let fields: std::collections::HashMap<String, serde_json::Value> =
+            serde_json::from_value(serde_json::to_value(&item).expect("item as json"))
+                .expect("the item's fields");
+        // A collection of the caller's own records is judged as the gate
+        // judges it: every owner the caller's entry reaches admits it, and
+        // the handler narrows to the admitted scope.
+        let target = match crate::service_owner::extract_service_owner(&fields) {
+            Ok(crate::service_owner::ServiceOwner::Collection { .. }) => {
+                ryeos_runtime::grant_check::Target::reachable()
+            }
+            _ => ryeos_runtime::grant_check::Target::undeclared(),
+        };
+        let terms = crate::service_gate::GateTerms::from_item(required_caps, &fields)
+            .unwrap_or_else(|error| panic!("{service_ref}: {error:#}"));
+        (terms, target)
+    }
+
+    /// The context a caller that carries no node key arrives with: no
+    /// identity, unverified, holding exactly the no-key role the node's live
+    /// `caller_roles` policy names.
+    pub fn keyless_context(state: &AppState) -> crate::handler_context::HandlerContext {
+        let policy = state
+            .node_policy
+            .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()
+            .expect("the node's caller_roles policy");
+        let grant = ryeos_node_runtime::role_gate::no_key_grant(
+            &state.engine,
+            policy,
+            state.identity.fingerprint(),
+        )
+        .expect("the no-key role reads");
+        let mut context =
+            crate::handler_context::HandlerContext::anonymous().arriving_without_a_key();
+        context.scopes = grant.unnarrowed_names();
+        context.caller_grant = Some(grant);
+        context
     }
 
     /// Call a service handler as the gate would have: the real check judges
@@ -442,14 +489,19 @@ pub mod test_support {
         state: std::sync::Arc<AppState>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value>> + Send>>
     {
-        let required = shipped_required_caps(descriptor.service_ref);
-        let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require_all(
-            &required.iter().map(String::as_str).collect::<Vec<_>>(),
-        );
-        match ryeos_runtime::authorizer::Authorizer::new().check(
+        let (terms, target) = shipped_gate_terms(descriptor.service_ref);
+        // An item that names a record's owner is judged at the undeclared
+        // target, which is stricter than the gate's on purpose: the
+        // gate judges the target its item declares, so a grant narrowed to
+        // some of a service's records may meet it there, and here only a grant
+        // that holds the capability for any record does. A test that needs
+        // the narrower case goes through the gate.
+        match crate::service_gate::decide(
+            &ryeos_runtime::authorizer::Authorizer::new(),
             &ctx.grant_at_gate(),
-            &policy,
-            &ryeos_runtime::grant_check::Target::undeclared(),
+            ctx.is_fresh_act(),
+            &terms,
+            &target,
         ) {
             Ok(proof) => {
                 (descriptor.handler)(params, ctx.with_gate_proof(proof.clone()), proof, state)
@@ -651,6 +703,7 @@ pub mod test_support {
             service_descriptors: &[],
             node_config: Arc::new(crate::node_config::NodeConfigSnapshot {
                 stale_bindings: Vec::new(),
+                unadmitted_commands: Vec::new(),
                 external_execution: Vec::new(),
                 runtime_snapshot_production: Vec::new(),
                 guest_runtime_materialization: Vec::new(),
@@ -667,6 +720,7 @@ pub mod test_support {
                 ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                     ryeos_node_runtime::node_policy::default_launch_trust_record(),
                     ryeos_node_runtime::node_policy::shipped_client_address_record(),
+                    ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
                     ryeos_node_runtime::node_policy::default_authorization_record(),
                     ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                     ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),

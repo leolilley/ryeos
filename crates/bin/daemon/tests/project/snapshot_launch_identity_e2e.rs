@@ -152,38 +152,33 @@ async fn a_snapshot_schedule_fires_as_the_project_it_was_registered_under() {
         .await
         .expect("push first head");
 
-    let fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 8_000,
-    )
-    .unwrap();
     let policy = ExecutionPolicy::local_pinned_snapshot_read_only(
         ExecutionResponse::Accepted,
         first.snapshot_hash.clone(),
     )
     .exclude_operator_vault();
-    let (status, body) = h
-        .post_execute(
-            "service:scheduler/register",
-            ".",
-            json!({
-                "schedule_id": "identity-snapshot-fire",
-                "item_ref": "tool:identity/noop",
-                "ref_bindings": {},
-                "schedule_type": "at",
-                "expression": fire_at,
-                "params": {},
-                "timezone": "UTC",
-                "misfire_policy": "skip",
-                "overlap_policy": "skip",
-                "lateness_grace_secs": 60,
-                "enabled": true,
-                "project_root": live_path,
-                "capabilities": ["ryeos.execute.tool.identity/noop"],
-                "execution_policy": policy,
-            }),
-        )
-        .await
-        .expect("register schedule");
+    let (status, body) = common::schedule_at::register_at(
+        8_000,
+        json!({
+            "schedule_id": "identity-snapshot-fire",
+            "item_ref": "tool:identity/noop",
+            "ref_bindings": {},
+            "schedule_type": "at",
+            "expression": "",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "project_root": live_path,
+            "capabilities": ["ryeos.execute.tool.identity/noop"],
+            "execution_policy": policy,
+        }),
+        |params| h.post_execute("service:scheduler/register", ".", params),
+    )
+    .await
+    .expect("register schedule");
     assert!(status.is_success(), "register: {status}: {body:#}");
 
     // The head moves on before the fire: only the sealed identity can state it.

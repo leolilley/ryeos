@@ -61,7 +61,7 @@ pub fn is_internal_vault_key(key: &str) -> bool {
 /// dispatch is told the typed refusal with a fixed text; the key and the store
 /// path stay in this error's context, which the dispatch layer writes to the node log.
 fn refused_store(detail: String) -> anyhow::Error {
-    ryeos_engine::caller_refusal::VAULT_STORE_REFUSED
+    ryeos_state::caller_refusal::VAULT_STORE_REFUSED
         .into_error()
         .context(detail)
 }

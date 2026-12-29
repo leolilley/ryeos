@@ -216,6 +216,11 @@ const PINNED_SEED_CALLERS: &[SeedCaller] = &[
         reason: "a fixed-seed signing key for a test fixture; the module is declared under cfg(any(test, feature = \"test-support\")) in its parent",
     },
     SeedCaller {
+        path: "crates/daemon/ryeos-app/src/bundle_publication/test_publication.rs",
+        function: "from_seed",
+        reason: "a fixed-seed signing key for a test publisher; the module is declared under cfg(any(test, feature = \"test-support\")) in its parent",
+    },
+    SeedCaller {
         path: "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
         function: "composed_test_fixture_with_settings_and_timeout",
         reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
@@ -248,6 +253,11 @@ const PINNED_SEED_CALLERS: &[SeedCaller] = &[
     SeedCaller {
         path: "crates/daemon/ryeos-node/src/native_capacity/account/persistence_controls.rs",
         function: "operator_reissue_anchor_opens_only_with_its_present_verified_document",
+        reason: "a fixed-seed signing key for a test fixture; the module is declared under cfg(all(test, linux)) in its parent",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-node/src/native_capacity/account/persistence_controls.rs",
+        function: "an_unsealed_reissuance_by_a_registry_key_is_refused_at_the_open",
         reason: "a fixed-seed signing key for a test fixture; the module is declared under cfg(all(test, linux)) in its parent",
     },
     SeedCaller {

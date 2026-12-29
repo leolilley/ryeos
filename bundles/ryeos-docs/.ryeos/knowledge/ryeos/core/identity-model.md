@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:58Z:a9998d046e9eeda94609bdc2ecbd220d0a8a5e03b836ffb8c516022155668246:ed25519.uPObT7U5PCQ0P0utebtU6h4++PzrkzFHf4te6sQEsgRfhg+1rhlZuzr6ZLWLU+QjPtoojxVktdA6kgxMuTfvAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:19:06Z:fbcd855678364d1f1b14821511af17bb4a8225b850c60a88d64ac63acf21fdbb:ed25519.txrTAWL9IguAA7a5HgMW19rXExGykFZ1EArMOnbK6GsIxlkidABa24GnRi95SjbJGD3JRikyO+Vu98noyY/3AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -255,11 +255,15 @@ grant admits less than it says and never more.
 | `ryeos init` and daemon start repair | the configured operator | absent: init is not a signed request |
 | `node reset authorization` | the signer of the offline request | the offline request digest |
 
-The node-policy `authorization` section sets the longest lifetime per class
-(`local_client`, `remote_node`, `remote_principal`) and `warn_before_secs`, in
-signed data. The shipped profiles allow 365, 90 and 30 days. A request that
-names no lifetime receives the class maximum; one above it is refused with
-`grant_lifetime_exceeds_policy` (HTTP 400), which names the maximum.
+The node-policy `authorization` section holds only `warn_before_secs`, in
+signed data. How long a grant may live is the issuing role's own limit,
+`issued_grant_lifetime_secs`: the largest value among the caller's roles that
+give the issuing capability (the shipped `full` role allows 365 days). A
+request that names no lifetime receives that limit; one above it is refused
+with `grant_lifetime_exceeds_policy` (HTTP 400), which names the limit and the
+role. A caller whose roles give the capability with no such limit is refused
+`issued_grant_lifetime_limit_missing`. A grant made through a token or a
+self-enrolment lasts the role's `lifetime_secs`.
 
 An expired grant authenticates nothing. The holder of its key, once its
 signature verifies, receives HTTP 401 `grant_expired` naming the cure; anyone
@@ -393,7 +397,7 @@ from the operator's machine). The session is always minted by a principal that
 holds a key; a human without a key on the node machine has no other login.
 
 What a session may do is bounded by the node's signed `ui_browser_sessions`
-policy (schema 7), never by the cookie flags alone:
+policy (schema 8), never by the cookie flags alone:
 
 - **Authority ceiling.** `session_scopes` is the most any browser session on
   this node may hold. The session's grant is the minter's scopes intersected
@@ -419,6 +423,18 @@ policy (schema 7), never by the cookie flags alone:
   `frame-ancestors 'none'` plus `X-Frame-Options: DENY` when it is empty. The
   field is required: a policy without it is refused, naming the field. The
   picture route keeps its own policy.
+- **Pages from another site.** `page_origins` lists the origins
+  (`scheme://host[:port]`, no path, no wildcard, never `null`) whose pages may
+  call this node from a browser. A listed origin's pre-request is answered
+  without running the route, and its answers carry
+  `Access-Control-Allow-Origin` with that origin; every answer carries
+  `Vary: Origin`; none carries `Access-Control-Allow-Credentials`.
+  `preflight_max_age_secs` (at most 7200) is how long a browser may keep a
+  pre-request answer, so removing an origin takes effect at browsers within
+  that time. A request from any origin other than the node's own, listed or
+  not, never takes the session cookie, and no launch is answered to it. The
+  node's own origin is the launch URL's origin: `public_origin` when set,
+  otherwise `http://` plus the bind address. Both fields are required.
 - **End.** A session ends itself with `POST /ui/api/session/end`
   (`ui.session.end`); the response clears the cookie.
 - **List and revoke.** The configured local operator lists live sessions with
@@ -430,6 +446,6 @@ policy (schema 7), never by the cookie flags alone:
 
 Sessions live in daemon memory; a restart ends them all. A node whose policy
 generation still carries `ui_browser_sessions` at schema 6 or older refuses to
-start until the section is re-issued at schema 7, which adds `frame_ancestors`
-(schema 6 added `max_art_grants`: the most picture hashes one session's grant
+start until the section is re-issued at schema 8, which adds `page_origins` and
+`preflight_max_age_secs` (schema 7 added `frame_ancestors`; schema 6 added `max_art_grants`: the most picture hashes one session's grant
 set may hold).

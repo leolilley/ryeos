@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:51Z:f83c0bfbef39d9352373e080f41f933cd88317260d1fc5b0260e36c216cba64e:ed25519.V94kxuATAojUPbVH0hXeoS0yHlCWw0/HtzUkVdq39V47HU2FzyQfgQMoOpRPjiyLmJfZ23wZVEvadhJpj1RJCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:00Z:64f51ee444853b419e7c21beafd3bbd453d591ca7d643e23e28b4dde30f82fd8:ed25519.gj0isvw3bAbHR++X+gMCK0wMbwLOgB9uRvAbxDiOHT39bt/cRveOLCwJE4OPpfLiGO4cS6h4zTcG3GzDmsEOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: publish
 kind: service
@@ -6,6 +6,7 @@ endpoint: worker-executions.publish
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 description: Compare-and-swap publish one validated retained execution candidate.
 required_caps: ["ryeos.execute.service.worker-executions/publish", "ryeos.write.project.live"]
 schema: {chain_root_id: string, expected_previous_hash: string}

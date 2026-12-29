@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:49Z:8d540a7e16bf699c7e533734fdf62ad24cfe837a6f0d5611feb784ae57681bd3:ed25519.N4EabYDgTg066fNLIdcqrgUUKAnx5sD0Cl46ZWeSwjGEPoNl1RSg8n/zlkZr+ippz1wQUIb9E5UcQrGWUmRaBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:277e104d5b50bd999d8398a83619020671e8b76c922c04417dd7d16d8bc4b7ea:ed25519.hdhnwdXVOfBDlqXloNrTbOmJtxn0VBNbFhh7INBLhI94UYISmVsQAgaWA5KCpNdEgRCZN7Ay7UIPrcG5s4UGDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.status
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/status"]
 schema:
   remote: string?

@@ -110,6 +110,22 @@ const ROLE_ITEM_MAX_BYTES: u64 = 1024 * 1024;
 /// The scope a first holder holds to unlock the node's own keys at start.
 pub const KEY_UNLOCK_SCOPE: &str = "ryeos.offline.node.keys.unlock";
 
+/// The services whose item declares `exact_grant`: a wildcard entry never
+/// meets them, so a first holder holds each by an exact entry that counts only
+/// when the request shows the `local_socket` fact.
+pub const EXACT_LOCAL_SERVICE_CAPABILITIES: [&str; 10] = [
+    "ryeos.execute.service.external-content/stranded",
+    "ryeos.execute.service.external-content/import-filesystem",
+    "ryeos.execute.service.external-content/capture-product",
+    "ryeos.execute.service.bundle/verify",
+    "ryeos.execute.service.external-content/rebind",
+    "ryeos.execute.service.external-content/unregister",
+    "ryeos.execute.service.external-content/scrub",
+    "ryeos.execute.service.external-content/release",
+    "ryeos.execute.service.external-content/bindings",
+    "ryeos.execute.service.external-execution/status",
+];
+
 /// The scope that admits a node-space role edited by hand on a stopped node,
 /// judged at the next start. Kept like the policy apply's scope: it counts
 /// only for an edit on this node's own machine.
@@ -133,6 +149,11 @@ pub fn first_holder_offline_capabilities() -> Vec<GrantCapability> {
                 capability
             }
         })
+        .chain(EXACT_LOCAL_SERVICE_CAPABILITIES.iter().map(|name| {
+            GrantCapability::any(*name)
+                .kept()
+                .when(ryeos_node_runtime::condition::Condition::LocalSocket {})
+        }))
         .chain(std::iter::once(
             GrantCapability::any(ROLE_CHANGE_SCOPE)
                 .kept()
@@ -501,6 +522,50 @@ pub(super) fn profile_log_retention(
     Ok(AuthorityLogPolicy::from_value(body)?.retention())
 }
 
+/// Log the grants already on disk for a fixture node, with the exact function
+/// `ryeos init` logs its genesis grants with. The fixture writes the grant
+/// files, a test calls this before the node's completion is sealed, and the
+/// log then holds one genesis entry per grant, the node's own first.
+#[cfg(feature = "test-support")]
+pub fn log_fixture_genesis(
+    app_root: &Path,
+    node_key: &Ed25519SigningKey,
+    node: (&PrincipalId, &str),
+    holders: &[(&PrincipalId, &str)],
+    retention: &ryeos_node_runtime::authority_log::trim::Retention,
+) -> Result<()> {
+    let genesis = NodeGenesis {
+        schema: NODE_GENESIS_SCHEMA.to_owned(),
+        node: GenesisNode {
+            identity: node.0.clone(),
+            key: format!("fp:{}", node.1),
+            role: "node".to_owned(),
+        },
+        holders: holders
+            .iter()
+            .map(|holder| GenesisHolder {
+                identity: holder.0.clone(),
+                key: format!("fp:{}", holder.1),
+                role: "first-holder".to_owned(),
+                custody: KeyCustody::NodeVolumeFile,
+            })
+            .collect(),
+    };
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(app_root),
+    )?;
+    write_genesis_log(
+        app_root,
+        &lock,
+        node_key,
+        retention,
+        &genesis,
+        &app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("node/auth/authorized_keys"),
+    )
+}
+
 /// The kind of a genesis grant's log entry.
 pub use ryeos_node_runtime::act_applier::GENESIS_GRANT_KIND;
 
@@ -645,7 +710,85 @@ pub fn parse_key_custody(word: &str) -> Result<KeyCustody> {
     Ok(custody)
 }
 
-/// Whether an installed bundle provides the role item `role`.
+/// The roles a first run needs installed before genesis can be written: the
+/// roles the first grants name and the roles the node's caller-role policy
+/// names.
+pub(super) fn roles_needed_before_genesis(
+    roles: &GenesisRoles,
+    policies: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<Vec<String>> {
+    use ryeos_node_runtime::node_policy::sections::caller_roles;
+    let mut needed = vec![roles.first_holder.clone(), roles.node.clone()];
+    if let Some(body) = policies.get(caller_roles::SECTION_NAME) {
+        let policy = caller_roles::read(body)?;
+        needed.extend(
+            policy
+                .named_roles()
+                .into_iter()
+                .map(|(_, role)| role.to_owned()),
+        );
+    }
+    Ok(needed)
+}
+
+/// Every role the profile's `caller_roles` section names is a role item an
+/// installed bundle provides: a generation naming one the node lacks never
+/// goes live, here at init as at the daemon's start. Runs on every
+/// initialization that writes the profile's generation, after the bundles are
+/// installed.
+pub(super) fn require_caller_roles_installed(
+    app_root: &Path,
+    policies: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<()> {
+    use ryeos_node_runtime::node_policy::sections::caller_roles;
+    let body = policies.get(caller_roles::SECTION_NAME).with_context(|| {
+        format!(
+            "{}: the selected node profile has no caller_roles section",
+            caller_roles::FIELD_MISSING
+        )
+    })?;
+    require_caller_roles_body_installed(app_root, body)
+}
+
+/// [`require_caller_roles_installed`] for one `caller_roles` body: also run
+/// before a policy apply publishes the section, so a body naming a role the
+/// node lacks is refused with nothing written and the node keeps starting on
+/// the policy it has.
+pub(crate) fn require_caller_roles_body_installed(
+    app_root: &Path,
+    body: &serde_json::Value,
+) -> Result<()> {
+    use ryeos_node_runtime::node_policy::sections::caller_roles;
+    let policy = caller_roles::read(body)?;
+    for (field, role) in policy.named_roles() {
+        let Some(path) = installed_role_path(app_root, role)? else {
+            bail!(
+                "{}: node caller_roles policy `{field}` names role `{role}`, which no installed \
+                 bundle provides",
+                ryeos_node_runtime::role_gate::CALLER_ROLE_UNKNOWN
+            );
+        };
+        if field == "unknown_key.open" {
+            // A role a key gets by asking must bound those grants; the
+            // signature was judged when the bundle was installed.
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("read role item {}", path.display()))?;
+            let body: serde_yaml::Value = serde_yaml::from_str(
+                &text
+                    .lines()
+                    .filter(|line| !line.starts_with("# ryeos:signed:"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+            .with_context(|| format!("parse role item {}", path.display()))?;
+            let parsed = ryeos_node_runtime::role::Role::parse(role, &body)
+                .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))?;
+            ryeos_node_runtime::role_gate::open_grant_bound(&parsed)?;
+        }
+    }
+    Ok(())
+}
+
 fn installed_role_path(app_root: &Path, role: &str) -> Result<Option<std::path::PathBuf>> {
     let bundles = app_root.join(ryeos_engine::AI_DIR).join("bundles");
     for bundle in super::installed_bundle_names(app_root)? {

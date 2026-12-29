@@ -12,7 +12,7 @@ use std::sync::Arc;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
 
-use super::frame_policy;
+use super::{cors_policy, frame_policy};
 use crate::route_error::{RouteConfigError, RouteDispatchError};
 use crate::routes::compile::{
     CompiledResponseMode, CompiledRoute, ResponseMode, RouteDispatchContext,
@@ -118,6 +118,14 @@ impl CompiledResponseMode for CompiledBrowserLaunchMode {
         compiled: &CompiledRoute,
         ctx: RouteDispatchContext,
     ) -> Result<axum::response::Response, RouteDispatchError> {
+        // The launch answer sets the session cookie: never for a request that
+        // names another site's origin. Refused before the single-use token is
+        // spent.
+        if !cors_policy::session_cookie_admitted(&ctx.state, &ctx.request_parts.headers) {
+            return Err(RouteDispatchError::Forbidden(
+                "a launch cannot be answered to another site's page".to_owned(),
+            ));
+        }
         let frame_policy = if self.frame_policy {
             Some(frame_policy::current(&ctx.state)?.clone())
         } else {

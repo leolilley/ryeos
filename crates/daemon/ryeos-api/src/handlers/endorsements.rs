@@ -123,8 +123,6 @@ pub async fn record(
     let now = lillux::time::unix_secs_now();
     let Some(signed) = req.endorsement else {
         let ledger = load_ledger(&state)?;
-        let operator =
-            ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).is_ok();
         let mut facts = json!({
             "now": lillux::time::iso8601_from_unix_secs(now),
             "max_clock_skew_secs": MAX_ENDORSEMENT_CLOCK_SKEW_SECS,
@@ -133,10 +131,7 @@ pub async fn record(
             "standing_kinds": state.engine.trust_store.standing_gate().kinds(),
             "max_standing_lifetime_secs": MAX_STANDING_LIFETIME_SECS,
         });
-        if operator {
-            // The head moves when anyone endorses, so it is the operator's alone.
-            facts["ledger_head"] = json!(ledger.head(&node_verifying_key(&state)));
-        }
+        facts["ledger_head"] = json!(ledger.head(&node_verifying_key(&state)));
         return Ok(facts);
     };
 
@@ -288,15 +283,22 @@ pub struct ListRequest {
 pub async fn list(
     req: ListRequest,
     ctx: HandlerContext,
+    proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     caller_fingerprint(&ctx)?;
-    // The ledger is the node's. The admitted operator reads all of it; any
-    // other key reads only the endorsements whose project it speaks for, judged
-    // live in the engine from the project identity in the endorsement's own
-    // body. That filter runs before the `project` parameter, so a project the
-    // caller does not own answers exactly as a project that does not exist.
-    let operator = ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).is_ok();
+    // The ledger is the node's. A holder at scope any reads all of it; a
+    // holder at scope own reads only the endorsements whose project it speaks
+    // for, judged live in the engine from the project identity in the
+    // endorsement's own body. That filter runs before the `project`
+    // parameter, so a project the caller does not own answers exactly as a
+    // project that does not exist.
+    let reads_every = crate::owner_filter::OwnerFilter::for_call(
+        &ctx,
+        &state.engine.trust_store,
+        &proof,
+        "ryeos.execute.service.endorsements/list",
+    ) == crate::owner_filter::OwnerFilter::Every;
     let ledger = load_ledger(&state)?;
     let index: Arc<EndorsementIndex> = state.engine.trust_store.endorsement_index();
     let inert: std::collections::BTreeMap<String, &'static str> = state
@@ -310,7 +312,7 @@ pub async fn list(
         .digests()
         .filter(|digest| !inert.contains_key(*digest))
         .collect();
-    let owned = owner_visible(&ledger.endorsements, operator, |stored| {
+    let owned = owner_visible(&ledger.endorsements, reads_every, |stored| {
         ryeos_app::project_owner::key_owns_project(
             &state,
             &ctx.fingerprint,
@@ -350,28 +352,29 @@ pub async fn list(
         })
         .collect();
     let mut answer = json!({ "endorsements": entries });
-    if operator {
-        // The head moves when anyone endorses, so it is the operator's alone.
+    if reads_every {
+        // The head moves when anyone endorses, so only a caller the gate lets
+        // read every row sees it.
         answer["ledger_head"] = json!(ledger.head(&node_verifying_key(&state)));
     }
     Ok(answer)
 }
 
-/// The rows of `rows` the caller may see: all of them for the operator,
-/// otherwise those `owns` accepts. A pure filter, so it is tested without a
-/// ledger.
-fn owner_visible<T>(rows: &[T], operator: bool, owns: impl Fn(&T) -> bool) -> Vec<&T> {
-    rows.iter().filter(|row| operator || owns(row)).collect()
+/// The rows of `rows` the caller may see: all of them when the gate lets it
+/// read every row, otherwise those `owns` accepts. A pure filter, so it is
+/// tested without a ledger.
+fn owner_visible<T>(rows: &[T], reads_every: bool, owns: impl Fn(&T) -> bool) -> Vec<&T> {
+    rows.iter().filter(|row| reads_every || owns(row)).collect()
 }
 
 pub const LIST: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:endorsements/list",
     endpoint: "endorsements.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: ListRequest = crate::handler_error::parse_request(params)?;
-            list(req, ctx, state).await.map_err(Into::into)
+            list(req, ctx, proof, state).await.map_err(Into::into)
         })
     },
 };
@@ -387,8 +390,8 @@ mod owner_filter_tests {
         assert_eq!(as_alpha.iter().map(|r| r.1).collect::<Vec<_>>(), [1, 3]);
         let as_beta = owner_visible(&rows, false, |row| row.0 == "beta");
         assert_eq!(as_beta.iter().map(|r| r.1).collect::<Vec<_>>(), [2]);
-        let as_operator = owner_visible(&rows, true, |_| false);
-        assert_eq!(as_operator.len(), 3);
+        let as_every_reader = owner_visible(&rows, true, |_| false);
+        assert_eq!(as_every_reader.len(), 3);
     }
 
     #[test]

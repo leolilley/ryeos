@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:2fc631a440094cb3fcda06714f6bfe721772597fbc0445a5a25cdb7f270b680c:ed25519.HuBgKUi2qnHsX20IiAhSH4QDdxNXt40Vk3nUdxqFdBhfxz3CPmhEKtj2gVWli/TMD6TwS2HAHyCi2bxcVGt3Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:54Z:00aacbee3ad5e1071e030f85605238a73a36ebd1444d2fab32d66a7811651050:ed25519.E6bGmplGhLBhv/RCoxPwBCo25VygJyCydHlE6dQgQTHj/UM6nCptXKtQcEyh0E+rBpHVT2XDNGzhBJU7Wim0BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: federation.follow-terminal-deliver
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.federation/follow-terminal-deliver"]
 schema:
   operation_id: string

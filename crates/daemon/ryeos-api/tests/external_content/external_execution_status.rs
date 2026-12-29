@@ -46,52 +46,14 @@ fn cli_descriptor_dispatches_to_the_status_service() {
     assert_eq!(params, json!({}));
 }
 
+// Who may read the status is the service gate's: the item names the
+// capability and `exact_grant`, and the authority tables show each caller's
+// answer. The handler reads the status of whoever the gate admitted.
 #[tokio::test]
-async fn status_requires_operator() {
+async fn status_rejects_an_unknown_field_and_reads_an_empty_node() {
     let (_tmp, _state_owner, state) = test_state::build_test_state();
     let state = Arc::new(state);
     let local = local_operator(&state);
-    let site = Some(format!("site:{}", "b".repeat(64)));
-    for (fingerprint, verified, class, origin) in [
-        // A remote operator is refused: the view is node-wide.
-        (
-            local.fingerprint.clone(),
-            true,
-            AuthorizedKeyPrincipalClass::RemotePrincipal,
-            site.clone(),
-        ),
-        (
-            local.fingerprint.clone(),
-            false,
-            AuthorizedKeyPrincipalClass::LocalClient,
-            None,
-        ),
-        (
-            format!("fp:{}", "a".repeat(64)),
-            true,
-            AuthorizedKeyPrincipalClass::LocalClient,
-            None,
-        ),
-        (
-            local.fingerprint.clone(),
-            true,
-            AuthorizedKeyPrincipalClass::RemoteNode,
-            site.clone(),
-        ),
-    ] {
-        let ctx = HandlerContext::new_with_authority(
-            fingerprint,
-            vec![CAP.to_owned()],
-            verified,
-            Some(class),
-            origin,
-        );
-        let error = status(state.clone(), ctx, json!({})).await.unwrap_err();
-        assert!(
-            format!("{error:#}").contains("local configured operator required"),
-            "{error:#}"
-        );
-    }
     let error = status(state.clone(), local.clone(), json!({"extra": 1}))
         .await
         .unwrap_err();

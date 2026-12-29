@@ -2,7 +2,7 @@
 //!
 //! A staged bundle is inert bytes the node holds until a signed operation
 //! applies or an operator clears it. This section names how many bytes and how
-//! many stages the node as a whole, and each requesting key, may hold. It is a
+//! many stages the node as a whole, and each owning identity, may hold. It is a
 //! required member of every complete node-policy generation: there is no
 //! daemon fallback, and an absent section means an incomplete generation, not
 //! an unbounded area.
@@ -16,8 +16,10 @@ use crate::node_policy::{ErasedNodePolicy, NodePolicyContext, NodePolicySection,
 
 pub const SECTION_NAME: &str = "bundle_staging";
 
-/// The only schema this section is read under.
-pub const CURRENT_SCHEMA: u32 = 1;
+/// The only schema this section is read under. Schema 1 bounded each
+/// requesting key; schema 2 bounds each stage's sealed owning identity, so one
+/// identity's keys share one bound.
+pub const CURRENT_SCHEMA: u32 = 2;
 
 /// Why a `bundle_staging` section was refused. Each variant names the field
 /// at fault.
@@ -28,18 +30,18 @@ pub enum BundleStagingPolicyError {
     #[error("bundle staging policy field `{field}` must be nonzero")]
     Zero { field: &'static str },
     #[error(
-        "bundle staging policy per-key cap `{key_field}` ({key}) exceeds the node cap \
-         `{node_field}` ({node})"
+        "bundle staging policy per-owner cap `{owner_field}` ({owner}) exceeds the node \
+         cap `{node_field}` ({node})"
     )]
-    KeyAboveNode {
-        key_field: &'static str,
-        key: u64,
+    OwnerAboveNode {
+        owner_field: &'static str,
+        owner: u64,
         node_field: &'static str,
         node: u64,
     },
 }
 
-/// The byte and count bounds on staging, per node and per requesting key.
+/// The byte and count bounds on staging, per node and per owning identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BundleStagingPolicy {
@@ -48,10 +50,10 @@ pub struct BundleStagingPolicy {
     pub max_node_bytes: u64,
     /// Most stages the node may hold.
     pub max_node_stages: u64,
-    /// Most bytes staged on behalf of one requesting key.
-    pub max_key_bytes: u64,
-    /// Most stages one requesting key may hold.
-    pub max_key_stages: u64,
+    /// Most bytes staged on behalf of one owning identity.
+    pub max_owner_bytes: u64,
+    /// Most stages one owning identity may hold.
+    pub max_owner_stages: u64,
 }
 
 impl TypedNodePolicy for BundleStagingPolicy {
@@ -66,25 +68,25 @@ impl BundleStagingPolicy {
         for (field, value) in [
             ("max_node_bytes", self.max_node_bytes),
             ("max_node_stages", self.max_node_stages),
-            ("max_key_bytes", self.max_key_bytes),
-            ("max_key_stages", self.max_key_stages),
+            ("max_owner_bytes", self.max_owner_bytes),
+            ("max_owner_stages", self.max_owner_stages),
         ] {
             if value == 0 {
                 return Err(BundleStagingPolicyError::Zero { field });
             }
         }
-        if self.max_key_bytes > self.max_node_bytes {
-            return Err(BundleStagingPolicyError::KeyAboveNode {
-                key_field: "max_key_bytes",
-                key: self.max_key_bytes,
+        if self.max_owner_bytes > self.max_node_bytes {
+            return Err(BundleStagingPolicyError::OwnerAboveNode {
+                owner_field: "max_owner_bytes",
+                owner: self.max_owner_bytes,
                 node_field: "max_node_bytes",
                 node: self.max_node_bytes,
             });
         }
-        if self.max_key_stages > self.max_node_stages {
-            return Err(BundleStagingPolicyError::KeyAboveNode {
-                key_field: "max_key_stages",
-                key: self.max_key_stages,
+        if self.max_owner_stages > self.max_node_stages {
+            return Err(BundleStagingPolicyError::OwnerAboveNode {
+                owner_field: "max_owner_stages",
+                owner: self.max_owner_stages,
                 node_field: "max_node_stages",
                 node: self.max_node_stages,
             });
@@ -131,11 +133,11 @@ mod tests {
 
     fn body() -> Value {
         json!({
-            "schema": 1,
+            "schema": 2,
             "max_node_bytes": 2147483648_u64,
             "max_node_stages": 64,
-            "max_key_bytes": 536870912_u64,
-            "max_key_stages": 16
+            "max_owner_bytes": 536870912_u64,
+            "max_owner_stages": 16
         })
     }
 
@@ -152,8 +154,8 @@ mod tests {
             .unwrap();
         assert_eq!(policy.max_node_bytes, 2 * 1024 * 1024 * 1024);
         assert_eq!(policy.max_node_stages, 64);
-        assert_eq!(policy.max_key_bytes, 512 * 1024 * 1024);
-        assert_eq!(policy.max_key_stages, 16);
+        assert_eq!(policy.max_owner_bytes, 512 * 1024 * 1024);
+        assert_eq!(policy.max_owner_stages, 16);
     }
 
     #[test]
@@ -162,18 +164,28 @@ mod tests {
             "schema",
             "max_node_bytes",
             "max_node_stages",
-            "max_key_bytes",
-            "max_key_stages",
+            "max_owner_bytes",
+            "max_owner_stages",
         ] {
             let mut value = body();
             value.as_object_mut().unwrap().remove(field);
             assert!(parse(value).is_err(), "missing `{field}` must be refused");
         }
-        for schema in [0, 2] {
+        for schema in [0, 1, 3] {
             let mut value = body();
             value["schema"] = json!(schema);
             assert!(parse(value).is_err());
         }
+        // A schema 1 section, which bounded each requesting key, is refused
+        // as it stands: its bound is not the owning identity's.
+        let schema_one = json!({
+            "schema": 1,
+            "max_node_bytes": 2147483648_u64,
+            "max_node_stages": 64,
+            "max_key_bytes": 536870912_u64,
+            "max_key_stages": 16
+        });
+        assert!(parse(schema_one).is_err());
         let mut unknown = body();
         unknown["fallback"] = json!(1);
         assert!(parse(unknown).is_err());
@@ -184,8 +196,8 @@ mod tests {
         for field in [
             "max_node_bytes",
             "max_node_stages",
-            "max_key_bytes",
-            "max_key_stages",
+            "max_owner_bytes",
+            "max_owner_stages",
         ] {
             let mut value = body();
             value[field] = json!(0);
@@ -201,32 +213,32 @@ mod tests {
     #[test]
     fn a_key_cap_cannot_exceed_the_node_cap() {
         let mut bytes = body();
-        bytes["max_key_bytes"] = json!(2147483649_u64);
+        bytes["max_owner_bytes"] = json!(2147483649_u64);
         let policy: BundleStagingPolicy = serde_json::from_value(bytes.clone()).unwrap();
         assert!(matches!(
             policy.validate(),
-            Err(BundleStagingPolicyError::KeyAboveNode {
-                key_field: "max_key_bytes",
+            Err(BundleStagingPolicyError::OwnerAboveNode {
+                owner_field: "max_owner_bytes",
                 ..
             })
         ));
         assert!(parse(bytes).is_err());
 
         let mut stages = body();
-        stages["max_key_stages"] = json!(65);
+        stages["max_owner_stages"] = json!(65);
         let policy: BundleStagingPolicy = serde_json::from_value(stages.clone()).unwrap();
         assert!(matches!(
             policy.validate(),
-            Err(BundleStagingPolicyError::KeyAboveNode {
-                key_field: "max_key_stages",
+            Err(BundleStagingPolicyError::OwnerAboveNode {
+                owner_field: "max_owner_stages",
                 ..
             })
         ));
         assert!(parse(stages).is_err());
 
         let mut equal = body();
-        equal["max_key_bytes"] = equal["max_node_bytes"].clone();
-        equal["max_key_stages"] = equal["max_node_stages"].clone();
+        equal["max_owner_bytes"] = equal["max_node_bytes"].clone();
+        equal["max_owner_stages"] = equal["max_node_stages"].clone();
         assert!(parse(equal).is_ok());
     }
 }

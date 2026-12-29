@@ -80,7 +80,7 @@ impl StateStore {
         placement: &str,
         signing_key: &lillux::crypto::Ed25519SigningKey,
         live_deadline: lillux::time::MonotonicDeadline,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<Option<ryeos_state::external_execution::AuthenticatedExecutionFrame>> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {
@@ -452,7 +452,7 @@ impl StateStore {
         placement: &str,
         intent: &runtime_db::external_execution::ExternalSupervisorActivationIntent,
         relay_bootstrap: Option<&runtime_db::external_execution::ExternalRelayBootstrapCommitment>,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<bool> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {

@@ -30,9 +30,10 @@ const MAX_INPUT_BYTES: u64 = 256 * 1024;
     about = "Compose and install a node-signed external-execution binding on a stopped node. \
              Artifact identities come from the installed bundles; the credential generation is \
              fresh on every run. Provision the provider secret next, then restart the node.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ExternalComposeArgs {
+pub(crate) struct ExternalComposeArgs {
     /// Binding id (the file stem under `.ryeos/node/external_execution/`).
     #[arg(long)]
     id: String,

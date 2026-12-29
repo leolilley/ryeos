@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T11:24:44Z:1602508dde46e99f07dbdae9865aa4f2386eff4a61c4024eeaef1304ab027ac7:ed25519.95NCimafRuFrDZC9HJKDDM+o+5FS8CC8WdYrA/BRe8GxV3tdvePvWMyqtXVYEBiOf0rRJUGf83/DLpbHZ7onAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:4c8282236842185bdc7cf89d52b84ab8a3b47b81ce7c374f93996b8e6406e590:ed25519.q0Q1vjtBYLAXRyQJhz4GqnzRuQ11HfU4ZX/BnBtODc7YiHgtN8IXPxcm/lOTK8BQlMvFItyOXV5BDX0cddI5Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote-worker-workflows.query
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: source_work_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 record_thread: false
 state_access: read_only_existing

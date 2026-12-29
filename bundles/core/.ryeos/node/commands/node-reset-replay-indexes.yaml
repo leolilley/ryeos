@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T00:50:32Z:6b866506874d59cd3b3ce1a3220e1aa9c9b55c9379accf0fc3a6477285816822:ed25519.Hly4Z0ie5scbXLFQ6J1jRDPp2ojHcCyE9CtQMY19/od2ahaEj4LjXouVp0rZIHtn+Vb/k8HfNjHNUaBIuABpBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, reset, replay-indexes]
+description: "Discard predecessor graph/provider replay indexes"
+help:
+  usage: "ryeos node reset replay-indexes --confirm [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node reset replay-indexes"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --confirm
+      summary: "Required acknowledgement that predecessor replay indexes are discarded"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_reset_replay_indexes
+  resolve: package
+  availability: any

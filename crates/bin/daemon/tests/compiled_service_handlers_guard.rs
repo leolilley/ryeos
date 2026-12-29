@@ -112,8 +112,10 @@ fn node_upgrade_is_not_offered_by_any_service_offline_operation_or_route() {
     for named in [
         "node.upgrade",
         "node/upgrade",
+        // service-name-not-an-item: the guard shows a name that is no compiled handler
         "service:node/upgrade",
         "upgrade",
+        // service-name-not-an-item: the guard shows a name that is no compiled handler
         "service:upgrade",
         "node upgrade",
     ] {

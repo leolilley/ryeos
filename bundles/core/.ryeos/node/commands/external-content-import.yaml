@@ -1,8 +1,6 @@
-# ryeos:signed:2026-12-18T16:24:34Z:06dc0fc0fd2a74b62c97d0611301abcbec284dc07be689a1ed814eb46ff0c23d:ed25519.q2uezgkN32aiFb6OtWnE4NLLRGeAc3AwITsFHaKsiU8cCr6UNJsRxNjzdft9DzdimdyWMdojwpkjSXeScpQ/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T07:19:35Z:5046354b03f405941eae95e7ae110d54052e10023104591267805ec0c25e6ff8:ed25519.4xk5oVploCTp+mfc+SEO4TFqOLaDwUNk1JNjqfhBxIWrQOHUisvKr8a1CzmQsibc3MQMHjwU4MnkijVK76/KBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, import]
 description: Import external bytes through a node-admitted named root
-defaults:
-  source: filesystem
 forms:
   - slots:
       - field: root
@@ -26,4 +24,4 @@ arguments:
     description: "in_place or owned; absent, the root's own declaration decides. A file in a root declared for use in place is held by reference; a tree there is refused unless held as owned"
 dispatch:
   kind: execute_ref
-  execute: service:external-content/import
+  execute: service:external-content/import-filesystem

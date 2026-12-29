@@ -21,7 +21,7 @@ fn node(
     ryeos_app::test_support::TestStateStore,
     AppState,
 ) {
-    let (tmp, store_owner, mut state) = crate::test_support::build_test_state();
+    let (tmp, store_owner, mut state) = crate::test_support::build_test_state_with_bundles();
     let records: Vec<_> = state
         .engine
         .trust_store
@@ -92,7 +92,14 @@ fn grant_requiring(
         &GrantContent {
             identity: identity(state, key),
             label: "issuer-test".to_owned(),
-            roles: Vec::new(),
+            // A grant that stands on its own may issue; a passed-on grant names
+            // no role.
+            roles: if issued.kind == ryeos_node_runtime::grant_body::IssueKind::PassedOn {
+                Vec::new()
+            } else {
+                crate::test_support::plant_issuer_fixture_role(state);
+                vec![crate::test_support::ISSUER_FIXTURE_ROLE.to_owned()]
+            },
             capabilities: capabilities
                 .iter()
                 .map(|(name, scope)| GrantCapability {
@@ -194,6 +201,7 @@ fn not_holding(judged: &Judged, link: &PrincipalId) -> bool {
 
 #[test]
 fn a_passed_on_grant_stops_when_its_issuer_loses_the_capability_and_an_admission_stands() {
+    ryeos_engine::skip_without_live_bundles!();
     let (a, b, c) = (
         Ed25519SigningKey::from_seed(&[141u8; 32]),
         Ed25519SigningKey::from_seed(&[142u8; 32]),
@@ -243,6 +251,7 @@ fn a_passed_on_grant_stops_when_its_issuer_loses_the_capability_and_an_admission
 
 #[test]
 fn a_three_link_chain_breaks_for_every_link_below_the_first_that_lost_it() {
+    ryeos_engine::skip_without_live_bundles!();
     let (a, b, c) = (
         Ed25519SigningKey::from_seed(&[144u8; 32]),
         Ed25519SigningKey::from_seed(&[145u8; 32]),
@@ -286,6 +295,7 @@ fn a_three_link_chain_breaks_for_every_link_below_the_first_that_lost_it() {
 
 #[test]
 fn a_wildcard_passed_on_does_not_reach_a_name_the_issuer_holds_more_narrowly() {
+    ryeos_engine::skip_without_live_bundles!();
     let (a, b) = (
         Ed25519SigningKey::from_seed(&[147u8; 32]),
         Ed25519SigningKey::from_seed(&[148u8; 32]),
@@ -321,6 +331,7 @@ fn a_wildcard_passed_on_does_not_reach_a_name_the_issuer_holds_more_narrowly() {
 
 #[test]
 fn an_issuer_with_no_live_grant_is_named_missing() {
+    ryeos_engine::skip_without_live_bundles!();
     let (a, b) = (
         Ed25519SigningKey::from_seed(&[149u8; 32]),
         Ed25519SigningKey::from_seed(&[150u8; 32]),
@@ -380,6 +391,7 @@ fn a_key_that_acts_for_no_one_holds_nothing_and_a_node_that_cannot_tell_fails_to
 
 #[test]
 fn a_node_that_cannot_resolve_the_issuers_key_answers_unavailable_not_a_refusal_of_the_caller() {
+    ryeos_engine::skip_without_live_bundles!();
     let (a, b) = (
         Ed25519SigningKey::from_seed(&[153u8; 32]),
         Ed25519SigningKey::from_seed(&[154u8; 32]),
@@ -455,12 +467,17 @@ fn pass_read_on(
     receiver: &Ed25519SigningKey,
     custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 ) -> crate::handler_error::HandlerResult<serde_json::Value> {
-    let context = crate::handler_context::HandlerContext::new(
-        fingerprint(issuer),
-        vec![READ.to_owned()],
-        true,
-    )
-    .with_signed_request_digest(Some("d".repeat(64)));
+    let context = crate::test_support::gated(
+        state,
+        // The gate names a key caller by its canonical `fp:` id.
+        crate::handler_context::HandlerContext::new(
+            format!("fp:{}", fingerprint(issuer)),
+            vec![READ.to_owned()],
+            true,
+        )
+        .with_signed_request_digest(Some("d".repeat(64))),
+        "ryeos.execute.service.identity/authorize-key",
+    );
     let request = crate::handlers::authorize_key::Request {
         public_key: format!(
             "ed25519:{}",
@@ -485,6 +502,7 @@ fn pass_read_on(
 #[test]
 fn a_holder_under_a_custody_condition_passes_it_on_with_the_receivers_custody_and_the_receiver_acts()
  {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_node_runtime::condition::KeyCustody;
     let (issuer, receiver) = (
         Ed25519SigningKey::from_seed(&[155u8; 32]),
@@ -518,6 +536,7 @@ fn a_holder_under_a_custody_condition_passes_it_on_with_the_receivers_custody_an
 
 #[test]
 fn passing_on_under_a_custody_condition_without_the_receivers_custody_is_refused_at_write() {
+    ryeos_engine::skip_without_live_bundles!();
     let (issuer, receiver) = (
         Ed25519SigningKey::from_seed(&[157u8; 32]),
         Ed25519SigningKey::from_seed(&[158u8; 32]),
@@ -552,6 +571,7 @@ fn passing_on_under_a_custody_condition_without_the_receivers_custody_is_refused
 
 #[test]
 fn a_receiver_whose_stated_custody_the_condition_does_not_accept_is_refused_when_it_acts() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_node_runtime::condition::KeyCustody;
     let (issuer, browser, volume) = (
         Ed25519SigningKey::from_seed(&[159u8; 32]),
@@ -587,6 +607,7 @@ fn a_receiver_whose_stated_custody_the_condition_does_not_accept_is_refused_when
 
 #[test]
 fn the_issuers_own_custody_is_still_judged_on_its_own_request() {
+    ryeos_engine::skip_without_live_bundles!();
     let issuer = Ed25519SigningKey::from_seed(&[162u8; 32]);
     let (_tmp, _store_owner, state) = node(&[&issuer]);
     grant_requiring(
@@ -632,6 +653,7 @@ fn never_expiring(state: &AppState, key: &Ed25519SigningKey, issued: Issuance) {
 
 #[test]
 fn a_first_holder_admitted_at_genesis_acts_on_a_grant_that_never_expires() {
+    ryeos_engine::skip_without_live_bundles!();
     let holder = Ed25519SigningKey::from_seed(&[171u8; 32]);
     let (_tmp, _store, state) = node(&[&holder]);
     let node_identity = ryeos_node_runtime::identity::identity_of_key(

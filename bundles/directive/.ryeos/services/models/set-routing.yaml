@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-22T09:52:58Z:2be2b8ff92635bbab08ee581223f7ff3a1933aafa93f9637c4f249c82834b8f6:ed25519.4mReUyCwO7CXfka7ze3qaDHGnTVsGY2NMaUdIScFFOz8fmMGv1Bo1jT4oPAgQjy+Vsqp7g3TEhtvKrBrzgnuDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:fdf7d56df676581e5d0b6504ebc442938c5c4583fa1f72248f2b113bb10322d4:ed25519.sVLfHfKEqC1s4EjRJQtv/bOCDS5ZsS4H/VQhfp8wJoIr2NO+2cYlWpoNWkkpHnrlSdS5z67RT6wyEkS6Eeg8CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: models.set-routing
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 state_access: read_write
 required_caps: ["ryeos.execute.service.models/set-routing"]
 schema:

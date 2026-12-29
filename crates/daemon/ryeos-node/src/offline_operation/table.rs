@@ -16,7 +16,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::bundle_apply;
-use super::contract::{RequestBody, SignedRequest};
+use super::bundle_set_update_op;
+use super::contract::{RequestBody, SignedReceipt, SignedRequest};
 use super::facts::{
     FACT_AUTHORIZED_KEYS, FACT_BUNDLE_REGISTRATIONS, FACT_CAPACITY_ACCOUNT,
     FACT_EXTERNAL_EXECUTION, FACT_POLICY_GENERATION, FACT_PROJECT_REGISTRATIONS, FACT_REGISTRIES,
@@ -74,6 +75,10 @@ pub struct HandlerContext<'a> {
     pub node: &'a NodeIdentity,
     /// Whether the request arrived on the node's operator socket.
     pub arrived_local: bool,
+    /// The receipt already written for this request, set only for the effect
+    /// of a receipt-first operation, which can then check that what it is
+    /// about to make is what the receipt names.
+    pub receipt: Option<&'a SignedReceipt>,
 }
 
 impl HandlerContext<'_> {
@@ -93,8 +98,7 @@ impl HandlerContext<'_> {
         let operator =
             ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)?;
         ensure!(
-            self.request.signer_fingerprint == operator.fingerprint()
-                && self.request.signer_grant_digest.is_none(),
+            self.request.signer_fingerprint == operator.fingerprint(),
             "consent_signer_not_operator: operation `{}` writes a document that records the \
              operator's consent, and that document names this node's operator key {}, so the \
              request must be signed by that key, not {}; another holder of the node's grants \
@@ -110,8 +114,8 @@ impl HandlerContext<'_> {
     /// node key under the request when the node's operator signed it, and
     /// the node key alone when a delegated signer did.
     pub fn sealing_signer(&self) -> crate::apply_authority::DocumentSigner<'_> {
-        let local_operator = self.request.signer_grant_digest.is_none()
-            && ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)
+        let local_operator =
+            ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)
                 .is_ok_and(|operator| operator.fingerprint() == self.request.signer_fingerprint);
         if local_operator {
             crate::apply_authority::DocumentSigner::Request {
@@ -160,7 +164,52 @@ impl VerifiedInputs {
 /// and is appended before the effect runs.
 pub struct Prepared {
     pub discarded_grant_digests: Vec<String>,
+    /// What the receipt records as its result, when the operation has more to
+    /// say than that the effect follows (the digest of what the effect will
+    /// write, for one). `None` records that the effect follows.
+    pub receipt_result: Option<Value>,
+    /// The signer's public key, for an operation whose receipt must let a
+    /// reader verify the request without the signer's grant.
+    pub signer_public_key: Option<String>,
 }
+
+impl Prepared {
+    /// A receipt that lists what the effect will discard and nothing else.
+    pub fn discarding(discarded_grant_digests: Vec<String>) -> Self {
+        Self {
+            discarded_grant_digests,
+            receipt_result: None,
+            signer_public_key: None,
+        }
+    }
+}
+
+/// A refusal a receipt-first handler's `prepare` returns before any receipt
+/// exists. The applier turns it into a refusal of the request: nothing is
+/// recorded in the ledger, and the request is not retried. Anything else a
+/// `prepare` returns is a failure the next start tries again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandlerRefusal {
+    pub code: &'static str,
+    pub detail: String,
+}
+
+impl HandlerRefusal {
+    pub fn error(code: &'static str, detail: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            code,
+            detail: detail.into(),
+        })
+    }
+}
+
+impl std::fmt::Display for HandlerRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
+impl std::error::Error for HandlerRefusal {}
 
 pub type EffectFn = fn(&HandlerContext<'_>) -> Result<Value>;
 pub type PrepareFn = fn(&HandlerContext<'_>) -> Result<Prepared>;
@@ -609,6 +658,25 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.authority-log.repair",
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: true,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: super::log_repair::validate,
+        handler: Handler::EffectThenReceipt(super::log_repair::repair_authority_log),
+        recovery: Recovery {
+            record: "the repair entry in the authority log, whose act carries the request digest",
+            rerun: Rerun::RecognisesRecordedDigest,
+            why: "a rerun finds the repair entry naming this request and returns its result without truncating again",
+        },
+    },
+    OperationSpec {
         id: "node.limits.set",
         authority_bearing: true,
         local_socket_only: true,
@@ -728,6 +796,49 @@ static OPERATIONS: &[OperationSpec] = &[
             record: "the binding epoch file the cutover publishes",
             rerun: Rerun::ConvergesOverEffect,
             why: "every step of the cutover is idempotent, and a second run retires no further heads",
+        },
+    },
+    OperationSpec {
+        id: "node.rename",
+        // A name is a label on the node's public identity document: nothing
+        // the node trusts, loads or runs changes with it, so it does not bear
+        // authority, and a request from another machine may ask for it when
+        // the signer holds the scope. The node key re-signs the document, so
+        // the node must be stopped under the state lock like every act here.
+        authority_bearing: false,
+        local_socket_only: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: super::node_rename::validate_rename_request,
+        handler: Handler::EffectThenReceipt(super::node_rename::rename_node),
+        recovery: Recovery {
+            record: "the node's public identity document, which carries the new name under the node key's signature",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a document already carrying the requested name is signed again with the same name, so a second run changes only the signing time",
+        },
+    },
+    OperationSpec {
+        id: "node.reset.bundle-events",
+        authority_bearing: false,
+        local_socket_only: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: arguments_of::<handlers::EmptyArguments>,
+        handler: Handler::EffectThenReceipt(handlers::reset_bundle_events),
+        recovery: Recovery {
+            record: "none: the retired heads are the record, and a rerun finds none left",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "each head is locked, re-read and unlinked once, so a second run retires only what is left; not local-socket-only, like the execution-history and replay-index resets, which also discard every identity's data: the signer must hold the exact scope, and a local-only entry must also bear authority",
         },
     },
     OperationSpec {
@@ -930,6 +1041,37 @@ static OPERATIONS: &[OperationSpec] = &[
             record: "the installed bundles whose tree digests equal the plan's staged digests, and the stages still present for the rest",
             rerun: Rerun::ConvergesOverEffect,
             why: "a rerun checks every stage that is still present against the plan before installing any, counts a stage that is gone as applied only when the installed bundle of that name has the plan's tree digest, and installs the rest in order, each finishing or undoing an interrupted install through the bundle journal and resealing only a tree equal to its stage",
+        },
+    },
+    OperationSpec {
+        id: "node.bundle-set.update",
+        authority_bearing: true,
+        // It changes what the node runs, and a delegated grant would not name
+        // the exact set, so only a request that arrived on this machine counts.
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: true,
+        clears_start_gate: false,
+        // The bytes come from the node's own staging, never from the request.
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_BUNDLE_REGISTRATIONS],
+        // The expected bundle set is a signed argument the handler compares
+        // before copying anything, so a refused result never claims a state.
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: bundle_set_update_op::BundleSetUpdateArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::ReceiptThenEffect {
+            prepare: bundle_set_update_op::bundle_set_update_prepare,
+            effect: bundle_set_update_op::bundle_set_update_effect,
+        },
+        recovery: Recovery {
+            record: "the installed bundle set, whose digest is the request's expected set",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun that finds the installed set equal to the expected set applies nothing; one that finds no staged material is refused `bundle_set_update_unstaged` without fetching; an interrupted install is finished or undone through the bundle journal",
         },
     },
     OperationSpec {
@@ -1300,6 +1442,29 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.project.move",
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_PROJECT_REGISTRATIONS, FACT_TRUST_REGISTRY],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::ProjectRegistrationArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::project_move),
+        recovery: Recovery {
+            record: "the owner's registration record under the project name",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "moving a checkout to the path it already has, or one already moved, changes nothing",
+        },
+    },
+    OperationSpec {
         id: "node.principal.pin",
         authority_bearing: true,
         local_socket_only: true,
@@ -1413,6 +1578,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_rename_is_a_label_change_and_flags_say_so() {
+        let spec = lookup("node.rename").expect("registered");
+        assert!(
+            !spec.authority_bearing,
+            "a name changes nothing the node trusts"
+        );
+        assert!(!spec.local_socket_only);
+        assert!(!spec.alone && !spec.daemon_start_only && !spec.clears_start_gate);
+        assert_eq!(spec.scope(), "ryeos.offline.node.rename");
+        let body = |arguments: serde_json::Value| RequestBody {
+            schema: String::new(),
+            node_fingerprint: String::new(),
+            signer_fingerprint: String::new(),
+            signer_grant_digest: None,
+            signer_origin_site_id: None,
+            operation: spec.id.to_owned(),
+            arguments,
+            inputs: BTreeMap::new(),
+            expected_result: BTreeMap::new(),
+            precondition: BTreeMap::new(),
+            issued_at: String::new(),
+            not_after: String::new(),
+        };
+        (spec.validate_request)(&body(serde_json::json!({ "node_name": "kitchen" }))).unwrap();
+        for bad in [
+            serde_json::json!({ "node_name": "Kitchen" }),
+            serde_json::json!({ "node_name": "" }),
+            serde_json::json!({ "node_name": null }),
+            serde_json::json!({}),
+            serde_json::json!({ "node_name": "kitchen", "extra": 1 }),
+        ] {
+            assert!(
+                (spec.validate_request)(&body(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn the_table_is_well_formed() {
         validate_table().unwrap();
     }
@@ -1439,6 +1643,8 @@ mod tests {
             "node.reset.accounting-ledger",
             "node.reset.replay-indexes",
             "node.reset.external-content-bindings",
+            "node.rename",
+            "node.reset.bundle-events",
             "node.large-objects.purge-quarantine",
             "node.authorize-client",
             "node.remote.pin",
@@ -1447,6 +1653,7 @@ mod tests {
             "node.bundle.replace",
             "node.bundle.apply-staged",
             "node.bundle.apply-staged-plan",
+            "node.bundle-set.update",
             "node.bundle-state.export",
             "node.bundle-state.import",
             "node.bundle-state.remove",
@@ -1462,13 +1669,15 @@ mod tests {
             "node.authoring.rotate",
             "node.project.register",
             "node.project.unregister",
+            "node.project.move",
             "node.principal.pin",
             "node.principal.unpin",
             "node.bundle-release.abandon-record",
+            "node.authority-log.repair",
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 45);
+        assert_eq!(operations().len(), 50);
     }
 
     #[test]
@@ -1510,6 +1719,7 @@ mod tests {
                 "node.capacity.reissue",
                 "node.capacity.repair-account",
                 "node.capacity.reanchor",
+                "node.authority-log.repair",
                 "node.limits.set",
                 "node.reset.accounting-ledger",
                 "node.authorize-client",
@@ -1519,6 +1729,7 @@ mod tests {
                 "node.bundle.replace",
                 "node.bundle.apply-staged",
                 "node.bundle.apply-staged-plan",
+                "node.bundle-set.update",
                 "node.bundle-state.export",
                 "node.bundle-state.import",
                 "node.bundle-state.remove",
@@ -1534,6 +1745,7 @@ mod tests {
                 "node.authoring.rotate",
                 "node.project.register",
                 "node.project.unregister",
+                "node.project.move",
                 "node.principal.pin",
                 "node.principal.unpin",
             ]
@@ -1621,7 +1833,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_socket_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 27);
+        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 30);
     }
 
     #[test]

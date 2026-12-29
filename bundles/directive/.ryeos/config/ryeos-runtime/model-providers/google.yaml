@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:53Z:4ac41f1c64f4a47ba7c1563cf00d42a98a4464c5ab70e79df26a1b939cbb2ae7:ed25519.rYn+hV0KTTNvNffsTTKlkRIe3n9fJEWGEEr/MaOt8TejhMLXAFzYC5N15iR5nf5dVH5GkT/NNo99/+Q/iytHCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T07:43:33Z:38327b95fdc2fd8168d0a1bccd5e7f70a7bb7cade684e3f5792b52d9562ab7e8:ed25519.yOYVa5A7PLQbf7PsOLsRl8Lj9QbXa0Pfv0gENAubvY27yYg3jfarcu4uzdT2YIF/tjPWuG/W3k+VgCA4c+ioAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 # Google Generative Language API, native streaming endpoint, for hosted Gemma 4.
 # The request body carries no thinkingConfig: Google rejects thinking settings
@@ -7,6 +7,7 @@ category: "ryeos-runtime/model-providers"
 # pin a tariff, so turn cost is recorded as `unpriced` rather than as free.
 family: generate_content
 capabilities: {seed: false, temperature: true}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"

@@ -52,7 +52,7 @@ const OPERATIONAL_APP_ID: i32 = 0x5259_4f50; // "RYOP"
 // creating key acted for, so every key of that principal owns the profile and
 // no other principal does. A schema-7 store has no owner identity to recover
 // and is refused; the operator starts a fresh operational store.
-const OPERATIONAL_SCHEMA_VERSION: i32 = 8;
+const OPERATIONAL_SCHEMA_VERSION: i32 = 9;
 pub(crate) const MAX_LIVE_OPERATIONAL_SCHEMA_REFERENCES: usize = 1;
 /// One main Operational source plus its current-schema reference source.
 pub const MAX_LIVE_OPERATIONAL_PACKET_SOURCES: usize = MAX_LIVE_OPERATIONAL_SCHEMA_REFERENCES + 1;
@@ -80,7 +80,7 @@ pub(crate) const SCHEMA_SQL: &str = concat!(
     r#"
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
-PRAGMA user_version=8;
+PRAGMA user_version=9;
 
 CREATE TABLE cas_entries (
     hash TEXT NOT NULL,
@@ -105,6 +105,7 @@ CREATE TABLE sync_jobs (
     operation_type TEXT NOT NULL,
     operation_json BLOB NOT NULL DEFAULT X'7B7D',
     peer TEXT,
+    project_identity TEXT,
     state TEXT NOT NULL CHECK (state IN ('planned', 'running', 'completed', 'failed', 'retryable', 'cancelled')),
     phase TEXT NOT NULL,
     roots_json BLOB NOT NULL,
@@ -123,6 +124,7 @@ CREATE TABLE sync_jobs (
 CREATE INDEX idx_sync_jobs_state ON sync_jobs(state);
 CREATE INDEX idx_sync_jobs_operation_type ON sync_jobs(operation_type);
 CREATE INDEX idx_sync_jobs_peer ON sync_jobs(peer);
+CREATE INDEX idx_sync_jobs_project ON sync_jobs(project_identity, created_at);
 
 CREATE TABLE sync_job_attempts (
     attempt_id TEXT PRIMARY KEY,
@@ -305,6 +307,12 @@ pub(crate) fn operational_schema_spec() -> sqlite_schema::SchemaSpec {
                     },
                     sqlite_schema::ColumnSpec {
                         name: "peer",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "project_identity",
                         col_type: "TEXT",
                         pk: false,
                         not_null: false,
@@ -725,6 +733,12 @@ pub(crate) fn operational_schema_spec() -> sqlite_schema::SchemaSpec {
                 name: "idx_sync_jobs_peer",
                 table: "sync_jobs",
                 columns: &["peer"],
+                unique: false,
+            },
+            sqlite_schema::IndexSpec {
+                name: "idx_sync_jobs_project",
+                table: "sync_jobs",
+                columns: &["project_identity", "created_at"],
                 unique: false,
             },
             sqlite_schema::IndexSpec {
@@ -1981,6 +1995,9 @@ pub struct NewSyncJob {
     pub operation_type: String,
     pub operation: serde_json::Value,
     pub peer: Option<String>,
+    /// The identity (`pid:v1:<owner>/<name>`) of the project a move between
+    /// two copies is of; `None` for a job that is not one.
+    pub project_identity: Option<String>,
     pub roots: Vec<String>,
     pub heads: Vec<String>,
     pub max_attempts: u64,
@@ -2641,6 +2658,9 @@ impl OperationalDb {
             validate_sync_job_id(&job.job_id)?;
             validate_non_empty_label("operation_type", &job.operation_type)?;
             validate_non_empty_label("phase", phase)?;
+            if let Some(identity) = job.project_identity.as_deref() {
+                validate_project_identity(identity)?;
+            }
             if !matches!(state, SyncJobState::Planned | SyncJobState::Running) {
                 anyhow::bail!("a newly created sync job must be planned or running");
             }
@@ -2653,15 +2673,20 @@ impl OperationalDb {
                 .and_then(serde_json::Value::as_str)
                 != Some(job.operation_type.as_str())
             {
-                anyhow::bail!("sync job operation_type does not match its canonical operation payload");
+                anyhow::bail!(
+                    "sync job operation_type does not match its canonical operation payload"
+                );
             }
             for hash in job.roots.iter().chain(job.heads.iter()) {
                 validate_canonical_hash("sync job root/head hash", hash)?;
             }
-            let max_attempts = i64::try_from(job.max_attempts).context("max_attempts exceeds i64")?;
+            let max_attempts =
+                i64::try_from(job.max_attempts).context("max_attempts exceeds i64")?;
             let now = lillux::time::iso8601_now();
-            let roots_json = serde_json::to_vec(&job.roots).context("failed to serialize job roots")?;
-            let heads_json = serde_json::to_vec(&job.heads).context("failed to serialize job heads")?;
+            let roots_json =
+                serde_json::to_vec(&job.roots).context("failed to serialize job roots")?;
+            let heads_json =
+                serde_json::to_vec(&job.heads).context("failed to serialize job heads")?;
             let operation_json =
                 serde_json::to_vec(&job.operation).context("failed to serialize job operation")?;
             if operation_json.len() > 256 * 1024 {
@@ -2681,15 +2706,17 @@ impl OperationalDb {
             connection
                 .execute(
                     "INSERT INTO sync_jobs (
-                    job_id, operation_type, operation_json, peer, state, phase, roots_json, heads_json,
-                    uploaded_hashes_json, fetched_hashes_json, attempt_count, max_attempts,
-                    last_error, result_json, created_at, updated_at, finished_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, NULL)",
+                    job_id, operation_type, operation_json, peer, project_identity, state, phase,
+                    roots_json, heads_json, uploaded_hashes_json, fetched_hashes_json,
+                    attempt_count, max_attempts, last_error, result_json, created_at, updated_at,
+                    finished_at
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, NULL)",
                     rusqlite::params![
                         &job.job_id,
                         &job.operation_type,
                         operation_json,
                         &job.peer,
+                        &job.project_identity,
                         state.as_str(),
                         phase,
                         roots_json,
@@ -3179,6 +3206,42 @@ impl OperationalDb {
         })
     }
 
+    /// The jobs of one project, newest first by creation time then job id,
+    /// read through the project index: those after `before` (a creation time
+    /// and job id), at most `limit` (clamped to 1..=500).
+    pub fn list_sync_jobs_by_project_before(
+        &self,
+        project_identity: &str,
+        before: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<SyncJobRecord>> {
+        self.with_sql(|connection| {
+            validate_project_identity(project_identity)?;
+            let limit = i64::try_from(limit.clamp(1, 500))?;
+            let (created_at, job_id) = before.unwrap_or(("\u{10FFFF}", "\u{10FFFF}"));
+            let mut stmt = connection
+                .prepare_cached(
+                    "SELECT job_id, operation_type, operation_json, peer, state, phase, roots_json, heads_json,
+                    uploaded_hashes_json, fetched_hashes_json, attempt_count, max_attempts,
+                    last_error, result_json, created_at, updated_at, finished_at
+                 FROM sync_jobs
+                 WHERE project_identity = ?1
+                   AND (created_at < ?2 OR (created_at = ?2 AND job_id < ?3))
+                 ORDER BY created_at DESC, job_id DESC LIMIT ?4",
+                )
+                .context("failed to prepare project sync history query")?;
+            let rows = stmt.query_map(
+                rusqlite::params![project_identity, created_at, job_id, limit],
+                sync_job_from_row,
+            )?;
+            let mut jobs = Vec::new();
+            for row in rows {
+                jobs.push(row?);
+            }
+            Ok(jobs)
+        })
+    }
+
     /// Newest-first keyset scan for one durable operation family, including
     /// terminal rows. The cursor is the exact immutable `(created_at, job_id)`
     /// pair from the preceding page's last row. Status and audit projections
@@ -3483,6 +3546,17 @@ fn validate_sync_job_transition(from: SyncJobState, to: SyncJobState) -> Result<
     Ok(())
 }
 
+/// A project identity is stored and matched in its one canonical form.
+fn validate_project_identity(value: &str) -> Result<()> {
+    let identity: crate::project_identity::ProjectIdentity = value
+        .parse()
+        .with_context(|| format!("invalid project_identity: {value}"))?;
+    if identity.to_string() != value {
+        anyhow::bail!("project_identity is not in its canonical form: {value}");
+    }
+    Ok(())
+}
+
 fn validate_non_empty_label(label: &str, value: &str) -> Result<()> {
     if value.is_empty() || value.len() > 256 || value.contains('/') || value.contains("..") {
         anyhow::bail!("invalid {label}: {value}");
@@ -3656,7 +3730,7 @@ mod tests {
         assert_eq!(version, OPERATIONAL_SCHEMA_VERSION);
         assert_eq!(synchronous, 2, "SQLite FULL synchronous mode");
         assert_eq!(tables, 7);
-        assert_eq!(indexes, 17);
+        assert_eq!(indexes, 18);
         assert_eq!(db.with_sql(replay_index_epoch).unwrap(), REPLAY_INDEX_EPOCH);
     }
 
@@ -4684,6 +4758,7 @@ mod tests {
 
         let created = db
             .create_sync_job(&NewSyncJob {
+                project_identity: None,
                 job_id: "job:alpha".to_string(),
                 operation_type: "mirror_pull".to_string(),
                 operation: serde_json::json!({"schema":1,"operation_type":"mirror_pull"}),
@@ -4809,6 +4884,7 @@ mod tests {
         let db = TestOperational::open(&tempdir.path().join("operational.sqlite3"));
         for index in 0..70 {
             db.create_sync_job(&NewSyncJob {
+                project_identity: None,
                 job_id: format!("job:paged:{index:03}"),
                 operation_type: "managed_activation".to_string(),
                 operation: serde_json::json!({
@@ -4903,6 +4979,7 @@ mod tests {
         let created = db
             .create_sync_job_with_initial_progress(
                 &NewSyncJob {
+                    project_identity: None,
                     job_id: "job:source-exported".to_owned(),
                     operation_type: "worker_session_handoff".to_owned(),
                     operation: serde_json::json!({
@@ -4933,6 +5010,7 @@ mod tests {
         let db = TestOperational::open(&tempdir.path().join("operational.sqlite3"));
         let error = db
             .create_sync_job(&NewSyncJob {
+                project_identity: None,
                 job_id: "job:mismatch".to_string(),
                 operation_type: "worker_session_handoff".to_string(),
                 operation: serde_json::json!({
@@ -4960,6 +5038,7 @@ mod tests {
         let db = TestOperational::open(&path);
 
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job:attempts".to_string(),
             operation_type: "remote_execute".to_string(),
             operation: serde_json::json!({"schema":1,"operation_type":"remote_execute"}),
@@ -5075,6 +5154,7 @@ mod tests {
         let path = tempdir.path().join("operational.sqlite3");
         let db = TestOperational::open(&path);
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job:interrupted".to_owned(),
             operation_type: "worker_session_handoff".to_owned(),
             operation: serde_json::json!({
@@ -5123,6 +5203,7 @@ mod tests {
         let path = tempdir.path().join("operational.sqlite3");
         let db = TestOperational::open(&path);
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job:authoritative-recovery".to_owned(),
             operation_type: "external_content_activation".to_owned(),
             operation: serde_json::json!({
@@ -5177,6 +5258,7 @@ mod tests {
 
         for job_id in ["job:attempt-owner-a", "job:attempt-owner-b"] {
             db.create_sync_job(&NewSyncJob {
+                project_identity: None,
                 job_id: job_id.to_string(),
                 operation_type: "remote_execute".to_string(),
                 operation: serde_json::json!({"schema":1,"operation_type":"remote_execute"}),
@@ -5232,6 +5314,7 @@ mod tests {
         let db = TestOperational::open(&path);
 
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job:limited".to_string(),
             operation_type: "remote_execute".to_string(),
             operation: serde_json::json!({"schema":1,"operation_type":"remote_execute"}),
@@ -5269,6 +5352,7 @@ mod tests {
         assert!(err.to_string().contains("has exhausted attempts"));
 
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job:terminal".to_string(),
             operation_type: "remote_execute".to_string(),
             operation: serde_json::json!({"schema":1,"operation_type":"remote_execute"}),
@@ -5324,6 +5408,7 @@ mod tests {
         let db = TestOperational::open(&path);
 
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job:unbounded".to_owned(),
             operation_type: "durable_authority_recovery".to_owned(),
             operation: serde_json::json!({
@@ -5381,6 +5466,7 @@ mod tests {
         let db = TestOperational::open(&path);
 
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job:restart-at-cap".to_owned(),
             operation_type: "durable_authority_recovery".to_owned(),
             operation: serde_json::json!({
@@ -5454,6 +5540,7 @@ mod tests {
         let db = TestOperational::open(&path);
 
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job-running".to_string(),
             operation_type: "mirror_pull".to_string(),
             operation: serde_json::json!({"schema":1,"operation_type":"mirror_pull"}),
@@ -5464,6 +5551,7 @@ mod tests {
         })
         .unwrap();
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job-completed".to_string(),
             operation_type: "mirror_pull".to_string(),
             operation: serde_json::json!({"schema":1,"operation_type":"mirror_pull"}),
@@ -5512,6 +5600,7 @@ mod tests {
         let db = TestOperational::open(&path);
 
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job-transition".to_string(),
             operation_type: "mirror_pull".to_string(),
             operation: serde_json::json!({"schema":1,"operation_type":"mirror_pull"}),
@@ -5602,6 +5691,7 @@ mod tests {
             "operation_type":"external_content_activation"
         });
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: "job:activation".to_owned(),
             operation_type: "external_content_activation".to_owned(),
             operation: operation.clone(),
@@ -5677,6 +5767,7 @@ mod tests {
 
         let err = db
             .create_sync_job(&NewSyncJob {
+                project_identity: None,
                 job_id: "job-invalid".to_string(),
                 operation_type: "mirror_pull".to_string(),
                 operation: serde_json::json!({"schema":1,"operation_type":"mirror_pull"}),
@@ -5691,6 +5782,7 @@ mod tests {
 
         let err = db
             .create_sync_job(&NewSyncJob {
+                project_identity: None,
                 job_id: "job-uppercase".to_string(),
                 operation_type: "mirror_pull".to_string(),
                 operation: serde_json::json!({"schema":1,"operation_type":"mirror_pull"}),
