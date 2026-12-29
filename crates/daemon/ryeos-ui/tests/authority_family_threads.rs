@@ -95,7 +95,7 @@ const UNTIL: GrantExpiry = GrantExpiry::At(4_102_444_800);
 /// the gate has admitted the call; every other read answers.
 fn admitted(service: &str) -> &'static str {
     if service == "threads/tail" {
-        "stopped:internal"
+        "stopped:service_failed"
     } else if service == "threads/graph-state" {
         // The planted thread is admitted and then holds no recorded graph state.
         "stopped:graph_state_not_recorded"
