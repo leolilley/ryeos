@@ -769,6 +769,17 @@ impl RuntimeArchive {
     pub fn activation_grant(&self, archive_root: &Path) -> ManagedActivationGrant {
         let mib = 1024 * 1024;
         let round = |value: u64| value.div_ceil(mib) * mib + 16 * mib;
+        // The large store already holds the copies of this runtime a fixture installs before it activates one
+        // (up to two), and the import then reserves the activation's declared maximum, which is this archive's
+        // size or more: two resident copies plus that reservation and the slack round() adds, so a real-sized
+        // archive is not refused for budget.
+        let resident_copies = 2;
+        let store_budget =
+            (resident_copies + 1) * round(self.expanded_bytes) + round(self.largest_file_bytes);
+        assert!(
+            store_budget >= (resident_copies + 1) * self.expanded_bytes + self.largest_file_bytes,
+            "the managed grant's store budget must cover the resident copies and one declared reservation"
+        );
         ManagedActivationGrant {
             archive_root_name: CONTENT_ARCHIVE_ROOT.to_owned(),
             archive_root: archive_root.to_owned(),
@@ -783,7 +794,7 @@ impl RuntimeArchive {
                 max_member_bytes: round(self.largest_file_bytes),
                 max_concurrent_activations: 1,
                 cache_budget_bytes: 2 * round(self.compressed_bytes),
-                store_budget_bytes: 2 * round(self.expanded_bytes),
+                store_budget_bytes: store_budget,
                 minimum_free_bytes: 64 * mib,
                 max_attempts: 2,
                 offline_only_activation_refs: Vec::new(),
