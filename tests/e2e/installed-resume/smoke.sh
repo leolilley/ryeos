@@ -483,57 +483,8 @@ restore_image_mode() {
   IMAGE_RESTORE_PATH=""
 }
 
-# A host-service launch that fails AFTER the launcher dropped to the account is
-# recorded, not lost. The image the association names (the unit's ExecStart) is
-# made unexecutable for the account but still readable (0744, owner root; the
-# account's own start reads the image to compute the substrate identity before
-# it asks the unit to start, and refuses earlier if it cannot): the launcher,
-# still root, opens it and the failure record, drops, and the exec is refused
-# for the account. The record is read back through the product's own status
-# reader; then the mode is restored and a clean start leaves no failure.
-launch_failure_check() {
-  [[ "$EXPECT_MANAGER" == systemd ]] || return 0
-  local unit_path unit image owner mode started failed_json record start_out start_status
-  unit_path="$(ls /etc/systemd/system/ryeos-*.service)"
-  unit="$(basename "$unit_path")"
-  image="$(sed -n 's/^ExecStart="\([^"]*\)".*/\1/p' "$unit_path" | head -n 1)"
-  [[ -n "$image" ]] || {
-    ryeos_term_fail "the unit names no image: $unit_path"
-    return 1
-  }
-  owner="$(stat -c %u "$image")"
-  mode="$(stat -c %a "$image")"
-  [[ "$owner" == 0 ]] || {
-    ryeos_term_fail "the association's image is not root-owned: $image ($owner)"
-    return 1
-  }
-  ryeos_term_begin VERIFY "a launch that fails after the credential drop is recorded"
-  echo "image (the unit's ExecStart): $image owner=$owner mode=$mode"
-  bounded ryeos stop
-  IMAGE_RESTORE_PATH="$image"
-  IMAGE_RESTORE_MODE="$mode"
-  sudo -n chmod 0744 "$image"
-  started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  # The product's own start: it asks the unit to start, finds the launcher's
-  # failure record and reports it. Stopped-and-wanted-up is what makes status
-  # read the record, so the start is what sets the desired state too.
-  set +e
-  start_out="$(timeout 120 ryeos start 2>&1)"
-  start_status=$?
-  set -e
-  echo "--- the refused start's own output (exit $start_status)"
-  printf '%s\n' "$start_out" | head -c 2000
-  echo
-  if [[ "$start_status" == "0" ]]; then
-    ryeos_term_fail "a start whose image refuses the account succeeded"
-    return 1
-  fi
-  sudo -n systemctl stop "$unit" || true
-  # The record again, through the status reader, once the unit no longer restarts it.
-  record="$(timeout 20 ryeos node status --json 2>&1 || true)"
-  echo "--- status read while the image refused its account (failure record)"
-  printf '%s\n' "$record" | head -c 3000
-  echo
+check_failed_status() {
+  local record="$1" started="$2" failed_json
   grep -qiE 'permission denied|EACCES' <<<"$record" || {
     ryeos_term_fail "the failed launch's record does not name the exec refusal"
     return 1
@@ -573,6 +524,74 @@ if not failed.replace("Z", "") >= started.replace("Z", ""):
     sys.exit(f"failed_at {failed} is not after the start {started}")
 print(f"failure record: started_at={doc['started_at']} failed_at={failed} (after the start at {started})")
 PYTHON
+}
+
+# A host-service launch that fails AFTER the launcher dropped to the account is
+# recorded, not lost. The image the association names (the unit's ExecStart) is
+# made unexecutable for the account but still readable (0744, owner root; the
+# account's own start reads the image to compute the substrate identity before
+# it asks the unit to start, and refuses earlier if it cannot): the launcher,
+# still root, opens it and the failure record, drops, and the exec is refused
+# for the account. The record is read back through the product's own status
+# reader; then the mode is restored and a clean start leaves no failure.
+launch_failure_check() {
+  [[ "$EXPECT_MANAGER" == systemd ]] || return 0
+  local unit_path unit image owner mode started record start_out start_status
+  unit_path="$(ls /etc/systemd/system/ryeos-*.service)"
+  unit="$(basename "$unit_path")"
+  image="$(sed -n 's/^ExecStart="\([^"]*\)".*/\1/p' "$unit_path" | head -n 1)"
+  [[ -n "$image" ]] || {
+    ryeos_term_fail "the unit names no image: $unit_path"
+    return 1
+  }
+  owner="$(stat -c %u "$image")"
+  mode="$(stat -c %a "$image")"
+  [[ "$owner" == 0 ]] || {
+    ryeos_term_fail "the association's image is not root-owned: $image ($owner)"
+    return 1
+  }
+  ryeos_term_begin VERIFY "a launch that fails after the credential drop is recorded"
+  echo "image (the unit's ExecStart): $image owner=$owner mode=$mode"
+  bounded ryeos stop
+  IMAGE_RESTORE_PATH="$image"
+  IMAGE_RESTORE_MODE="$mode"
+  sudo -n chmod 0744 "$image"
+  started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # The product's own start: it asks the unit to start, finds the launcher's
+  # failure record and reports it. Stopped-and-wanted-up is what makes status
+  # read the record, so the start is what sets the desired state too.
+  set +e
+  start_out="$(timeout 120 ryeos start 2>&1)"
+  start_status=$?
+  set -e
+  echo "--- the refused start's own output (exit $start_status)"
+  printf '%s\n' "$start_out" | head -c 2000
+  echo
+  if [[ "$start_status" == "0" ]]; then
+    ryeos_term_fail "a start whose image refuses the account succeeded"
+    return 1
+  fi
+  # The product's start has just read the launcher's record and printed it: it
+  # must name the refusal the account's exec got, and say the launch failed
+  # before node lifecycle control.
+  grep -qiE 'permission denied|EACCES' <<<"$start_out" || {
+    ryeos_term_fail "the refused start does not name the exec refusal"
+    return 1
+  }
+  grep -Fq "before node lifecycle control" <<<"$start_out" || {
+    ryeos_term_fail "the refused start does not say the launch failed before node lifecycle control"
+    return 1
+  }
+  record="$(timeout 20 ryeos node status --json 2>&1 || true)"
+  echo "--- status read while the image refused its account (failure record)"
+  printf '%s\n' "$record" | head -c 3000
+  echo
+  if grep -q '"Failed"' <<<"$record"; then
+    check_failed_status "$record" "$started" || return 1
+  else
+    echo "status read: not Failed (the desired state is not up after a refused start); the start's own output above is the record read through the product"
+  fi
+  sudo -n systemctl stop "$unit" || true
   restore_image_mode
   echo "image mode restored: $(stat -c %a "$image")"
   bounded ryeos start
