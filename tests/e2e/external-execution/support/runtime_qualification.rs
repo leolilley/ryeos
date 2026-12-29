@@ -742,7 +742,13 @@ impl RuntimeArchive {
                 let bytes = std::fs::read(path).unwrap();
                 largest = largest.max(bytes.len() as u64);
                 total += bytes.len() as u64;
-                tar_file(&mut tar, relative, &bytes);
+                // The archive keeps each file's own permission bits, so the tree the activation extracts commits
+                // to the same manifest as the tree it was packed from (a file that was not executable stays so).
+                let mode = {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+                };
+                tar_file(&mut tar, relative, mode, &bytes);
             }
         });
         tar.extend_from_slice(&[0u8; 1024]);
@@ -846,8 +852,8 @@ fn tar_directory_header(tar: &mut Vec<u8>, name: &str) {
     tar.extend_from_slice(&tar_header(name, 0o755, 0, b'5'));
 }
 
-fn tar_file(tar: &mut Vec<u8>, name: &str, bytes: &[u8]) {
-    tar.extend_from_slice(&tar_header(name, 0o755, bytes.len() as u64, b'0'));
+fn tar_file(tar: &mut Vec<u8>, name: &str, mode: u32, bytes: &[u8]) {
+    tar.extend_from_slice(&tar_header(name, mode, bytes.len() as u64, b'0'));
     tar.extend_from_slice(bytes);
     tar.resize(tar.len().div_ceil(512) * 512, 0);
 }
