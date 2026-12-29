@@ -420,6 +420,57 @@ fn touches_authority(app_root: &Path, auth_dir: &Path, writes: &[&FileWrite]) ->
         })
 }
 
+/// Whether the acts only add: they write no role and no revocation, and
+/// each grant they write was not live before, or stays live with all its
+/// roles and capabilities and no condition it did not have. Holding a power
+/// only grows with those, so such acts take none.
+fn only_adds(
+    before: &Holdings,
+    after: &Holdings,
+    app_root: &Path,
+    auth_dir: &Path,
+    writes: &[&FileWrite],
+    now: u64,
+) -> bool {
+    writes
+        .iter()
+        .all(|write| match touch(app_root, auth_dir, &write.target) {
+            None => true,
+            Some(Touch::Revocation(_) | Touch::Role(_)) => false,
+            Some(Touch::Grant(name)) => {
+                if before.unreadable.contains_key(&name) {
+                    return false;
+                }
+                let Some(was) = before.grants.get(&name).and_then(Option::as_ref) else {
+                    return true;
+                };
+                if !live(was, now) {
+                    return true;
+                }
+                let Some(is) = after.grants.get(&name).and_then(Option::as_ref) else {
+                    return false;
+                };
+                live(is, now)
+                    && is.public_key == was.public_key
+                    && was
+                        .content
+                        .roles
+                        .iter()
+                        .all(|role| is.content.roles.contains(role))
+                    && was
+                        .content
+                        .capabilities
+                        .iter()
+                        .all(|capability| is.content.capabilities.contains(capability))
+                    && is
+                        .content
+                        .conditions
+                        .iter()
+                        .all(|condition| was.content.conditions.contains(condition))
+            }
+        })
+}
+
 /// Judge the writes of acts, applied in order: refuse them if they would
 /// leave a power with no live holder that had one, unless `seal` asks for
 /// exactly that on a node whose policy allows it. Returns the powers a
@@ -454,6 +505,13 @@ pub(super) fn judge(
         // power from one.
         return nothing(seal);
     }
+    let mut after = read_holdings(auth_dir, node)?;
+    after.apply(app_root, auth_dir, node, writes);
+    if only_adds(&before, &after, app_root, auth_dir, writes, now) {
+        // Each grant the acts write keeps all it gave, so no power can go;
+        // the registry and the service items need not read for that.
+        return nothing(seal);
+    }
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root).map_err(|error| {
         unavailable(format!("the node's signer registry did not read: {error}"))
     })?;
@@ -463,8 +521,6 @@ pub(super) fn judge(
             "the service items that carry the node's powers did not read: {error}"
         ))
     })?;
-    let mut after = read_holdings(auth_dir, node)?;
-    after.apply(app_root, auth_dir, node, writes);
     let mut roles: BTreeMap<String, RoleRead> = BTreeMap::new();
     let mut read_role = |name: &str| {
         roles

@@ -491,3 +491,35 @@ fn last_holder_service_items_that_do_not_read_answer_typed_unavailable() {
     assert_eq!(code, HOLDERS_UNAVAILABLE_CODE);
     assert!(detail.contains("service items"), "{detail}");
 }
+
+#[test]
+fn last_holder_a_grant_rewrite_that_only_adds_needs_no_registry_or_service_items() {
+    // No public identity and no service items: the signer registry and the
+    // powers' capabilities do not read. A top-up keeps all the grant gave,
+    // so it is judged without them; a removal still needs them.
+    let node = node();
+    let holder = node.plant(Grant::direct(1, &[ISSUE]));
+    let wider = self::node();
+    wider.plant(Grant::direct(1, &[ISSUE, ROLE_CHANGE]));
+    let top_up = node.act(vec![FileWrite::put(
+        node.file(&holder),
+        std::fs::read(wider.root.join(wider.file(&holder))).unwrap(),
+        Some(node.digest(&holder)),
+    )]);
+    assert_eq!(node.judged(&[top_up], false).unwrap(), Vec::<Power>::new());
+    let narrower = self::node();
+    narrower.plant(Grant::direct(1, &[]));
+    let narrowing = node.act(vec![FileWrite::put(
+        node.file(&holder),
+        std::fs::read(narrower.root.join(narrower.file(&holder))).unwrap(),
+        Some(node.digest(&holder)),
+    )]);
+    assert_eq!(
+        code(node.judged(&[narrowing], false)),
+        HOLDERS_UNAVAILABLE_CODE
+    );
+    assert_eq!(
+        code(node.judged(&[node.remove(&holder)], false)),
+        HOLDERS_UNAVAILABLE_CODE
+    );
+}
