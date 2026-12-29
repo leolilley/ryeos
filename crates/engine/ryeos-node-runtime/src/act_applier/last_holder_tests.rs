@@ -500,6 +500,28 @@ fn last_holder_a_role_edit_is_judged_though_the_role_on_disk_is_already_the_edit
     let node = node();
     node.plant(Grant::direct(1, &[ISSUE]));
     let admin = node.plant(Grant::under_role(2, "admin"));
+    let file = PathBuf::from(crate::authority_log::node_roles::NODE_ROLES_DIR).join("admin.yaml");
+    // While the disk is as the log records it (here: no file, no record), the
+    // role read before is the truth, and a role that gave nothing empties
+    // nothing.
+    assert!(
+        node.emptied_by(
+            &[node.act(vec![FileWrite::put(
+                file.clone(),
+                format!("capabilities: []\n{ROLE_TAIL}").into_bytes(),
+                None,
+            )])],
+            &[("admin", role(&[]))]
+        )
+        .is_empty()
+    );
+    // The edit on disk, which the log does not record.
+    std::fs::create_dir_all(node.root.join(&file).parent().unwrap()).unwrap();
+    std::fs::write(
+        node.root.join(&file),
+        format!("capabilities: []\n{ROLE_TAIL}"),
+    )
+    .unwrap();
     let edit = || {
         node.act(vec![FileWrite::put(
             PathBuf::from(crate::authority_log::node_roles::NODE_ROLES_DIR).join("admin.yaml"),

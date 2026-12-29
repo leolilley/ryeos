@@ -150,6 +150,11 @@ struct Holdings {
     revoked: BTreeSet<String>,
     /// Node-space roles the acts write, by name; none: removed or unreadable.
     written_roles: BTreeMap<String, Option<Role>>,
+    /// Roles the acts write whose file on disk is not the one the log's head
+    /// records, by name less its extension: the disk already holds the edit
+    /// (a stopped node's sign-edit and start), so what the role gave before
+    /// is not on disk to read.
+    unrecorded_roles: BTreeSet<String>,
 }
 
 /// What the acts change that the check reads.
@@ -216,6 +221,7 @@ fn read_holdings(auth_dir: &Path, node: &NodeIdentity) -> Result<Holdings, ActRe
         unreadable,
         revoked: BTreeSet::new(),
         written_roles: BTreeMap::new(),
+        unrecorded_roles: BTreeSet::new(),
     })
 }
 
@@ -250,6 +256,12 @@ impl Holdings {
                     }
                 }
                 Touch::Role(name) => {
+                    if !on_disk_as_recorded(app_root, node, &write.target) {
+                        if let Some(stem) = Path::new(&name).file_stem() {
+                            self.unrecorded_roles
+                                .insert(stem.to_string_lossy().into_owned());
+                        }
+                    }
                     let role = bytes.and_then(|bytes| role_from_bytes(&name, bytes));
                     self.written_roles.insert(name, role);
                 }
@@ -314,15 +326,6 @@ impl Holdings {
             }
         }
         standing
-    }
-
-    /// The names of the roles the acts write.
-    fn written_role_names(&self) -> BTreeSet<String> {
-        self.written_roles
-            .keys()
-            .filter_map(|file| Path::new(file).file_stem())
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .collect()
     }
 
     /// The live grants that name any of `roles`.
@@ -400,16 +403,17 @@ fn outcomes(
         .into_iter()
         .filter_map(|power| {
             let mut had = before.holders(power, capabilities, now, read_role);
-            // A role the acts write is read before them as it is on disk, and
-            // that is the edit itself (or a file the log does not record):
-            // what it gave is not known. A live grant naming it is counted as
-            // a holder before, so an edit cannot take a power from the last
-            // grants that held it through the edited role unseen. The log
-            // keeps a role's digest and not its text, so this counts such a
-            // grant for every power, also one the role never gave: an edit
+            // A role the acts write is read before them as it is on disk. Where
+            // that is not the file the log records, it is the edit itself, and
+            // what the role gave is not known. A live grant naming it is
+            // counted as a holder before, so an edit cannot take a power from
+            // the last grants that held it through the edited role unseen. The
+            // log keeps a role's digest and not its text, so this counts such
+            // a grant for every power, also one the role never gave: an edit
             // may be refused, or record as sealed, a power that was already
-            // without a holder.
-            for name in before.naming(&after.written_role_names(), now) {
+            // without a holder. A live node's role file is the recorded one,
+            // so its before is read and none of this applies.
+            for name in before.naming(&after.unrecorded_roles, now) {
                 if !had.holders.contains(&name) {
                     had.holders.push(name);
                 }
@@ -458,6 +462,24 @@ fn touches_authority(app_root: &Path, auth_dir: &Path, writes: &[&FileWrite]) ->
             }
             Some(Touch::Revocation(_) | Touch::Role(_)) => true,
         })
+}
+
+/// Whether the role file at `target` (relative to `app_root`) is on disk as
+/// the log's head records it: both absent, or the same digest. A record that
+/// does not read counts as a difference.
+fn on_disk_as_recorded(app_root: &Path, node: &NodeIdentity, target: &Path) -> bool {
+    use ryeos_engine::role_source::NodeRoleRecord as _;
+    let full = app_root.join(target);
+    let disk = std::fs::read(&full)
+        .ok()
+        .map(|bytes| lillux::sha256_hex(&bytes));
+    let record = crate::authority_log::node_roles::LoggedNodeRoles::new(
+        app_root,
+        node.verifying_key().clone(),
+    );
+    record
+        .recorded(&full)
+        .is_ok_and(|recorded| recorded == disk)
 }
 
 /// Whether the acts only add: they write no role and no revocation, and
