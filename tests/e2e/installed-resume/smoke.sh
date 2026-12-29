@@ -491,7 +491,7 @@ restore_image_mode() {
 # reader; then the mode is restored and a clean start leaves no failure.
 launch_failure_check() {
   [[ "$EXPECT_MANAGER" == systemd ]] || return 0
-  local unit_path unit image owner mode started failed_json record
+  local unit_path unit image owner mode started failed_json record start_out start_status
   unit_path="$(ls /etc/systemd/system/ryeos-*.service)"
   unit="$(basename "$unit_path")"
   image="$(sed -n 's/^ExecStart="\([^"]*\)".*/\1/p' "$unit_path" | head -n 1)"
@@ -512,17 +512,22 @@ launch_failure_check() {
   IMAGE_RESTORE_MODE="$mode"
   sudo -n chmod 0700 "$image"
   started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  sudo -n systemctl start "$unit" || true
-  record=""
-  for _ in $(seq 1 60); do
-    record="$(timeout 20 ryeos node status --json 2>&1 || true)"
-    if grep -qiE 'permission denied|EACCES' <<<"$record"; then
-      break
-    fi
-    sleep 1
-  done
+  # The product's own start: it asks the unit to start, finds the launcher's
+  # failure record and reports it. Stopped-and-wanted-up is what makes status
+  # read the record, so the start is what sets the desired state too.
+  set +e
+  start_out="$(timeout 120 ryeos start 2>&1)"
+  start_status=$?
+  set -e
+  echo "--- the refused start's own output (exit $start_status)"
+  printf '%s\n' "$start_out" | head -c 2000
+  echo
+  if [[ "$start_status" == "0" ]]; then
+    ryeos_term_fail "a start whose image refuses the account succeeded"
+    return 1
+  fi
   sudo -n systemctl stop "$unit" || true
-  # The record again, through the same reader, once the unit no longer restarts it.
+  # The record again, through the status reader, once the unit no longer restarts it.
   record="$(timeout 20 ryeos node status --json 2>&1 || true)"
   echo "--- status read while the image refused its account (failure record)"
   printf '%s\n' "$record" | head -c 3000
