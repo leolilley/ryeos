@@ -2790,7 +2790,7 @@ jobs:
           dir="$RUNNER_TEMP/codex"; mkdir -p "$dir"
           curl --proto '=https' --tlsv1.2 --retry 5 --location --silent --show-error --fail --max-filesize 134217728 -o "$dir/package.tar.gz" "$url"
           echo "$archive_sha  $dir/package.tar.gz" | sha256sum -c -
-          tar -xzf "$dir/package.tar.gz" -C "$dir" bin/codex
+          tar -xzf "$dir/package.tar.gz" -C "$dir" --no-same-owner
           echo "$codex_sha  $dir/bin/codex" | sha256sum -c -
           chmod +x "$dir/bin/codex"
           echo "RYEOS_TEST_PINNED_CODEX=$dir/bin/codex" >> "$GITHUB_ENV"
