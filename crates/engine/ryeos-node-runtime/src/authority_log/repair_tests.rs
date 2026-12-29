@@ -332,6 +332,7 @@ fn only_a_signed_stopped_node_request_is_judged_for_a_repair() {
     let expect = expect_of(&node);
     let before = stored(&node);
     let refused = crate::act_applier::Applier {
+        authorized_keys_dir: None,
         app_root: &node.root,
         held: &node.lock,
         node_key: &node.key,

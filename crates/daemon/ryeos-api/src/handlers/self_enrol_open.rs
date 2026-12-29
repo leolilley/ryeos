@@ -113,6 +113,7 @@ pub(crate) fn grant(
         .ok()
         .map(|policy| policy.retention());
     let applier = ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: Some(&state.config.authorized_keys_dir),
         app_root: &state.config.app_root,
         held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),

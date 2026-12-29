@@ -497,9 +497,10 @@ impl StateStore {
             .strip_prefix("fp:")
             .context("external qualification operator principal is not canonical")?;
         anyhow::ensure!(
-            crate::operator_authority::admitted_operator_authority_digest(
+            crate::owned_operation::owner_grant_digest(
                 state,
                 operator_fingerprint,
+                crate::owned_operation::OwnedOperation::ProductQualification,
             )? == admission.operator_grant_digest(),
             "external qualification operator grant changed before first contact"
         );

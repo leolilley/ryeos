@@ -36,6 +36,7 @@ fn identity(tag: u8) -> PrincipalId {
 impl Node {
     fn applier(&self, now: u64) -> Applier<'_> {
         Applier {
+            authorized_keys_dir: None,
             app_root: &self.root,
             held: &self.lock,
             node_key: &self.key,
@@ -498,6 +499,7 @@ fn an_act_carries_the_heads_window_and_needs_no_retention() {
     };
     let before = window(&node);
     let applier = Applier {
+        authorized_keys_dir: None,
         retention: None,
         ..node.applier(11)
     };
@@ -522,6 +524,7 @@ fn an_act_on_a_node_with_no_log_and_no_window_is_refused_typed_and_writes_nothin
     // from, and no default window is written in code.
     let node = node();
     let none = Applier {
+        authorized_keys_dir: None,
         retention: None,
         ..node.applier(10)
     };
