@@ -2811,7 +2811,7 @@ jobs:
             [[ "$passed" == "$expected" ]] || { echo "FAIL: expected $expected ignored tests to pass, saw '${passed:-none}': $*" >&2; exit 1; }
           }
           expect_ignored "$(ledger_count tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/protocol.rs)" \
-            cargo test -p ryeos-synthetic-external-lifecycle-adapter --locked --test protocol -- --ignored pinned_codex_
+            cargo test -p ryeos-synthetic-external-lifecycle-adapter --locked --test protocol -- --ignored --exact pinned_codex_handshake_uses_authenticated_remote_tls_environment
 
   # The 21 capacity rollovers are `#[ignore]` and return early unless
   # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request
