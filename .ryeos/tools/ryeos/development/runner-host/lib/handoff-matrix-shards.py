@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:22Z:ce241ff11e2f16c730299afcbd15cde084c9188d0663b0d3c0b5d93e8c268647:ed25519.M0de/G0ujyzHwr46DlO7dKjchE/q3VNNXs2Q/74e1LOmA1Y7SfVZxdBIBJ2T3jDIaJmjiTKTszcQkgv5g0EqDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T03:37:51Z:6cf0f00aaa76911212c515007ee476dcc5f27f0e7911d5d34a1992ab36e40e02:ed25519.PzAercxxBEHwPABtprot0pHFDOgEecTXyWSK9KmCXUPIvMGfyt8TB5GOhOULZmMoub445fxwxA0IsLfdjF7GCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -120,9 +120,16 @@ def read_reports(paths: list[Path]) -> dict[str, list[dict]]:
             if report.get("host") != {"kind": "qualified"}:
                 raise Fault(f"{path}: a case report from an unqualified host: {report.get('host')!r}")
             records = report.get("records", [])
-            if len(records) != 1:
-                raise Fault(f"{path}: a single-case report has {len(records)} records")
-            found.setdefault(records[0].get("case_id", ""), []).append(report)
+            if not records:
+                raise Fault(f"{path}: a single-case report has no records")
+            # One record per workload profile the case ran under, all of one case.
+            case_ids = {record.get("case_id", "") for record in records}
+            if len(case_ids) != 1:
+                raise Fault(f"{path}: a single-case report names {len(case_ids)} cases")
+            workloads = [record.get("workload_profile_id") for record in records]
+            if len(records) > 1 and (None in workloads or len(set(workloads)) != len(workloads)):
+                raise Fault(f"{path}: a case's records are not one per distinct workload profile")
+            found.setdefault(case_ids.pop(), []).append(report)
     return found
 
 
@@ -139,7 +146,7 @@ def merge(cases: list[str], found: dict[str, list[dict]]) -> dict:
     if faults:
         raise Fault("; ".join(faults))
     first = found[cases[0]][0]
-    return {"schema": first["schema"], "host": first["host"], "records": [found[c][0]["records"][0] for c in cases]}
+    return {"schema": first["schema"], "host": first["host"], "records": [record for c in cases for record in found[c][0]["records"]]}
 
 
 def listed_tests(listing: str) -> list[str]:

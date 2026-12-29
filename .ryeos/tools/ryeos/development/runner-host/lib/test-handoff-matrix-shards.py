@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:22Z:708b9d69ed8bbaf923349f139e80d3749e606efa02eabf1398792eb1037db136:ed25519.l8KUlXyzNJtzPzm7F3/oIZD+ng7dtgbGZ3IB58OqeJOVglwwGhHQJWdmoFn6hP47CqE0B31dEIJ/2XNL7UQaCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T03:37:51Z:5ae4ce7c03f63225c52e6ca51e3020ce37fc2bd387b131258f64a75581cf25af:ed25519.o5hUdFCGgNesP0HquVo4u5uMlQqOdh3VJgDnMv4IQaOW5Gn71vOxc3fUGPCzCTbixEjP799UUaO3xDHGtBZEDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -155,7 +155,21 @@ class Merge(unittest.TestCase):
 
     def test_a_multi_record_report_is_refused(self):
         line = hms.REPORT_LINE + json.dumps({"schema": hms.REPORT_SCHEMA, "host": {"kind": "qualified"}, "records": [{"case_id": "a"}, {"case_id": "b"}]})
-        with self.assertRaisesRegex(hms.Fault, "has 2 records"):
+        with self.assertRaisesRegex(hms.Fault, "names 2 cases"):
+            hms.read_reports(self.logs(line))
+
+    def test_a_case_run_under_three_workloads_is_one_report_with_three_records(self):
+        records = [{"case_id": "a", "workload_profile_id": w} for w in ("x", "y", "z")]
+        line = hms.REPORT_LINE + json.dumps({"schema": hms.REPORT_SCHEMA, "host": {"kind": "qualified"}, "records": records})
+        found = hms.read_reports(self.logs(line))
+        self.assertEqual(len(found["a"]), 1)
+        merged = hms.merge(["a"], found)
+        self.assertEqual([r["workload_profile_id"] for r in merged["records"]], ["x", "y", "z"])
+
+    def test_records_of_one_case_must_name_distinct_workloads(self):
+        records = [{"case_id": "a", "workload_profile_id": "x"}, {"case_id": "a", "workload_profile_id": "x"}]
+        line = hms.REPORT_LINE + json.dumps({"schema": hms.REPORT_SCHEMA, "host": {"kind": "qualified"}, "records": records})
+        with self.assertRaisesRegex(hms.Fault, "distinct workload"):
             hms.read_reports(self.logs(line))
 
 
