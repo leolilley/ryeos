@@ -348,11 +348,12 @@ impl Driver<'_> {
     }
 
     fn fail(&self, step: &str, failure: StepFailure) -> anyhow::Error {
-        let (kind, error) = match failure {
-            StepFailure::Transport(error) => ("connection failed", error),
-            StepFailure::Refused(error) => ("refused", error),
-        };
-        anyhow::anyhow!("{}: {error:#}", self.failure_text(step, kind))
+        failure_error(
+            self.staging_id.as_deref(),
+            &self.request.remote,
+            step,
+            failure,
+        )
     }
 
     /// The first offer carries the witness object (so the hosted node can walk
@@ -572,6 +573,22 @@ fn large_object_start_offset(size: u64, staged_bytes: u64, resident: bool) -> u6
     } else {
         staged_bytes
     }
+}
+
+/// The error of one failed step. The hosted node's own answer stays in the
+/// chain as a typed error, so a refusal reaches the caller with its status and
+/// code instead of becoming a local 500.
+fn failure_error(
+    staging_id: Option<&str>,
+    remote: &str,
+    step: &str,
+    failure: StepFailure,
+) -> anyhow::Error {
+    let (kind, error) = match failure {
+        StepFailure::Transport(error) => ("connection failed", error),
+        StepFailure::Refused(error) => ("refused", error),
+    };
+    error.context(failure_message(staging_id, remote, step, kind))
 }
 
 fn failure_message(staging_id: Option<&str>, remote: &str, step: &str, detail: &str) -> String {
@@ -1191,6 +1208,27 @@ mod tests {
         };
         let owner = format!("fp:{}", "11".repeat(32));
         assert!(gather_local_product(&state, &owner, &request).is_err());
+    }
+
+    #[test]
+    fn a_refusal_from_the_hosted_node_keeps_its_status_and_code() {
+        let refused = anyhow::Error::new(ryeos_app::remote_http_error::RemoteHttpError {
+            method: "POST",
+            url: "https://hosted.example/objects/stage-chunk".to_owned(),
+            status: reqwest::StatusCode::FORBIDDEN,
+            body: r#"{"code":"missing_required_capability","error":"missing required capability: ryeos.execute.service.objects/put"}"#
+                .to_owned(),
+        });
+        let error = failure_error(None, "hosted", "offer", StepFailure::Refused(refused));
+        let handler =
+            ryeos_app::handler_error::extract_handler_error(&error).expect("the refusal is typed");
+        match handler {
+            crate::handler_error::HandlerError::Structured { status, body, .. } => {
+                assert_eq!(status, 403);
+                assert_eq!(body["remote"]["code"], "missing_required_capability");
+            }
+            other => panic!("expected a typed refusal, got {other:?}"),
+        }
     }
 
     fn code_of(error: crate::handler_error::HandlerError) -> String {
