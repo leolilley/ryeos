@@ -280,22 +280,39 @@ fn signed_set(b: &DaemonHarness, tree: &Path, scratch: &Path) -> String {
             .expect("installed names");
     // The tree as the node installs it: captured, then laid down again.
     let cas = ryeos_node::bundle_set_update::open_stopped_bundle_cas(&b.state_path).expect("CAS");
-    let captured = ryeos_app::bundle_publication::tree::capture_bundle_tree(
-        tree,
-        &cas,
-        &ryeos_state::LaunchCaptureBudget::at_format_ceilings(),
-    )
-    .expect("capture the tree");
-    let laid = scratch.join("laid-down");
-    let _ = std::fs::remove_dir_all(&laid);
-    ryeos_app::bundle_publication::tree::materialize_bundle_tree(captured.manifest(), &cas, &laid)
+    let laid_down_digest = |source: &Path, name: &str| {
+        let captured = ryeos_app::bundle_publication::tree::capture_bundle_tree(
+            source,
+            &cas,
+            &ryeos_state::LaunchCaptureBudget::at_format_ceilings(),
+        )
+        .expect("capture the tree");
+        let laid = scratch.join(format!("laid-down-{name}"));
+        let _ = std::fs::remove_dir_all(&laid);
+        ryeos_app::bundle_publication::tree::materialize_bundle_tree(
+            captured.manifest(),
+            &cas,
+            &laid,
+        )
         .expect("lay the tree down");
-    let tree_digest = ryeos_app::bundle_transaction::tree_digest(&laid).expect("tree digest");
-    ryeos_node::offline_operation::bundle_apply::bundle_set_after_plan(
-        &installed,
-        &[("extra", tree_digest.as_str())],
-    )
-    .expect("the signed set")
+        ryeos_app::bundle_transaction::tree_digest(&laid).expect("tree digest")
+    };
+    let extra_digest = laid_down_digest(tree, "extra");
+    // The first update of a node with no active selection replaces every
+    // installed bundle but Core, so the data-only `node-profiles` member
+    // installed beside Core is staged too; a later one finds it current.
+    let mut stages = vec![("extra", extra_digest.as_str())];
+    let profiles_digest = laid_down_digest(
+        &b.state_path
+            .join(ryeos_engine::AI_DIR)
+            .join("bundles/node-profiles"),
+        "node-profiles",
+    );
+    if !installed.contains("extra") {
+        stages.push(("node-profiles", profiles_digest.as_str()));
+    }
+    ryeos_node::offline_operation::bundle_apply::bundle_set_after_plan(&installed, &stages)
+        .expect("the signed set")
 }
 
 /// Run one update through the stage, the prepare and the receipt in this
