@@ -84,9 +84,9 @@ async fn forward(pair: &Pair, project: &str) -> Result<Value> {
 
 /// The error lines of a node's recent log.
 fn errors(node: &common::DaemonHarness) -> String {
-    node.stderr_tail(600)
+    node.stderr_tail(3000)
         .lines()
-        .filter(|line| line.contains(" ERROR "))
+        .filter(|line| !line.contains(" INFO "))
         .collect::<Vec<_>>()
         .join("\n")
 }
