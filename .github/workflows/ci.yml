@@ -4367,9 +4367,16 @@ jobs:
           printf '%s' "$(printf '%s' "$canon" | openssl dgst -sha256 -hex | awk '{print $2}')" >/tmp/canon.hash
           sig="$(openssl pkeyutl -sign -inkey "$proof_key" -rawin -in /tmp/canon.hash | base64 -w0)"
           fp="$proof_fp"
-          timeout 120 curl -sS -N -X POST http://127.0.0.1:7400/execute/stream \
+          # The request is built the way tests/e2e/execute-stream/smoke.sh builds
+          # it (same canonical string, same signature, same headers); its status,
+          # headers and body are printed whatever the answer.
+          status="$(timeout 120 curl -sS -N -X POST http://127.0.0.1:7400/execute/stream \
+            -D /tmp/workload.headers -o /tmp/workload.json -w '%{http_code}' \
             -H "x-ryeos-key-id: fp:$fp" -H "x-ryeos-timestamp: $ts" -H "x-ryeos-nonce: $nonce" \
-            -H "x-ryeos-signature: $sig" -H "content-type: application/json" -d "$body" | tee /tmp/workload.json || true
+            -H "x-ryeos-signature: $sig" -H "content-type: application/json" -d "$body" || echo curl-failed)"
+          echo "execute status: $status"
+          cat /tmp/workload.headers || true
+          cat /tmp/workload.json || true
           sleep 2
           sudo -n journalctl -k --no-pager --since "$proof_mark" | grep 'apparmor=' || true
           grep -Eq 'workload label: ryeos-userns-[0-9a-f]{16}//&ryeos-userns-[0-9a-f]{16}-sandboxed \(enforce\)' /tmp/workload.json
