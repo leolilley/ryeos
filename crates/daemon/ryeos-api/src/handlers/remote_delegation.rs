@@ -143,11 +143,15 @@ pub async fn delegate(
         )
         .map_err(|error| delegation_handler_error(&error))?;
     if signed.body.not_after > now.saturating_add(limit.secs) {
-        return Err(HandlerError::BadRequest(format!(
-            "delegation_lifetime_exceeds_limit: a delegation may last at most {} seconds under \
-             role `{}`; sign one with an earlier not_after",
-            limit.secs, limit.role
-        )));
+        return Err(ryeos_app::handler_error::typed_refusal(
+            "delegation_lifetime_exceeds_limit",
+            400,
+            format!(
+                "delegation_lifetime_exceeds_limit: a delegation may last at most {} seconds \
+                 under role `{}`; sign one with an earlier not_after",
+                limit.secs, limit.role
+            ),
+        ));
     }
     ryeos_node_runtime::identity::reject_offline_scopes(&signed.body.scopes)
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
@@ -604,7 +608,13 @@ mod tests {
         .await
         .expect_err("a delegation past the role's limit is refused");
         match error {
-            HandlerError::BadRequest(message) => {
+            HandlerError::Structured {
+                code,
+                status: 400,
+                body,
+            } => {
+                let message = body["error"].as_str().unwrap_or_default();
+                assert_eq!(code, "delegation_lifetime_exceeds_limit");
                 assert!(
                     message.starts_with("delegation_lifetime_exceeds_limit"),
                     "{message}"
