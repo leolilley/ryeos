@@ -2686,6 +2686,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Run the ignored synthetic-binary daemon tests
         run: |
