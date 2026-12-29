@@ -54,6 +54,8 @@ struct BrowserConfig {
     enabled: bool,
     #[serde(default)]
     node_path: Option<String>,
+    #[serde(default)]
+    node_sha256: Option<String>,
     #[serde(default = "default_playwright_package")]
     playwright_package: String,
     #[serde(default = "default_browser")]
@@ -72,6 +74,7 @@ impl Default for BrowserConfig {
         Self {
             enabled: false,
             node_path: None,
+            node_sha256: None,
             playwright_package: default_playwright_package(),
             browser: default_browser(),
             headless: true,
@@ -191,6 +194,7 @@ fn execute(params: BrowserParams) -> anyhow::Result<BrowserEnvelope> {
     let request = serde_json::json!({ "params": params, "session_id": session_id, "session_dir": session_dir(&ctx.state_dir, &session_id), "artifact_dir": artifact_dir, "playwright_package": ctx.config.playwright_package, "browser": ctx.config.browser, "headless": ctx.config.headless, "channel": ctx.config.channel, "timeout_ms": timeout_ms });
     let runner = run_node_runner(
         &node_path,
+        ctx.config.node_sha256.as_deref(),
         &ctx.runner_path,
         &request.to_string(),
         timeout_ms,
@@ -324,20 +328,9 @@ fn read_browser_config(path: &Path) -> anyhow::Result<BrowserConfig> {
         .with_context(|| format!("parse config {}", path.display()))
 }
 fn resolve_node_path(configured: Option<&str>, searched: &mut Vec<String>) -> Option<String> {
-    if let Some(path) = configured.filter(|p| !p.trim().is_empty()) {
-        searched.push(format!("config:{path}"));
-        if Path::new(path).is_file() {
-            return Some(path.to_string());
-        }
-    }
-    if let Ok(path) = env::var("NODE") {
-        searched.push("NODE env var".into());
-        if Path::new(&path).is_file() {
-            return Some(path);
-        }
-    }
-    searched.push("PATH:node".into());
-    find_on_path("node")
+    let path = configured.filter(|p| !p.trim().is_empty())?;
+    searched.push(format!("config:{path}"));
+    Path::new(path).is_file().then(|| path.to_string())
 }
 fn ensure_runner(path: &Path) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {
@@ -364,12 +357,20 @@ const NODE_ENV_ALLOWLIST: &[&str] = &[
 ];
 fn run_node_runner(
     node_path: &str,
+    node_sha256: Option<&str>,
     runner_path: &Path,
     request_json: &str,
     timeout_ms: u64,
     extra_env: &std::collections::BTreeMap<String, String>,
 ) -> anyhow::Result<RunnerEnvelope> {
-    let mut command = Command::new(node_path);
+    let held = lillux::program_pin::open_checked_program(Path::new(node_path), node_sha256)
+        .map_err(|refusal| anyhow!("node was not started: {refusal}"))?;
+    let mut command = Command::new(held.path());
+    lillux::exec::configure_inherited_descriptor_authorities(
+        &mut command,
+        std::slice::from_ref(&held),
+    )
+    .map_err(|error| anyhow!("hold node descriptor: {error}"))?;
     command
         .arg(runner_path)
         .stdin(Stdio::piped())
@@ -558,20 +559,11 @@ fn truncate_chars(value: &str, max_chars: usize) -> (String, bool) {
     out.push_str("\n... [output truncated]");
     (out, true)
 }
-fn find_on_path(binary: &str) -> Option<String> {
-    for dir in env::split_paths(&env::var_os("PATH")?) {
-        let candidate = dir.join(binary);
-        if candidate.is_file() {
-            return Some(candidate.display().to_string());
-        }
-    }
-    None
-}
 fn integration_disabled_message() -> String {
     "browser integration is disabled. Set enabled: true in .ryeos/config/browser/browser.yaml to run the Node/Playwright runner; without it the signed Rust facade only validates inputs and reports diagnostics.".into()
 }
 fn missing_dependency_message() -> String {
-    "browser tool requires Node + Playwright. Configure .ryeos/config/browser/browser.yaml with node_path: /abs/path/to/node, or ensure node is on PATH and playwright is installed.".into()
+    "browser tool requires Node + Playwright. Configure .ryeos/config/browser/browser.yaml with node_path: /abs/path/to/node and node_sha256: sha256:<hex of that file>, and install playwright.".into()
 }
 fn default_playwright_package() -> String {
     "playwright".into()
@@ -619,6 +611,63 @@ mod tests {
         let dir = env::temp_dir().join(format!("ryeos-browser-lock-test-{}", std::process::id()));
         let _guard = SessionLock::acquire(&dir, "s").unwrap();
         assert!(SessionLock::acquire(&dir, "s").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn node_is_only_the_configured_path_never_env_or_path_search() {
+        let mut searched = Vec::new();
+        assert_eq!(resolve_node_path(None, &mut searched), None);
+        assert!(searched.is_empty());
+        assert_eq!(
+            resolve_node_path(Some("/nonexistent/node"), &mut searched),
+            None
+        );
+    }
+    #[test]
+    fn node_runs_only_with_a_matching_digest() {
+        let dir = env::temp_dir().join(format!("ryeos-browser-pin-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let node = dir.join("node");
+        fs::write(
+            &node,
+            "#!/bin/sh\necho '{\"success\":true,\"output\":\"ok\"}'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&node, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let pin = lillux::Sha256Digest::of(&fs::read(&node).unwrap()).to_string();
+        let runner = dir.join("runner.mjs");
+        let env = Default::default();
+        let ran = run_node_runner(
+            node.to_str().unwrap(),
+            Some(&pin),
+            &runner,
+            "{}",
+            5000,
+            &env,
+        );
+        assert!(ran.unwrap().success);
+        fs::write(&node, "#!/bin/sh\necho swapped\n").unwrap();
+        let swapped = run_node_runner(
+            node.to_str().unwrap(),
+            Some(&pin),
+            &runner,
+            "{}",
+            5000,
+            &env,
+        );
+        assert!(
+            swapped
+                .unwrap_err()
+                .to_string()
+                .contains("program_digest_mismatch")
+        );
+        let unpinned = run_node_runner(node.to_str().unwrap(), None, &runner, "{}", 5000, &env);
+        assert!(
+            unpinned
+                .unwrap_err()
+                .to_string()
+                .contains("program_pin_missing")
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
