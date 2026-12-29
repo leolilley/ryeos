@@ -6,3 +6,4 @@ mod external_content_activation_read;
 mod external_content_products;
 mod external_content_retained_binding;
 mod external_execution_status;
+mod owned_operation_owner;

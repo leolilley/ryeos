@@ -500,6 +500,9 @@ fn run_receiver(
             assert_eq!(manifest_hash(&verifier), release.verifier_hash);
             // The receiver's operator trusts the origin's operator as a remote
             // operator of its site, and the origin's node as a remote node of it.
+            // The origin's operator checks the testimony as the owner of the
+            // content and product qualifications it names, so its grant here
+            // holds both capabilities: an owner is judged by its live grant.
             let now = lillux::time::iso8601_now();
             admit_remote_operator(&mut state, &origin.operator_signing_key);
             let operator_fingerprint = origin.operator_principal.strip_prefix("fp:").unwrap();
@@ -513,6 +516,10 @@ fn run_receiver(
                         "ryeos.execute.service.external-content/accept-qualification-testimony"
                             .to_owned(),
                         "ryeos.execute.service.external-execution/admit-candidate-program"
+                            .to_owned(),
+                        "ryeos.execute.service.external-content/launch-content-qualification"
+                            .to_owned(),
+                        "ryeos.execute.service.external-content/launch-product-qualification"
                             .to_owned(),
                     ],
                 ),
@@ -570,11 +577,11 @@ fn run_receiver(
                 let state = Arc::clone(&state);
                 let origin = Arc::clone(&origin);
                 tokio::task::spawn_blocking(move || {
-                    let attester =
-                        ryeos_app::operator_authority::admitted_operator_authority_for_principal(
-                            &state,
-                            &origin.operator_principal,
-                        )?;
+                    let attester = ryeos_app::owned_operation::owner_authority(
+                        &state,
+                        &origin.operator_principal,
+                        ryeos_app::owned_operation::OwnedOperation::ContentQualification,
+                    )?;
                     check_remote_testimony(&state, &attester.handler_context(), &request)
                 })
             };
