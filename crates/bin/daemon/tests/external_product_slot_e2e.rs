@@ -30,6 +30,15 @@ mod qualification_node;
 #[path = "../../../../tests/e2e/external-execution/support/runtime_qualification.rs"]
 mod runtime_qualification;
 
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; not every binary uses every helper"
+)]
+#[path = "common/project_push.rs"]
+mod project_push;
+#[path = "external_product_slot_e2e/revisions.rs"]
+mod revisions;
+
 use anyhow::{Result, ensure};
 use common::DaemonHarness;
 #[cfg(all(unix, feature = "handoff-test-support"))]
@@ -58,8 +67,13 @@ async fn qualified_node() -> Result<(
     .await?;
     harness.retain_evidence_on_drop(true);
     let qualified = flow.qualify(&harness, &fixture).await?;
-    let (slot_attestation, slot_evidence) =
-        flow.qualify_for_slot_tool(&harness, &qualified).await?;
+    let (slot_attestation, slot_evidence) = flow
+        .qualify_for_slot_tool(
+            &harness,
+            &qualified,
+            runtime_qualification::GUEST_RUNTIME_SLOT_RELATIONSHIP,
+        )
+        .await?;
     ensure!(
         slot_evidence.product_witness_hash == qualified.witness_hash,
         "the slot qualification names a different product witness than the capture"
