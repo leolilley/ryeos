@@ -251,9 +251,9 @@ fn bootstrap_source_checked(
         .iter()
         .find(|binding| binding.id() == request.binding_id)
         .ok_or_else(|| {
-            state.node_config.absent_binding_error(
+            state.node_config.absent_named_binding_error(
                 crate::node_config::sections::runtime_snapshot_production::SECTION_NAME,
-                Some(request.binding_id.as_str()),
+                request.binding_id.as_str(),
                 "current signed snapshot producer binding is absent",
             )
         })?;
@@ -758,9 +758,9 @@ pub fn staging_source_ceiling(state: &AppState, binding_id: &str) -> Result<u64>
         .iter()
         .find(|binding| binding.id() == binding_id)
         .ok_or_else(|| {
-            state.node_config.absent_binding_error(
+            state.node_config.absent_named_binding_error(
                 crate::node_config::sections::runtime_snapshot_production::SECTION_NAME,
-                Some(binding_id),
+                binding_id,
                 "current signed snapshot producer binding is absent",
             )
         })?;
@@ -2762,9 +2762,9 @@ fn produce_checked(
         .iter()
         .find(|binding| binding.id() == request.binding_id)
         .ok_or_else(|| {
-            state.node_config.absent_binding_error(
+            state.node_config.absent_named_binding_error(
                 crate::node_config::sections::runtime_snapshot_production::SECTION_NAME,
-                Some(request.binding_id.as_str()),
+                request.binding_id.as_str(),
                 "current signed snapshot producer binding is absent",
             )
         })?;

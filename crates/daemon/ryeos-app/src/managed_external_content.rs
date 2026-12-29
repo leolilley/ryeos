@@ -676,6 +676,73 @@ impl ManagedExternalContentActivation {
     }
 }
 
+/// A managed activation the node does not hold is the caller's to hear about
+/// as a typed 404 naming the ref; any other failure of the lookup stays the
+/// node's own.
+fn activation_lookup_refusal(
+    error: ryeos_engine::error::EngineError,
+    activation_ref: &str,
+) -> anyhow::Error {
+    use ryeos_engine::error::EngineError;
+    match error {
+        EngineError::ItemNotFound { .. } | EngineError::EffectiveItemNotFound { .. } => {
+            crate::handler_error::typed_refusal(
+                "managed_activation_not_found",
+                404,
+                format!("this node holds no managed activation `{activation_ref}`"),
+            )
+            .into()
+        }
+        other => anyhow::Error::from(other),
+    }
+}
+
+#[cfg(test)]
+mod activation_lookup_tests {
+    use super::activation_lookup_refusal;
+    use ryeos_engine::error::EngineError;
+
+    fn refusal(error: EngineError) -> Option<(String, u16)> {
+        match crate::handler_error::extract_handler_error(&activation_lookup_refusal(
+            error,
+            "config:proof/none",
+        ))? {
+            crate::handler_error::HandlerError::Structured { code, status, .. } => {
+                Some((code, status))
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_activation_the_node_does_not_hold_is_a_typed_404() {
+        let missing = EngineError::EffectiveItemNotFound {
+            canonical_ref: "config:proof/none".into(),
+        };
+        assert_eq!(
+            refusal(missing),
+            Some(("managed_activation_not_found".to_owned(), 404))
+        );
+        let absent = EngineError::ItemNotFound {
+            canonical_ref: "config:proof/none".into(),
+            searched_spaces: Vec::new(),
+        };
+        assert_eq!(
+            refusal(absent),
+            Some(("managed_activation_not_found".to_owned(), 404))
+        );
+    }
+
+    #[test]
+    fn another_lookup_failure_is_not_made_a_refusal() {
+        let other = EngineError::BinNotFound {
+            bin: "x".into(),
+            searched: "y".into(),
+        };
+        assert_eq!(refusal(other), None);
+    }
+}
+
 pub fn resolve_activation(
     state: &crate::state::AppState,
     activation_ref: &str,
@@ -745,10 +812,15 @@ fn resolve_activation_with_policy(
         ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord,
     >()?;
     let policy = import_policy.managed_activation.require_enabled()?;
+    let ref_invalid = |message: String| -> anyhow::Error {
+        crate::handler_error::typed_refusal("managed_activation_ref_invalid", 400, message).into()
+    };
     let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(activation_ref)
-        .map_err(|error| anyhow::anyhow!("invalid activation ref: {error}"))?;
+        .map_err(|error| ref_invalid(format!("invalid activation ref: {error}")))?;
     if canonical.to_string() != activation_ref || canonical.kind != "config" {
-        bail!("managed activation requires one canonical config ref");
+        return Err(ref_invalid(
+            "managed activation requires one canonical config ref".to_owned(),
+        ));
     }
     if acquisition_mode == AcquisitionMode::Online {
         policy.refuse_online_activation(activation_ref)?;
@@ -766,7 +838,8 @@ fn resolve_activation_with_policy(
                     project_root: None,
                     subject_resolution_authority:
                         ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
-                })?;
+                })
+                .map_err(|error| activation_lookup_refusal(error, activation_ref))?;
             require_trusted_bundle_item(&effective, "managed activation config")?;
             let publisher_fingerprint = item_publisher(&effective, "managed activation config")?;
             let document = ManagedExternalContentActivation::from_value(&effective.composed_value)?;
