@@ -51,7 +51,7 @@ pub const PERSISTENT_SESSION_CAPSULE_KIND: &str = "persistent_session_capsule";
 // session start; the value is never retained.
 // v27 freezes the worker kind's signed `max_lifetime_seconds_ceiling` in the
 // lifecycle contract; a v26 capsule has no ceiling and is not reinterpreted.
-pub const PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION: u32 = 27;
+pub const PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION: u32 = 28;
 pub const MAX_PERSISTENT_SESSION_CAPSULE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_EXECUTABLE_SEARCH_PATH_ENTRIES: usize = 32;
 pub const MAX_SESSION_PROCESS_ENVIRONMENT_ENTRIES: usize = 32;
@@ -468,6 +468,12 @@ pub enum SessionProcessEnvironmentValue {
         realization_id: String,
         relative_path: String,
         path_kind: SessionProcessEnvironmentPathKind,
+        /// The sha256 (`sha256:<64 hex>`) of the member file this path names,
+        /// taken by the daemon from the realization's verified manifest when
+        /// the launch is admitted. A file path carries it; a directory path
+        /// carries none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member_sha256: Option<String>,
     },
     RuntimeViewDirectory {
         relative_path: String,
@@ -618,8 +624,25 @@ pub fn validate_session_process_environment(
             SessionProcessEnvironmentValue::RealizationPath {
                 realization_id,
                 relative_path,
-                ..
+                path_kind,
+                member_sha256,
             } => {
+                match (path_kind, member_sha256) {
+                    (SessionProcessEnvironmentPathKind::File, Some(digest)) => {
+                        lillux::Sha256Digest::parse(digest).map_err(|error| {
+                            anyhow::anyhow!(
+                                "session process environment member digest is not a sha256: {error}"
+                            )
+                        })?;
+                    }
+                    (SessionProcessEnvironmentPathKind::File, None) => anyhow::bail!(
+                        "session process environment file path carries no member digest"
+                    ),
+                    (SessionProcessEnvironmentPathKind::Directory, None) => {}
+                    (SessionProcessEnvironmentPathKind::Directory, Some(_)) => anyhow::bail!(
+                        "session process environment directory path carries a member digest"
+                    ),
+                }
                 if realization_id.is_empty()
                     || realization_id.len() > 64
                     || !realization_id.bytes().all(|byte| {
@@ -1233,6 +1256,7 @@ impl AdmittedPersistentSessionCapsule {
                 realization_id,
                 relative_path,
                 path_kind,
+                ..
             } = value
             else {
                 continue;
@@ -2240,6 +2264,7 @@ mod tests {
                     realization_id: "rust-toolchain".to_owned(),
                     relative_path: "rustup".to_owned(),
                     path_kind: SessionProcessEnvironmentPathKind::Directory,
+                    member_sha256: None,
                 },
             ),
             (
