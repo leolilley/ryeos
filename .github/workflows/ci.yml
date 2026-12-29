@@ -2640,10 +2640,10 @@ jobs:
   # A full run only: a merge gate leaves it to the next full run.
   pinned-binary-ignored:
     name: Ignored daemon tests (synthetic binaries)
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     env:
       E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
@@ -2684,8 +2684,9 @@ jobs:
       - name: Populate the bundle set
         uses: ./.github/actions/restore-bundle-state
         with:
-          bundles-changed: "true"
+          bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Run the ignored synthetic-binary daemon tests
         run: |

@@ -85,5 +85,22 @@ pub fn require_program_digest(
     }
 }
 
+/// Open the program at `path` without following any link, check its bytes
+/// against `expected`, and return the held descriptor to start it from. A
+/// missing pin is refused before the file is read.
+pub fn open_checked_program(
+    path: &std::path::Path,
+    expected: Option<&str>,
+) -> Result<crate::exec::InheritedDescriptorAuthority, ProgramPinRefusal> {
+    if expected.is_none() {
+        return Err(ProgramPinRefusal::PinMissing);
+    }
+    let file = crate::open_pinned_regular_file_no_follow(path)
+        .map_err(|error| ProgramPinRefusal::Unreadable(format!("{error:#}")))?;
+    require_program_digest(&file, expected)?;
+    file.into_inherited_descriptor_path()
+        .map_err(|error| ProgramPinRefusal::Unreadable(format!("{error:#}")))
+}
+
 #[cfg(test)]
 mod tests;

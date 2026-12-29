@@ -3043,7 +3043,13 @@ fn resolve_session_process_environment_with_delivery(
                 realization_id,
                 relative_path,
                 path_kind,
+                member_sha256,
             } => {
+                // A file path travels with the digest the daemon recorded for
+                // it at admission, beside the path, under `<NAME>_SHA256`.
+                if let Some(digest) = member_sha256 {
+                    resolved.insert(format!("{name}_SHA256"), digest.clone());
+                }
                 let realization = realizations
                     .iter()
                     .find(|realization| realization.id == realization_id)
@@ -8752,7 +8758,7 @@ server.serve_forever()
         let bindings = descriptor_environment_fixture(json!({
             "FIXTURE_RESOURCE":{
                 "kind":"realization_path", "realization_id":"fixture",
-                "relative_path":"resource", "path_kind":"file"
+                "relative_path":"resource", "path_kind":"file", "member_sha256":"sha256:abababababababababababababababababababababababababababababababab"
             }
         }));
         let (environment, environment_handles) =
@@ -8806,7 +8812,7 @@ server.serve_forever()
         let search = json!([{"realization_id":"fixture", "relative_directory":"."}]).to_string();
         let bindings = descriptor_environment_fixture(json!({"FIXTURE_RESOURCE":{
             "kind":"realization_path", "realization_id":"fixture",
-            "relative_path":"worker", "path_kind":"file"
+            "relative_path":"worker", "path_kind":"file", "member_sha256":"sha256:abababababababababababababababababababababababababababababababab"
         }}));
         assert!(
             resolve_pinned_executable(
@@ -8860,7 +8866,7 @@ server.serve_forever()
         .unwrap();
         let bindings = descriptor_environment_fixture(json!({"FIXTURE_RESOURCE":{
             "kind":"realization_path", "realization_id":"fixture",
-            "relative_path":"worker", "path_kind":"file"
+            "relative_path":"worker", "path_kind":"file", "member_sha256":"sha256:abababababababababababababababababababababababababababababababab"
         }}));
         let (environment, environment_handles, _) =
             resolve_session_process_environment_with_delivery(
@@ -8944,7 +8950,7 @@ server.serve_forever()
         );
         let bindings = descriptor_environment_fixture(json!({"FIXTURE_FILE":{
             "kind":"realization_path", "realization_id":"fixture",
-            "relative_path":".", "path_kind":"file"
+            "relative_path":".", "path_kind":"file", "member_sha256":"sha256:abababababababababababababababababababababababababababababababab"
         }}));
         let (environment, environment_handles, _) =
             resolve_session_process_environment_with_delivery(
@@ -9002,7 +9008,8 @@ server.serve_forever()
         for (relative, kind) in [("sub", "file"), (".", "directory")] {
             let bindings = descriptor_environment_fixture(json!({"FIXTURE_FILE":{
                 "kind":"realization_path", "realization_id":"fixture",
-                "relative_path":relative, "path_kind":kind
+                "relative_path":relative, "path_kind":kind,
+                "member_sha256": (kind == "file").then_some("sha256:abababababababababababababababababababababababababababababababab")
             }}));
             assert!(
                 resolve_session_process_environment_with_delivery(
@@ -9069,7 +9076,8 @@ server.serve_forever()
         ] {
             let bindings = descriptor_environment_fixture(json!({"FIXTURE_RESOURCE":{
                 "kind":"realization_path", "realization_id":"fixture",
-                "relative_path":relative, "path_kind":kind
+                "relative_path":relative, "path_kind":kind,
+                "member_sha256": (kind == "file").then_some("sha256:abababababababababababababababababababababababababababababababab")
             }}));
             assert!(
                 resolve_session_process_environment(
