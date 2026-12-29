@@ -4233,6 +4233,32 @@ jobs:
             echo "planted directory refused, typed, and left unchanged"
             exit 0
           fi
+          # The tool the proof runs through the node later is signed now, while
+          # the runner still allows what the CLI's own isolation probe needs.
+          proof_project="$TMPDIR/proof-project"
+          mkdir -p "$proof_project/.ryeos/tools/proof"
+          cat >"$proof_project/.ryeos/tools/proof/stacked_runtime.yaml" <<'YAML'
+          category: proof
+          version: "1.0.0"
+          executor_id: "@subprocess"
+          execution_protocol: "protocol:ryeos/core/opaque"
+          description: Reports the workload's AppArmor label and a user namespace attempt
+          config:
+            command: /bin/sh
+            args:
+              - -c
+              - 'printf "workload label: %s\n" "$(cat /proc/self/attr/current)"; if unshare -U true 2>/dev/null; then echo "workload unshare: allowed"; else echo "workload unshare: refused"; fi'
+            timeout_secs: 60
+          YAML
+          cat >"$proof_project/.ryeos/tools/proof/stacked.yaml" <<'YAML'
+          category: proof
+          version: "1.0.0"
+          executor_id: "tool:proof/stacked_runtime"
+          execution_protocol: "protocol:ryeos/core/opaque"
+          description: Workload label proof
+          YAML
+          sed -i 's/^          //' "$proof_project"/.ryeos/tools/proof/*.yaml
+          timeout 60 ryeos --project "$proof_project" sign tool:proof/stacked_runtime tool:proof/stacked
           # The node runs under the stock restriction: the runner preparation
           # switched it off, so put the stock value back until this step ends.
           restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
@@ -4293,30 +4319,6 @@ jobs:
           # A workload through the started node: its label is the daemon's
           # profile stacked with the sandboxed one, and the kernel refuses its
           # user namespace.
-          proof_project="$TMPDIR/proof-project"
-          mkdir -p "$proof_project/.ryeos/tools/proof"
-          cat >"$proof_project/.ryeos/tools/proof/stacked_runtime.yaml" <<'YAML'
-          category: proof
-          version: "1.0.0"
-          executor_id: "@subprocess"
-          execution_protocol: "protocol:ryeos/core/opaque"
-          description: Reports the workload's AppArmor label and a user namespace attempt
-          config:
-            command: /bin/sh
-            args:
-              - -c
-              - 'printf "workload label: %s\n" "$(cat /proc/self/attr/current)"; if unshare -U true 2>/dev/null; then echo "workload unshare: allowed"; else echo "workload unshare: refused"; fi'
-            timeout_secs: 60
-          YAML
-          cat >"$proof_project/.ryeos/tools/proof/stacked.yaml" <<'YAML'
-          category: proof
-          version: "1.0.0"
-          executor_id: "tool:proof/stacked_runtime"
-          execution_protocol: "protocol:ryeos/core/opaque"
-          description: Workload label proof
-          YAML
-          sed -i 's/^          //' "$proof_project"/.ryeos/tools/proof/*.yaml
-          timeout 60 ryeos --project "$proof_project" sign tool:proof/stacked_runtime tool:proof/stacked
           proof_mark="$(date '+%Y-%m-%d %H:%M:%S')"
           timeout 120 ryeos --project "$proof_project" execute tool:proof/stacked --json | tee /tmp/workload.json || true
           sleep 2
