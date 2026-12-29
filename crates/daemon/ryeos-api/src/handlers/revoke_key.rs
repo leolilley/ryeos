@@ -43,6 +43,11 @@ pub struct Request {
     /// Revoke only the named grant, not the grants it granted.
     #[serde(default)]
     pub keep_delegates: bool,
+    /// Seal the node: admit the revoke though it leaves no live grant able
+    /// to issue grants, or none able to change roles, where the node's
+    /// `authority_change` policy allows it.
+    #[serde(default)]
+    pub seal: bool,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -196,6 +201,7 @@ pub async fn handle(
             revoked_by: bare(&ctx.fingerprint),
             keep_delegates: req.keep_delegates,
             protected: &protected,
+            seal: req.seal,
         },
         |_| {},
     )?;
@@ -342,6 +348,7 @@ mod tests {
             reason: "key compromised".to_owned(),
             leave_running: false,
             keep_delegates: false,
+            seal: false,
         }
     }
 

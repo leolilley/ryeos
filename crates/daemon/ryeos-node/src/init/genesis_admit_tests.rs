@@ -111,6 +111,7 @@ fn the_admission_still_holds_after_the_log_trims_both_windows() {
     // the trim may drop is dropped, behind a checkpoint.
     let lock = StateLock::acquire(&default_lock_path(&state)).unwrap();
     let report = ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: None,
         app_root: &state,
         held: &lock,
         node_key: &node_key,

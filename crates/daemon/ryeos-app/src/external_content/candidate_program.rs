@@ -263,9 +263,10 @@ fn verify_remote_selection(
     // The receiver step below is what this node's external-content checks
     // still require of the owner they name: it only narrows.
     super::qualification_testimony::current_attester_grant(state, &remote.owner_principal)?;
-    let attester = crate::operator_authority::admitted_operator_authority_for_principal(
+    let attester = crate::owned_operation::owner_authority(
         state,
         &remote.owner_principal,
+        crate::owned_operation::OwnedOperation::ContentQualification,
     )?;
     let selection = ExternalRuntimeContentQualificationBinding {
         activation_ref: request.activation_ref.clone(),

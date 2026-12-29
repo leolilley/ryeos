@@ -58,7 +58,7 @@ pub(crate) fn require_caller_holds(
 ) -> Result<Vec<ryeos_node_runtime::condition::Condition>, HandlerError> {
     let (issuer, held) = caller_live_holdings(state, context)?;
     ryeos_node_runtime::issuer_chain::pass_on_bound(&issuer, &held, names)
-        .map_err(|name| issuer_not_holding(&issuer, &name))
+        .map_err(|refused| pass_on_refused(&issuer, &refused))
 }
 
 /// Whether the caller holds `capability` now at scope any, across its live
@@ -77,6 +77,7 @@ pub(crate) fn caller_holds_at_scope_any(
         conditions: Vec::new(),
         pass_on: false,
         max_hops: None,
+        hops: 0,
     };
     Ok(ryeos_node_runtime::issuer_chain::issuer_holds(
         &issuer, &held, &wanted,
@@ -87,6 +88,28 @@ pub(crate) fn caller_holds_at_scope_any(
 pub(crate) const RENEW_KEY_CAPABILITY: &str = "ryeos.key.renew";
 /// The capability that lets a caller revoke a grant it did not issue.
 pub(crate) const REVOKE_KEY_CAPABILITY: &str = "ryeos.key.revoke";
+
+/// The typed refusal of a pass-on the issuer's chain does not allow: the
+/// capability not held, or the hop cap its role sets already used up.
+pub(crate) fn pass_on_refused(
+    issuer: &PrincipalId,
+    refused: &ryeos_node_runtime::issuer_chain::PassOnRefused,
+) -> HandlerError {
+    if refused.hop_cap.is_none() {
+        return issuer_not_holding(issuer, &refused.name);
+    }
+    let code = refused.code();
+    HandlerError::Structured {
+        code: code.to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "error": refused.message(issuer),
+            "error_code": code,
+            "capability": refused.name,
+            "hop_cap": refused.hop_cap,
+        }),
+    }
+}
 
 /// The refusal of a grant passing `name` on that `issuer` does not hold now
 /// at scope any, or may not pass on.
@@ -187,6 +210,7 @@ pub(crate) fn require_caller_holds_role(
             conditions: capability.conditions.clone(),
             pass_on: true,
             max_hops: None,
+            hops: 0,
         };
         if !issuer_holds(&issuer, &held, &passed) {
             return Err(HandlerError::Structured {
@@ -422,6 +446,45 @@ pub(crate) fn caller_issue_limit(
     })
 }
 
+/// Refuse a new grant from the caller when it already has as many live
+/// grants issued as `limit`'s cap allows. A role that declares no cap bounds
+/// nothing. Only live grants count: one that ended, was revoked or whose key
+/// no longer acts is not counted.
+pub(crate) fn require_issue_room(
+    state: &AppState,
+    context: &HandlerContext,
+    limit: &IssuedGrantLimit,
+) -> Result<(), HandlerError> {
+    let Some((cap, role)) = &limit.grants_cap else {
+        return Ok(());
+    };
+    let issuer = identity_of(state, &context.fingerprint)?;
+    let live = ryeos_node_runtime::issuer_chain_source::count_live_issued(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+        lillux::time::unix_secs_now(),
+        &issuer,
+    )
+    .map_err(authority_unavailable)?;
+    if live < *cap {
+        return Ok(());
+    }
+    Err(HandlerError::Structured {
+        code: "issued_grants_cap_exceeded".to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "error": format!(
+                "{issuer} already has {live} live grants issued, the most role `{role}` allows \
+                 ({cap}); let one end or revoke one first"
+            ),
+            "error_code": "issued_grants_cap_exceeded",
+            "cap": cap,
+            "live": live,
+            "role": role,
+        }),
+    })
+}
+
 /// The longest grant that can be made under `role`: the role's own lifetime.
 /// A role with no lapse gives no bound, and a grant made through a token or
 /// a self-enrolment needs an end, so it is refused, typed.
@@ -432,6 +495,7 @@ pub(crate) fn role_lifetime_limit(
         Some(ryeos_node_runtime::role::RoleLifetime::Secs(secs)) => Ok(IssuedGrantLimit {
             secs,
             role: role.name.clone(),
+            grants_cap: None,
         }),
         Some(ryeos_node_runtime::role::RoleLifetime::None) | None => {
             Err(HandlerError::Structured {

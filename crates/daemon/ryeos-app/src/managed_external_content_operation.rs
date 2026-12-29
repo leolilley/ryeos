@@ -236,9 +236,10 @@ pub fn publish_activation_receipt(
         state.node_policy.require::<
             ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord,
         >()?,
-        &crate::operator_authority::admitted_operator_authority_digest(
+        &crate::owned_operation::owner_grant_digest(
             state,
             &operation.operator_fingerprint,
+            crate::owned_operation::OwnedOperation::ManagedActivation,
         )?,
     )?;
     components.sort_by(|left, right| left.id.cmp(&right.id));

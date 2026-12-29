@@ -53,6 +53,7 @@ pub mod sandbox;
 mod seal_retry;
 pub mod sealed_secret_descriptor;
 pub mod secure_fs;
+pub mod shim_path;
 pub mod signature;
 pub mod stderr_tail;
 pub mod subordinate_process;
