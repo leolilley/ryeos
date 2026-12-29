@@ -126,7 +126,19 @@ pub(crate) fn load_grant_ignoring_revocation(
     let bytes = lillux::read_open_regular_file_stable_bounded(&file, &observation, 1024 * 1024)?;
     directory.ensure_regular_entry_matches(std::ffi::OsStr::new(&name), Some(&file))?;
     directory.ensure_path_binding()?;
-    let raw = std::str::from_utf8(&bytes).context("authorized-key grant is not UTF-8")?;
+    grant_from_bytes(fingerprint, &bytes, node_identity).map(Some)
+}
+
+/// The grant `bytes` hold, read and verified exactly as a grant file named
+/// `<fingerprint>.toml` is read, without judging its expiry or revocation:
+/// the last-holder check reads an act's own grant writes through it before
+/// they are on disk.
+pub(crate) fn grant_from_bytes(
+    fingerprint: &str,
+    bytes: &[u8],
+    node_identity: &NodeIdentity,
+) -> Result<VerifiedAuthorizedKeyGrant> {
+    let raw = std::str::from_utf8(bytes).context("authorized-key grant is not UTF-8")?;
     let (body, header) =
         lillux::signature::strip_canonical_signature_with_envelope(raw, "#", None, false)?;
     let header = header.ok_or_else(|| anyhow::anyhow!("unsigned key file"))?;
@@ -286,17 +298,17 @@ pub(crate) fn load_grant_ignoring_revocation(
         })
         .transpose()
         .map_err(|error| field_refusal(GrantFieldError::new("ends_at", format!("{error:#}"))))?;
-    Ok(Some(VerifiedAuthorizedKeyGrant {
+    Ok(VerifiedAuthorizedKeyGrant {
         public_key,
         content,
         principal_class,
         configured_origin_site_id,
-        source_file_hash: lillux::sha256_hex(&bytes),
+        source_file_hash: lillux::sha256_hex(bytes),
         fingerprint: grant.fingerprint,
         issued: grant.issued,
         created_at: grant.created_at,
         expires_at,
         ends_at,
         authorized_by: grant.authorized_by,
-    }))
+    })
 }

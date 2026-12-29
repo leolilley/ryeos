@@ -1018,12 +1018,12 @@ fn remote_owned_product_binding_requires_unchanged_current_grant() {
     )
     .unwrap()
     .unwrap();
-    let product_authority =
-        ryeos_app::operator_authority::admitted_operator_authority_for_principal(
-            &fixture.state,
-            &operator.principal_id(),
-        )
-        .unwrap();
+    let product_authority = ryeos_app::owned_operation::owner_authority(
+        &fixture.state,
+        &operator.principal_id(),
+        ryeos_app::owned_operation::OwnedOperation::ProductOwner,
+    )
+    .unwrap();
     assert_eq!(product_authority.owner_principal, operator.principal_id());
     assert_eq!(product_authority.origin_site_id, REMOTE_ORIGIN);
     assert_eq!(
@@ -1098,9 +1098,10 @@ fn remote_owned_product_binding_requires_unchanged_current_grant() {
     );
     std::fs::remove_file(grant_path).unwrap();
     assert!(
-        ryeos_app::operator_authority::admitted_operator_authority_for_principal(
+        ryeos_app::owned_operation::owner_authority(
             &fixture.state,
             &operator.principal_id(),
+            ryeos_app::owned_operation::OwnedOperation::ProductOwner,
         )
         .is_err(),
         "revoked remote product owner cannot prepare a selected consumer"
@@ -1535,16 +1536,32 @@ fn acceptance_core_refuses_a_principal_that_does_not_own_the_witness() {
 }
 
 #[test]
-fn a_remote_owner_that_is_no_operator_signer_is_refused_as_not_speaking_for_the_operator_owner() {
+fn a_remote_owner_that_is_no_operator_signer_owns_by_its_live_grant() {
     let fixture =
         build_fixture_with_remote_owner(false, 4096, true, true, LargeObjectState::None, false);
-    let error = ryeos_app::operator_authority::admitted_operator_authority_for_principal(
+    let owner = ryeos_app::owned_operation::owner_authority(
         &fixture.state,
         &fixture.context.fingerprint,
+        ryeos_app::owned_operation::OwnedOperation::ProductOwner,
+    )
+    .unwrap();
+    assert_eq!(owner.owner_principal, fixture.context.fingerprint);
+    assert_eq!(owner.origin_site_id, REMOTE_ORIGIN);
+    // The same key, for a kind whose capability its grant does not hold.
+    let error = ryeos_app::owned_operation::owner_authority(
+        &fixture.state,
+        &fixture.context.fingerprint,
+        ryeos_app::owned_operation::OwnedOperation::ManagedActivation,
     )
     .unwrap_err();
+    let Some(ryeos_app::handler_error::HandlerError::Structured { status, .. }) =
+        error.downcast_ref::<ryeos_app::handler_error::HandlerError>()
+    else {
+        panic!("a typed refusal: {error:#}");
+    };
+    assert_eq!(*status, 403, "{error:#}");
     assert!(
-        format!("{error:#}").contains("operator_key_required"),
+        !format!("{error:#}").contains("operator_key_required"),
         "{error:#}"
     );
 }

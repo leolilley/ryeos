@@ -1045,7 +1045,14 @@ pub struct ActivatedRuntimeQualification {
 /// sources written by [`write_activated_runtime_sources`]; the archive must
 /// already be in the root.
 pub async fn activate_runtime(state: &Arc<ryeos_app::state::AppState>) -> String {
-    let context = operator_context(state);
+    // The activation is owned by the key that asks for it, so the call
+    // carries the gate's proof for the activate capability, as a served
+    // request does.
+    let context = ryeos_api::test_support::gated(
+        state,
+        operator_context(state),
+        ryeos_app::external_content::binding_capability::ACTIVATE,
+    );
     let activation = ryeos_api::handlers::external_content_activate::handle(
         ryeos_api::handlers::external_content_activate::Request {
             activation_ref: CONTENT_ACTIVATION_REF.to_owned(),
