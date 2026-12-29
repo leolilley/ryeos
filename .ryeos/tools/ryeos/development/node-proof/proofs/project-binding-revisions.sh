@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-29T19:03:30Z:5e7117ec809ad2a84d09f3e4f1333fd4664277857aa9cf4805e6f89fe04b6487:ed25519.LQkszEZsqTdxc6sBcYGdOHxTngG0X8zyb+XNMQoK7aHzIN7k69Si06/6zVMz8EvLlf4QLRE/lJxyj8Tm/in5AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T20:07:08Z:d6646c39d3f320aa11d4ce478240e784da6cd1183b4fd431a18e5af81bbd67ce:ed25519.nq16jCfbuGVCNJDN0gjCSw06kQWR5+JJpK1q3XaCYy9OANAr+YPlMlkzZ8JSJNlPc2IDOGiGminmbvaz93AvAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -9,7 +9,7 @@
 # containment report is printed beside each run. A small file is placed
 # beneath the node-policy named root `build-support` and imported; a signed
 # project tool declares it as a `mode: pinned` file mounted in the project; the
-# import is bound once to the project's identity (`project_product`). The tool
+# import is bound once to the project's identity (`bind-project-product`). The tool
 # is run at snapshot 1; the tool's own bytes are then changed and re-signed, a
 # second snapshot is taken, and the tool is run at snapshot 2. Each run prints
 # the revision it is and the SHA-256 of the file it was handed at its mount.
@@ -204,8 +204,8 @@ if [[ -z "$project_identity" ]]; then
     exit 1
 fi
 rc=0
-run external-content bind "$staging_id" "$request_digest" "$manifest_hash" project_product \
-    --project-identity "$project_identity" --no-project >"$work/bind.json" 2>"$work/bind.err" </dev/null || rc=$?
+run external-content bind-project-product "$staging_id" "$request_digest" "$manifest_hash" "$project_identity" \
+    --no-project >"$work/bind.json" 2>"$work/bind.err" </dev/null || rc=$?
 ((rc == 0)) || fail "the one bind of the file to $project_identity" "$rc" "$work/bind.json" "$work/bind.err"
 note "bound the file once to $project_identity"
 
