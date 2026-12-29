@@ -1,3 +1,4 @@
+// Proof-only comment: a change under the guest wire verifier must select the native job.
 //! The owner start: the measured owner bytes, sealed, as the process image.
 
 use anyhow::Result;
