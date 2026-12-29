@@ -4657,7 +4657,7 @@ jobs:
   # passed. A stopped run's reasons are the failed policy or lint job and the stopper job that stopped it.
   merge-gate:
     name: Merge gate
-    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, socket-authority-ignored, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
+    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, socket-authority-ignored, pinned-binary-ignored, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
