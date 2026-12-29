@@ -3210,8 +3210,8 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/run-ignored" <<'RUN'
           #!/bin/bash
-          # run-ignored EXPECTED FILTER...: run exactly the #[ignore] lillux
-          # tests matching the filters and fail unless exactly EXPECTED passed
+          # run-ignored EXPECTED FILTER...: run exactly the #[ignore] lillux (or
+          # IGNORED_PACKAGE's) library tests matching the filters and fail unless exactly EXPECTED passed
           # and none failed or were filtered to nothing.
           set -euo pipefail
           expected="$1"; shift
@@ -3222,7 +3222,7 @@ jobs:
           if [[ -n "${LILLUX_TEST_BINARY:-}" ]]; then
             "$LILLUX_TEST_BINARY" --ignored --test-threads=1 "$@" 2>&1 | tee "$log"
           else
-            cargo test -p lillux --locked --lib -- --ignored --test-threads=1 "$@" 2>&1 | tee "$log"
+            cargo test -p "${IGNORED_PACKAGE:-lillux}" --locked --lib -- --ignored --test-threads=1 "$@" 2>&1 | tee "$log"
           fi
           passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed.*/\1/p' "$log" | tail -n 1)"
           # A child the tests re-execute that filters its own test out as
@@ -3280,6 +3280,15 @@ jobs:
           sudo -n -E env "PATH=$PATH" "HOME=$HOME" LILLUX_TEST_BINARY=/opt/ryeos-root-tests/lillux-tests "$RUNNER_TEMP/run-ignored" 2 \
             process_control::scope::tests::controller_transition_clears_all_credentials_and_sets_no_new_privileges \
             process_control::scope::readonly_delivery_grant_preserves_read_and_executable_modes
+
+      - name: Group 5 - launcher failure record after the credential drop
+        run: |
+          # The launcher records a failed host-service launch as the dropped
+          # account: the test forks, drops to uid 65534 and writes through the
+          # slot it opened as the administrator.
+          cargo test -p ryeos-node --locked --lib --no-run
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" IGNORED_PACKAGE=ryeos-node "$RUNNER_TEMP/run-ignored" 1 \
+            supervision::launch_failure_slot_tests::a_failure_after_the_credential_drop_is_recorded_by_the_dropped_account
 
   # The e2e suites that need an exclusive session skip on every other runner
   # because a directly spawned daemon cannot qualify process scopes, and the

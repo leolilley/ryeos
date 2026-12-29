@@ -366,7 +366,11 @@ fn current_operator_context(
             .handler_context();
     // The existing retained authority owner checks the live grant and exact
     // origin before reconstructing this context; never substitute a local key.
-    crate::operator_authority::require_admitted_operator(state, &context)?;
+    crate::owned_operation::owner_authority(
+        state,
+        &context.fingerprint,
+        crate::owned_operation::OwnedOperation::ProductCapture,
+    )?;
     Ok(context)
 }
 

@@ -2091,29 +2091,28 @@ rows:
     mode: online
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-15
+  differs: false
+  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder activation_ref is not a canonical config ref the node holds, so every shape that passes the gate stops in the activation's resolution, untyped (`internal` for the full grant, `service_failed` for the others), a product defect; the owner check on the requesting key's live grant is tested in ryeos-api tests/external_content/owned_operation_owner.rs
 - kind: service
   id: external-content/activation
   gap: none
@@ -2227,7 +2226,7 @@ rows:
     request_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     staging_id: answer-table
   today:
-    g01_full: stopped:internal
+    g01_full: refuse:launch_grant_missing
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
@@ -2238,7 +2237,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:internal
+    g01_full: refuse:launch_grant_missing
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
@@ -2251,7 +2250,6 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: no caller check in the handler past the generic capability gate; the placeholder selections name a witness the node does not hold, so the recovered-selection check stops every call that passes the gate (typed `internal`, a product defect); the owner lookup is not the cause, since a well-formed key always resolves to an identity and the selection check runs first
 - kind: service
   id: external-content/bindings
   gap: none
