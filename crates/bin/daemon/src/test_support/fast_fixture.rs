@@ -1215,7 +1215,8 @@ fn register_composition(
         // Core was already registered against the copied state-root bundle
         // by the base fixture. Preserve that exact root rather than replacing
         // it with the workspace source tree.
-        if *bundle_name == "core" {
+        // `node-profiles` is registered with Core, against its own installed copy.
+        if *bundle_name == "core" || *bundle_name == "node-profiles" {
             continue;
         }
         register_bundle_record(state_path, fixture, bundle_name)?;
