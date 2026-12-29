@@ -399,6 +399,7 @@ fn sign_edit_replaces_the_stale_node_line_and_the_next_start_takes_the_edit() {
         &role_path(&fx, "editors"),
         &fx.operator,
         SIGNED_AT,
+        false,
     )
     .unwrap();
     assert_eq!(signed.head, head(&fx));
@@ -422,6 +423,7 @@ fn sign_edit_refuses_a_file_outside_the_node_role_directory() {
             &outside,
             &fx.operator,
             SIGNED_AT,
+            false,
         )
         .is_err()
     );
