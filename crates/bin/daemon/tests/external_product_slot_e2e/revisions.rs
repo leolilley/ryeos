@@ -18,7 +18,10 @@ use serde_json::Value;
 
 const PROJECT_NAME: &str = "slot-project";
 const TOOL_REF: &str = runtime_qualification::GUEST_RUNTIME_PROJECT_SLOT_CONSUMER;
-const REFUSAL: &str = "content_binding_missing";
+/// What the node answers when a revision has no binding for the product it
+/// selects: a 404 with this code, naming the rebind step.
+const REFUSAL: &str = "external_content_binding_unavailable";
+const REFUSAL_STATUS: u16 = 404;
 
 /// One revision of the project tool: it declares the slot the guest product
 /// is bound to. `revision` changes its signed bytes without changing what it
@@ -236,8 +239,8 @@ async fn product_slot_tool_still_needs_rebind_per_revision() -> Result<()> {
     ensure!(head2 != head1, "the second revision is a new head");
     let (status, body) = launch(&harness, &live_path, &head2, &selection).await?;
     ensure!(
-        status == 409 && refusal_code(&body).as_deref() == Some(REFUSAL),
-        "revision 2 before a rebind: expected 409 {REFUSAL}, got {status}: {body}"
+        status == REFUSAL_STATUS && refusal_code(&body).as_deref() == Some(REFUSAL),
+        "revision 2 before a rebind: expected {REFUSAL_STATUS} {REFUSAL}, got {status}: {body}"
     );
     ensure!(
         body.to_string().contains("rebind"),
