@@ -4216,6 +4216,28 @@ jobs:
           # machine's root disk: the scratch volume the runner step mounts.
           export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
           mkdir -p "$RYEOS_APP_ROOT"
+          # Everything the step calls is checked before anything is set up, and
+          # all that are missing are named together.
+          core_tools="$RYEOS_SMOKE_PREFIX/share/ryeos/core/.ryeos/bin/x86_64-unknown-linux-gnu/ryeos-core-tools"
+          missing=""
+          for tool in ryeos jq openssl curl base64 sudo journalctl unshare awk; do
+            command -v "$tool" >/dev/null || missing="$missing $tool"
+          done
+          [ -x "$core_tools" ] || missing="$missing $core_tools"
+          [ -z "$missing" ] || { echo "the step needs these and they are not here:$missing" >&2; exit 1; }
+          echo "core tools: $core_tools"
+          # A throwaway client key for the workload proof: made here, checked
+          # to sign and verify, admitted with only the grant the proof tool
+          # needs, and revoked when the step ends.
+          proof_key="$TMPDIR/proof-client.pem"
+          openssl genpkey -algorithm ED25519 -out "$proof_key" 2>/dev/null
+          chmod 600 "$proof_key"
+          openssl pkey -in "$proof_key" -pubout -out "$TMPDIR/proof-client.pub"
+          printf 'ryeos-proof-check' >"$TMPDIR/proof-check.txt"
+          openssl pkeyutl -sign -inkey "$proof_key" -rawin -in "$TMPDIR/proof-check.txt" -out "$TMPDIR/proof-check.sig"
+          openssl pkeyutl -verify -pubin -inkey "$TMPDIR/proof-client.pub" -rawin -in "$TMPDIR/proof-check.txt" -sigfile "$TMPDIR/proof-check.sig"
+          raw_public="$(openssl pkey -in "$proof_key" -pubout -outform DER | tail -c 32 | base64 -w0)"
+          proof_fp="$(openssl pkey -in "$proof_key" -pubout -outform DER | tail -c 32 | openssl dgst -sha256 -hex | awk '{print $2}')"
           digest="$(ryeos node substrate-digest --bin-dir "$RYEOS_SMOKE_PREFIX/bin")"
           timeout 120 ryeos init --non-interactive --confirm-plan --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
@@ -4259,20 +4281,10 @@ jobs:
           YAML
           sed -i 's/^          //' "$proof_project"/.ryeos/tools/proof/*.yaml
           timeout 60 ryeos --project "$proof_project" sign tool:proof/stacked_runtime tool:proof/stacked
-          # A throwaway client key for the workload proof: made here, checked
-          # to sign and verify, admitted with only the grant the proof tool
-          # needs, and revoked when the step ends.
-          proof_key="$TMPDIR/proof-client.pem"
-          openssl genpkey -algorithm ED25519 -out "$proof_key" 2>/dev/null
-          chmod 600 "$proof_key"
-          openssl pkey -in "$proof_key" -pubout -out "$TMPDIR/proof-client.pub"
-          printf 'ryeos-proof-check' >"$TMPDIR/proof-check.txt"
-          openssl pkeyutl -sign -inkey "$proof_key" -rawin -in "$TMPDIR/proof-check.txt" -out "$TMPDIR/proof-check.sig"
-          openssl pkeyutl -verify -pubin -inkey "$TMPDIR/proof-client.pub" -rawin -in "$TMPDIR/proof-check.txt" -sigfile "$TMPDIR/proof-check.sig"
-          raw_public="$(openssl pkey -in "$proof_key" -pubout -outform DER | tail -c 32 | base64 -w0)"
-          proof_fp="$(openssl pkey -in "$proof_key" -pubout -outform DER | tail -c 32 | openssl dgst -sha256 -hex | awk '{print $2}')"
-          command -v ryeos-core-tools
-          ryeos-core-tools authorize-client --app-root "$RYEOS_APP_ROOT" --public-key "$raw_public" \
+          # The workload proof's tools were checked at the start of the step;
+          # admit its throwaway key now, with only the grant the probe needs.
+          core_tools="$RYEOS_SMOKE_PREFIX/share/ryeos/core/.ryeos/bin/x86_64-unknown-linux-gnu/ryeos-core-tools"
+          "$core_tools" authorize-client --app-root "$RYEOS_APP_ROOT" --public-key "$raw_public" \
             --scopes ryeos.execute.tool.proof/stacked --label ryeos-x107-workload-proof
           revoke_proof_key() {
             timeout 60 ryeos stop >/dev/null 2>&1 || true
