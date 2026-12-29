@@ -18,6 +18,7 @@ use lillux::{PinnedDirectory, PinnedDirectoryLock};
 use serde::{Deserialize, Serialize};
 
 use crate::NodeConfig;
+use crate::launch_failure_slot::FailureSlot;
 
 const DESCRIPTION: &str = "host.json";
 const CONTROL: &str = "operator-intent";
@@ -26,7 +27,7 @@ const UPGRADE: &str = "upgrade.json";
 const LAUNCH_FAILURE: &str = "launch-failure.json";
 const MAX_HOST_DOCUMENT_BYTES: u64 = 64 * 1024;
 const MAX_HOST_LAUNCH_ERROR_BYTES: usize = 8 * 1024;
-const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 6;
+const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 7;
 const HOST_LAUNCH_FAILURE_SCHEMA_VERSION: u32 = 1;
 /// Suffix of the association that supervises a node's constrained bundle
 /// publisher, appended to the node's own association name.
@@ -44,6 +45,11 @@ pub struct HostServiceBinding {
     /// The daemon's oom_score_adj, applied while its start is still
     /// privileged; the floor every job inherits.
     pub controller_oom_score_adj: i16,
+    /// The `PATH` the node's service is given, as absolute directories in
+    /// order: the installing shell's PATH with version-manager shims replaced
+    /// by the real tools behind them. Always written; an empty list means the
+    /// service's launch carries no `PATH` at all.
+    pub service_path: Vec<PathBuf>,
     /// The node's constrained bundle publisher, declared by the local
     /// operator to host setup. Present exactly when a publisher association
     /// is supervised beside the node's own.
@@ -433,9 +439,11 @@ pub fn provision_host_service(
     account: lillux::ControllerAccount,
     node_resources: lillux::NodeHostResources,
     bundle_publisher: Option<BundlePublisherDeclaration>,
+    service_path: Vec<PathBuf>,
     restart_prevent_exit_statuses: Vec<u8>,
 ) -> Result<DesiredState> {
     lillux::require_administrator()?;
+    crate::service_path::validate(&service_path)?;
     node_resources
         .validate()
         .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
@@ -531,10 +539,15 @@ pub fn provision_host_service(
         daemon_executable: daemon.path().to_path_buf(),
         controller_reserve_bytes: node_resources.controller_reserve_bytes,
         controller_oom_score_adj: node_resources.controller_oom_score_adj,
+        service_path,
         bundle_publisher,
         bundle_publisher_process_scopes,
     };
-    let node_existed = lillux::discover_host_service(&association_name)?.is_some();
+    let existing = lillux::discover_host_service(&association_name)?;
+    if let Some(existing) = &existing {
+        require_same_service_path(&existing.state_directory, &binding)?;
+    }
+    let node_existed = existing.is_some();
     let launch = expected_native_launch(&binding);
     lillux::provision_host_service(
         manager,
@@ -658,6 +671,49 @@ fn publish_service_state(directory: &PinnedDirectory, binding: &HostServiceBindi
     Ok(())
 }
 
+/// A node's association recorded under another `service_path` is refused by
+/// name before anything is provisioned, so a setup run from a shell with a
+/// different PATH says why it differs. Any other difference is left to the
+/// whole-binding comparison.
+fn require_same_service_path(
+    directory: &PinnedDirectory,
+    binding: &HostServiceBinding,
+) -> Result<()> {
+    let Some(description) = directory.open_pinned_regular(OsStr::new(DESCRIPTION), false)? else {
+        return Ok(());
+    };
+    description.require_owner(0)?;
+    let raw =
+        description.read_stable_bounded(&description.observation()?, MAX_HOST_DOCUMENT_BYTES)?;
+    service_path_refusal(&raw, binding)
+}
+
+/// The refusal for a current-schema description whose `service_path` is not
+/// the one `binding` would record; anything else passes.
+fn service_path_refusal(raw: &[u8], binding: &HostServiceBinding) -> Result<()> {
+    let recorded: serde_json::Value = serde_json::from_slice(raw)?;
+    if recorded.get("schema_version")
+        != Some(&serde_json::json!(HOST_SERVICE_BINDING_SCHEMA_VERSION))
+    {
+        return Ok(());
+    }
+    let recorded = recorded
+        .get("service_path")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let wanted = serde_json::to_value(&binding.service_path)?;
+    if recorded != wanted {
+        bail!(
+            "host_service_path_differs: the existing host association records service_path \
+             {recorded}, and this setup would record {wanted} from the PATH of the shell it \
+             ran in; stop the node, retire the association with `ryeos node host retire \
+             --confirm`, and run `ryeos node host setup --confirm` again from the shell \
+             whose PATH the service should have"
+        );
+    }
+    Ok(())
+}
+
 /// An existing host association is accepted only when it is byte-equal to the
 /// canonical binding this setup would publish. Any other description, of any
 /// schema, is refused and never rewritten.
@@ -688,10 +744,11 @@ fn expected_native_launch(binding: &HostServiceBinding) -> lillux::HostServiceLa
             binding.runtime.app_root.to_string_lossy().into_owned(),
         ],
         // Ryeos bootstrap configuration is complete before host setup. The
-        // node service therefore has no ambient HOME, PATH, XDG, or login-
-        // session dependency. This remains explicit launch data at Lillux's
-        // generic native-service boundary.
-        environment: Default::default(),
+        // node service therefore has no ambient HOME, XDG, or login-session
+        // dependency, and no PATH beyond the one the binding records. This
+        // remains explicit launch data at Lillux's generic native-service
+        // boundary.
+        environment: crate::service_path::launch_environment(&binding.service_path),
         account: binding.runtime.account.clone(),
     }
 }
@@ -789,7 +846,7 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
     let service = InstalledService::from_installation(installation, app_root)?;
     let started_at = lillux::time::iso8601_now();
     let _gate = service.gate()?;
-    service.clear_launch_failure()?;
+    let slot = service.open_failure_slot()?;
     let result = (|| {
         service.check_binding()?;
         let upgrade = service.upgrade_intent()?;
@@ -802,6 +859,12 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
             bail!("service launch image differs from the restoring installation generation");
         }
         let arguments = node_daemon_arguments(&service.binding)?;
+        // The daemon starts with exactly the environment the unit lists:
+        // the recorded service path and nothing else.
+        let environment: Vec<(String, String)> =
+            crate::service_path::launch_environment(&service.binding.service_path)
+                .into_iter()
+                .collect();
         service
             .binding
             .runtime
@@ -813,16 +876,21 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
                 &executable,
                 &arguments,
                 &service.app_root,
-                &[],
+                &environment,
             )
             .map_err(anyhow::Error::msg)
     })();
     match result {
         Ok(never) => match never {},
         Err(error) => {
-            service
-                .record_launch_failure(&started_at, &format!("{error:#}"))
-                .context("record failed host-service launch")?;
+            // The exec may have dropped to the service account: record through
+            // the descriptor opened before the drop, with no path lookup or check.
+            slot.record(&launch_failure_document(
+                &service.binding_digest,
+                &started_at,
+                &format!("{error:#}"),
+            ))
+            .context("record failed host-service launch")?;
             Err(error)
         }
     }
@@ -847,7 +915,7 @@ pub fn exec_publisher_service(app_root: &Path) -> Result<std::convert::Infallibl
     let started_at = lillux::time::iso8601_now();
     let _gate = service.gate()?;
     service.check_binding()?;
-    clear_launch_failure_in(&publisher.directory)?;
+    let slot = FailureSlot::open(&publisher.directory, OsStr::new(LAUNCH_FAILURE))?;
     let result = (|| {
         service.check_binding()?;
         let declaration = service
@@ -888,68 +956,63 @@ pub fn exec_publisher_service(app_root: &Path) -> Result<std::convert::Infallibl
     match result {
         Ok(never) => match never {},
         Err(error) => {
-            service.check_binding()?;
-            record_launch_failure_in(
-                &publisher.directory,
+            // As the host service: the binding was checked before the drop, and
+            // the record goes through the descriptor opened then.
+            slot.record(&launch_failure_document(
                 &service.binding_digest,
                 &started_at,
                 &format!("{error:#}"),
-            )
+            ))
             .context("record failed publisher-service launch")?;
             Err(error)
         }
     }
 }
 
-fn clear_launch_failure_in(directory: &PinnedDirectory) -> Result<()> {
-    lillux::require_administrator()?;
-    if let Some(existing) = directory.open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)? {
-        existing.require_owner(0)?;
-        directory.remove_pinned_regular_if_same(&existing)?;
-    }
-    Ok(())
-}
-
-fn record_launch_failure_in(
-    directory: &PinnedDirectory,
+/// The failure document for one failed launch, its error cut to the bound.
+fn launch_failure_document(
     binding_digest: &str,
     started_at: &str,
     error: &str,
-) -> Result<()> {
-    lillux::require_administrator()?;
+) -> HostLaunchFailure {
     let mut end = error.len().min(MAX_HOST_LAUNCH_ERROR_BYTES);
     while !error.is_char_boundary(end) {
         end -= 1;
     }
-    let failure = HostLaunchFailure {
+    HostLaunchFailure {
         schema_version: HOST_LAUNCH_FAILURE_SCHEMA_VERSION,
         binding_digest: binding_digest.to_owned(),
         pid: std::process::id(),
         started_at: started_at.to_owned(),
         failed_at: lillux::time::iso8601_now(),
         error: error[..end].trim().to_owned(),
-    };
-    let existing = directory.open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)?;
-    if let Some(file) = &existing {
-        file.require_owner(0)?;
     }
-    directory.atomic_write_pinned_if_same(
-        OsStr::new(LAUNCH_FAILURE),
-        existing.as_ref(),
-        &serde_json::to_vec(&failure)?,
-        0o644,
-        crate::NODE_TEMP_PURPOSE,
-    )
 }
 
 fn read_launch_failure_in(
     directory: &PinnedDirectory,
     binding_digest: &str,
 ) -> Result<Option<HostLaunchFailure>> {
+    read_launch_failure_owned_by(directory, binding_digest, 0)
+}
+
+/// [`read_launch_failure_in`] for a record owned by `owner`: a launcher's record
+/// is always the administrator's (0), and tests that cannot be the administrator
+/// name their own account.
+fn read_launch_failure_owned_by(
+    directory: &PinnedDirectory,
+    binding_digest: &str,
+    owner: u32,
+) -> Result<Option<HostLaunchFailure>> {
     let Some(file) = directory.open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)? else {
         return Ok(None);
     };
-    file.require_owner(0)?;
+    file.require_owner(owner)?;
+    // An empty record is what a launch that has not failed leaves; anything else
+    // that does not parse below is an invalid record, never a pass.
+    if file.observation()?.size() == 0 {
+        return Ok(None);
+    }
     let failure: HostLaunchFailure = serde_json::from_slice(
         &file.read_stable_bounded(&file.observation()?, MAX_HOST_DOCUMENT_BYTES)?,
     )?;
@@ -1216,16 +1279,12 @@ impl InstalledService {
         Ok(())
     }
 
-    fn clear_launch_failure(&self) -> Result<()> {
+    /// Check the binding and open the launch-failure record emptied, while the
+    /// launcher is still the administrator (it refuses otherwise).
+    fn open_failure_slot(&self) -> Result<FailureSlot> {
         lillux::require_administrator()?;
         self.check_binding()?;
-        clear_launch_failure_in(&self.directory)
-    }
-
-    fn record_launch_failure(&self, started_at: &str, error: &str) -> Result<()> {
-        lillux::require_administrator()?;
-        self.check_binding()?;
-        record_launch_failure_in(&self.directory, &self.binding_digest, started_at, error)
+        FailureSlot::open(&self.directory, OsStr::new(LAUNCH_FAILURE))
     }
 
     pub fn launch_failure(&self) -> Result<Option<HostLaunchFailure>> {
@@ -1889,6 +1948,10 @@ fn require_launch_allowed(desired: DesiredState, upgrade: Option<&UpgradeIntent>
 }
 
 #[cfg(test)]
+#[path = "launch_failure_slot_tests.rs"]
+mod launch_failure_slot_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2065,7 +2128,8 @@ mod tests {
             },
             "daemon_executable": "/usr/bin/ryeosd",
             "controller_reserve_bytes": 67108864,
-            "controller_oom_score_adj": -500
+            "controller_oom_score_adj": -500,
+            "service_path": []
         }))
         .unwrap()
     }
@@ -2396,8 +2460,59 @@ mod tests {
     }
 
     #[test]
-    fn schema_six_binding_names_a_publisher_only_when_declared() {
-        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 6);
+    fn a_schema_six_binding_is_refused_typed_with_its_cure() {
+        let mut stale = serde_json::to_value(current_host_binding()).unwrap();
+        stale["schema_version"] = 6.into();
+        stale.as_object_mut().unwrap().remove("service_path");
+        let raw = serde_json::to_vec(&stale).unwrap();
+        let error = require_current_binding_schema(&raw, Path::new("/home/op/.local/share/ryeos"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("host_service_binding_stale"), "{error}");
+        assert!(error.contains("schema 6"), "{error}");
+        assert!(
+            error.contains("ryeos node host retire --confirm"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_launch_carries_the_recorded_path_and_nothing_when_the_list_is_empty() {
+        let mut binding = current_host_binding();
+        assert!(expected_native_launch(&binding).environment.is_empty());
+        binding.service_path = vec!["/opt/node/bin".into(), "/usr/bin".into()];
+        let launch = expected_native_launch(&binding);
+        assert_eq!(launch.environment.len(), 1);
+        assert_eq!(launch.environment["PATH"], "/opt/node/bin:/usr/bin");
+        // The publisher's own launch never inherits it.
+        assert!(expected_publisher_launch(&binding).environment.is_empty());
+    }
+
+    #[test]
+    fn a_setup_run_from_a_shell_with_a_different_path_is_refused_naming_service_path() {
+        let mut recorded = current_host_binding();
+        recorded.service_path = vec!["/opt/node/bin".into()];
+        let raw = lillux::canonical_json(&serde_json::to_value(&recorded).unwrap())
+            .unwrap()
+            .into_bytes();
+        service_path_refusal(&raw, &recorded).unwrap();
+        let mut other_shell = current_host_binding();
+        other_shell.service_path = vec!["/home/op/.local/bin".into()];
+        let error = service_path_refusal(&raw, &other_shell)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("host_service_path_differs"), "{error}");
+        assert!(error.contains("service_path"), "{error}");
+        assert!(error.contains("/opt/node/bin"), "{error}");
+        assert!(error.contains("/home/op/.local/bin"), "{error}");
+        // The whole-binding comparison also refuses it.
+        let current = lillux::canonical_json(&serde_json::to_value(&other_shell).unwrap()).unwrap();
+        assert!(require_current_binding(current.as_bytes(), &recorded, Path::new("/d")).is_err());
+    }
+
+    #[test]
+    fn schema_seven_binding_names_a_publisher_only_when_declared() {
+        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 7);
         let plain =
             lillux::canonical_json(&serde_json::to_value(current_host_binding()).unwrap()).unwrap();
         assert!(!plain.contains("bundle_publisher"), "{plain}");

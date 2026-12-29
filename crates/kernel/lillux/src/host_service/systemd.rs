@@ -399,6 +399,11 @@ pub(super) fn render_unit(
     // runit, for the next start to settle, so the manager must not sweep the
     // cgroup.
     unit.push_str("KillMode=process\n");
+    // A job's scope sits inside this unit's cgroup, and the kernel counts a
+    // job's out-of-memory kill in the unit's own events. With systemd's
+    // default for a service (`stop`) one job that runs out of memory would
+    // stop the whole node; the kill belongs to the job's scope alone.
+    unit.push_str("OOMPolicy=continue\n");
     unit.push_str("Restart=on-failure\n");
     if !policy.restart_prevent_exit_statuses.is_empty() {
         let statuses = policy
@@ -1127,6 +1132,7 @@ mod tests {
              MemorySwapMax=0\n\
              TasksMax=512\n\
              KillMode=process\n\
+             OOMPolicy=continue\n\
              Restart=on-failure\n\
              RestartPreventExitStatus=70 76\n\
              StandardOutput=journal\n\
@@ -1533,6 +1539,23 @@ mod tests {
             outside(&["A", "HOME", "SSH_AUTH_SOCK"]),
             vec!["HOME", "SSH_AUTH_SOCK"]
         );
+    }
+
+    #[test]
+    fn a_service_path_is_one_explicit_unit_variable_and_an_empty_one_lists_none() {
+        let with_path = launch(serde_json::json!({"PATH": "/opt/node/bin:/usr/bin"}));
+        let rendered =
+            String::from_utf8(render_unit("ryeos-x", &with_path, &policy()).unwrap()).unwrap();
+        let listed: Vec<&str> = rendered
+            .lines()
+            .filter(|line| line.starts_with("Environment="))
+            .collect();
+        assert_eq!(listed, ["Environment=\"PATH=/opt/node/bin:/usr/bin\""]);
+        let without = launch(serde_json::json!({}));
+        let rendered =
+            String::from_utf8(render_unit("ryeos-x", &without, &policy()).unwrap()).unwrap();
+        assert!(!rendered.contains("Environment="), "{rendered}");
+        assert!(!rendered.contains("PassEnvironment="), "{rendered}");
     }
 
     #[test]

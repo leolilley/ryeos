@@ -204,9 +204,12 @@ pub(super) fn judge(
             "the act's actor is not the identity the key resolves to now",
         ));
     }
-    if let Err(name) = crate::issuer_chain::pass_on_bound(&facts.owner, &facts.holdings, &scopes) {
+    if let Err(not_passable) =
+        crate::issuer_chain::pass_on_bound(&facts.owner, &facts.holdings, &scopes)
+    {
+        let name = &not_passable.name;
         return Err(refused(
-            "issuer_not_holding",
+            not_passable.code(),
             format!("{name} is not held, with leave to pass it on, by the owner's grant now"),
         ));
     }

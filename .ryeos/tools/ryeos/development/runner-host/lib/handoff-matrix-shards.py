@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-29T03:37:51Z:6cf0f00aaa76911212c515007ee476dcc5f27f0e7911d5d34a1992ab36e40e02:ed25519.PzAercxxBEHwPABtprot0pHFDOgEecTXyWSK9KmCXUPIvMGfyt8TB5GOhOULZmMoub445fxwxA0IsLfdjF7GCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T03:41:00Z:12e3779baeee8eb8ccafd73c8df570251615a05b8c0b3b1acc17cc5e95a0f585:ed25519.xuouvEgycdObLVqVkJxR4mCraEX7fjLeYZUUI0Hld6HdSchTFXngonD4btUzLQc5Nc4cCODEX6LNsrG2uIbWCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -80,12 +80,13 @@ def matrix_cases(source_text: str) -> list[str]:
 def load_seconds(path: Path) -> dict[str, float]:
     if not path.is_file():
         return {}
-    # One `  <case>: <seconds>` line per case under `seconds:`; comments and
+    # One `  <case>: <seconds>` line per case under `seconds:` (a test in a
+    # module is named by its path, `module::name`); comments and
     # the signature line are skipped. Read without a YAML library, so the
     # process-scope job needs none.
     seconds: dict[str, float] = {}
     for line in path.read_text().splitlines():
-        m = re.fullmatch(r"\s+([A-Za-z0-9_]+):\s*([0-9]+(?:\.[0-9]+)?)\s*", line)
+        m = re.fullmatch(r"\s+([A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*):\s*([0-9]+(?:\.[0-9]+)?)\s*", line)
         if m:
             seconds[m.group(1)] = float(m.group(2))
     return seconds
@@ -143,6 +144,15 @@ def merge(cases: list[str], found: dict[str, list[dict]]) -> dict:
             faults.append(f"case {case} has {count} reports: more than one shard ran it")
     for case in sorted(set(found) - set(cases)):
         faults.append(f"report for unknown case {case!r}")
+    if not faults:
+        # Every case ran under the same workload profiles: a case that lacks
+        # one another case has is a fault, so a dropped workload cannot pass.
+        ran = {c: {r.get("workload_profile_id") for r in found[c][0]["records"]} for c in cases}
+        every = set().union(*ran.values())
+        for case in cases:
+            if ran[case] != every:
+                missing = sorted(str(w) for w in every - ran[case])
+                faults.append(f"case {case} lacks workload profile(s) {missing}")
     if faults:
         raise Fault("; ".join(faults))
     first = found[cases[0]][0]

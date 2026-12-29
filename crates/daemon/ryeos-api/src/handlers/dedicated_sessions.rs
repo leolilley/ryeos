@@ -6551,6 +6551,16 @@ fn repair_approval_outbox_for_session(
                 decision,
                 decision_digest,
                 decision_principal,
+                // A fact lost before its append is rebuilt from the retained
+                // decision, which carries no reason: the reason was never
+                // retained beside it, and a rebuilt fact says none.
+                None,
+                decider_is_thread_owner(
+                    state,
+                    &session.chain_root_id,
+                    &session.placement_thread_id,
+                    decision_principal,
+                )?,
             )?,
         )?;
         // No worker contact was possible yet. Retain the reservation until
@@ -7138,6 +7148,8 @@ pub fn decision_reserved_fact_payload(
     decision: &Value,
     decision_digest: &str,
     decision_principal: &str,
+    reason: Option<&str>,
+    decider_is_owner: bool,
 ) -> Result<Value, HandlerError> {
     let field = |key: &str| {
         decision
@@ -7151,7 +7163,7 @@ pub fn decision_reserved_fact_payload(
             "approval decision is outside its fixed vocabulary",
         ));
     }
-    Ok(json!({
+    let mut fact = json!({
         "schema":1,
         "origin":"owner_authorized",
         "chain_root_id":chain_root_id,
@@ -7166,7 +7178,88 @@ pub fn decision_reserved_fact_payload(
         "reply_digest":field("reply_digest")?,
         "worker_option_label":field("worker_option_label")?,
         "worker_option_scope":field("worker_option_scope")?,
-    }))
+        "decider_is_owner":decider_is_owner,
+    });
+    // The bounded reason of a decline: recorded for the owner to read, and
+    // never sent to a worker on a non-owner's word (see
+    // `ryeos_app::thread_acts::decline_for_worker`).
+    if let Some(reason) = reason {
+        fact["reason"] = json!(reason);
+    }
+    Ok(fact)
+}
+
+/// The reason this decision carries, bounded by the thread's item: `None` for
+/// an accept (a reason belongs to a decline only) and for no or blank text.
+fn decline_reason_for(
+    state: &AppState,
+    placement_thread_id: &str,
+    req: &ApprovalResolveRequest,
+) -> Result<(Option<String>, bool), HandlerError> {
+    if req.accept {
+        return match req
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            Some(_) => Err(approval_refusal(
+                "decline_reason_on_accept",
+                "a reason goes with a decline; an accept carries none",
+            )),
+            None => Ok((None, false)),
+        };
+    }
+    let acts = match state
+        .state_store
+        .admitted_launch_capsule(placement_thread_id)
+        .map_err(internal)?
+    {
+        Some(capsule) => {
+            ryeos_app::thread_acts::SealedThreadActs::from_capsule(&capsule).map_err(internal)?
+        }
+        None => None,
+    };
+    match (acts, req.reason.as_deref()) {
+        (Some(acts), reason) => {
+            let bounded = acts.bound_decline_reason(reason)?;
+            let next_prompt = bounded.is_some() && acts.decline == "next_prompt";
+            Ok((bounded, next_prompt))
+        }
+        (None, reason) => match reason.map(str::trim).filter(|text| !text.is_empty()) {
+            Some(_) => Err(ryeos_app::handler_error::typed_refusal(
+                ryeos_app::thread_acts::DECLINE_REASON_NOT_TAKEN,
+                409,
+                "this thread sealed no decline block, so it takes no reason with a decline",
+            )),
+            None => Ok((None, false)),
+        },
+    }
+}
+
+/// Whether the key deciding acts for the thread's owner. A decision by anyone
+/// else is recorded under that identity and its reason never reaches the
+/// worker.
+fn decider_is_thread_owner(
+    state: &AppState,
+    chain_root_id: &str,
+    thread_id: &str,
+    decider_fingerprint: &str,
+) -> Result<bool, HandlerError> {
+    let owner = state
+        .state_store
+        .thread_owner(chain_root_id, thread_id)
+        .map_err(internal)?;
+    let key = decider_fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(decider_fingerprint);
+    let decider = state
+        .engine
+        .trust_store
+        .owner_for(key)
+        .ok()
+        .map(|owner| owner.principal);
+    Ok(matches!((owner, decider), (Some(owner), Some(decider)) if owner == decider))
 }
 
 #[derive(Debug, Deserialize)]
@@ -7179,6 +7272,11 @@ pub struct ApprovalResolveRequest {
     /// approval's request fact records it.
     option_set_digest: String,
     accept: bool,
+    /// Why the decider declines, for an item whose signed `decline` block takes
+    /// a reason. Bounded by that item's limit; refused, never cut, when over
+    /// it, and refused when the item takes none.
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 async fn resolve_approval(
@@ -7254,6 +7352,30 @@ async fn resolve_approval(
         .get("request_id")
         .cloned()
         .ok_or_else(|| internal("pending approval has no upstream request id"))?;
+    let (reason, reason_for_next_prompt) = decline_reason_for(&state, &placement_thread_id, &req)?;
+    // A `next_prompt` reason travels as a queued act: it is recorded now with
+    // the grant it was admitted on and judged again at the boundary that takes
+    // it, through the one hook, like a follow-up.
+    let queued_decline = if reason_for_next_prompt {
+        Some(
+            ryeos_app::queued_acts::record_queued(
+                &state,
+                &session.chain_root_id,
+                &placement_thread_id,
+                &ctx.fingerprint,
+                ryeos_app::queued_acts::QueuedActKind::Decline,
+            )
+            .map_err(queued_act_refusal)?,
+        )
+    } else {
+        None
+    };
+    let decider_is_owner = decider_is_thread_owner(
+        &state,
+        &session.chain_root_id,
+        &placement_thread_id,
+        &ctx.fingerprint,
+    )?;
     let reservation_token = ryeos_app::thread_lifecycle::new_thread_id();
     let decision = approval_decision_control(&approval, req.accept, &reservation_token)?;
     let decision_digest =
@@ -7303,6 +7425,8 @@ async fn resolve_approval(
             &decision,
             &decision_digest,
             &ctx.fingerprint,
+            reason.as_deref(),
+            decider_is_owner,
         )?,
     )?;
     let contacting_operation_id = ryeos_state::objects::canonical_value_digest(&json!({
@@ -7635,7 +7759,17 @@ async fn resolve_approval(
         "decision": if req.accept { "accepted" } else { "denied" },
         "delivery_state": "settled",
         "delivery": delivery,
+        "queued_decline_chain_seq": queued_decline,
     }))
+}
+
+/// A refusal `record_queued` named is the answer; anything else is the node's
+/// own fault.
+fn queued_act_refusal(error: anyhow::Error) -> HandlerError {
+    match error.downcast::<HandlerError>() {
+        Ok(refusal) => refusal,
+        Err(error) => internal(format!("record the queued act: {error:#}")),
+    }
 }
 
 #[derive(Debug, Deserialize)]

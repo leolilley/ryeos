@@ -256,6 +256,11 @@ paths = ["tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e
 isolation = "process_scope"
 synthetic_bins = true
 
+[tests.external_product_slot_e2e]
+paths = ["tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/runtime_qualification.rs"]
+isolation = "process_scope"
+synthetic_bins = true
+
 [tests.external_recorded_graph_e2e]
 paths = ["tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/ordinary_direct.rs", "tests/e2e/external-execution/support/ordinary_evidence.rs", "tests/e2e/external-execution/support/ordinary_fixture.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/retained_runtime_producer.rs", "tests/e2e/external-execution/support/runtime_qualification.rs", "tests/e2e/external-execution/support/signed_bundle.rs"]
 isolation = "process_scope"
@@ -583,6 +588,9 @@ paths = ["tests/support/rust_source_text.rs"]
 [tests.self_enrolment_e2e]
 authority = true
 
+[tests.self_enrolment_node_e2e]
+authority = true
+
 [tests.service_data_e2e]
 
 [tests.service_data_standalone_e2e]
@@ -748,9 +756,13 @@ paths = [
     "crates/daemon/ryeos-app/src/state_store/worker_handoff.rs",
     "crates/daemon/ryeos-app/src/vault/**",
     "crates/daemon/ryeos-app/src/worker_handoff.rs",
+    "crates/daemon/ryeos-node/src/launch_failure_slot.rs",
+    "crates/daemon/ryeos-node/src/launch_failure_slot_tests.rs",
+    "crates/daemon/ryeos-node/src/supervision.rs",
     "crates/engine/ryeos-engine/src/authority/isolation.rs",
     "crates/engine/ryeos-engine/src/authority/isolation/**",
     "crates/engine/ryeos-engine/tests/project_mount_native.rs",
+    "crates/engine/ryeos-external-execution/src/guest_owner_start.rs",
     "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
     "crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs",
     "crates/engine/ryeos-isolation-protocol/**",
@@ -762,7 +774,10 @@ paths = [
     "crates/kernel/lillux/src/root_enclosure.rs",
     "crates/kernel/lillux/tests/private_source_owner.rs",
     "crates/kernel/lillux/tests/root_overlay_native.rs",
-    "crates/tools/guest-wire-verifier/tests/native.rs",
+    "crates/tools/external-candidate-launcher/**",
+    "crates/tools/external-candidate-supervisor/**",
+    "crates/tools/external-guest-occurrence-owner/**",
+    "crates/tools/guest-wire-verifier/**",
     "crates/tools/lillux-isolation-adapter/**",
 ]
 

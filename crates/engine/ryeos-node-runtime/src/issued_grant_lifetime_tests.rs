@@ -58,6 +58,7 @@ fn an_absent_request_is_the_limit_and_zero_and_over_limit_requests_are_refused()
     let limit = IssuedGrantLimit {
         secs: 100,
         role: "r".to_owned(),
+        grants_cap: None,
     };
     assert_eq!(
         expiry_within(&limit, None, 1_000).unwrap(),
@@ -97,4 +98,25 @@ fn a_stopped_node_grant_states_its_lifetime_and_never_outlives_its_signer() {
     );
     let beyond = expiry_stated(Some(61), GrantExpiry::At(1_060), 1_000).unwrap_err();
     assert_eq!(beyond.code(), "offline_grant_lifetime_beyond_signer");
+}
+
+fn role_with_cap(name: &str, cap: Option<u64>) -> Role {
+    let cap = cap
+        .map(|cap| format!("  {ISSUED_GRANTS_CAP_LIMIT}: {cap}\n"))
+        .unwrap_or_default();
+    let body = format!(
+        "capabilities:\n  - name: \"{ISSUE}\"\n    scope: any\nlimits:\n  {ISSUED_GRANT_LIFETIME_LIMIT}: 60\n{cap}expiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n"
+    );
+    Role::parse(name, &serde_yaml::from_str(&body).unwrap()).unwrap()
+}
+
+#[test]
+fn the_grants_cap_is_the_best_of_the_roles_and_an_uncapped_role_leaves_none() {
+    let capped = [role_with_cap("a", Some(2)), role_with_cap("b", Some(5))];
+    let limit = issued_grant_limit(&capped, ISSUE, &GrantScope::Any).unwrap();
+    assert_eq!(limit.grants_cap, Some((5, "b".to_owned())));
+
+    let mixed = [role_with_cap("a", Some(2)), role_with_cap("free", None)];
+    let limit = issued_grant_limit(&mixed, ISSUE, &GrantScope::Any).unwrap();
+    assert_eq!(limit.grants_cap, None);
 }

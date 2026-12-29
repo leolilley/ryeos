@@ -204,6 +204,15 @@ pub struct ServiceWindow {
     pub rolls_at: String,
 }
 
+/// The launches now held waiting for a free process scope, read live at each
+/// `lifecycle.status`. Present only while at least one waits.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CapacityWaiting {
+    pub launches: u64,
+    pub longest_wait_seconds: u64,
+}
+
 /// Versioned `lifecycle.status` result. `Running` is valid only when `ready`
 /// is true; clients deliberately reject inconsistent responses.
 #[derive(Debug, Clone, PartialEq)]
@@ -221,6 +230,8 @@ pub struct LifecycleResponse {
     pub thread_projection: Option<serde_json::Value>,
     /// Present only while running on a node with a native service window.
     pub service_window: Option<ServiceWindow>,
+    /// Present only while running and at least one launch waits for capacity.
+    pub capacity_waiting: Option<CapacityWaiting>,
 }
 
 /// Exact flat v1 wire shape. A dedicated DTO avoids Serde's unsupported
@@ -253,6 +264,8 @@ struct LifecycleResponseWire {
     thread_projection: Option<serde_json::Value>,
     #[serde(deserialize_with = "deserialize_required_nullable")]
     service_window: Option<ServiceWindow>,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    capacity_waiting: Option<CapacityWaiting>,
 }
 
 impl Serialize for LifecycleResponse {
@@ -278,6 +291,7 @@ impl Serialize for LifecycleResponse {
             error: self.error.clone(),
             thread_projection: self.thread_projection.clone(),
             service_window: self.service_window.clone(),
+            capacity_waiting: self.capacity_waiting.clone(),
         }
         .serialize(serializer)
     }
@@ -309,6 +323,7 @@ impl<'de> Deserialize<'de> for LifecycleResponse {
             error: wire.error,
             thread_projection: wire.thread_projection,
             service_window: wire.service_window,
+            capacity_waiting: wire.capacity_waiting,
         })
     }
 }
@@ -326,6 +341,7 @@ impl LifecycleResponse {
             error: None,
             thread_projection: None,
             service_window: None,
+            capacity_waiting: None,
         }
     }
 
@@ -353,6 +369,7 @@ impl LifecycleResponse {
             error: None,
             thread_projection: None,
             service_window: None,
+            capacity_waiting: None,
         }
     }
 
@@ -387,6 +404,7 @@ impl LifecycleResponse {
             error: Some(error),
             thread_projection: None,
             service_window: None,
+            capacity_waiting: None,
         }
     }
 
@@ -400,6 +418,9 @@ impl LifecycleResponse {
         }
         if self.service_window.is_some() && self.status != LifecycleWireState::Running {
             return Err("only a running node reports a service window");
+        }
+        if self.capacity_waiting.is_some() && self.status != LifecycleWireState::Running {
+            return Err("only a running node reports launches waiting for capacity");
         }
         match self.status {
             LifecycleWireState::Starting
@@ -500,6 +521,30 @@ mod tests {
     }
 
     #[test]
+    fn only_a_running_node_reports_launches_waiting_for_capacity() {
+        let waiting = CapacityWaiting {
+            launches: 2,
+            longest_wait_seconds: 41,
+        };
+        let mut running = LifecycleResponse::running(
+            identity(),
+            "2026-07-14T00:00:01Z",
+            StartupSnapshot::bootstrapping("2026-07-14T00:00:00Z"),
+        );
+        running.capacity_waiting = Some(waiting.clone());
+        assert_eq!(running.validate(), Ok(()));
+        let round_trip: LifecycleResponse =
+            serde_json::from_value(serde_json::to_value(&running).unwrap()).unwrap();
+        assert_eq!(round_trip.capacity_waiting, Some(waiting.clone()));
+        let mut starting = LifecycleResponse::starting(
+            identity(),
+            StartupSnapshot::bootstrapping("2026-07-14T00:00:00Z"),
+        );
+        starting.capacity_waiting = Some(waiting);
+        assert!(starting.validate().is_err());
+    }
+
+    #[test]
     fn only_a_running_node_reports_a_service_window() {
         let window = ServiceWindow {
             seconds_until_rollover: 4_380,
@@ -557,6 +602,7 @@ mod tests {
             "error",
             "thread_projection",
             "service_window",
+            "capacity_waiting",
         ] {
             let mut missing = complete.clone();
             missing.as_object_mut().unwrap().remove(key);
