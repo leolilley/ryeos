@@ -11,6 +11,7 @@
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{AuthorizedKeyRevokeError, RevokedAuthorizedKey};
+use serde_json::Value;
 
 use super::grant_acts::{WithdrawalWrite, apply_withdrawals};
 use crate::handler_error::HandlerError;
@@ -27,6 +28,10 @@ pub(super) struct Revocation<'a> {
     pub revoked_by: &'a str,
     pub keep_delegates: bool,
     pub protected: &'a [String],
+    /// The caller asks to seal the node: the named grant's act carries
+    /// `seal: true`, and is admitted if it leaves a power with no holder on a
+    /// node whose policy allows that.
+    pub seal: bool,
 }
 
 /// Withdraw `revocation` and everything that depends on it, as the caller's
@@ -81,17 +86,21 @@ pub(super) fn withdraw_all(
             .iter()
             .map(|withdrawal| {
                 let receipt = &withdrawal.receipt;
+                let mut act = serde_json::json!({
+                    "service": "identity/revoke-key",
+                    "key": format!("fp:{}", receipt.fingerprint),
+                    "grant_digest": receipt.grant_digest,
+                    "cascaded_from": receipt
+                        .cascaded_from
+                        .as_ref()
+                        .map(|fp| format!("fp:{fp}")),
+                });
+                if revocation.seal && receipt.cascaded_from.is_none() {
+                    act[ryeos_node_runtime::act_applier::SEAL_FIELD] = Value::Bool(true);
+                }
                 WithdrawalWrite {
                     subject: super::grant_terms::identity_of(state, &receipt.fingerprint).ok(),
-                    act: serde_json::json!({
-                        "service": "identity/revoke-key",
-                        "key": format!("fp:{}", receipt.fingerprint),
-                        "grant_digest": receipt.grant_digest,
-                        "cascaded_from": receipt
-                            .cascaded_from
-                            .as_ref()
-                            .map(|fp| format!("fp:{fp}")),
-                    }),
+                    act,
                     tombstone: withdrawal
                         .tombstone
                         .as_ref()
