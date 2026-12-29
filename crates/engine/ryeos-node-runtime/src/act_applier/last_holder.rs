@@ -256,11 +256,11 @@ impl Holdings {
                     }
                 }
                 Touch::Role(name) => {
-                    if !on_disk_as_recorded(app_root, node, &write.target) {
-                        if let Some(stem) = Path::new(&name).file_stem() {
-                            self.unrecorded_roles
-                                .insert(stem.to_string_lossy().into_owned());
-                        }
+                    if !on_disk_as_recorded(app_root, node, &write.target)
+                        && let Some(stem) = Path::new(&name).file_stem()
+                    {
+                        self.unrecorded_roles
+                            .insert(stem.to_string_lossy().into_owned());
                     }
                     let role = bytes.and_then(|bytes| role_from_bytes(&name, bytes));
                     self.written_roles.insert(name, role);
