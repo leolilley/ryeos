@@ -102,7 +102,9 @@ fn claim_body(state_path: &std::path::Path, claimant: &Ed25519SigningKey) -> any
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
     let nonce = "admission-claim-e2e-nonce";
-    let scopes: Vec<String> = SCOPES.iter().map(|scope| (*scope).to_owned()).collect();
+    // The node signs over the scopes in sorted order.
+    let mut scopes: Vec<String> = SCOPES.iter().map(|scope| (*scope).to_owned()).collect();
+    scopes.sort();
     let claim = ryeos_api::handlers::admission_claim::claim_string(
         &identity.principal_id(),
         &lillux::cas::sha256_hex(TOKEN.as_bytes()),
