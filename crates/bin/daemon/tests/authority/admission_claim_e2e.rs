@@ -19,6 +19,31 @@ const SCOPES: &[&str] = &[
     "ryeos.execute.service.system/push-head",
 ];
 
+/// The node's `hosted` policy section with admission on: a node accepts a
+/// claim only when its policy enables admission and bounds a token's life.
+fn enable_admission(
+    state_path: &std::path::Path,
+    fixture: &common::fast_fixture::FastFixture,
+) -> anyhow::Result<()> {
+    let body = serde_yaml::to_string(&json!({
+        "schema": 1,
+        "admission_enabled": true,
+        "admission_token_ttl_secs": 600,
+        "allow_loopback_http": true,
+    }))?;
+    std::fs::write(
+        state_path.join(".ryeos/node/policies/hosted.yaml"),
+        lillux::signature::sign_content_at(
+            &body,
+            &fixture.node,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )?;
+    Ok(())
+}
+
 fn token_file(state_path: &std::path::Path) -> std::path::PathBuf {
     state_path
         .join(".ryeos/node/admission/tokens")
@@ -123,6 +148,7 @@ async fn post_claim(h: &DaemonHarness, body: &Value) -> (u16, bool, Value) {
 
 async fn claim_on_a_running_node(minted_by_node: bool) {
     let (mut h, _fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, fixture| {
+        enable_admission(state_path, fixture)?;
         common::fast_fixture::log_genesis_for_operator(state_path)?;
         plant_token(
             state_path,
