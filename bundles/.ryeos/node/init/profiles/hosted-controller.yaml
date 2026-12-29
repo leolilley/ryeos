@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T03:08:20Z:39bbb8af0bf73ba52f0755ee23823c6aa46fa2e453f4525c6431bed86aca870e:ed25519.XBGEoFkTmbDqhsbaEv8LitN35r2A1t6FhmlZvCexdgtUq8+vXB0OxI+QX4+ZgeyyZ991PCl8qMbpIsUN6zZkCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T01:53:18Z:da116b20c0e556fcff9c6277d758fffa316aff02faffd50e882ca5b258879eed:ed25519.Lnao8oRCS5sWmpOJTRzI/YwMHceViTSv1N8htq7+hOS+S4GOL74ULaxXeW8jRmpjedGFcT0w+FLKKX9syHFxCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -403,7 +403,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 12
+      version: 13
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -433,6 +433,9 @@ policies:
           backend: null
           proc_filesystem: empty
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: refuse
         local:
           # A host the operator runs the controller on directly. Vault secrets,
           # the node identity, the credential home and the restart-inhibit
@@ -462,6 +465,9 @@ policies:
           backend: null
           proc_filesystem: empty
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: refuse
         hosted_enforced:
           # The `hosted` floor on a provider container whose kernel allows
           # user, pid and mount namespaces: the enforced backend proves them
@@ -482,6 +488,9 @@ policies:
             implementation: linux-lillux
           proc_filesystem: pid_namespace
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: refuse
       # Inits trusted to exit when their only child exits. When the node's
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves

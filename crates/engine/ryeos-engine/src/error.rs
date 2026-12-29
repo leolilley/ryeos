@@ -546,6 +546,23 @@ pub enum EngineError {
         detail: String,
     },
 
+    /// A program the node has launched before has other bytes now, and the
+    /// host class's `on_program_change` is `refuse`. Nothing ran.
+    #[error(
+        "isolation_program_changed: program {path} has digest {found_digest}, the record holds \
+         {recorded_digest}; the host class refuses a changed program"
+    )]
+    ProgramChanged {
+        path: String,
+        recorded_digest: String,
+        found_digest: String,
+    },
+
+    /// The record of launched programs could not be read or written, so the
+    /// launch is stopped; an unreadable record is never read as an empty one.
+    #[error("isolation_program_record_unavailable: {detail}")]
+    ProgramRecordUnavailable { detail: String },
+
     /// A mount placeholder was refused, with its closed reason and
     /// project-relative path: an overlay placeholder decoded strictly from the
     /// adapter's refusal document, or a mount target the executor would not

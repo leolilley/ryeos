@@ -24,8 +24,9 @@ use ryeos_isolation_protocol::{
     WorkspaceLifecycleOperation,
 };
 use unverified_command::{
-    UnverifiedCommandClass, UnverifiedCommandPlace, classify_unverified_command, not_captured,
-    require_absolute_command, resolve_unverified_command, seal_unverified_command_for_disabled,
+    UnverifiedCommandClass, UnverifiedCommandPlace, classify_unverified_command,
+    inspect_system_command, not_captured, require_absolute_command, resolve_unverified_command,
+    seal_unverified_command_for_disabled,
 };
 
 /// Modes a realization-member command may have on disk: a content tree's
@@ -38,6 +39,7 @@ mod generation_scope;
 mod inspection;
 mod network_inputs;
 mod policy;
+mod program_record;
 mod provenance;
 mod sandbox_mount;
 mod unverified_command;
@@ -73,10 +75,12 @@ pub use policy::{
     IsolationEnvironmentPolicy, IsolationFilesystemPolicy, IsolationHostClass, IsolationHostDirect,
     IsolationLimitsPolicy, IsolationLiveProjectPolicy, IsolationMode, IsolationNetworkMode,
     IsolationNetworkPolicy, IsolationNetworkRuntimeFile, IsolationPolicy, IsolationPolicyDocument,
-    IsolationProcessScopePolicy, IsolationSharedFilesystemPolicy, MAX_HOST_CLASSES,
-    MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR, floor_requires_outright,
-    member_tool_enforcement_gap, nested_sandbox_from, valid_host_class_name,
+    IsolationProcessScopePolicy, IsolationProgramChange, IsolationSharedFilesystemPolicy,
+    MAX_HOST_CLASSES, MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR,
+    floor_requires_outright, member_tool_enforcement_gap, nested_sandbox_from,
+    valid_host_class_name,
 };
+pub use program_record::{ProgramRecord, ProgramRecordState, ProgramRecordUnavailable};
 use provenance::redacted_plan_digest;
 pub use provenance::{
     AppliedIsolationLaunch, AppliedIsolationLaunchAwaitingAttachment,
@@ -423,6 +427,11 @@ pub struct IsolationRuntime {
     /// which this one launch runs on the host. The node's shared runtime
     /// never carries it.
     host_direct: Option<Arc<IsolationHostDirectGrant>>,
+    /// The daemon's record of the programs it has launched (see
+    /// [`ProgramRecord`]). Present on every runtime a node launches under;
+    /// the explicit policy-free authoring boundary has none and checks
+    /// nothing.
+    program_record: Arc<std::sync::OnceLock<Arc<dyn ProgramRecord>>>,
 }
 
 /// Kind-neutral evidence for one daemon-owned workspace lifecycle transition.
@@ -2383,6 +2392,72 @@ impl IsolationRuntime {
         self.state == IsolationRuntimeState::Enforced
     }
 
+    /// Attach the daemon's record of launched programs, over which every
+    /// launch of a program with no admitted content identity is checked. The
+    /// record is shared by every copy of this runtime, and the first one
+    /// attached stays: a second attach is refused.
+    pub fn attach_program_record(&self, record: Arc<dyn ProgramRecord>) -> Result<(), EngineError> {
+        self.program_record
+            .set(record)
+            .map_err(|_| refused("a program record is already attached to this runtime".to_owned()))
+    }
+
+    /// This runtime with `record` attached, for a runtime built in one
+    /// expression.
+    #[must_use]
+    pub fn with_program_record(self, record: Arc<dyn ProgramRecord>) -> Self {
+        let _ = self.program_record.set(record);
+        self
+    }
+
+    /// Check the bytes of a program about to run, hashed to `digest`,
+    /// against the record, as the host class's `on_program_change` says.
+    /// A runtime with no record (the authoring boundary) checks nothing.
+    fn check_program_record(&self, program: &Path, digest: &str) -> Result<(), EngineError> {
+        match self.program_record.get() {
+            Some(record) => program_record::check_program(
+                record.as_ref(),
+                self.inspection.on_program_change,
+                program,
+                digest,
+            ),
+            None => Ok(()),
+        }
+    }
+
+    /// A command classified onto the system runtime surface, settled for
+    /// the record of launched programs, by one function for both isolation
+    /// modes. A file only root can change is hashed from the descriptor it
+    /// was opened on and checked against the record, then runs from its
+    /// resolved path. A file anyone else can change is treated as any other
+    /// command with no admitted identity: captured, and only the copy runs.
+    fn settle_system_command(
+        &self,
+        class: UnverifiedCommandClass,
+        canonical: &Path,
+    ) -> Result<UnverifiedCommandClass, EngineError> {
+        if class != UnverifiedCommandClass::SystemSurface {
+            return Ok(class);
+        }
+        match inspect_system_command(
+            canonical,
+            self.inspection.limits.verified_artifact_file_bytes,
+        )? {
+            unverified_command::SystemCommand::Fixed { digest } => {
+                self.check_program_record(canonical, &digest)?;
+                Ok(UnverifiedCommandClass::SystemSurface)
+            }
+            unverified_command::SystemCommand::TooLarge => {
+                tracing::warn!(
+                    command = %canonical.display(),
+                    "system command is larger than the per-file ceiling; it runs from its resolved path and is not recorded"
+                );
+                Ok(UnverifiedCommandClass::SystemSurface)
+            }
+            unverified_command::SystemCommand::Changeable => Ok(UnverifiedCommandClass::Captured),
+        }
+    }
+
     /// The per-launch view under which one operator-granted host-authority
     /// launch runs on the host.
     ///
@@ -3565,6 +3640,7 @@ impl IsolationRuntime {
                         .map(|canonical_project| (context.project_path, canonical_project)),
                     bundle_roots: context.bundle_roots,
                 });
+                let class = self.settle_system_command(class, &canonical)?;
                 let command = match class {
                     UnverifiedCommandClass::SystemSurface => canonical
                         .to_str()
@@ -3579,11 +3655,12 @@ impl IsolationRuntime {
                         return Err(unverified_node_code(&canonical));
                     }
                     UnverifiedCommandClass::Captured => {
-                        let handle = seal_unverified_command_for_disabled(
+                        let (handle, digest) = seal_unverified_command_for_disabled(
                             &lexical,
                             &canonical,
                             self.inspection.limits.verified_artifact_file_bytes,
                         )?;
+                        self.check_program_record(&canonical, &digest)?;
                         let command = handle.path().to_string_lossy().into_owned();
                         request.inherited_fds.push(handle);
                         command_delivery = Some(IsolationCommandDelivery::SealedCopy);
@@ -4396,6 +4473,7 @@ impl IsolationRuntime {
                     .then_some((project_destination.as_path(), canonical_project.as_path())),
                 bundle_roots: context.bundle_roots,
             });
+            let class = self.settle_system_command(class, &canonical_command)?;
             if class == UnverifiedCommandClass::SystemSurface {
                 canonical_command.clone()
             } else {
@@ -6035,6 +6113,7 @@ impl IsolationRuntime {
                 enclosure_inits: policy.enclosure_inits,
                 host_lifetime_bound: policy.host_lifetime_bound,
                 host_direct: policy.host_direct,
+                on_program_change: policy.on_program_change,
                 process_scope_capabilities,
                 process_scope_resource_limits,
                 job_memory_ceiling,
@@ -6076,6 +6155,7 @@ impl IsolationRuntime {
             generation_bundle_roots: None,
             generation_registered_bundle_roots: None,
             host_direct: None,
+            program_record: Arc::default(),
         })
     }
 
@@ -6612,6 +6692,7 @@ impl IsolationRuntime {
             )));
         }
         let content_hash = lillux::cas::sha256_hex(&content);
+        self.check_program_record(command, &content_hash)?;
         self.prepare_code_bytes(command, Some(command), &content_hash, &content, namespace)
     }
 
