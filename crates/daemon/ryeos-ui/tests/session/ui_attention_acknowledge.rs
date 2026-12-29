@@ -50,7 +50,9 @@ fn failed_run(state: &AppState, thread_id: &str, requested_by: &str) {
             owner: ryeos_engine::trust::SuccessionGraph::default()
                 .ownership_of(requested_by.strip_prefix("fp:").unwrap())
                 .ok()
-                .map(|owner| owner.principal),
+                .map(|owner| owner.principal)
+                // A key the graph does not resolve belongs to another identity.
+                .or_else(|| Some(ryeos_app::state_store::fixture_owner())),
         })
         .unwrap();
     state

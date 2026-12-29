@@ -783,8 +783,11 @@ async fn authenticated_caller_authority_is_not_the_handler_authority() {
     assert_eq!(
         owner,
         Some(
-            ryeos_state::principal_id::PrincipalId::solo(&format!("fp:{operator_fp}"))
-                .expect("operator identity")
+            ryeos_engine::trust::TrustStore::load_node_registry(&h.state_path)
+                .expect("the node's registry")
+                .owner_for(&format!("fp:{operator_fp}"))
+                .expect("the operator's identity, from the resolver")
+                .principal
         ),
         "the run is owned by the verified caller: {thread:?}"
     );
