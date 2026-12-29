@@ -265,14 +265,32 @@ async fn a_key_that_is_no_operator_restores_its_own_project_and_no_other() -> Re
     let (a, c) = (hashes[0].clone(), hashes[2].clone());
 
     // Another identity's key has no head under this project's name, so the
-    // owner's history is not reachable for it. A caller that is no operator
-    // is answered the service's fixed failure line, not the cause.
+    // owner's history is not reachable for it. The restore declares that
+    // refusal, so a caller that is no operator is answered its own code,
+    // status and fixed text, and never the cause.
     let (status, body) = restore_as(&h, &other_key(), &a, &c).await?;
-    ensure!(status >= 400, "a second identity restored: {status} {body}");
     ensure!(
-        body.to_string().contains("service_failed"),
-        "expected the fixed service failure for a second identity: {body}"
+        status == 409,
+        "a second identity must be refused 409: {status} {body}"
     );
+    let text = body.to_string();
+    ensure!(
+        text.contains(ryeos_state::caller_refusal::PROJECT_HEAD_CONFLICT.code),
+        "expected project_head_conflict for a second identity: {body}"
+    );
+    ensure!(
+        text.contains(ryeos_state::caller_refusal::PROJECT_HEAD_CONFLICT.message),
+        "expected the declared fixed text for a second identity: {body}"
+    );
+    // The answer is the same whether or not anyone else holds a project
+    // by that name: it names neither the owner's head nor the owner.
+    let owner = key.fingerprint().to_hex();
+    for secret in [a.as_str(), c.as_str(), owner.as_str()] {
+        ensure!(
+            !text.contains(secret),
+            "the second identity's refusal named the owner's {secret}: {body}"
+        );
+    }
 
     let (status, body) = restore_as(&h, &key, &a, &c).await?;
     ensure!(

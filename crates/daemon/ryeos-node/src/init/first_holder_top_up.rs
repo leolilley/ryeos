@@ -198,6 +198,7 @@ pub fn apply(
         None => (None, None),
     };
     Applier {
+        authorized_keys_dir: None,
         app_root,
         held,
         node_key,

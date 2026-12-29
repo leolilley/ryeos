@@ -999,6 +999,7 @@ fn an_init_admits_the_commands_of_every_installed_bundle_and_an_upgrade_restores
     assert_eq!(record.commands, commands);
     let entries = |state: &Path| {
         ryeos_node_runtime::act_applier::Applier {
+            authorized_keys_dir: None,
             app_root: state,
             held: &ryeos_node_runtime::state_lock::StateLock::acquire(
                 &ryeos_node_runtime::state_lock::default_lock_path(state),
@@ -1132,6 +1133,7 @@ fn a_first_holder_that_holds_no_grant_cannot_judge_or_admit_a_bundle() {
     )
     .unwrap();
     let applier = ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: None,
         app_root: &state,
         held: &lock,
         node_key: &node,

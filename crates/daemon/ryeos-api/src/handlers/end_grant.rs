@@ -34,6 +34,11 @@ pub struct Request {
     /// The instant the grant ends (canonical RFC 3339 UTC), or `none` to
     /// withdraw a recorded end.
     pub ends_at: String,
+    /// Seal the node: admit the end though it leaves no live grant able to
+    /// issue grants, or none able to change roles, where the node's
+    /// `authority_change` policy allows it.
+    #[serde(default)]
+    pub seal: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -148,14 +153,20 @@ pub async fn handle(
         &ctx,
         ryeos_node_runtime::act_applier::GRANT_END_KIND,
         Some(super::grant_terms::identity_of(&state, &fingerprint)?),
-        serde_json::json!({
-            "service": "identity/end-grant",
-            "key": format!("fp:{fingerprint}"),
-            "previous_ends_at": ended.previous_ends_at,
-            "ends_at": ended.ends_at,
-            "previous_grant_digest": ended.previous_grant_digest,
-            "grant_digest": ended.grant_digest,
-        }),
+        {
+            let mut act = serde_json::json!({
+                "service": "identity/end-grant",
+                "key": format!("fp:{fingerprint}"),
+                "previous_ends_at": ended.previous_ends_at,
+                "ends_at": ended.ends_at,
+                "previous_grant_digest": ended.previous_grant_digest,
+                "grant_digest": ended.grant_digest,
+            });
+            if req.seal {
+                act[ryeos_node_runtime::act_applier::SEAL_FIELD] = serde_json::Value::Bool(true);
+            }
+            act
+        },
         super::grant_acts::GrantWrite {
             fingerprint: fingerprint.clone(),
             bytes: planned.bytes,

@@ -89,22 +89,28 @@ impl<'a> ActivationReceiptAuthority<'a> {
     }
 }
 
+const MANAGED_ACTIVATION: ryeos_app::owned_operation::OwnedOperation =
+    ryeos_app::owned_operation::OwnedOperation::ManagedActivation;
+
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    // Managed activation is an operator-owned durable operation. Preserve the
-    // exact admitted operator across a verified source-node forwarding hop;
-    // unlike low-level import/bind maintenance, activation does not require
-    // access to the target node's local operator private key.
-    let operator = ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+    // Managed activation is a durable operation owned by the key that asks
+    // for it. The gate judged that key for this service; the operation
+    // records the key's grant generation, judged again for the same
+    // capability at every later step.
+    let operator = ryeos_app::owned_operation::require_gate_admitted(
+        &ctx,
+        ryeos_app::external_content::binding_capability::ACTIVATE,
+    )?;
     let activation = ryeos_app::managed_external_content::resolve_activation(
         &state,
         &req.activation_ref,
         req.mode,
     )?;
     let operator_authority_digest =
-        ryeos_app::operator_authority::admitted_operator_authority_digest(&state, &operator)
+        ryeos_app::owned_operation::owner_grant_digest(&state, &operator, MANAGED_ACTIVATION)
             .with_context(|| {
                 format!(
-                    "managed activation `{}`: the requesting operator has no admitted operator authority",
+                    "managed activation `{}`: the requesting key's grant does not own it",
                     activation.activation_ref
                 )
             })?;
@@ -258,17 +264,17 @@ impl<'a> CurrentActivationAuthority<'a> {
         activation: &'a ResolvedManagedExternalContentActivation,
         operation: &'a ManagedActivationJobOperation,
     ) -> Result<Self> {
-        let operator_authority_digest =
-            ryeos_app::operator_authority::admitted_operator_authority_digest(
-                state,
-                &operation.operator_fingerprint,
+        let operator_authority_digest = ryeos_app::owned_operation::owner_grant_digest(
+            state,
+            &operation.operator_fingerprint,
+            MANAGED_ACTIVATION,
+        )
+        .with_context(|| {
+            format!(
+                "managed activation operation `{}` ({}): its owner's grant no longer owns it",
+                operation.activation_id, operation.activation_ref
             )
-            .with_context(|| {
-                format!(
-                    "managed activation operation `{}` ({}): its operator no longer has admitted operator authority",
-                    operation.activation_id, operation.activation_ref
-                )
-            })?;
+        })?;
         operation.validate_current(
             activation,
             external_content_policy(state)?,
@@ -1018,17 +1024,17 @@ fn acquire_and_import(
     cache: &lillux::PinnedDirectory,
     staging: &lillux::PinnedDirectory,
 ) -> Result<Vec<ImportedComponent>> {
-    let operator_authority_digest =
-        ryeos_app::operator_authority::admitted_operator_authority_digest(
-            state,
-            &operation.operator_fingerprint,
+    let operator_authority_digest = ryeos_app::owned_operation::owner_grant_digest(
+        state,
+        &operation.operator_fingerprint,
+        MANAGED_ACTIVATION,
+    )
+    .with_context(|| {
+        format!(
+            "managed activation operation `{}` ({}): its owner's grant no longer owns it",
+            operation.activation_id, operation.activation_ref
         )
-        .with_context(|| {
-            format!(
-                "managed activation operation `{}` ({}): its operator no longer has admitted operator authority",
-                operation.activation_id, operation.activation_ref
-            )
-        })?;
+    })?;
     operation.validate_current(
         activation,
         external_content_policy(state)?,
