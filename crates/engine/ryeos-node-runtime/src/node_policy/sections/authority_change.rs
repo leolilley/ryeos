@@ -69,6 +69,20 @@ pub struct AuthorityChangePolicy {
 }
 
 impl AuthorityChangePolicy {
+    /// The section as the node's signed policy member states it now, read
+    /// from disk the same way on a running and a stopped node.
+    pub fn load_offline(
+        app_root: &std::path::Path,
+        node: &crate::identity::NodeIdentity,
+    ) -> anyhow::Result<Self> {
+        let body = crate::node_policy::generation::load_signed_policy_member(
+            app_root,
+            node,
+            SECTION_NAME,
+        )?;
+        Self::from_value(&body)
+    }
+
     /// Read a section body. Every field is required; an unknown key is refused.
     pub fn from_value(body: &Value) -> anyhow::Result<Self> {
         let map = body

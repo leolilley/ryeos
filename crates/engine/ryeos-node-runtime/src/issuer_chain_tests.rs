@@ -15,6 +15,7 @@ fn holding(name: &str, scope: Scope) -> Holding {
         conditions: Vec::new(),
         pass_on: true,
         max_hops: None,
+        hops: 0,
     }
 }
 
@@ -315,4 +316,91 @@ fn the_conditions_passed_on_are_those_of_the_most_specific_shareable_entries() {
         ..holding(READ, Scope::Any)
     };
     assert!(issuer_holds(&a, &[full], &carrying));
+}
+
+fn capped(name: &str, max_hops: u64) -> Holding {
+    Holding {
+        max_hops: Some(max_hops),
+        ..holding(name, Scope::Any)
+    }
+}
+
+#[test]
+fn a_role_cap_of_one_lets_a_capability_pass_one_hop_and_no_further() {
+    let (a, b, c) = (id('1'), id('2'), id('3'));
+    let mut source = Grants(vec![
+        admission(&a, vec![capped(READ, 1)]),
+        passed_on(&b, &a, vec![holding(READ, Scope::Any)]),
+        passed_on(&c, &b, vec![holding(READ, Scope::Any)]),
+    ]);
+    let (live, dead) = live_holdings(&b, &mut source).unwrap();
+    assert_eq!((live.len(), dead.len()), (1, 0));
+    assert_eq!((live[0].hops, live[0].max_hops), (1, Some(1)));
+    let (live, dead) = live_holdings(&c, &mut source).unwrap();
+    assert!(live.is_empty());
+    assert_eq!(
+        dead[0].1,
+        IssuerRefusal::HopCap {
+            link: b.clone(),
+            capability: READ.to_owned(),
+            cap: 1
+        }
+    );
+}
+
+#[test]
+fn the_smallest_cap_along_the_chain_binds_every_later_link() {
+    let (a, b, c, d) = (id('1'), id('2'), id('3'), id('4'));
+    // A's role allows three hops; B passed it to C under a grant that itself
+    // carries a cap of one more hop.
+    let mut source = Grants(vec![
+        admission(&a, vec![capped(READ, 3)]),
+        passed_on(&b, &a, vec![holding(READ, Scope::Any)]),
+        passed_on(&c, &b, vec![capped(READ, 2)]),
+        passed_on(&d, &c, vec![holding(READ, Scope::Any)]),
+    ]);
+    let (live, _) = live_holdings(&c, &mut source).unwrap();
+    assert_eq!((live[0].hops, live[0].max_hops), (2, Some(2)));
+    let (live, dead) = live_holdings(&d, &mut source).unwrap();
+    assert!(live.is_empty());
+    assert!(matches!(dead[0].1, IssuerRefusal::HopCap { cap: 2, .. }));
+}
+
+#[test]
+fn no_cap_passes_on_without_a_hop_limit() {
+    let ids: Vec<PrincipalId> = ['1', '2', '3', '4', '5'].into_iter().map(id).collect();
+    let mut grants = vec![admission(&ids[0], vec![holding(READ, Scope::Any)])];
+    for pair in ids.windows(2) {
+        grants.push(passed_on(
+            &pair[1],
+            &pair[0],
+            vec![holding(READ, Scope::Any)],
+        ));
+    }
+    let (live, dead) = live_holdings(&ids[4], &mut Grants(grants)).unwrap();
+    assert_eq!((live.len(), dead.len()), (1, 0));
+    assert_eq!(live[0].hops, 4);
+}
+
+#[test]
+fn a_cap_of_zero_passes_nothing_on() {
+    let (a, b) = (id('1'), id('2'));
+    let mut source = Grants(vec![
+        admission(&a, vec![capped(READ, 0)]),
+        passed_on(&b, &a, vec![holding(READ, Scope::Any)]),
+    ]);
+    let (live, dead) = live_holdings(&b, &mut source).unwrap();
+    assert!(live.is_empty());
+    assert_eq!(dead.len(), 1);
+    let refused = pass_on_bound(&a, &[capped(READ, 0)], &[READ.to_owned()]).unwrap_err();
+    assert_eq!(refused.code(), "pass_on_hop_cap_exceeded");
+    assert_eq!(refused.hop_cap, Some(0));
+}
+
+#[test]
+fn a_refusal_for_a_missing_capability_is_not_a_hop_cap() {
+    let a = id('1');
+    let refused = pass_on_bound(&a, &[], &[READ.to_owned()]).unwrap_err();
+    assert_eq!(refused.code(), "issuer_not_holding");
+    assert_eq!(refused.hop_cap, None);
 }

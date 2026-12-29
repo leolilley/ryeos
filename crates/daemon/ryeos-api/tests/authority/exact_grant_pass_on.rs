@@ -21,6 +21,7 @@ fn a_first_holder_cannot_pass_any_exact_grant_service_on_to_a_second_identity() 
                 conditions: Vec::new(),
                 pass_on: true,
                 max_hops: None,
+                hops: 0,
             },
             Holding {
                 capability: name.to_owned(),
@@ -29,6 +30,7 @@ fn a_first_holder_cannot_pass_any_exact_grant_service_on_to_a_second_identity() 
                 conditions: vec![Condition::LocalSocket {}],
                 pass_on: false,
                 max_hops: None,
+                hops: 0,
             },
         ];
         for conditions in [Vec::new(), vec![Condition::LocalSocket {}]] {
@@ -39,6 +41,7 @@ fn a_first_holder_cannot_pass_any_exact_grant_service_on_to_a_second_identity() 
                 conditions,
                 pass_on: false,
                 max_hops: None,
+                hops: 0,
             };
             assert!(
                 !issuer_holds(&holder, &held, &passed),

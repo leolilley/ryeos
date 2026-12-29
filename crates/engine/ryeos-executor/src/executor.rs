@@ -616,10 +616,26 @@ fn disclose_service_result(
                         .map_err(withheld)?;
                     anyhow::Error::new(HandlerError::Structured { body, code, status })
                 }
+                // A refusal the service declares reaches the caller with its
+                // own code, class status and fixed text, however many layers
+                // of context wrap it; the wrapping text is withheld.
+                _ if ryeos_engine::caller_refusal::CallerRefusal::in_chain(&error).is_some() => {
+                    let refusal = ryeos_engine::caller_refusal::CallerRefusal::in_chain(&error)
+                        .expect("checked above");
+                    floor
+                        .withhold(serde_json::json!([refusal.code, refusal.message]))
+                        .map_err(withheld)?;
+                    anyhow::Error::new(HandlerError::Structured {
+                        status: refusal.class.status(),
+                        body: serde_json::json!({
+                            "error": {"code": refusal.code, "message": refusal.message}
+                        }),
+                        code: refusal.code.to_owned(),
+                    })
+                }
                 _ => {
                     let (code, sentence) =
                         ryeos_node_runtime::disclosure::redacted_failure(&format!("{error:#}"));
-                    // The code is cut from the failure's own text.
                     floor
                         .withhold(Value::String(code.clone()))
                         .map_err(withheld)?;
@@ -1863,6 +1879,120 @@ mod tests {
             }
             other => panic!("typed refusal lost: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_code_written_into_a_failure_text_is_not_read_as_a_code() {
+        use ryeos_node_runtime::disclosure::DisclosureClass;
+        let answer = |error: anyhow::Error| {
+            let shown =
+                disclose_service_result(DisclosureClass::Principal, None, Err(error), &no_floor())
+                    .unwrap_err();
+            match ryeos_app::handler_error::extract_handler_error(&shown) {
+                Some(ryeos_app::handler_error::HandlerError::Structured {
+                    code, status, ..
+                }) => (code, status),
+                other => panic!("expected a structured answer: {other:?}"),
+            }
+        };
+        // Text that looks like a code, from a service that declared nothing.
+        for text in [
+            "remote_owner_unreported: the remote reported no owner",
+            "budget_exhausted: bounded worker absolute lifetime expired before contact",
+        ] {
+            assert_eq!(
+                answer(anyhow::anyhow!(text)),
+                ("service_failed".to_owned(), 500),
+                "{text}"
+            );
+        }
+        // The same conditions, declared, keep their code and class status.
+        for (refusal, status) in [
+            (ryeos_engine::caller_refusal::REMOTE_OWNER_UNREPORTED, 422),
+            (ryeos_engine::caller_refusal::BUDGET_EXHAUSTED, 409),
+        ] {
+            let wrapped = refusal
+                .into_error()
+                .context(format!("{}: detail naming /srv/x", refusal.code));
+            assert_eq!(answer(wrapped), (refusal.code.to_owned(), status));
+        }
+    }
+
+    #[test]
+    fn a_declared_refusal_keeps_its_code_status_and_text_behind_any_context_and_other_failures_stay_fixed()
+     {
+        use ryeos_node_runtime::disclosure::DisclosureClass;
+        let refusal = ryeos_engine::caller_refusal::QUALIFIED_PRODUCT_NOT_RECEIVED;
+        let one = refusal.into_error().context("restore the project");
+        let two = one_more_layer(refusal);
+        for wrapped in [one, two] {
+            let shown = disclose_service_result(
+                DisclosureClass::Principal,
+                None,
+                Err(wrapped),
+                &no_floor(),
+            )
+            .unwrap_err();
+            match ryeos_app::handler_error::extract_handler_error(&shown) {
+                Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+                    assert_eq!((code.as_str(), status), (refusal.code, 409));
+                    assert_eq!(body["error"]["message"], refusal.message);
+                    assert!(!body.to_string().contains("restore the project"), "{body}");
+                }
+                other => panic!("declared refusal lost: {other:?}"),
+            }
+        }
+        let plain = disclose_service_result(
+            DisclosureClass::Principal,
+            None,
+            Err(anyhow::anyhow!(
+                "open /var/lib/node/state.db: permission denied"
+            )),
+            &no_floor(),
+        )
+        .unwrap_err();
+        match ryeos_app::handler_error::extract_handler_error(&plain) {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, body, .. }) => {
+                assert_eq!(code, "service_failed");
+                assert!(!body.to_string().contains("/var/lib"), "{body}");
+            }
+            other => panic!("expected the fixed answer: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_operator_still_gets_a_failure_whole_and_a_public_caller_a_declared_refusal_fixed() {
+        use ryeos_node_runtime::disclosure::DisclosureClass;
+        let refusal = ryeos_engine::caller_refusal::VAULT_STORE_REFUSED;
+        let operator = disclose_service_result(
+            DisclosureClass::Operator,
+            None,
+            Err(refusal.into_error().context("read /var/lib/node/vault")),
+            &no_floor(),
+        )
+        .unwrap_err();
+        assert!(format!("{operator:#}").contains("/var/lib/node/vault"));
+        let public = disclose_service_result(
+            DisclosureClass::Public,
+            None,
+            Err(refusal.into_error().context("read /var/lib/node/vault")),
+            &no_floor(),
+        )
+        .unwrap_err();
+        match ryeos_app::handler_error::extract_handler_error(&public) {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!((code.as_str(), status), (refusal.code, 500));
+                assert!(!body.to_string().contains("/var/lib"), "{body}");
+            }
+            other => panic!("declared refusal lost: {other:?}"),
+        }
+    }
+
+    fn one_more_layer(refusal: ryeos_engine::caller_refusal::CallerRefusal) -> anyhow::Error {
+        refusal
+            .into_error()
+            .context("write the restored head")
+            .context("restore the project")
     }
 
     #[test]

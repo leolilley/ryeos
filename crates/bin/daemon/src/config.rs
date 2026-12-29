@@ -142,6 +142,11 @@ pub enum DaemonCommand {
         controller_account_json: String,
         #[arg(long)]
         node_resources_json: String,
+        /// The `PATH` the node's service is given, as a compact canonical
+        /// JSON array of absolute directories; `[]` gives the service no
+        /// `PATH`. Host setup passes it after `--node-resources-json`.
+        #[arg(long)]
+        service_path_json: String,
         /// The node's declared constrained bundle publisher, as compact
         /// canonical JSON. Host setup passes it last, after
         /// `--node-resources-json`.
@@ -479,6 +484,8 @@ mod bundle_publisher_launch_tests {
             account,
             "--node-resources-json",
             resources,
+            "--service-path-json",
+            "[]",
             "--bundle-publisher-json",
             &json,
         ])
@@ -507,6 +514,8 @@ mod bundle_publisher_launch_tests {
             account,
             "--node-resources-json",
             resources,
+            "--service-path-json",
+            "[\"/opt/node/bin\"]",
         ])
         .unwrap();
         assert!(matches!(

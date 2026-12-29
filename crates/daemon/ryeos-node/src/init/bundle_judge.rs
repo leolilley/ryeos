@@ -82,6 +82,7 @@ fn applier<'a>(
     node_key: &'a Ed25519SigningKey,
 ) -> Applier<'a> {
     Applier {
+        authorized_keys_dir: None,
         app_root,
         held: state_lock,
         node_key,

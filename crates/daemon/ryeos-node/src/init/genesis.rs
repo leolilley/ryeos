@@ -436,6 +436,7 @@ fn logged_genesis_keys(
     retention: &ryeos_node_runtime::authority_log::trim::Retention,
 ) -> Result<Vec<String>> {
     let entries = ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: None,
         app_root,
         held: state_lock,
         node_key,
@@ -498,6 +499,7 @@ pub(super) fn write_genesis_log(
         });
     }
     ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: None,
         app_root,
         held: state_lock,
         node_key,

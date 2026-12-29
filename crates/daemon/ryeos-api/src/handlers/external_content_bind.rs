@@ -175,8 +175,10 @@ pub(crate) async fn prepare_consumer(
 ) -> Result<PreparedExternalProductConsumer> {
     let product_owner_context = match preparation.product_owner_principal.as_deref() {
         Some(principal) => Some(
-            ryeos_app::operator_authority::admitted_operator_authority_for_principal(
-                state, principal,
+            ryeos_app::owned_operation::owner_authority(
+                state,
+                principal,
+                ryeos_app::owned_operation::OwnedOperation::ProductOwner,
             )?
             .handler_context(),
         ),
