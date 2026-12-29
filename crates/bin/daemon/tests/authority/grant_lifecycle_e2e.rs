@@ -428,8 +428,11 @@ async fn only_the_granter_renews_and_the_renewed_grant_authenticates_again() {
         .unwrap(),
     )
     .await;
+    // The renew capability, given by name, reaches only what its giver owns,
+    // and `renew-key` names no owner: the gate refuses before the handler
+    // asks who granted the key.
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{json}");
-    assert_eq!(json["error_code"], "grant_renewal_not_permitted", "{json}");
+    assert_eq!(json["code"], "service_cap_denied", "{json}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -733,23 +736,11 @@ async fn revoke_cancels_live_threads_of_principal() {
     );
     assert_eq!(json["live_work"]["failed"], serde_json::json!([]), "{json}");
 
-    // The key is dead, so read the outcome as its granter after authorizing
-    // it again: the thread was cancelled, not left running.
-    let (status, json) = call(
-        &harness,
-        &fixture,
-        &granter,
-        "/authorize-key",
-        serde_json::json!({
-            "public_key": public_key_text(&grantee),
-            "label": "re-granted",
-            "scopes": sleeper_caps,
-        }),
-    )
-    .await;
-    assert!(status.is_success(), "{status} {json}");
+    // The key is dead, and a capability given by name again reaches only its
+    // giver's objects, so read the outcome as the granter: the thread was
+    // cancelled, not left running.
     assert_eq!(
-        thread_status(&harness, &fixture, &grantee, &thread_id).await,
+        thread_status(&harness, &fixture, &granter, &thread_id).await,
         "cancelled"
     );
 }
