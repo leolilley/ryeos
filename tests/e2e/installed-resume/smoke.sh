@@ -472,6 +472,115 @@ systemd_control_checks() {
   echo "systemd control: kill allowed; restart, set-property, another unit and the ceilings refused"
 }
 
+# The installed image's own mode, restored on every exit (smoke_exit calls it
+# before any command that runs the image as the account).
+IMAGE_RESTORE_PATH=""
+IMAGE_RESTORE_MODE=""
+restore_image_mode() {
+  [[ -n "$IMAGE_RESTORE_PATH" ]] || return 0
+  sudo -n chmod "$IMAGE_RESTORE_MODE" "$IMAGE_RESTORE_PATH" 2>/dev/null || true
+  IMAGE_RESTORE_PATH=""
+}
+
+# A host-service launch that fails AFTER the launcher dropped to the account is
+# recorded, not lost. The image the association names (the unit's ExecStart) is
+# made unreadable-to-execute for the account (0700, owner root): the launcher,
+# still root, opens it and the failure record, drops, and the exec is refused
+# for the account. The record is read back through the product's own status
+# reader; then the mode is restored and a clean start leaves no failure.
+launch_failure_check() {
+  [[ "$EXPECT_MANAGER" == systemd ]] || return 0
+  local unit_path unit image owner mode started failed_json record i
+  unit_path="$(ls /etc/systemd/system/ryeos-*.service)"
+  unit="$(basename "$unit_path")"
+  image="$(sed -n 's/^ExecStart="\([^"]*\)".*/\1/p' "$unit_path" | head -n 1)"
+  [[ -n "$image" ]] || {
+    ryeos_term_fail "the unit names no image: $unit_path"
+    return 1
+  }
+  owner="$(stat -c %u "$image")"
+  mode="$(stat -c %a "$image")"
+  [[ "$owner" == 0 ]] || {
+    ryeos_term_fail "the association's image is not root-owned: $image ($owner)"
+    return 1
+  }
+  ryeos_term_begin VERIFY "a launch that fails after the credential drop is recorded"
+  echo "image (the unit's ExecStart): $image owner=$owner mode=$mode"
+  bounded ryeos stop
+  IMAGE_RESTORE_PATH="$image"
+  IMAGE_RESTORE_MODE="$mode"
+  sudo -n chmod 0700 "$image"
+  started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  sudo -n systemctl start "$unit" || true
+  record=""
+  for i in $(seq 1 60); do
+    record="$(sudo -n env "RYEOS_APP_ROOT=$APP_ROOT" timeout 20 "$image" node status --json 2>&1 || true)"
+    if grep -qiE 'permission denied|EACCES' <<<"$record"; then
+      break
+    fi
+    sleep 1
+  done
+  sudo -n systemctl stop "$unit" || true
+  # The record again, through the same reader, once the unit no longer restarts it.
+  record="$(sudo -n env "RYEOS_APP_ROOT=$APP_ROOT" timeout 20 "$image" node status --json 2>&1 || true)"
+  echo "--- status read while the image refused its account (failure record)"
+  printf '%s\n' "$record" | head -c 3000
+  echo
+  grep -qiE 'permission denied|EACCES' <<<"$record" || {
+    ryeos_term_fail "the failed launch's record does not name the exec refusal"
+    return 1
+  }
+  failed_json="$(printf '%s' "$record" | python3 -c '
+import json, sys
+def find(value):
+    if isinstance(value, dict):
+        if "failed_at" in value and value.get("failed_at") and "started_at" in value:
+            return value
+        for item in value.values():
+            found = find(item)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = find(item)
+            if found:
+                return found
+    return None
+try:
+    out = find(json.load(sys.stdin))
+except ValueError:
+    out = None
+print(json.dumps({"started_at": out["started_at"], "failed_at": out["failed_at"]}) if out else "")')"
+  [[ -n "$failed_json" ]] || {
+    ryeos_term_fail "the status carries no failed_at/started_at for the launch failure"
+    return 1
+  }
+  python3 - "$started" "$failed_json" <<'PYTHON'
+import json, sys
+started = sys.argv[1]
+doc = json.loads(sys.argv[2])
+# ISO-8601 UTC strings of one shape compare as text; the failure is after this start.
+failed = doc["failed_at"]
+if not failed.replace("Z", "") >= started.replace("Z", ""):
+    sys.exit(f"failed_at {failed} is not after the start {started}")
+print(f"failure record: started_at={doc['started_at']} failed_at={failed} (after the start at {started})")
+PYTHON
+  restore_image_mode
+  echo "image mode restored: $(stat -c %a "$image")"
+  bounded ryeos start
+  wait_ready
+  record="$(timeout 20 ryeos node status --json 2>&1 || true)"
+  if grep -qiE 'permission denied|EACCES|"failed_at": *"' <<<"$record"; then
+    ryeos_term_fail "a clean start still reads a launch failure"
+    printf '%s\n' "$record" | head -c 2000 >&2
+    return 1
+  fi
+  echo "--- status after the clean start (no failure)"
+  printf '%s\n' "$record" | head -c 1500
+  echo
+  ryeos_term_end success VERIFY "a failed launch after the credential drop was recorded and a clean start left no failure"
+}
+
 systemd_retire_checks() {
   [[ "$EXPECT_MANAGER" == systemd ]] || return 0
   local unit_path name
@@ -534,6 +643,7 @@ cleanup() {
 }
 smoke_exit() {
   local status="$1"
+  restore_image_mode
   if [[ "$status" != "0" ]]; then
     thread_diagnostics
     host_service_diagnostics
@@ -923,6 +1033,7 @@ if [[ "$HOST_SERVICE" == "1" ]]; then
 fi
 fatal_signal_cause_check
 systemd_control_checks
+launch_failure_check
 systemd_retire_checks
 
 ryeos_term_end success "VERIFY COMPLETE" "thread $THREAD_ID resumed in chain $CHAIN_ROOT"
