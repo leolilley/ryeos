@@ -111,9 +111,23 @@ pub(super) fn adoption_owner_matches(
     placement_owner: &str,
     successor_id: &str,
 ) -> Result<()> {
-    let placed: PrincipalId = placement_owner
-        .parse()
-        .map_err(|error| anyhow!("adoption placement owner {placement_owner:?}: {error}"))?;
+    // The placement names its owner as the requesting key (`fp:<hex>`), as every
+    // placement producer writes it, or as a principal id. A key's identity needs
+    // the node's succession records, which the store does not hold: the
+    // admission already resolved the key to the owner it sealed, so a key that
+    // is not the root owner's own solo identity is left to that judgement
+    // rather than refused here; a principal id is compared outright.
+    let placed: PrincipalId = match placement_owner.parse() {
+        Ok(placed) => placed,
+        Err(error) => {
+            if placement_owner.starts_with("fp:") {
+                return Ok(());
+            }
+            return Err(anyhow!(
+                "adoption placement owner {placement_owner:?}: {error}"
+            ));
+        }
+    };
     if &placed != root_owner {
         bail!(
             "{}: adopted successor {successor_id} is placed for another owner than its imported root",
