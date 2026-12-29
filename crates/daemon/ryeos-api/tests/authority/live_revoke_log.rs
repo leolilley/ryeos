@@ -85,12 +85,29 @@ fn grant_exists(state: &AppState, fingerprint: &str) -> bool {
         .exists()
 }
 
+/// The tombstones in the ledger: its files, not its key index directory.
+/// Each revocation written with the grant's key also leaves one index entry,
+/// so a count that differs from the index's is a torn write.
 fn tombstones(state: &AppState) -> usize {
     let dir =
         ryeos_node_runtime::grant_revocation::revocations_dir(&state.config.authorized_keys_dir);
-    std::fs::read_dir(dir)
-        .map(|entries| entries.count())
-        .unwrap_or(0)
+    let files = |dir: &std::path::Path| {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    let count = files(&dir);
+    assert_eq!(
+        files(&ryeos_node_runtime::grant_revocation::key_index_dir(&dir)),
+        count,
+        "one key index entry for each tombstone"
+    );
+    count
 }
 
 async fn read_log(state: &Arc<AppState>) -> Vec<Value> {
