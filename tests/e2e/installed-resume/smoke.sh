@@ -485,7 +485,9 @@ restore_image_mode() {
 
 # A host-service launch that fails AFTER the launcher dropped to the account is
 # recorded, not lost. The image the association names (the unit's ExecStart) is
-# made unreadable-to-execute for the account (0700, owner root): the launcher,
+# made unexecutable for the account but still readable (0744, owner root; the
+# account's own start reads the image to compute the substrate identity before
+# it asks the unit to start, and refuses earlier if it cannot): the launcher,
 # still root, opens it and the failure record, drops, and the exec is refused
 # for the account. The record is read back through the product's own status
 # reader; then the mode is restored and a clean start leaves no failure.
@@ -510,7 +512,7 @@ launch_failure_check() {
   bounded ryeos stop
   IMAGE_RESTORE_PATH="$image"
   IMAGE_RESTORE_MODE="$mode"
-  sudo -n chmod 0700 "$image"
+  sudo -n chmod 0744 "$image"
   started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   # The product's own start: it asks the unit to start, finds the launcher's
   # failure record and reports it. Stopped-and-wanted-up is what makes status
