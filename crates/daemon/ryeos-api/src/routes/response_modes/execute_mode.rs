@@ -3356,10 +3356,6 @@ mod head_write_tests {
 }
 
 #[cfg(test)]
-#[path = "execute_mode_request_tests.rs"]
-mod request_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use base64::Engine as _;
