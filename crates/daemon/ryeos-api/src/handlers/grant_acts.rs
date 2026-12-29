@@ -112,7 +112,9 @@ fn apply_blocking(
 pub(crate) struct WithdrawalWrite {
     pub subject: Option<PrincipalId>,
     pub act: Value,
-    pub tombstone: Option<(std::path::PathBuf, Vec<u8>)>,
+    /// The ledger files the withdrawal puts (the tombstone, then the key's
+    /// index entry), each with the digest there now.
+    pub ledger: Vec<(std::path::PathBuf, Vec<u8>, Option<String>)>,
     pub grant_file: Option<(std::path::PathBuf, String)>,
 }
 
@@ -138,8 +140,8 @@ pub(crate) fn apply_withdrawals(
     let mut acts = Vec::new();
     for withdrawal in withdrawals {
         let mut writes = Vec::new();
-        if let Some((path, signed)) = withdrawal.tombstone {
-            writes.push(FileWrite::put(relative(&path)?, signed, None));
+        for (path, signed, replaces) in withdrawal.ledger {
+            writes.push(FileWrite::put(relative(&path)?, signed, replaces));
         }
         if let Some((path, digest)) = withdrawal.grant_file {
             writes.push(FileWrite::remove(relative(&path)?, digest));
