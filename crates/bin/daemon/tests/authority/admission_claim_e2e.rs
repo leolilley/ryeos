@@ -19,28 +19,43 @@ const SCOPES: &[&str] = &[
     "ryeos.execute.service.system/push-head",
 ];
 
-/// The node's `hosted` policy section with admission on: a node accepts a
-/// claim only when its policy enables admission and bounds a token's life.
+/// Two policy sections a node needs to admit a key by token: `hosted` turns
+/// admission on and bounds a token's life, and `caller_roles` names the most
+/// a token's role may hold (the shipped `core` profile names none).
 fn enable_admission(
     state_path: &std::path::Path,
     fixture: &common::fast_fixture::FastFixture,
 ) -> anyhow::Result<()> {
-    let body = serde_yaml::to_string(&json!({
-        "schema": 1,
-        "admission_enabled": true,
-        "admission_token_ttl_secs": 600,
-        "allow_loopback_http": true,
-    }))?;
-    std::fs::write(
-        state_path.join(".ryeos/node/policies/hosted.yaml"),
-        lillux::signature::sign_content_at(
-            &body,
-            &fixture.node,
-            "#",
-            None,
-            common::fast_fixture::FAST_FIXTURE_TIME,
+    for (section, doc) in [
+        (
+            "hosted",
+            json!({
+                "schema": 1,
+                "admission_enabled": true,
+                "admission_token_ttl_secs": 600,
+                "allow_loopback_http": true,
+            }),
         ),
-    )?;
+        (
+            "caller_roles",
+            json!({
+                "schema": 1,
+                "no_key": "no-key",
+                "unknown_key": { "token": "full", "listed": null, "open": null },
+            }),
+        ),
+    ] {
+        std::fs::write(
+            state_path.join(format!(".ryeos/node/policies/{section}.yaml")),
+            lillux::signature::sign_content_at(
+                &serde_yaml::to_string(&doc)?,
+                &fixture.node,
+                "#",
+                None,
+                common::fast_fixture::FAST_FIXTURE_TIME,
+            ),
+        )?;
+    }
     Ok(())
 }
 
