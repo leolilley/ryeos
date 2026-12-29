@@ -10,6 +10,7 @@ fn shipped(names: &[&str]) -> ShippedNodeProfile {
             .map(|name| ((*name).to_owned(), json!({})))
             .collect(),
         bundles: Vec::new(),
+        optional_sections: Vec::new(),
     }
 }
 

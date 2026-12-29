@@ -406,6 +406,7 @@
    "clients",
    "environment-qualification",
    "local-inference",
+   "node-profiles",
    "opencode",
    "ryeos-docs"
   ],

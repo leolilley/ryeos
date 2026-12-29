@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T17:34:44Z:07c4765fa99b477fc018f4068058e4bf6bd73a75524455b27838531dbfebea60:ed25519.Z4t4uYwqzcc2y4xNAbuZ/A2V6u/Gm71qt+UTWwaRJu9GtbS5Z9hCkIB1K5SX4ieA8Z8dWvgFYiW0E8KnWDUECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T19:17:59Z:be79256cc5351d9a7d8db7583da2c555aed601658aa44a9bf5b720ce0891c099:ed25519.Ns9qWfxdALGcDp+6lC8e0oAADRCrgg8M0lqh6A5ySbTbQCM89ZpjCW+Cs/vQQcGno9UYZ+jDit6G6hnYQu65DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -10,6 +10,7 @@ exact_bundles:
   - directive
   - graph
   - knowledge
+  - node-profiles
   - opencode
   - ryeos-docs
   - ryeos-ui
@@ -39,6 +40,11 @@ host_setup:
   node_processes: {share_of_process_limit: {numerator: 3, denominator: 4}}
   controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
   controller_oom_score_adj: {value: -500}
+# The sections this profile's release gives a value for their absence (derived
+# from the release's own policy table; a test holds this list to it).
+optional_sections:
+  - host_resources
+  - self_enrolment
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-28T12:11:25Z:f38168752084592019ba392fdd26e77439c11c5885eb1508b991bb2398d17358:ed25519.NA2kSuTKfIz7Ys3VuIz4uSJBiWxH5Y6jNMnsBvMRLo+cPS6P9M89x2UegWBkphI709ZxMYFnpTAgeXFa8wN5DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T19:17:59Z:8dc755582069289fe67cb0845663f5c3e11015a5dfcb8fbb9b2958bb97fa673a:ed25519.naWu2iRMTbX/SyzWL59wX+p7F84m/24iGexOJOEgR6k7sWKATgslsqElxsml5GiCn4lB00qiYmkrLGcAw+SnAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -88,9 +88,9 @@ for set_name in development central-host standard-central-auth release-artifacts
   done
 done
 mapfile -t standard_baseline < <(ryeos_bundle_set_names standard)
-[[ "${standard_baseline[*]}" == "core scheduling knowledge directive graph ryeos-docs ryeos-ui codex opencode web browser" ]]
+[[ "${standard_baseline[*]}" == "core node-profiles scheduling knowledge directive graph ryeos-docs ryeos-ui codex opencode web browser" ]]
 mapfile -t standard_auth < <(ryeos_bundle_set_names standard-central-auth)
-[[ "${standard_auth[*]}" == "core scheduling knowledge directive graph ryeos-docs central-auth" ]]
+[[ "${standard_auth[*]}" == "core node-profiles scheduling knowledge directive graph ryeos-docs central-auth" ]]
 
 # Host features derive in canonical sorted order from the bundles present.
 for set_name in development central-host standard standard-central-auth local-inference hosted-workflow release-artifacts; do
@@ -123,18 +123,18 @@ for set_name in development central-host standard standard-central-auth local-in
   [[ -z "$(ryeos_bundle_set_cargo_features "$set_name" ryeos-parser-bins)" ]]
 done
 mapfile -t core < <(ryeos_bundle_set_names core)
-[[ "${core[*]}" == "core" ]]
+[[ "${core[*]}" == "core node-profiles" ]]
 mapfile -t core_bins < <(ryeos_bundle_set_bin_managed_names core)
 [[ "${core_bins[*]}" == "core" ]]
 for forbidden in central-auth scheduling knowledge directive graph ryeos-docs local-inference codex render-sandbox; do
   assert_rejected contains "$forbidden" "${core[@]}"
 done
 mapfile -t core_workflow < <(ryeos_bundle_set_names core-workflow)
-[[ "${core_workflow[*]}" == "core graph" ]]
+[[ "${core_workflow[*]}" == "core node-profiles graph" ]]
 mapfile -t core_workflow_bins < <(ryeos_bundle_set_bin_managed_names core-workflow)
 [[ "${core_workflow_bins[*]}" == "core graph" ]]
 mapfile -t core_knowledge < <(ryeos_bundle_set_names core-knowledge)
-[[ "${core_knowledge[*]}" == "core knowledge" ]]
+[[ "${core_knowledge[*]}" == "core node-profiles knowledge" ]]
 mapfile -t core_knowledge_bins < <(ryeos_bundle_set_bin_managed_names core-knowledge)
 [[ "${core_knowledge_bins[*]}" == "core knowledge" ]]
 for forbidden in central-auth scheduling directive ryeos-docs local-inference codex render-sandbox; do
@@ -150,7 +150,7 @@ done
 [[ "$(ryeos_bundle_set_cargo_features core-workflow ryeos-handler-bins)" == "ryeos-handler-bins/graph-handlers" ]]
 [[ "$(ryeos_bundle_set_cargo_features core-knowledge ryeos-handler-bins)" == "ryeos-handler-bins/core-handlers,ryeos-handler-bins/extends-composer" ]]
 mapfile -t core_scheduling < <(ryeos_bundle_set_names core-scheduling)
-[[ "${core_scheduling[*]}" == "core scheduling" ]]
+[[ "${core_scheduling[*]}" == "core node-profiles scheduling" ]]
 mapfile -t core_scheduling_bins < <(ryeos_bundle_set_bin_managed_names core-scheduling)
 [[ "${core_scheduling_bins[*]}" == "core" ]]
 for forbidden in central-auth knowledge directive graph ryeos-docs local-inference codex render-sandbox; do
@@ -161,7 +161,7 @@ done
 # not gain render-sandbox. Only modal-sandbox, which no installable set names,
 # is published by the release build but absent from the archive.
 mapfile -t release_archive < <(ryeos_release_archive_bundle_names)
-[[ "${release_archive[*]}" == "browser bundle-release bundle-source central-auth claude-code clients codex core directive environment-qualification graph knowledge local-inference opencode render-sandbox ryeos-docs ryeos-ui scheduling web" ]]
+[[ "${release_archive[*]}" == "browser bundle-release bundle-source central-auth claude-code clients codex core directive environment-qualification graph knowledge local-inference node-profiles opencode render-sandbox ryeos-docs ryeos-ui scheduling web" ]]
 for installable_set in "${bundle_set_ids[@]}"; do
   mapfile -t installable_members < <(ryeos_bundle_set_names "$installable_set")
   for member in "${installable_members[@]}"; do
@@ -177,11 +177,11 @@ assert_rejected contains render-sandbox "${standard[@]}"
 # Development is standard plus central-auth, clients, environment-qualification,
 # render-sandbox and claude-code, in that published order. The claude-code
 # worker bundle is not part of any deployable image set yet.
-[[ "${development[*]}" == "core central-auth clients scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex opencode render-sandbox claude-code" ]]
+[[ "${development[*]}" == "core node-profiles central-auth clients scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex opencode render-sandbox claude-code" ]]
 assert_rejected contains claude-code "${standard[@]}"
 assert_rejected contains claude-code "${hosted_workflow[@]}"
 mapfile -t hosted_controller < <(ryeos_bundle_set_names hosted-controller)
-[[ "${hosted_controller[*]}" == "core graph knowledge codex render-sandbox" ]]
+[[ "${hosted_controller[*]}" == "core node-profiles graph knowledge codex render-sandbox" ]]
 mapfile -t hosted_controller_bins < <(ryeos_bundle_set_bin_managed_names hosted-controller)
 [[ "${hosted_controller_bins[*]}" == "core graph knowledge codex render-sandbox" ]]
 for forbidden in central-auth scheduling directive ryeos-docs opencode claude-code local-inference bundle-release; do
@@ -190,13 +190,13 @@ done
 [[ -z "$(ryeos_bundle_set_cargo_features standard ryeos-core-tools)" ]]
 assert_rejected ryeos_bundle_set_cargo_features unknown ryeosd
 
-[[ "${hosted_workflow[*]}" == "core scheduling knowledge directive graph ryeos-docs codex opencode" ]]
-[[ "${local_inference[*]}" == "core scheduling knowledge directive graph ryeos-docs local-inference" ]]
+[[ "${hosted_workflow[*]}" == "core node-profiles scheduling knowledge directive graph ryeos-docs codex opencode" ]]
+[[ "${local_inference[*]}" == "core node-profiles scheduling knowledge directive graph ryeos-docs local-inference" ]]
 for forbidden in codex render-sandbox opencode web browser ryeos-ui; do
   assert_rejected contains "$forbidden" "${local_inference[@]}"
 done
-[[ "${release_artifacts[*]}" == "core central-auth clients scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex render-sandbox modal-sandbox opencode claude-code local-inference bundle-source bundle-release" ]]
-[[ "${release_authority[*]}" == "core graph environment-qualification bundle-release" ]]
+[[ "${release_artifacts[*]}" == "core node-profiles central-auth clients scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex render-sandbox modal-sandbox opencode claude-code local-inference bundle-source bundle-release" ]]
+[[ "${release_authority[*]}" == "core node-profiles graph environment-qualification bundle-release" ]]
 for forbidden in central-auth scheduling knowledge directive ryeos-docs web browser ryeos-ui codex opencode render-sandbox; do
   assert_rejected contains "$forbidden" "${release_authority[@]}"
 done
@@ -349,8 +349,7 @@ for profile_name in "${node_init_profiles[@]}"; do
   profile_bundle_set="$(ryeos_node_init_profile_bundle_set "$profile_name")"
   expected_exact_bundles="$(ryeos_bundle_set_names "$profile_bundle_set" | sort)"
   actual_exact_bundles="$(
-    sed -n '/^exact_bundles:/,/^policies:/p' "$node_init_profile" \
-      | sed -nE 's/^  - ([A-Za-z0-9_-]+)$/\1/p' \
+    awk '/^exact_bundles:$/ { in_list = 1; next } in_list && /^  - / { sub(/^  - /, ""); print; next } in_list { exit }' "$node_init_profile" \
       | sort
   )"
   [[ "$actual_exact_bundles" == "$expected_exact_bundles" ]]
