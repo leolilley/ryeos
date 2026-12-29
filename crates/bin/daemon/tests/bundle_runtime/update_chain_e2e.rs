@@ -106,6 +106,11 @@ fn publish(app_root: &Path, extra: &Path, sequence: u64, previous: Option<String
     let cas = ryeos_node::bundle_set_update::open_stopped_bundle_cas(app_root).expect("the CAS");
     let substrate = ryeos_node::load_verified_substrate_identity(app_root).expect("substrate");
     let core = app_root.join(ryeos_engine::AI_DIR).join("bundles/core");
+    // Every set carries the release's shipped profiles as the data-only
+    // `node-profiles` member, and the node installed it beside core.
+    let profiles = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("bundles/node-profiles");
     publish_set(
         &cas,
         &SetSpec {
@@ -117,7 +122,11 @@ fn publish(app_root: &Path, extra: &Path, sequence: u64, previous: Option<String
             substrate_image_digest: &substrate.image_digest,
             sequence,
             previous_publication_attestation_hash: previous,
-            bundles: vec![("core", core.as_path()), ("extra", extra)],
+            bundles: vec![
+                ("core", core.as_path()),
+                ("extra", extra),
+                ("node-profiles", profiles.as_path()),
+            ],
         },
     )
     .expect("sign the set")

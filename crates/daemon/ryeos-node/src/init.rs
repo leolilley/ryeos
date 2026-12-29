@@ -2005,6 +2005,15 @@ fn run_init_under_lock_on_storage(
                 &plan,
                 &genesis::roles_needed_before_genesis(roles, &profile.policies)?,
             );
+            let first = if log_headed {
+                bundle_judge::with_registered_bundles(
+                    first,
+                    &plan,
+                    &installed_bundle_names(&opts.app_root)?,
+                )
+            } else {
+                first
+            };
             if log_headed {
                 if first.is_empty() {
                     bail!(
