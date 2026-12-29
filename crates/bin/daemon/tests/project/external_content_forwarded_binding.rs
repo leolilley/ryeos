@@ -67,8 +67,9 @@ async fn forward(pair: &Pair, project: &str) -> Result<Value> {
     .context("forwarded run timed out")??;
     ensure!(
         status.is_success(),
-        "forwarded run refused: {status}: {body}\nHOSTED log tail:\n{}",
-        pair.hosted.stderr_tail(40)
+        "forwarded run refused: {status}: {body}\nerrors on ORIGIN:\n{}\nerrors on HOSTED:\n{}",
+        errors(&pair.origin),
+        errors(&pair.hosted)
     );
     let remote = body
         .pointer("/result/remote/result")
@@ -79,6 +80,15 @@ async fn forward(pair: &Pair, project: &str) -> Result<Value> {
         "HOSTED did not complete the forwarded run: {remote}"
     );
     Ok(remote)
+}
+
+/// The error lines of a node's recent log.
+fn errors(node: &common::DaemonHarness) -> String {
+    node.stderr_tail(600)
+        .lines()
+        .filter(|line| line.contains(" ERROR "))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Require that the forwarded run ran `revision` and read the retained product.
