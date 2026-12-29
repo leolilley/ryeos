@@ -139,7 +139,12 @@ async fn claim_on_a_running_node(minted_by_node: bool) {
     let body = claim_body(&h.state_path, &claimant).expect("sign the claim");
 
     let (status, has_thread_header, answer) = post_claim(&h, &body).await;
-    assert_eq!(status, 200, "the claim is admitted: {answer}");
+    assert_eq!(
+        status,
+        200,
+        "the claim is admitted: {answer}\ndaemon stderr:\n{}",
+        h.stderr_tail(60)
+    );
     assert!(
         !has_thread_header,
         "a claim records no run, so its answer names no thread: {answer}"
