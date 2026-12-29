@@ -207,8 +207,8 @@ docker exec \
   .ryeos/directives/container/shutdown.md >/dev/null
 
 RAW_PUBLIC_KEY="$(openssl pkey -in "$KEY_FILE" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
-docker exec "$CONTAINER" ryeos-core-tools authorize-client \
-  --app-root /data/app \
+docker exec --env RYEOS_APP_ROOT=/data/app "$CONTAINER" ryeos authorize-client \
+  --custody file \
   --public-key "$RAW_PUBLIC_KEY" \
   --scopes ryeos.execute.directive.container/context,ryeos.execute.directive.container/shutdown,ryeos.read.project.live,ryeos.write.project.live \
   --label release-image-qualification >/dev/null
