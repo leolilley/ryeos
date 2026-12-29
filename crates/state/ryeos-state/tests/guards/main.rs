@@ -5,7 +5,9 @@
 //! share a process; a test that does stays its own binary with its reason in
 //! `Cargo.toml`.
 
+mod principal_owner_guard;
 mod product_names_guard;
+mod project_head_key_guard;
 mod project_snapshot_history_callers_guard;
 #[path = "../../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;

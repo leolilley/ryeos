@@ -1,6 +1,6 @@
 # The authority answer table: today's answer of every shipped service for
 # each planted grant shape, through the real /execute route. Written by
-# crates/daemon/ryeos-ui/tests/authority_answer_table.rs; `after`, `why`
+# crates/daemon/ryeos-ui/tests/authority_tables/answer_table.rs; `after`, `why`
 # and `changes_with` are hand-written.
 #
 # Cells: admit (2xx); refuse:<code> (401 or 403); stopped:<code> (any
@@ -204,13 +204,13 @@ rows:
   id: blob/diff
   gap: none
   params:
-    path: src/main.rs
     from:
       root:
         kind: project_head
         project:
           kind: named
           name: placeholder
+    path: src/main.rs
     to:
       root:
         kind: project_head
@@ -2139,7 +2139,9 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
-  not_reached: "no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's placeholder request names no job or activation id, so every shape that passes the gate stops `method_invalid_arg`; the answer for a holder and an unknown id, `external_content_activation_unknown`, is tested in tests/external_content/external_content_activation_read.rs"
+  why: ''
+  changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table''s placeholder request names no job or activation id, so every shape that passes the gate stops `method_invalid_arg`; the answer for a holder and an unknown id, `external_content_activation_unknown`, is tested in tests/external_content/external_content_activation_read.rs'
 - kind: service
   id: external-content/bind-installed
   gap: none
@@ -2315,7 +2317,9 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
-  not_reached: "no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's node has no materialized bundle source, so every shape that passes the gate stops `service_failed`"
+  why: ''
+  changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table''s node has no materialized bundle source, so every shape that passes the gate stops `service_failed`'
 - kind: service
   id: external-content/bootstrap-runtime-source-operation
   gap: none
@@ -2870,7 +2874,9 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
-  not_reached: "no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's node has no bootstrap operation to produce from, so every shape that passes the gate stops `service_failed`"
+  why: ''
+  changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table''s node has no bootstrap operation to produce from, so every shape that passes the gate stops `service_failed`'
 - kind: service
   id: external-content/product
   gap: none
@@ -3591,7 +3597,9 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
-  not_reached: "no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's node holds no unknown allocation, so every shape that passes the gate stops `status_409`"
+  why: ''
+  changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table''s node holds no unknown allocation, so every shape that passes the gate stops `status_409`'
 - kind: service
   id: external-execution/status
   gap: none
@@ -3829,7 +3837,7 @@ rows:
   differs: false
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
-  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request carries no usable key, so every shape that passes the gate stops at the request''s own input, an answer the caller could act on; the answers by what the caller holds are tested in key_acts_by_capability.rs (a_caller_issues_only_what_it_holds_whoever_it_is)'
+  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder request carries no usable key, so every shape that passes the gate stops at the request's own input, an answer the caller could act on; the answers by what the caller holds are tested in key_acts_by_capability.rs (a_caller_issues_only_what_it_holds_whoever_it_is)
 - kind: service
   id: identity/authorize-key
   gap: none
@@ -3955,7 +3963,7 @@ rows:
   differs: false
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
-  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request names a role the node does not install, so every shape that passes the gate stops `admission_role_unknown`, an answer the caller could act on; the answers by what the minter holds are tested in admission.rs (minting_a_role_beyond_the_minters_own_grant_is_refused)'
+  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder request names a role the node does not install, so every shape that passes the gate stops `admission_role_unknown`, an answer the caller could act on; the answers by what the minter holds are tested in admission.rs (minting_a_role_beyond_the_minters_own_grant_is_refused)
 - kind: service
   id: identity/public_key
   gap: none
@@ -4012,7 +4020,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a caller that holds the renewing capability renews when a role of its grant gives the capability with a longest-grant limit, and no check names a kind of caller; the table''s shapes hold their capabilities directly, with no role and so no limit, so their renewals stop `issued_grant_lifetime_limit_missing` until the shapes are given a role'
+  why: a caller that holds the renewing capability renews when a role of its grant gives the capability with a longest-grant limit, and no check names a kind of caller; the table's shapes hold their capabilities directly, with no role and so no limit, so their renewals stop `issued_grant_lifetime_limit_missing` until the shapes are given a role
   changes_with: AR-11a
 - kind: service
   id: identity/revoke-delegation
@@ -4077,7 +4085,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder names a grant the node does not hold, so a shape that passes the gate stops `grant_not_found`, an answer the caller could act on; the answers by capability or by being the granter are tested in key_acts_by_capability.rs'
+  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder names a grant the node does not hold, so a shape that passes the gate stops `grant_not_found`, an answer the caller could act on; the answers by capability or by being the granter are tested in key_acts_by_capability.rs
 - kind: service
   id: identity/self-enrol
   gap: empty-caps

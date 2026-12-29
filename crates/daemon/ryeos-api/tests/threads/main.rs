@@ -1,5 +1,4 @@
 //! The `threads` family of ryeos-api integration tests: one binary, one module per former file.
-
 mod approval_reconnect_route;
 mod chain_replay_event_owner;
 mod chain_tail_thread_owner;
@@ -17,9 +16,12 @@ mod project_status_lost_roots;
 mod staged_install_docs;
 mod thread_live_input_channel;
 mod thread_retained_result_projection;
+mod thread_title;
 mod threads_diagnostics;
 mod threads_result;
 mod trace_branch_restore_point;
+mod tree_diff_roots;
+mod tree_read_disclosure;
 mod ui_frame_policy;
 mod ui_origin_header_guard;
 mod ui_page_origins;

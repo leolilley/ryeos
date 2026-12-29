@@ -2717,10 +2717,10 @@ jobs:
             local passed; passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed.*/\1/p' "$log" | tail -n 1)"
             [[ "$passed" == "$expected" ]] || { echo "FAIL: expected $expected ignored tests to pass, saw '${passed:-none}': $*" >&2; exit 1; }
           }
-          expect_ignored "$(ledger_count crates/bin/daemon/tests/external_adapter_restart_e2e.rs)" \
-            cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test external_adapter_restart_e2e -- --ignored --exact signed_external_adapter_remains_admitted_after_real_daemon_restart
-          expect_ignored "$(ledger_count crates/bin/daemon/tests/leased_session_startup_e2e.rs)" \
-            cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test leased_session_startup_e2e -- --ignored --test-threads=1
+          expect_ignored "$(ledger_count crates/bin/daemon/tests/external_adapter/external_adapter_restart_e2e.rs)" \
+            cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test external_adapter -- --ignored --exact external_adapter_restart_e2e::signed_external_adapter_remains_admitted_after_real_daemon_restart
+          expect_ignored "$(ledger_count crates/bin/daemon/tests/external_adapter/leased_session_startup_e2e.rs)" \
+            cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test external_adapter -- --ignored --test-threads=1 leased_session_startup_e2e::
 
   # The 21 capacity rollovers are `#[ignore]` and return early unless
   # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request

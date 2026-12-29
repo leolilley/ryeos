@@ -367,22 +367,34 @@ class E2ESelection(unittest.TestCase):
         )
         self.assertEqual([g["isolation"] for g in groups], ["process_scope"])
 
-    def test_a_file_outside_every_package_a_daemon_test_includes_selects_that_test_in_this_tree(self):
-        # A merge gate dispatched on a branch whose only change was a file under
-        # tests/e2e/external-execution/support/ selected 0 daemon test binaries:
-        # those files are `#[path]` modules of daemon tests, belong to no package,
-        # and no map entry named them. Every `#[path]` module of a daemon test
-        # (top-level files and the family directories alike) that no package owns
-        # must select the test that includes it.
-        import re
+    @staticmethod
+    def unowned_path_module_faults(only_family: str | None = None) -> tuple[int, list[str]]:
+        """Every `#[path]` module of a daemon test that no package owns, and the
+        faults where a change to it does not select a test that uses it.
 
+        A test file's own `#[path]` module must select that test. A family's
+        main.rs declares support modules at its crate root; each must select every
+        module of the family that uses it, by `crate::<module>` (alone or in a
+        `crate::{...}` list) or by `use crate::*`, because the shards run only the
+        selected modules. With only_family, only that family's main.rs is read."""
         top = str(TOP)
-        names = set(classify_mod.e2e_layout(TOP))
-        seen = 0
+        layout = classify_mod.e2e_layout(TOP)
+        names = set(layout)
+        families = set(layout.values())
+        seen, faults = 0, []
         for test in sorted((TOP / "crates/bin/daemon/tests").rglob("*.rs")):
-            if test.stem not in names:
+            family_main = test.name == "main.rs" and test.parent.name in families
+            if only_family is not None and not (family_main and test.parent.name == only_family):
                 continue
-            for target in re.findall(r'^\s*#\[path = "([^"]+)"\]', test.read_text(), re.M):
+            if not family_main and test.stem not in names:
+                continue
+            text = test.read_text()
+            modules = {
+                name: (test.parent / f"{name}.rs").read_text()
+                for name, family in layout.items()
+                if family_main and family == test.parent.name
+            }
+            for target, module in re.findall(r'^\s*#\[path = "([^"]+)"\]\s*(?:#\[[^\n]*\]\s*)*mod (\w+);', text, re.M):
                 included = (test.parent / target).resolve()
                 if not included.is_file():
                     continue
@@ -390,9 +402,52 @@ class E2ESelection(unittest.TestCase):
                 if classify_mod.owning_package(TOP, rel) is not None:
                     continue
                 seen += 1
+                if family_main:
+                    uses = re.compile(r"\bcrate::(?:" + module + r"\b|\*|\{[^}]*\b" + module + r"\b)")
+                    users = {name for name, source in modules.items() if uses.search(source)}
+                    if not users:
+                        faults.append(f"{rel} is declared in {test.relative_to(TOP)} but no module of the family uses it")
+                        continue
+                else:
+                    users = {test.stem}
                 selected, _, _ = classify_mod.select_e2e_tests(top, [rel])
-                self.assertIn(test.stem, selected, f"{rel} is included by {test.name} but selects it not")
+                missing = sorted(users - set(selected))
+                if missing:
+                    faults.append(f"{rel} is used by {missing} ({test.relative_to(TOP)}) but a change to it selects them not")
+        return seen, faults
+
+    def test_a_file_outside_every_package_a_daemon_test_includes_selects_that_test_in_this_tree(self):
+        # A merge gate dispatched on a branch whose only change was a file under
+        # tests/e2e/external-execution/support/ selected 0 daemon test binaries:
+        # those files are `#[path]` modules of daemon tests, belong to no package,
+        # and no map entry named them. Every `#[path]` module of a daemon test
+        # (top-level files, and the support modules a family's main.rs declares)
+        # that no package owns must select each test that uses it.
+        seen, faults = self.unowned_path_module_faults()
+        self.assertEqual(faults, [])
         self.assertGreater(seen, 25)
+
+    def test_a_family_support_module_missing_from_a_users_entry_is_a_fault(self):
+        # Planted: the restart test's coverage entry loses its signed_bundle path.
+        # The leased test still names it, so a change to it selects the family, but
+        # the shards would not run the restart test: that must be a fault.
+        real = classify_mod.load_e2e_coverage
+        dropped = "tests/e2e/external-execution/support/signed_bundle.rs"
+
+        def without_path(top):
+            coverage = real(top)
+            entry = coverage["external_adapter_restart_e2e"]
+            self.assertIn(dropped, entry["paths"])
+            entry["paths"] = [p for p in entry["paths"] if p != dropped]
+            return coverage
+
+        from unittest import mock
+
+        with mock.patch.object(classify_mod, "load_e2e_coverage", without_path):
+            _, faults = self.unowned_path_module_faults(only_family="external_adapter")
+        self.assertEqual(len(faults), 1, faults)
+        self.assertIn(dropped, faults[0])
+        self.assertIn("external_adapter_restart_e2e", faults[0])
 
     def test_a_package_owned_file_selects_what_it_did_before_the_unowned_rule_in_this_tree(self):
         # Only a file no Cargo package owns may start reading the map's `paths`;
