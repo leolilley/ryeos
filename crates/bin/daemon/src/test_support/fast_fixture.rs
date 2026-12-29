@@ -318,6 +318,9 @@ pub fn validate_profile_bundle_records(
     for bundle_name in &expected {
         let root = if bundle_name == "core" {
             state_path.join(AI_DIR).join("bundles/core")
+        } else if bundle_name == "node-profiles" {
+            // The fixture installs its own copy beside core, like a real node.
+            state_path.join(AI_DIR).join("bundles/node-profiles")
         } else if let Some((_, root)) = root_override.filter(|(name, _)| name == bundle_name) {
             root.to_path_buf()
         } else {
@@ -859,10 +862,15 @@ pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -
     // right after Core, so its record is registered with Core's.
     // The installed copy lives in the app root beside Core's, as `init`
     // installs it; an app root a real `init` already populated keeps its own.
-    let installed = state_path.join(AI_DIR).join("bundles").join("node-profiles");
+    let installed = state_path
+        .join(AI_DIR)
+        .join("bundles")
+        .join("node-profiles");
     if !installed.exists() {
         super::copy_dir_recursive(
-            &super::workspace_root().join("bundles").join("node-profiles"),
+            &super::workspace_root()
+                .join("bundles")
+                .join("node-profiles"),
             &installed,
         )
         .context("copy the node-profiles bundle into the app root")?;
