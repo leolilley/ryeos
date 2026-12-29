@@ -21,13 +21,15 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::handler_error::{HandlerError, HandlerResult};
+use crate::handler_error::HandlerError;
+use crate::handler_error::HandlerResult;
 use crate::read_envelope::{
     Coverage, CoverageState, Page, ReadEnvelope, SignerEntry, TotalBasis, authorization_digest,
     filter_digest, key_id, not_modified, revision_of, signers_table,
 };
 use crate::registry::ServiceDescriptor;
 use ryeos_app::handler_context::HandlerContext;
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node::capability_report::{ReportReadFailure, SignedNodeCapabilityReport};
@@ -579,10 +581,14 @@ fn holder_matches(kind: &UsableKind, holder: Option<&str>, found: &Found) -> boo
 
 fn refuse_unsupported_holder(kind: &UsableKind, holder: Option<&str>) -> HandlerResult<()> {
     if holder.is_some() && kind.decl.holder.is_none() {
-        return Err(HandlerError::BadRequest(format!(
-            "records_kind_has_no_holder: `{}` records have no holder to filter by",
-            kind.decl.record_kind
-        )));
+        return Err(typed_refusal(
+            "records_kind_has_no_holder",
+            400,
+            format!(
+                "records_kind_has_no_holder: `{}` records have no holder to filter by",
+                kind.decl.record_kind
+            ),
+        ));
     }
     Ok(())
 }
@@ -591,9 +597,13 @@ fn refuse_unsupported_holder(kind: &UsableKind, holder: Option<&str>) -> Handler
 /// capability that says so.
 fn require_unverified_authority(include_unverified: bool, holds_cap: bool) -> HandlerResult<()> {
     if include_unverified && !holds_cap {
-        return Err(HandlerError::Forbidden(format!(
-            "records_unverified_requires_capability: reading an unverified record needs {INCLUDE_UNVERIFIED_CAP}"
-        )));
+        return Err(typed_refusal(
+            "records_unverified_requires_capability",
+            403,
+            format!(
+                "records_unverified_requires_capability: reading an unverified record needs {INCLUDE_UNVERIFIED_CAP}"
+            ),
+        ));
     }
     Ok(())
 }
@@ -870,15 +880,19 @@ pub async fn list(
     ctx.require_verified()?;
     let limit = req.limit.unwrap_or(DEFAULT_LIST_LIMIT);
     if limit == 0 || limit > MAX_LIST_LIMIT {
-        return Err(HandlerError::BadRequest(format!(
-            "records_limit_out_of_range: limit must be between 1 and {MAX_LIST_LIMIT}"
-        )));
+        return Err(typed_refusal(
+            "records_limit_out_of_range",
+            400,
+            format!("records_limit_out_of_range: limit must be between 1 and {MAX_LIST_LIMIT}"),
+        ));
     }
     let offset = match req.cursor.as_deref() {
         None => 0,
         Some(cursor) => cursor.parse::<usize>().map_err(|_| {
-            HandlerError::BadRequest(
-                "records_cursor_invalid: the cursor is not one this service issued".to_owned(),
+            typed_refusal(
+                "records_cursor_invalid",
+                400,
+                "records_cursor_invalid: the cursor is not one this service issued",
             )
         })?,
     };
@@ -1340,7 +1354,8 @@ mod tests {
     fn the_unverified_body_needs_the_capability() {
         assert!(matches!(
             require_unverified_authority(true, false),
-            Err(HandlerError::Forbidden(_))
+            Err(HandlerError::Structured { status: 403, ref code, .. })
+                if code == "records_unverified_requires_capability"
         ));
         assert!(require_unverified_authority(true, true).is_ok());
         assert!(require_unverified_authority(false, false).is_ok());
@@ -1366,7 +1381,8 @@ mod tests {
         assert!(refuse_unsupported_holder(&kind, None).is_ok());
         assert!(matches!(
             refuse_unsupported_holder(&kind, Some("fp:abc")),
-            Err(HandlerError::BadRequest(_))
+            Err(HandlerError::Structured { status: 400, ref code, .. })
+                if code == "records_kind_has_no_holder"
         ));
     }
 
