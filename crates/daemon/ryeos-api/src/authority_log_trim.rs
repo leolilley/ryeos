@@ -26,6 +26,7 @@ pub(crate) fn trim_authority_log(state: &AppState, now: u64, result: &mut GcResu
     let held = state.controller_lifetime.as_ref();
     let node_key = state.identity.signing_key();
     let report = ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: None,
         app_root,
         held,
         node_key,

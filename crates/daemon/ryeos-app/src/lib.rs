@@ -94,6 +94,7 @@ pub mod node_requirement_admission;
 pub mod object_contracts;
 pub mod offline_native;
 pub mod operator_authority;
+pub mod owned_operation;
 pub mod owner_resolvers;
 pub mod persistent_session;
 pub mod persistent_session_admission;

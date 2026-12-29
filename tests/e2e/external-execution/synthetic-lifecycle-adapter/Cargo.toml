@@ -28,7 +28,7 @@ toml = { workspace = true }
 serde_yaml = { workspace = true }
 ryeos-app = { workspace = true, features = ["test-support"] }
 ryeos-node-runtime = { workspace = true, features = ["test-support"] }
-ryeos-api = { workspace = true }
+ryeos-api = { workspace = true, features = ["test-support"] }
 ryeos-bundle = { workspace = true }
 ryeos-engine = { workspace = true, features = ["test-support"] }
 ryeos-executor = { workspace = true, features = ["test-support"] }

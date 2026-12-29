@@ -266,7 +266,11 @@ pub fn stage_current_guest_owner_runtime_product(
     private_parent: &lillux::PinnedDirectory,
     child_name: &OsStr,
 ) -> Result<StagedGuestOwnerRuntimeProduct> {
-    ryeos_app::operator_authority::require_admitted_operator(state, context)?;
+    ryeos_app::owned_operation::owner_authority(
+        state,
+        &context.fingerprint,
+        ryeos_app::owned_operation::OwnedOperation::ProductOwner,
+    )?;
     private_parent.require_owner_private_directory()?;
     ensure!(
         (1..=MAX_OWNER_SNAPSHOT_UPLOAD_BYTES).contains(&maximum_bytes),

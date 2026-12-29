@@ -73,6 +73,7 @@ pub mod genesis;
 mod policy_conflict;
 mod policy_profile_identity;
 mod profile_defaults;
+mod registration_repoint;
 mod rollback;
 pub(crate) mod root_judgement;
 mod second_holder_off_volume;
@@ -338,6 +339,11 @@ pub struct InitReport {
     /// grant lacks some. `applied` says whether this run added them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_holder_scope_additions: Option<first_holder_top_up::ScopeAdditions>,
+    /// Registrations of bundles installed after the node was set up that this
+    /// run moved from the superseded control directory to `.ryeos`, or, on a run that
+    /// stops at the first holder's list, would move.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub registrations_re_pointed: Vec<registration_repoint::RegistrationRepoint>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<String>,
 }
@@ -1887,6 +1893,35 @@ fn run_init_under_lock_on_storage(
     // read is carried into a completion that is judged afresh.
     let previous_offline_limits =
         sealed_limits(read_sealed_completion_judged(&opts.app_root, None, true)?)?;
+    // Registrations of bundles installed after genesis that still name the
+    // superseded control directory, every one checked before anything is written. The
+    // completion's pinned digests are read here, before the removal below
+    // takes the completion.
+    // A run that selects a profile removes every installed bundle outside
+    // its plan below, so there is nothing of those to re-point.
+    let repoints = if selected_node_profile.is_some() {
+        Vec::new()
+    } else {
+        registration_repoint::plan(
+            &opts.app_root,
+            &node_key.public_key(),
+            &node_fp,
+            &plan.install_order,
+            read_sealed_completion_judged(&opts.app_root, None, true)?
+                .map(|sealed| sealed.document.body.registration_digests)
+                .as_ref(),
+        )?
+    };
+    // A run that is not ending on the first holder's top-up list moves the
+    // registrations now: the first holder's roles are read through every
+    // registration, so one that still names the superseded directory would
+    // leave them unreadable for the judging below.
+    if first_holder_scope_additions
+        .as_ref()
+        .is_none_or(|additions| additions.applied)
+    {
+        registration_repoint::apply(&opts.app_root, &node_key, &repoints)?;
+    }
     // A run that ends on the first holder's top-up list changes nothing.
     let list_only_report = |additions: Option<first_holder_top_up::ScopeAdditions>,
                             needed_by_run: Option<String>|
@@ -1924,6 +1959,7 @@ fn run_init_under_lock_on_storage(
                 shown.needed_by_run = needed_by_run;
                 shown
             }),
+            registrations_re_pointed: repoints.clone(),
             next_steps: Vec::new(),
         })
     };
@@ -2607,6 +2643,7 @@ fn run_init_under_lock_on_storage(
         capacity_amendment,
         invalidated_bindings,
         first_holder_scope_additions,
+        registrations_re_pointed: repoints,
         next_steps,
     })
 }

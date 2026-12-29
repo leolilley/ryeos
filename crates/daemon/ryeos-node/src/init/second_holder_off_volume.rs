@@ -57,6 +57,7 @@ pub(super) fn read_report(opts: &InitOptions) -> Result<(Ed25519SigningKey, Init
         capacity_amendment: None,
         invalidated_bindings: Vec::new(),
         first_holder_scope_additions: None,
+        registrations_re_pointed: Vec::new(),
         next_steps: vec![
             "this run changed only the first holder's own grant: installing bundles or \
              changing the profile needs this node's operator key; run init with \
