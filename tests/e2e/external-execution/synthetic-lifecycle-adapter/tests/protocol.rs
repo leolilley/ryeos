@@ -2223,6 +2223,7 @@ fn dispatch_pinned_public_worker(
                         ref_bindings,
                         product_selections,
                         acting_principal: &context.principal_fingerprint,
+                        run_owner: None,
                         project_path: &effective_project,
                         provenance,
                         lifecycle_authority:
@@ -5122,6 +5123,7 @@ async fn run_production_tls_candidate(
                             ref_bindings: BTreeMap::new(),
                             product_selections: Vec::new(),
                             acting_principal: &context.principal_fingerprint,
+                            run_owner: None,
                             project_path: &dispatch_project,
                             provenance,
                             lifecycle_authority:
