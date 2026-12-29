@@ -1222,8 +1222,9 @@ async fn wait_for_activation(state: &ryeos_app::state::AppState, job_id: &str) -
         }
         assert!(
             Instant::now() < deadline,
-            "managed activation did not settle; phase={}",
-            job.phase
+            "managed activation did not settle; phase={} last_error={:?}",
+            job.phase,
+            job.last_error
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
