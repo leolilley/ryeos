@@ -64,6 +64,12 @@ pub(super) fn admit_import_root(
             && policy.limits.max_total_bytes >= MAXIMUM_BYTES,
         "fixture import limits cannot admit the payload"
     );
+    // A node whose content tier is narrower than the import limits refuses an
+    // import limit above it, so the fixture holds the limit to the tier.
+    policy.limits.max_entries = policy
+        .limits
+        .max_entries
+        .min(policy.content_tier.max_entries);
     policy.roots.insert(
         IMPORT_ROOT.into(),
         ExternalContentImportRoot {
