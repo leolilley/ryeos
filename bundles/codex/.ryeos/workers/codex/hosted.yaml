@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-18T19:01:37Z:4a2b05305c43281d23b166b6b447f2ce2fb3e8fafb1da5a6828defa4b45f31d8:ed25519.MeAeEq4ssNNNTOXAKh0ZyP72olAyTPwhUtSXWCUF7xIcGyhxyr855Kd/p2DAIA1vmmbywKFVp36eSLwbmQCxAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:8475b539e37c3b169575b727d70bbefe1a715b1996d5a68a83e47305b9066636:ed25519.otZQy7AT2mFFow6O6HfEgSfMpFghETz9YeQMFlDINVMbRUcuziMF7FT1mHTnNzOK3ywsts1ERPMpQ/RnSV13Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.4"
+workload_profile: "worker:codex/portable"
 executor_id: "@subprocess"
 description: "Codex App Server profile for one RyeOS session-bound worker execution."
 execution_protocol: protocol:ryeos/core/structured_session

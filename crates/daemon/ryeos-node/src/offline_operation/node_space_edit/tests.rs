@@ -43,3 +43,26 @@ fn a_file_whose_first_line_is_not_an_edit_line_does_not_split() {
     let node_signed = lillux::signature::sign_content(BODY, &key, "#", None);
     assert!(line::split(&node_signed).is_none());
 }
+
+#[test]
+fn a_sealing_edit_line_carries_its_own_mark_and_its_signature_covers_the_seal() {
+    let key = lillux::crypto::generate_signing_key();
+    let text = line::sign_with(BODY, &key, "7-abc", "2026-12-22T00:00:00Z", true);
+    assert!(text.starts_with("# ryeos:edit-signed-seal:2026-12-22T00:00:00Z:7-abc:"));
+    let (parsed, body) = line::split(&text).unwrap();
+    assert!(parsed.seal);
+    parsed.verify(body, &key.public_key()).unwrap();
+
+    // The ask cannot be taken off a sealing line, nor put on a plain one.
+    let mut unsealed = parsed.clone();
+    unsealed.seal = false;
+    assert!(unsealed.verify(body, &key.public_key()).is_err());
+    let plain = line::sign(BODY, &key, "7-abc", "2026-12-22T00:00:00Z");
+    let (mut sealed, body) = line::split(&plain).unwrap();
+    assert!(!sealed.seal);
+    sealed.seal = true;
+    assert!(sealed.verify(body, &key.public_key()).is_err());
+    let relabelled = plain.replacen(line::EDIT_MARK, line::SEALING_EDIT_MARK, 1);
+    let (relabelled, body) = line::split(&relabelled).unwrap();
+    assert!(relabelled.verify(body, &key.public_key()).is_err());
+}

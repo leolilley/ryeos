@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-18T19:01:37Z:85328074c274680980cd49d836874cb12361fad6cc8d32153c7a06a7d9f798e7:ed25519.McO5B+9Klee+fQH4KYU03CQSJcGa7baLIK6BG01zOS3uwKu17EleGGAUgkXrPdEl9rwFJ5WNkuWXG2B/V46RDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:287e087bcce412e0766790f3f91ef7faa6bfd7fce232bd25fb26873fc7d03000:ed25519.7JuARIB5d3kHyOuG/PEh8qn95sGbjsf3eFrv2KbI4TkqF/wZBAKfOhmBPYcL5eKo6EewTL0cQd+Z3hnCGRywDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.3"
+workload_profile: "worker:codex/portable"
 executor_id: "@subprocess"
 description: "Codex authoring profile; select through config:codex/environments/authoring."
 execution_protocol: protocol:ryeos/core/structured_session

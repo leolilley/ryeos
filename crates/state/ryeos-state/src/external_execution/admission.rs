@@ -1765,6 +1765,7 @@ pub mod test_support {
         let artifact = plan_bound_artifact_identity(&json!({}))?;
         let executable_blob_hash = "6".repeat(64);
         let capsule = AdmittedPersistentSessionCapsule {
+            workload_profile_id: None,
             schema: PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION,
             kind: PERSISTENT_SESSION_CAPSULE_KIND.into(),
             external_candidate: Some(program),
@@ -3515,6 +3516,7 @@ mod tests {
         }}}});
         let artifact = test_support::plan_bound_artifact_identity(&json!({})).unwrap();
         let capsule = AdmittedPersistentSessionCapsule {
+            workload_profile_id: None,
             schema: PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION,
             kind: PERSISTENT_SESSION_CAPSULE_KIND.into(),
             external_candidate: Some(

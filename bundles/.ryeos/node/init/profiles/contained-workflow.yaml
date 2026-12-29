@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T03:08:20Z:fb2932504181579b5c0807f5028f147d23c9dd06e85d1787cc45837a289cde4c:ed25519.qiYziQqaCP46oW4y0rYyl+Y5SQ3O4UB9CO3wsDzxs1VtkN5GmMv8E2mzuye+BnEgl8jv+CcigkXbcaKabjgvAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T17:34:43Z:50a7d51d6c345b7b8909c9765ae0cdc6f98e3b84865e093039d531790fb9a033:ed25519.WMnsX3aUVGi0lJi8RysI9nBYCdEWOvEr15SPsBueMZVmA5C4TGTr8f1+c5NBzmXnfvidVK2jBN0YcwU9A7qTBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -407,7 +407,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 12
+      version: 13
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -434,6 +434,9 @@ policies:
             implementation: linux-lillux
           proc_filesystem: pid_namespace_nested
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: record_and_run
       # Inits trusted to exit when their only child exits. When the node's
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves

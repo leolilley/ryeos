@@ -168,6 +168,12 @@ impl GuestFlow {
         self
     }
 
+    /// The manifest hash of the staged verifier tree: a small exact tree
+    /// a daemon test can import and bind as a consumer's own content.
+    pub fn verifier_manifest_hash(&self) -> &str {
+        &self.verifier_hash
+    }
+
     /// Hand the staged trees to the node account, which reads them in the
     /// real-isolation mode.
     pub fn hand_over_staged(&self) -> Result<()> {
@@ -365,6 +371,7 @@ impl GuestFlow {
         &self,
         harness: &DaemonHarness,
         qualified: &QualifiedGuest,
+        relationship: &str,
     ) -> Result<(
         String,
         ryeos_state::external_content::products::qualification::ProductQualificationEvidence,
@@ -374,19 +381,10 @@ impl GuestFlow {
             "the recipe names no product-slot consumer: build the flow with_slot_consumer"
         );
         let witness = serde_json::Value::String(qualified.witness_hash.clone());
-        let launched = public_qualification::launch_verifier(
-            harness,
-            &witness,
-            runtime_qualification::GUEST_RUNTIME_SLOT_RELATIONSHIP,
-        )
-        .await?;
-        public_qualification::publish_qualification(
-            harness,
-            &witness,
-            runtime_qualification::GUEST_RUNTIME_SLOT_RELATIONSHIP,
-            &launched,
-        )
-        .await
+        let launched =
+            public_qualification::launch_verifier(harness, &witness, relationship).await?;
+        public_qualification::publish_qualification(harness, &witness, relationship, &launched)
+            .await
     }
 }
 

@@ -150,6 +150,14 @@ struct Holdings {
     revoked: BTreeSet<String>,
     /// Node-space roles the acts write, by name; none: removed or unreadable.
     written_roles: BTreeMap<String, Option<Role>>,
+    /// Roles the acts write whose file on disk is not the one the log's head
+    /// records, by name less its extension: the disk already holds the edit
+    /// (a stopped node's sign-edit and start), so what the role gave before
+    /// is not on disk to read.
+    unrecorded_roles: BTreeSet<String>,
+    /// Why a written role's file or its record did not read: whether the
+    /// disk holds the edit is not known.
+    role_record_failures: Vec<String>,
 }
 
 /// What the acts change that the check reads.
@@ -216,6 +224,8 @@ fn read_holdings(auth_dir: &Path, node: &NodeIdentity) -> Result<Holdings, ActRe
         unreadable,
         revoked: BTreeSet::new(),
         written_roles: BTreeMap::new(),
+        unrecorded_roles: BTreeSet::new(),
+        role_record_failures: Vec::new(),
     })
 }
 
@@ -250,6 +260,16 @@ impl Holdings {
                     }
                 }
                 Touch::Role(name) => {
+                    match on_disk_as_recorded(app_root, node, &write.target) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            if let Some(stem) = Path::new(&name).file_stem() {
+                                self.unrecorded_roles
+                                    .insert(stem.to_string_lossy().into_owned());
+                            }
+                        }
+                        Err(cause) => self.role_record_failures.push(cause),
+                    }
                     let role = bytes.and_then(|bytes| role_from_bytes(&name, bytes));
                     self.written_roles.insert(name, role);
                 }
@@ -316,6 +336,23 @@ impl Holdings {
         standing
     }
 
+    /// The live grants that name any of `roles`.
+    fn naming(&self, roles: &BTreeSet<String>, now: u64) -> Vec<String> {
+        if roles.is_empty() {
+            return Vec::new();
+        }
+        self.grants
+            .iter()
+            .filter_map(|(name, grant)| {
+                let grant = grant.as_ref()?;
+                (!self.revoked.contains(&grant.source_file_hash)
+                    && live(grant, now)
+                    && grant.content.roles.iter().any(|role| roles.contains(role)))
+                .then(|| name.clone())
+            })
+            .collect()
+    }
+
     /// Role `name` as the acts leave it: a node-space role file they write
     /// is read from its bytes (one that does not parse holds nothing), any
     /// other from the node.
@@ -373,7 +410,22 @@ fn outcomes(
     Power::ALL
         .into_iter()
         .filter_map(|power| {
-            let had = before.holders(power, capabilities, now, read_role);
+            let mut had = before.holders(power, capabilities, now, read_role);
+            // A role the acts write is read before them as it is on disk. Where
+            // that is not the file the log records, it is the edit itself, and
+            // what the role gave is not known. A live grant naming it is
+            // counted as a holder before, so an edit cannot take a power from
+            // the last grants that held it through the edited role unseen. The
+            // log keeps a role's digest and not its text, so this counts such
+            // a grant for every power, also one the role never gave: an edit
+            // may be refused, or record as sealed, a power that was already
+            // without a holder. A live node's role file is the recorded one,
+            // so its before is read and none of this applies.
+            for name in before.naming(&after.unrecorded_roles, now) {
+                if !had.holders.contains(&name) {
+                    had.holders.push(name);
+                }
+            }
             if had.holders.is_empty() {
                 return None;
             }
@@ -418,6 +470,31 @@ fn touches_authority(app_root: &Path, auth_dir: &Path, writes: &[&FileWrite]) ->
             }
             Some(Touch::Revocation(_) | Touch::Role(_)) => true,
         })
+}
+
+/// Whether the role file at `target` (relative to `app_root`) is on disk as
+/// the log's head records it: both absent, or the same digest. A file or a
+/// record that does not read is an error, not a difference.
+fn on_disk_as_recorded(
+    app_root: &Path,
+    node: &NodeIdentity,
+    target: &Path,
+) -> Result<bool, String> {
+    use ryeos_engine::role_source::NodeRoleRecord as _;
+    let full = app_root.join(target);
+    let disk = match std::fs::read(&full) {
+        Ok(bytes) => Some(lillux::sha256_hex(&bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("{}: {error}", full.display())),
+    };
+    let record = crate::authority_log::node_roles::LoggedNodeRoles::new(
+        app_root,
+        node.verifying_key().clone(),
+    );
+    let recorded = record
+        .recorded(&full)
+        .map_err(|error| format!("the log's record of {}: {error:?}", target.display()))?;
+    Ok(recorded == disk)
 }
 
 /// Whether the acts only add: they write no role and no revocation, and
@@ -507,6 +584,11 @@ pub(super) fn judge(
     }
     let mut after = read_holdings(auth_dir, node)?;
     after.apply(app_root, auth_dir, node, writes);
+    if let Some(cause) = after.role_record_failures.first() {
+        return Err(unavailable(format!(
+            "a role file the act writes, or its record in the authority log, did not read: {cause}"
+        )));
+    }
     if only_adds(&before, &after, app_root, auth_dir, writes, now) {
         // Each grant the acts write keeps all it gave, so no power can go;
         // the registry and the service items need not read for that.
