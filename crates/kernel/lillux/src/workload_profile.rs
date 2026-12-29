@@ -47,13 +47,43 @@ impl std::fmt::Display for StackRefusal {
 /// in the sandbox child, after its namespaces exist and before the exec. A
 /// process under no such profile asks for nothing.
 pub fn request_workload_stack() -> Result<(), String> {
-    let Ok(label) = std::fs::read_to_string(CURRENT_LABEL) else {
+    request_stack_through(
+        || std::fs::read_to_string(CURRENT_LABEL),
+        |request| std::fs::write(EXEC_LABEL, request.as_bytes()),
+    )
+}
+
+/// The label read, or a refusal. Only the kernel's own "no security module
+/// serves this file" answers (`EINVAL`, `ENOENT`) mean there is no profile;
+/// any other read error leaves the label unknown, and a workload is not
+/// started with a grant it might hold.
+fn label_or_refusal(
+    read: impl FnOnce() -> std::io::Result<String>,
+) -> Result<Option<String>, String> {
+    match read() {
+        Ok(label) => Ok(Some(label)),
+        Err(cause)
+            if cause.kind() == std::io::ErrorKind::NotFound || cause.raw_os_error() == Some(22) =>
+        {
+            Ok(None)
+        }
+        Err(cause) => Err(format!(
+            "the sandbox could not read its own AppArmor label ({cause}), so it cannot tell whether the daemon's profile grant must be stacked away; the launch is refused"
+        )),
+    }
+}
+
+fn request_stack_through(
+    read: impl FnOnce() -> std::io::Result<String>,
+    write: impl FnOnce(&str) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let Some(label) = label_or_refusal(read)? else {
         return Ok(());
     };
     let Some(request) = stack_request(&label) else {
         return Ok(());
     };
-    std::fs::write(EXEC_LABEL, request.as_bytes()).map_err(|cause| {
+    write(&request).map_err(|cause| {
         StackRefusal {
             profile: request.trim_start_matches("stack ").to_owned(),
             cause,
@@ -64,7 +94,47 @@ pub fn request_workload_stack() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::stack_request;
+    use super::{request_stack_through, stack_request};
+
+    fn io(code: i32) -> std::io::Error {
+        std::io::Error::from_raw_os_error(code)
+    }
+
+    #[test]
+    fn a_label_that_cannot_be_read_refuses_the_launch() {
+        for code in [13, 5, 24] {
+            let error = request_stack_through(|| Err(io(code)), |_| Ok(())).unwrap_err();
+            assert!(
+                error.contains("could not read its own AppArmor label"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_kernels_no_module_answers_mean_no_profile_and_nothing_is_written() {
+        for code in [22, 2] {
+            request_stack_through(
+                || Err(io(code)),
+                |_| panic!("no profile, so no stack request"),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_readable_daemon_label_writes_its_stack_request() {
+        let mut written = String::new();
+        request_stack_through(
+            || Ok("ryeos-userns-0c635093893acf83 (enforce)\n".to_owned()),
+            |request| {
+                written = request.to_owned();
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(written, "stack ryeos-userns-0c635093893acf83-sandboxed");
+    }
 
     #[test]
     fn a_daemon_profile_label_asks_for_its_sandboxed_stack() {

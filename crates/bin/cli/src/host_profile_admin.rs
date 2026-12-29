@@ -13,8 +13,10 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
-/// The first argument of the administrator step; no command line a person
-/// types reaches it.
+/// The first argument of the administrator step. Anyone can type it; it runs
+/// the same Lillux installer and checks host setup runs, and does nothing a
+/// non-administrator could not already do (the administrator requirement is
+/// checked before any profile is touched).
 pub const ADMIN_ARGUMENT: &str = "host-profile-admin";
 
 const INSTALL: &str = "install";
