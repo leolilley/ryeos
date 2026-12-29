@@ -18,6 +18,7 @@ use lillux::{PinnedDirectory, PinnedDirectoryLock};
 use serde::{Deserialize, Serialize};
 
 use crate::NodeConfig;
+use crate::launch_failure_slot::FailureSlot;
 
 const DESCRIPTION: &str = "host.json";
 const CONTROL: &str = "operator-intent";
@@ -845,7 +846,7 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
     let service = InstalledService::from_installation(installation, app_root)?;
     let started_at = lillux::time::iso8601_now();
     let _gate = service.gate()?;
-    service.clear_launch_failure()?;
+    let slot = service.open_failure_slot()?;
     let result = (|| {
         service.check_binding()?;
         let upgrade = service.upgrade_intent()?;
@@ -882,9 +883,14 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
     match result {
         Ok(never) => match never {},
         Err(error) => {
-            service
-                .record_launch_failure(&started_at, &format!("{error:#}"))
-                .context("record failed host-service launch")?;
+            // The exec may have dropped to the service account: record through
+            // the descriptor opened before the drop, with no path lookup or check.
+            slot.record(&launch_failure_document(
+                &service.binding_digest,
+                &started_at,
+                &format!("{error:#}"),
+            ))
+            .context("record failed host-service launch")?;
             Err(error)
         }
     }
@@ -909,7 +915,7 @@ pub fn exec_publisher_service(app_root: &Path) -> Result<std::convert::Infallibl
     let started_at = lillux::time::iso8601_now();
     let _gate = service.gate()?;
     service.check_binding()?;
-    clear_launch_failure_in(&publisher.directory)?;
+    let slot = FailureSlot::open(&publisher.directory, OsStr::new(LAUNCH_FAILURE))?;
     let result = (|| {
         service.check_binding()?;
         let declaration = service
@@ -950,68 +956,63 @@ pub fn exec_publisher_service(app_root: &Path) -> Result<std::convert::Infallibl
     match result {
         Ok(never) => match never {},
         Err(error) => {
-            service.check_binding()?;
-            record_launch_failure_in(
-                &publisher.directory,
+            // As the host service: the binding was checked before the drop, and
+            // the record goes through the descriptor opened then.
+            slot.record(&launch_failure_document(
                 &service.binding_digest,
                 &started_at,
                 &format!("{error:#}"),
-            )
+            ))
             .context("record failed publisher-service launch")?;
             Err(error)
         }
     }
 }
 
-fn clear_launch_failure_in(directory: &PinnedDirectory) -> Result<()> {
-    lillux::require_administrator()?;
-    if let Some(existing) = directory.open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)? {
-        existing.require_owner(0)?;
-        directory.remove_pinned_regular_if_same(&existing)?;
-    }
-    Ok(())
-}
-
-fn record_launch_failure_in(
-    directory: &PinnedDirectory,
+/// The failure document for one failed launch, its error cut to the bound.
+fn launch_failure_document(
     binding_digest: &str,
     started_at: &str,
     error: &str,
-) -> Result<()> {
-    lillux::require_administrator()?;
+) -> HostLaunchFailure {
     let mut end = error.len().min(MAX_HOST_LAUNCH_ERROR_BYTES);
     while !error.is_char_boundary(end) {
         end -= 1;
     }
-    let failure = HostLaunchFailure {
+    HostLaunchFailure {
         schema_version: HOST_LAUNCH_FAILURE_SCHEMA_VERSION,
         binding_digest: binding_digest.to_owned(),
         pid: std::process::id(),
         started_at: started_at.to_owned(),
         failed_at: lillux::time::iso8601_now(),
         error: error[..end].trim().to_owned(),
-    };
-    let existing = directory.open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)?;
-    if let Some(file) = &existing {
-        file.require_owner(0)?;
     }
-    directory.atomic_write_pinned_if_same(
-        OsStr::new(LAUNCH_FAILURE),
-        existing.as_ref(),
-        &serde_json::to_vec(&failure)?,
-        0o644,
-        crate::NODE_TEMP_PURPOSE,
-    )
 }
 
 fn read_launch_failure_in(
     directory: &PinnedDirectory,
     binding_digest: &str,
 ) -> Result<Option<HostLaunchFailure>> {
+    read_launch_failure_owned_by(directory, binding_digest, 0)
+}
+
+/// [`read_launch_failure_in`] for a record owned by `owner`: a launcher's record
+/// is always the administrator's (0), and tests that cannot be the administrator
+/// name their own account.
+fn read_launch_failure_owned_by(
+    directory: &PinnedDirectory,
+    binding_digest: &str,
+    owner: u32,
+) -> Result<Option<HostLaunchFailure>> {
     let Some(file) = directory.open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)? else {
         return Ok(None);
     };
-    file.require_owner(0)?;
+    file.require_owner(owner)?;
+    // An empty record is what a launch that has not failed leaves; anything else
+    // that does not parse below is an invalid record, never a pass.
+    if file.observation()?.size() == 0 {
+        return Ok(None);
+    }
     let failure: HostLaunchFailure = serde_json::from_slice(
         &file.read_stable_bounded(&file.observation()?, MAX_HOST_DOCUMENT_BYTES)?,
     )?;
@@ -1278,16 +1279,12 @@ impl InstalledService {
         Ok(())
     }
 
-    fn clear_launch_failure(&self) -> Result<()> {
+    /// Check the binding and open the launch-failure record emptied, while the
+    /// launcher is still the administrator (it refuses otherwise).
+    fn open_failure_slot(&self) -> Result<FailureSlot> {
         lillux::require_administrator()?;
         self.check_binding()?;
-        clear_launch_failure_in(&self.directory)
-    }
-
-    fn record_launch_failure(&self, started_at: &str, error: &str) -> Result<()> {
-        lillux::require_administrator()?;
-        self.check_binding()?;
-        record_launch_failure_in(&self.directory, &self.binding_digest, started_at, error)
+        FailureSlot::open(&self.directory, OsStr::new(LAUNCH_FAILURE))
     }
 
     pub fn launch_failure(&self) -> Result<Option<HostLaunchFailure>> {
@@ -1949,6 +1946,10 @@ fn require_launch_allowed(desired: DesiredState, upgrade: Option<&UpgradeIntent>
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "launch_failure_slot_tests.rs"]
+mod launch_failure_slot_tests;
 
 #[cfg(test)]
 mod tests {

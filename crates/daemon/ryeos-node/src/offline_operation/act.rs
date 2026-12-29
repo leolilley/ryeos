@@ -43,6 +43,7 @@ pub(super) fn apply_each(ctx: &HandlerContext<'_>, acts: Vec<Act>) -> Result<Vec
         .map(|policy| policy.retention());
     let scope = spec.scope();
     Applier {
+        authorized_keys_dir: Some(&keys_dir),
         app_root: ctx.app_root,
         held: ctx.state_lock,
         node_key: ctx.node.signing_key(),
@@ -90,6 +91,7 @@ pub(super) fn recover(
         .ok()
         .map(|policy| policy.retention());
     Applier {
+        authorized_keys_dir: None,
         app_root,
         held,
         node_key: node.signing_key(),
