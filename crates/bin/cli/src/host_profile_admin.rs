@@ -42,7 +42,14 @@ fn run(args: &[String]) -> Result<()> {
 /// After host setup's administrator run: load the profile for each service
 /// image the node's association holds.
 pub fn install_profiles(app_root: &std::path::Path) -> Result<()> {
-    step(vec![
+    install_profiles_through(app_root, step)
+}
+
+fn install_profiles_through(
+    app_root: &std::path::Path,
+    run: impl FnOnce(Vec<OsString>) -> Result<()>,
+) -> Result<()> {
+    run(vec![
         INSTALL.into(),
         "--app-root".into(),
         app_root.as_os_str().to_owned(),
@@ -57,7 +64,11 @@ pub fn install_profiles(app_root: &std::path::Path) -> Result<()> {
 /// After host retire's administrator run: take the profile line of each
 /// retired service out of the daemon profiles.
 pub fn settle_profiles() -> Result<()> {
-    step(vec![SETTLE.into()]).with_context(|| {
+    settle_profiles_through(step)
+}
+
+fn settle_profiles_through(run: impl FnOnce(Vec<OsString>) -> Result<()>) -> Result<()> {
+    run(vec![SETTLE.into()]).with_context(|| {
         "the host service is retired but its user namespace profile was not removed; run `ryeos \
          node host retire --confirm` again as the administrator to remove it"
     })
@@ -70,3 +81,7 @@ fn step(arguments: Vec<OsString>) -> Result<()> {
     lillux::run_as_administrator(&cli, &all)
         .with_context(|| format!("run the profile step through {}", cli.display()))
 }
+
+#[cfg(test)]
+#[path = "host_profile_admin_tests.rs"]
+mod tests;
