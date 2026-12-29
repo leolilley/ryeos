@@ -42,10 +42,15 @@ pub struct Holding {
     /// in its item; a direct capability of a grant carries no such field and
     /// the caller supplies `true` for it.
     pub pass_on: bool,
-    /// How many hops down a chain the capability may be passed on, as the
-    /// role entry says. Carried for the row that counts hops; this module
-    /// does not enforce it.
+    /// How many hops down a chain the capability may be passed on: the role
+    /// entry's cap, and for a holding that was itself passed on, the smallest
+    /// cap along its chain (a later link may only narrow). `None` is no cap.
     pub max_hops: Option<u64>,
+    /// How many links lie between this holding and the grant that stands on
+    /// its own: 0 for a role entry or direct capability, 1 for what one
+    /// identity passed on, 2 for what that holder passed on in turn. A
+    /// holding may be passed on only while `hops` is below `max_hops`.
+    pub hops: u64,
 }
 
 /// A grant that gives holdings to `holder` and says how it was issued.
@@ -75,6 +80,13 @@ pub enum IssuerRefusal {
         link: PrincipalId,
         capability: String,
     },
+    /// The chain is longer than the capability's entry lets it be passed on:
+    /// the link that would pass it on, the capability and the cap that bit.
+    HopCap {
+        link: PrincipalId,
+        capability: String,
+        cap: u64,
+    },
     /// The issuer's grants could not be read.
     Store(String),
 }
@@ -86,6 +98,7 @@ impl IssuerRefusal {
             Self::Missing { .. } => "issuer_missing",
             Self::Cycle { .. } => "issuer_cycle",
             Self::NotHolding { .. } => "issuer_not_holding",
+            Self::HopCap { .. } => "pass_on_hop_cap_exceeded",
             Self::Store(_) => "issuer_unreadable",
         }
     }
@@ -127,6 +140,17 @@ fn resources_cover(issuer: &Option<Vec<String>>, passed: &Option<Vec<String>>) -
 /// its pattern reaches the passed pattern, its scope and resources cover, and
 /// every condition it carries is also on the passed-on holding.
 fn entry_covers(issuer_identity: &PrincipalId, issuer: &Holding, passed: &Holding) -> bool {
+    covers_but_for_hops(issuer_identity, issuer, passed) && hops_allow(issuer)
+}
+
+/// Whether the entry's own chain still has a hop left to pass it on.
+fn hops_allow(issuer: &Holding) -> bool {
+    issuer.max_hops.is_none_or(|cap| issuer.hops < cap)
+}
+
+/// [`entry_covers`] with the hop cap left out, so a refusal can say whether
+/// the cap is what refused.
+fn covers_but_for_hops(issuer_identity: &PrincipalId, issuer: &Holding, passed: &Holding) -> bool {
     cap_matches(&issuer.capability, &passed.capability)
         && issuer.pass_on
         && scope_covers(&issuer.scope, issuer_identity, &passed.scope)
@@ -180,6 +204,68 @@ pub fn issuer_holds(
     })
 }
 
+/// The holding `passed` as it stands once the issuer's entry that covers it
+/// has passed it on: one hop further down the chain, capped by the smallest
+/// cap along it.
+fn stamped(
+    issuer_identity: &PrincipalId,
+    issuer_holdings: &[Holding],
+    passed: &Holding,
+) -> Holding {
+    let mut held = passed.clone();
+    let entry = issuer_holdings
+        .iter()
+        .filter(|entry| {
+            cap_matches(&entry.capability, &passed.capability)
+                && entry_covers(issuer_identity, entry, passed)
+        })
+        // The most generous covering entry: the fewest hops used, then the
+        // widest cap, so the holding keeps the best standing the chain gives.
+        .min_by_key(|entry| {
+            (
+                entry.hops,
+                std::cmp::Reverse(entry.max_hops.unwrap_or(u64::MAX)),
+            )
+        });
+    if let Some(entry) = entry {
+        held.hops = entry.hops + 1;
+        held.max_hops = match (entry.max_hops, passed.max_hops) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+    held
+}
+
+/// The hop cap that refused `passed` when the issuer's entries would cover it
+/// but for the cap: the capability and the cap that bit.
+fn hop_cap_bite(
+    issuer_identity: &PrincipalId,
+    issuer_holdings: &[Holding],
+    passed: &Holding,
+) -> Option<(String, u64)> {
+    if issuer_holds(issuer_identity, issuer_holdings, passed) {
+        return None;
+    }
+    issuer_holdings
+        .iter()
+        .filter(|entry| {
+            cap_matches(&entry.capability, &passed.capability)
+                && covers_but_for_hops(issuer_identity, entry, passed)
+                && !hops_allow(entry)
+        })
+        .find_map(|entry| Some((entry.capability.clone(), entry.max_hops?)))
+}
+
+/// Whether two holdings are the same grant of the same capability, whatever
+/// their place on a chain.
+pub fn same_holding(a: &Holding, b: &Holding) -> bool {
+    a.capability == b.capability
+        && a.scope == b.scope
+        && a.resources == b.resources
+        && a.conditions == b.conditions
+}
+
 /// The conditions a grant passing `name` on at scope any must carry so the
 /// issuer, holding `issuer_holdings`, covers it: every condition of the
 /// issuer's most specific matching entries that may be passed on. Passing a
@@ -211,6 +297,42 @@ pub fn conditions_passed_on(issuer_holdings: &[Holding], name: &str) -> Vec<Cond
     carried
 }
 
+/// A capability the issuer may not pass on, and whether a hop cap is why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassOnRefused {
+    pub name: String,
+    /// The smallest cap along the issuer's chain that already used up its
+    /// hops, when that is what refused.
+    pub hop_cap: Option<u64>,
+}
+
+impl PassOnRefused {
+    /// The refusal's stable code.
+    pub fn code(&self) -> &'static str {
+        if self.hop_cap.is_some() {
+            "pass_on_hop_cap_exceeded"
+        } else {
+            "issuer_not_holding"
+        }
+    }
+
+    /// What the refusal says of the capability and the issuer.
+    pub fn message(&self, issuer: &dyn std::fmt::Display) -> String {
+        match self.hop_cap {
+            Some(cap) => format!(
+                "{} cannot be passed on: it reached the {cap}-hop cap its role sets on \
+                 passing it on; {issuer} holds it at that depth",
+                self.name
+            ),
+            None => format!(
+                "{} cannot be passed on: {issuer} does not hold it now at scope any, or \
+                 may not pass it on",
+                self.name
+            ),
+        }
+    }
+}
+
 /// The pass-on bound of a grant that passes each of `names` on at scope any,
 /// with no narrowing: the conditions it must carry (every condition
 /// [`conditions_passed_on`] collects for any of them), or the first name the
@@ -221,7 +343,7 @@ pub fn pass_on_bound(
     issuer: &PrincipalId,
     issuer_holdings: &[Holding],
     names: &[String],
-) -> Result<Vec<Condition>, String> {
+) -> Result<Vec<Condition>, PassOnRefused> {
     let mut carried: Vec<Condition> = Vec::new();
     for name in names {
         for condition in conditions_passed_on(issuer_holdings, name) {
@@ -238,9 +360,13 @@ pub fn pass_on_bound(
             conditions: carried.clone(),
             pass_on: true,
             max_hops: None,
+            hops: 0,
         };
         if !issuer_holds(issuer, issuer_holdings, &passed) {
-            return Err(name.clone());
+            return Err(PassOnRefused {
+                name: name.clone(),
+                hop_cap: hop_cap_bite(issuer, issuer_holdings, &passed).map(|(_, cap)| cap),
+            });
         }
     }
     Ok(carried)
@@ -298,7 +424,7 @@ pub fn judge_grant(
     // A holding the holder holds live through any grant read here is live.
     let dead = dead
         .into_iter()
-        .filter(|(lost, _)| !live.contains(lost))
+        .filter(|(lost, _)| !live.iter().any(|held| same_holding(held, lost)))
         .collect();
     Ok((live, dead))
 }
@@ -362,7 +488,18 @@ fn walk(
         let (_, issuer_holdings, issuer_dead) = &issuer_cache[index];
         for holding in grant.holdings {
             if issuer_holds(&issuer, issuer_holdings, &holding) {
-                live.push(holding);
+                live.push(stamped(&issuer, issuer_holdings, &holding));
+                continue;
+            }
+            if let Some((capability, cap)) = hop_cap_bite(&issuer, issuer_holdings, &holding) {
+                dead.push((
+                    holding,
+                    IssuerRefusal::HopCap {
+                        link: issuer.clone(),
+                        capability,
+                        cap,
+                    },
+                ));
                 continue;
             }
             // The issuer would hold it but for a link further up that broke:
@@ -382,7 +519,7 @@ fn walk(
     for grant in own {
         for holding in grant.holdings {
             if issuer_holds(identity, &held, &holding) {
-                live.push(holding);
+                live.push(stamped(identity, &held, &holding));
                 continue;
             }
             let upstream = dead
@@ -408,7 +545,14 @@ impl IssuerRefusal {
         let (cause, link) = match self {
             Self::Missing { issuer } => (IssuerBreak::Missing, Some(issuer.to_string())),
             Self::Cycle { issuer } => (IssuerBreak::Cycle, Some(issuer.to_string())),
-            Self::NotHolding { link, .. } => (IssuerBreak::NotHolding, Some(link.to_string())),
+            Self::NotHolding { link, .. } | Self::HopCap { link, .. } => {
+                let cause = if matches!(self, Self::HopCap { .. }) {
+                    IssuerBreak::HopCap
+                } else {
+                    IssuerBreak::NotHolding
+                };
+                (cause, Some(link.to_string()))
+            }
             Self::Store(_) => return None,
         };
         Some(Judged::IssuerBroken {

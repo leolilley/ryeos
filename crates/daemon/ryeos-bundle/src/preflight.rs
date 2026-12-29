@@ -2519,6 +2519,27 @@ description: "fixed parser handler for preflight tests"
         assert!(report.is_clean());
     }
 
+    #[test]
+    fn preflight_refuses_a_bundle_with_no_kinds_that_carries_node_roles() {
+        let layout = BundleLayout::new("kindless-roles");
+        layout.write_signed_manifest(
+            "name: kindless-roles\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+        );
+        let roles = layout.ai_dir.join("node/roles");
+        fs::create_dir_all(&roles).unwrap();
+        fs::write(roles.join("front.yaml"), "name: front\n").unwrap();
+
+        let error = preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .expect_err("a bundle that declares no kinds cannot carry node roles");
+        let text = error.to_string();
+        assert!(text.contains("undeclared item namespace `node`"), "{text}");
+    }
+
     fn retired_publisher_layout(name: &str) -> (BundleLayout, String) {
         let layout = BundleLayout::new(name);
         layout.write_signed_manifest(&format!(

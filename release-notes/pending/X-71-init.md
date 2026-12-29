@@ -8,3 +8,5 @@ Operator steps:
 - As the first holder, run `ryeos init`, then `ryeos init --confirm-first-holder-scope-additions <digest>` with the digest it printed, then start the node.
 
 A repeated `ryeos init`, a bare one included, no longer re-signs the node's public identity document when the one on disk already verifies against the node's key: it keeps its name and its timestamps, so a run that only lists what it would do writes no signed file.
+
+A bundle you installed after the node was first set up, and that a `ryeos init` without `--node-profile` therefore keeps, has its registration moved from the old `.ai` directory to `.ryeos` by that init, signed again by the node's own key; only the registration's `path` changes. `ryeos init` checks every such registration before it writes any: one that is not signed by the node's key, whose bundle is not under `.ryeos`, or that differs from the one the node's last init completion recorded, stops the run naming the registration, with nothing written. A run that stops at the first holder's list prints the moves it would make under `registrations_re_pointed`.
