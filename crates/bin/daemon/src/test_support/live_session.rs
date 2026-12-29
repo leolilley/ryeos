@@ -319,13 +319,24 @@ fn shorten_gc_park(state_path: &Path, node: &Ed25519SigningKey) -> Result<()> {
     Ok(())
 }
 
-/// Plant the fixture: the worker bundle, the trusted-process-group opt-in
-/// and an active credential profile owned by the fixture operator. Call it
-/// from the `plant` closure of a harness start.
-pub fn plant(state_path: &Path, fixture: &FastFixture, gates: &Path) -> Result<()> {
+/// Plant the session lane any trusted worker's live session runs in: the
+/// workflow bundles, the trusted-process-group opt-in and the short GC park.
+/// A test that brings its own worker (a shipped worker item with a test
+/// double, say) calls this, plants its worker bundle and a credential
+/// profile with [`plant_credential_profile`], and drives the session with
+/// [`launch`] and [`command`]. Call it from the `plant` closure of
+/// [`DaemonHarness::start_fast_with`].
+pub fn plant_lane(state_path: &Path, fixture: &FastFixture) -> Result<()> {
     fast_fixture::register_workflow_bundles(state_path, fixture)?;
     opt_in_trusted_sessions(state_path, &fixture.node)?;
-    shorten_gc_park(state_path, &fixture.node)?;
+    shorten_gc_park(state_path, &fixture.node)
+}
+
+/// Plant the fixture: the session lane, the gated script worker's bundle and
+/// an active credential profile owned by the fixture operator. Call it from
+/// the `plant` closure of a harness start.
+pub fn plant(state_path: &Path, fixture: &FastFixture, gates: &Path) -> Result<()> {
+    plant_lane(state_path, fixture)?;
     let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE);
     let script = WORKER_SCRIPT
         .replace(
@@ -430,11 +441,29 @@ requires:
         fixture,
     )?;
     fast_fixture::register_fixture_bundle(state_path, BUNDLE, &bundle_root, fixture)?;
-    plant_credential_profile(state_path, &format!("fp:{}", fixture.user_fp()))
+    plant_credential_profile(
+        state_path,
+        fixture,
+        CREDENTIAL_PROFILE_ID,
+        BUNDLE,
+        &json!({"email":"fixture@example.test","type":"fixture"}),
+    )
 }
 
-fn plant_credential_profile(state_path: &Path, owner_principal: &str) -> Result<()> {
+/// Plant an active credential profile `profile_id`, owned by the fixture
+/// operator, whose private home is `home_id` (the worker's bundle) and whose
+/// enrolled account is `subject`, which the worker's credential contract
+/// reads.
+pub fn plant_credential_profile(
+    state_path: &Path,
+    fixture: &FastFixture,
+    profile_id: &str,
+    home_id: &str,
+    subject: &Value,
+) -> Result<()> {
     use ryeos_app::runtime_db::{CredentialActivation, NewCredentialProfile};
+    let owner_principal = format!("fp:{}", fixture.user_fp());
+    let owner_principal = owner_principal.as_str();
     let identity = ryeos_node_runtime::identity::NodeIdentity::load(
         &state_path
             .join(ryeos_engine::AI_DIR)
@@ -452,7 +481,7 @@ fn plant_credential_profile(state_path: &Path, owner_principal: &str) -> Result<
         ryeos_app::test_support::TestStateStore::open(state_path, signer, Arc::new(head_trust))?;
     ryeos_app::private_artifact_home::create(
         &state_path.join(ryeos_engine::AI_DIR).join("state"),
-        BUNDLE,
+        home_id,
         &BTreeMap::new(),
     )?;
     let owner_identity = ryeos_engine::trust::SuccessionGraph::default()
@@ -465,28 +494,22 @@ fn plant_credential_profile(state_path: &Path, owner_principal: &str) -> Result<
         .principal;
     store.create_credential_profile(NewCredentialProfile {
         activation: CredentialActivation::Ceremony,
-        profile_id: CREDENTIAL_PROFILE_ID,
+        profile_id,
         owner_principal,
         owner_identity: &owner_identity,
-        home_id: BUNDLE,
+        home_id,
     })?;
-    let lock_id = "credential-enrollment:live-session-fixture";
-    store.acquire_credential_profile(CREDENTIAL_PROFILE_ID, owner_principal, lock_id)?;
-    let login_id = "credential-login:live-session-fixture";
+    let lock_id = format!("credential-enrollment:{home_id}");
+    store.acquire_credential_profile(profile_id, owner_principal, &lock_id)?;
+    let login_id = format!("credential-login:{home_id}");
     let epoch = store.begin_credential_enrollment(
-        CREDENTIAL_PROFILE_ID,
-        lock_id,
-        login_id,
+        profile_id,
+        &lock_id,
+        &login_id,
         lillux::time::timestamp_millis() + 60_000,
     )?;
-    store.complete_credential_enrollment(
-        CREDENTIAL_PROFILE_ID,
-        lock_id,
-        login_id,
-        epoch,
-        &json!({"email":"fixture@example.test","type":"fixture"}),
-    )?;
-    store.release_credential_profile(CREDENTIAL_PROFILE_ID, lock_id)?;
+    store.complete_credential_enrollment(profile_id, &lock_id, &login_id, epoch, subject)?;
+    store.release_credential_profile(profile_id, &lock_id)?;
     Ok(())
 }
 
@@ -545,15 +568,47 @@ impl Gates {
 pub async fn start(daemon: &mut DaemonHarness, project: &Path, launch_id: &str) -> Result<String> {
     std::fs::create_dir_all(project.join(".ryeos"))?;
     std::fs::write(project.join("fixture.txt"), b"live session fixture\n")?;
+    let chain_root_id = launch(
+        daemon,
+        project,
+        launch_id,
+        EXECUTION_REF,
+        json!({}),
+        CREDENTIAL_PROFILE_ID,
+    )
+    .await?;
+    let mut last = None;
+    for _ in 0..300 {
+        let response = command(daemon, &chain_root_id, "start", "session.start", json!({})).await?;
+        if response.0 == reqwest::StatusCode::OK {
+            return Ok(chain_root_id);
+        }
+        last = Some(response);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    anyhow::bail!("the live session never accepted its start command: {last:?}")
+}
+
+/// Launch the session item `item_ref` on `project` under the credential
+/// profile `credential_profile_id`, and return its chain root id. The worker
+/// is not asked anything yet; the first command proves it is up.
+pub async fn launch(
+    daemon: &mut DaemonHarness,
+    project: &Path,
+    launch_id: &str,
+    item_ref: &str,
+    ref_bindings: Value,
+    credential_profile_id: &str,
+) -> Result<String> {
     let (status, launch) = daemon
         .post_json(
             "/execute/launch",
             json!({
                 "launch_id": launch_id,
-                "item_ref": EXECUTION_REF,
-                "ref_bindings": {},
+                "item_ref": item_ref,
+                "ref_bindings": ref_bindings,
                 "project_path": project.display().to_string(),
-                "parameters": {"credential_profile_id": CREDENTIAL_PROFILE_ID},
+                "parameters": {"credential_profile_id": credential_profile_id},
                 "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
                     ryeos_app::execution_policy::ExecutionResponse::Accepted,
                 ),
@@ -565,7 +620,7 @@ pub async fn start(daemon: &mut DaemonHarness, project: &Path, launch_id: &str) 
         reqwest::StatusCode::OK | reqwest::StatusCode::ACCEPTED
     ) {
         let stderr = daemon.drain_stderr_nonblocking().await;
-        anyhow::bail!("the live session did not launch: {status}: {launch}\n{stderr}");
+        anyhow::bail!("the session {item_ref} did not launch: {status}: {launch}\n{stderr}");
     }
     let chain_root_id = launch
         .get("thread_id")
@@ -576,16 +631,7 @@ pub async fn start(daemon: &mut DaemonHarness, project: &Path, launch_id: &str) 
         .and_then(Value::as_str)
         .with_context(|| format!("session launch returned no chain root: {launch}"))?
         .to_owned();
-    let mut last = None;
-    for _ in 0..300 {
-        let response = command(daemon, &chain_root_id, "start", "session.start", json!({})).await?;
-        if response.0 == reqwest::StatusCode::OK {
-            return Ok(chain_root_id);
-        }
-        last = Some(response);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    anyhow::bail!("the live session never accepted its start command: {last:?}")
+    Ok(chain_root_id)
 }
 
 /// One idempotent command through the session worker ledger.

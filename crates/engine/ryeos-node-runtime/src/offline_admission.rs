@@ -490,6 +490,7 @@ pub fn offline_pass_on_conditions(
             conditions: carried.clone(),
             pass_on: true,
             max_hops: None,
+            hops: 0,
         };
         if !issuer_holds(&issuer, &held, &passed) {
             let mut detail = format!(

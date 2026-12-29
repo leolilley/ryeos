@@ -471,6 +471,8 @@ pub(super) fn spawn_runtime(params: SpawnRuntimeParams<'_>) -> Result<SpawnedRun
         &selected_resources,
         "thread",
         thread_id,
+        // `spawn_runtime` is entered only inside `spawn_blocking`.
+        ryeos_app::execution_resources::CapacityWaitSite::Blocking,
     )
     .map_err(|error| settle_unattached_runtime_failure(state, thread_id, launch_owner, error))?;
     let resource_reservation = resource_scope

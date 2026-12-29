@@ -148,9 +148,10 @@ impl GuestRuntimeUploadBinding {
                 )?
             }
         };
-        let context = crate::operator_authority::admitted_operator_authority_for_principal(
+        let context = crate::owned_operation::owner_authority(
             &self.state,
             &product.owner_principal,
+            crate::owned_operation::OwnedOperation::ProductQualification,
         )?
         .handler_context();
         let maximum_bytes = contract.max_transfer_bytes.min(MAX_GUEST_SOURCE_BYTES);

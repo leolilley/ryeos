@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use lillux::PinnedRegularFile;
 use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
-use ryeos_engine::trust::{SignerContext, TrustStore};
+use ryeos_engine::trust::{SignerContext, SignerScope, TrustStore, TrustedSignerEntry};
 
 /// The record's place under an install prefix.
 pub const RECORD_RELATIVE: &str = "share/ryeos/binaries.yaml";
@@ -199,6 +199,24 @@ pub fn held_digest(file: &PinnedRegularFile) -> Result<String, RyeosdRefusal> {
     let observation = file.observation().map_err(unreadable)?;
     let digest = file.digest_stable_exact(&observation).map_err(unreadable)?;
     Ok(format!("{DIGEST_PREFIX}{digest}"))
+}
+
+/// The trust a check of a released record holds: the official publisher alone,
+/// the key compiled into this binary.
+pub fn official_trust() -> anyhow::Result<TrustStore> {
+    let key = crate::init::decode_official_publisher_pubkey()?;
+    TrustStore::from_signer_entries(&[TrustedSignerEntry {
+        fingerprint: crate::init::OFFICIAL_PUBLISHER_FP.to_owned(),
+        public_key: format!(
+            "ed25519:{}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.raw_bytes())
+        ),
+        label: "official publisher".to_owned(),
+        scope: SignerScope::everywhere(),
+        endorsements: None,
+        retired: None,
+    }])
+    .map_err(|error| anyhow::anyhow!("the official publisher's trust: {error:#}"))
 }
 
 /// Open the `ryeosd` beside the running binary (in `bin_dir`), hash the held

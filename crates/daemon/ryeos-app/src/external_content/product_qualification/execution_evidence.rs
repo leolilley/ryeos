@@ -179,7 +179,6 @@ pub(crate) fn authenticate_consumer_root(
     coordinate: &ryeos_external_execution_contract::restored_runtime_measurement::ConsumerRuntimeVerificationCoordinate,
     qualification_operation_id: &str,
 ) -> anyhow::Result<AuthenticatedConsumerRoot> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     authenticate_consumer_root_for_owner(
         state,
         authority,
@@ -281,8 +280,11 @@ fn authenticate_consumer_root_for_owner(
     let operator_fingerprint = owner_fingerprint
         .strip_prefix("fp:")
         .context("consumer operator principal is not canonical")?;
-    let operator_grant_digest =
-        crate::operator_authority::admitted_operator_authority_digest(state, operator_fingerprint)?;
+    let operator_grant_digest = crate::owned_operation::owner_grant_digest(
+        state,
+        operator_fingerprint,
+        crate::owned_operation::OwnedOperation::ProductQualification,
+    )?;
     let qualified = state
         .state_store
         .snapshot_qualification_operation(qualification_operation_id)?

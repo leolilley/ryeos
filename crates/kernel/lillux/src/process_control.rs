@@ -21,7 +21,13 @@ pub const CONTROLLER_MEMLOCK_CEILING_BYTES: u64 = 256 * 1024 * 1024;
 /// Descriptor soft ceiling for a node controller; the inherited hard limit
 /// still bounds it, and no host-wide maximum is raised.
 pub const CONTROLLER_NOFILE_SOFT_CEILING: u64 = 65_536;
+mod capacity_gate;
+mod capacity_queue;
+pub use capacity_gate::{CapacityAttempt, CapacityGate, CapacityGateError};
+pub use capacity_queue::{CapacityRefusal, CapacityWait, CapacityWaiter};
 mod host_capability;
+mod leaf_freed;
+pub use leaf_freed::subscribe_leaf_freed;
 
 /// Whether a numeric process group still has members.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,12 +291,12 @@ pub use oci_lifecycle::{
     OciPreparationProgress,
 };
 pub use scope::{
-    ControllerAccount, ProbeBarrier, ProcessHostLifetime, ProcessScope, ProcessScopeAllocation,
-    ProcessScopeCapability, ProcessScopeConfiguration, ProcessScopeLaunchError,
-    ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
-    ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome, ScopeMemoryVerdict,
-    StrandedLeafFacts, require_administrator,
+    ControllerAccount, ProbeBarrier, ProcessHostLifetime, ProcessScope, ProcessScopeAllocateError,
+    ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
+    ProcessScopeLaunchError, ProcessScopeMemoryPolicy, ProcessScopeProvider,
+    ProcessScopeQualification, ProcessScopeRecovery, ProcessScopeResourceLimits,
+    QuiescedProcessScope, ResourceLimitedProcessScope, ScopeLimitsQualification, ScopeMemoryEvents,
+    ScopeMemoryOutcome, ScopeMemoryVerdict, StrandedLeafFacts, require_administrator,
 };
 
 #[cfg(target_os = "linux")]

@@ -342,65 +342,6 @@ fn remote_principal_fingerprint(context: &HandlerContext) -> anyhow::Result<Stri
     Ok(fingerprint.to_owned())
 }
 
-/// Resolve the exact current node-signed grant behind an operator-owned
-/// durable operation. Local-client grants remain bound to the app root's exact
-/// local key; remote-principal grants remain bound to their configured origin.
-pub fn admitted_operator_authority_digest(
-    state: &AppState,
-    operator_fingerprint: &str,
-) -> anyhow::Result<String> {
-    let grant = current_grant(state, operator_fingerprint, "durable operation owner")?;
-    match grant.principal_class {
-        AuthorizedKeyPrincipalClass::LocalClient => {
-            require_operator_key(
-                state,
-                &format!("fp:{operator_fingerprint}"),
-                &format!(
-                    "the durable operation's local owner `fp:{operator_fingerprint}` is no longer the configured operator key or an active operator signer"
-                ),
-            )?;
-        }
-        AuthorizedKeyPrincipalClass::RemotePrincipal => {
-            if grant.configured_origin_site_id.is_none() {
-                bail!("remote operator grant lost its configured origin site");
-            }
-            require_operator_key(
-                state,
-                &format!("fp:{operator_fingerprint}"),
-                &format!(
-                    "the durable operation's owner `fp:{operator_fingerprint}` is no longer the configured operator key or an active operator signer"
-                ),
-            )?;
-        }
-        AuthorizedKeyPrincipalClass::RemoteNode => bail!("operator grant changed to remote_node"),
-    }
-    Ok(grant.source_file_hash)
-}
-
-/// Resolve the exact current grant for an explicitly named product owner.
-///
-/// A target-local operator may review and bind a literal to a consumer whose
-/// selected products belong to another admitted operator. This constructor
-/// keeps those roles separate: it proves the named owner is still admitted
-/// and supplies only that grant's identity and capability ceiling for product
-/// selection. It does not authorize the owner to perform the local bind.
-pub fn admitted_operator_authority_for_principal(
-    state: &AppState,
-    operator_principal: &str,
-) -> anyhow::Result<AdmittedOperatorAuthority> {
-    admitted_operator_authority_for_named_role(state, operator_principal, "product owner")
-}
-
-/// Resolve the current grant for an explicitly named retained-binding owner.
-/// This proves source ownership only; it does not authorize the caller to
-/// perform the target-local import.
-pub fn admitted_binding_owner_authority_for_principal(
-    state: &AppState,
-    operator_principal: &str,
-) -> anyhow::Result<AdmittedOperatorAuthority> {
-    admitted_operator_authority_for_named_role(state, operator_principal, "binding owner")
-}
-
 /// The current node-signed grant of `fingerprint`, or the reason there is none:
 /// the grants directory is absent, or it holds no file for this key. A grant
 /// that was revoked is a typed error from the load itself. The path stays in
@@ -431,59 +372,6 @@ pub(crate) fn current_grant(
         bail!("no grant file for the {subject} key")
     }
     bail!("no grant file for the {subject} key (the grants directory is absent)")
-}
-
-fn admitted_operator_authority_for_named_role(
-    state: &AppState,
-    operator_principal: &str,
-    role: &str,
-) -> anyhow::Result<AdmittedOperatorAuthority> {
-    let operator_fingerprint = operator_principal
-        .strip_prefix("fp:")
-        .ok_or_else(|| anyhow::anyhow!("{role} principal is not canonical"))?;
-    if let Err(error) = lillux::crypto::Fingerprint::parse(operator_fingerprint) {
-        bail!("{role} principal is not canonical: {error}");
-    }
-    let grant = current_grant(state, operator_fingerprint, role)?;
-    let origin_site_id = match grant.principal_class {
-        AuthorizedKeyPrincipalClass::LocalClient => {
-            require_operator_key(
-                state,
-                &format!("fp:{operator_fingerprint}"),
-                &format!(
-                    "the {role} local owner `fp:{operator_fingerprint}` is not the configured operator key or an active operator signer"
-                ),
-            )?;
-            state.threads.site_id().to_owned()
-        }
-        AuthorizedKeyPrincipalClass::RemotePrincipal => {
-            require_operator_key(
-                state,
-                &format!("fp:{operator_fingerprint}"),
-                &format!(
-                    "the {role} `fp:{operator_fingerprint}` is no longer the configured operator key or an active operator signer"
-                ),
-            )?;
-            grant.configured_origin_site_id.clone().with_context(|| {
-                format!("{role} remote_principal grant has no configured origin site")
-            })?
-        }
-        AuthorizedKeyPrincipalClass::RemoteNode => {
-            bail!("{role} grant cannot be remote_node")
-        }
-    };
-    let mut scopes = grant.gate_scopes();
-    scopes.sort();
-    scopes.dedup();
-    let authority = AdmittedOperatorAuthority {
-        owner_principal: operator_principal.to_owned(),
-        origin_site_id,
-        principal_class: grant.principal_class,
-        grant_digest: grant.source_file_hash,
-        scopes,
-    };
-    authority.validate()?;
-    Ok(authority)
 }
 
 /// Revalidate the admitted owner of the already-created dedicated-session root

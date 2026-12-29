@@ -3917,6 +3917,7 @@ fn main() -> Result<()> {
         app_root,
         controller_account_json,
         node_resources_json,
+        service_path_json,
         bundle_publisher_json,
     }) = &cli.command
     {
@@ -3932,11 +3933,13 @@ fn main() -> Result<()> {
         );
         let bundle_publisher =
             config::parse_bundle_publisher_declaration(bundle_publisher_json.as_deref())?;
+        let service_path = ryeos_node::service_path::parse_json(service_path_json)?;
         let desired = ryeos_node::supervision::provision_host_service(
             app_root,
             account,
             node_resources,
             bundle_publisher,
+            service_path,
             restart_prevent_exit_statuses(),
         )?;
         println!(
@@ -8447,6 +8450,9 @@ async fn drain_running_threads(state: &AppState, latch: &DrainLatch) -> DrainOut
     );
     let mut mode = latch.mode();
     let mut deferred = DeferredRows::default();
+    // A launch waiting for capacity holds a thread and would start work after
+    // the drain began: wake every one now so each is refused as interrupted.
+    ryeos_app::execution_resources::stop_capacity_waits();
     // Serialize shutdown against every future UDS/internal attachment. An
     // attach that committed first appears below; one that arrives later is
     // rejected and its spawn owner aborts the exact process.
