@@ -4338,7 +4338,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: no caller check in model_providers_validate.rs past the generic capability gate and the verified-caller test; the table installs no model-provider config, so every call stops `effective item not found`, an answer an owner could act on, typed `internal` to the operator key and `service_failed` to every other key, an undeclared failure under IH-140 (a product defect: an owner cannot act on `service_failed` for it)
+  not_reached: no caller check in model_providers_validate.rs past the generic capability gate and the verified-caller test; the table installs no model-provider config, so every call stops `effective item not found`, an answer an owner could act on, typed `internal` to the operator key and `service_failed` to every other key, an undeclared failure under IH-140 (a product defect, since an owner cannot act on `service_failed` for it)
 - kind: service
   id: models/options
   gap: none
@@ -7597,7 +7597,7 @@ rows:
   differs: true
   why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets g04_other''s scope own does not reach the first identity''s thread, which is hidden from it (stopped:not_found). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: HandlerContext::require_owner on the thread (threads_set_facet.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread accepts no more events, so the call stops `event append refused`, an answer an owner could act on, typed `internal` to the operator key and `service_failed` to every other key, an undeclared failure under IH-140 (a product defect: an owner cannot act on `service_failed` for it); the gate probe of ctx.require_owner carries the check
+  not_reached: HandlerContext::require_owner on the thread (threads_set_facet.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread accepts no more events, so the call stops `event append refused`, an answer an owner could act on, typed `internal` to the operator key and `service_failed` to every other key, an undeclared failure under IH-140 (a product defect, since an owner cannot act on `service_failed` for it); the gate probe of ctx.require_owner carries the check
 - kind: service
   id: threads/tail
   gap: none
