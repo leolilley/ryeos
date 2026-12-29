@@ -3201,8 +3201,8 @@ class ProductionSpawns(unittest.TestCase):
             "replaces this process with the digest-checked runtime from its held descriptor through Lillux's inheritance and process replacement, no fork",
         ("crates/host-adapters/modal-guest-launcher/src/main.rs", 'let mut child = std::process::Command::new(format!("/proc/self/fd/{descriptor}"))'):
             "the guest launcher runs its sealed owner as a child with inherited output; the crate takes no fork-sensitive lock",
-        ("crates/tools/browser-tools/src/browser.rs", "let mut command = Command::new(node_path);"):
-            "the node runner: the action's session flock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (std OpenOptions)",
+        ("crates/tools/browser-tools/src/browser.rs", "let mut command = Command::new(held.path());"):
+            "the node runner, started from the descriptor of the file whose digest was just checked: the action's session flock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (std OpenOptions)",
         ("crates/tools/session-exec/src/main.rs", "let error = std::process::Command::new(&target).args(arguments).exec();"):
             "exec in place, no fork",
     }
