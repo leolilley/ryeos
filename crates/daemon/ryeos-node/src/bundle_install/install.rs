@@ -149,6 +149,7 @@ pub fn install_with_checks(
     // The install is registered: write the node's admission record for the
     // bundle's commands as the installer's own act.
     let applier = ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: None,
         app_root: authority.app_root,
         held: authority.state_lock,
         node_key: authority.node_signing_key,

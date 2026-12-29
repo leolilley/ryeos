@@ -1273,6 +1273,29 @@ impl DaemonHarness {
         .await
     }
 
+    /// [`Self::start_fast_with_node_and_user_keys`] under the Development
+    /// profile's `hosted` host class: the shape a hosting provider runs, with
+    /// the development bundles (the worker bundles among them) installed.
+    pub async fn start_fast_development_hosted_with_node_and_user_keys<S, F>(
+        node_key: Ed25519SigningKey,
+        user_key: Ed25519SigningKey,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            Some(node_key),
+            Some(user_key),
+            FastBundleSelection::DevelopmentHosted,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     async fn start_fast_with_optional_identities<S, F>(
         node_key: Option<Ed25519SigningKey>,
         user_key: Option<Ed25519SigningKey>,

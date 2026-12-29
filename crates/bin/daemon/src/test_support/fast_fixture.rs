@@ -747,6 +747,7 @@ pub fn log_grant_as_it_stands(
         max_bytes: 1 << 30,
     };
     ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: None,
         app_root: state_path,
         held: &lock,
         node_key: node,

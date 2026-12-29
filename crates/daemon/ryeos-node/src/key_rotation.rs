@@ -632,6 +632,7 @@ pub(crate) fn reissue_operator_grant(
             Err(error) => (None, Some(error)),
         };
     let applier = ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: None,
         app_root,
         held,
         node_key,
@@ -922,6 +923,7 @@ mod tests {
                 after: Some("0".repeat(64)),
             };
             ryeos_node_runtime::act_applier::Applier {
+                authorized_keys_dir: None,
                 app_root: self.path(),
                 held: &lock,
                 node_key: &self.key,
