@@ -18,6 +18,7 @@ fn log_operator_genesis(fx: &Fixture) {
     .unwrap();
     let identity = ryeos_node_runtime::grant_body::test_identity();
     ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: None,
         app_root: fx.path(),
         held: &lock,
         node_key: fx.node.signing_key(),

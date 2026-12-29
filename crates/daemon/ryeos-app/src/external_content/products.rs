@@ -234,7 +234,11 @@ pub(super) fn capture_batch_blocking(
     requests: Vec<ProductRequest>,
     guard: &ryeos_state::CasMutationGuard,
 ) -> anyhow::Result<Vec<ProductResponse>> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
+    crate::owned_operation::owner_authority(
+        &state,
+        &context.fingerprint,
+        crate::owned_operation::OwnedOperation::ProductCapture,
+    )?;
     validate_capture_batch_requests(&requests, &context.fingerprint)?;
     let authority = state.state_store.pinned_state_authority()?;
     authority.ensure_guard(guard)?;

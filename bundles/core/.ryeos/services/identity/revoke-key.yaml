@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-27T00:54:29Z:12190d58fbb9ea81fe0dc5ae6b7eb3a8a5f6a33c8cfe188012a69193f5cc15ce:ed25519.3RzOPf0VnDAfUJfjvO6S+J/6OYKdyXJ0toeAFZsjkZknf1V04NbgALAEZXmkl+fvZjCokXQN5pCVm7bQFU+ICg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T18:20:55Z:0da92716757e1f5731bbfaebd2af78aed7a11bdde056bfe9a960ce9e18f90845:ed25519.zo40nVU2yTpeFdJb3S1fKO0rjMr6+Hf/0UnuTeLwslXLF2cCCChpeXhZfda1SSC72CqDTUc1+IV93tIV2queDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.revoke-key
 owner:
@@ -11,6 +11,7 @@ schema:
   reason: string
   leave_running: boolean?
   keep_delegates: boolean?
+  seal: boolean?
 description: "Revoke an authorized-key grant, leaving a node-signed tombstone. Only the principal that granted the key, or a holder of ryeos.key.revoke at scope any, may revoke it; the configured operator's own grant is revoked offline only. By default it also revokes the grants the key granted, pauses schedules pinned to the revoked grants, and cancels live threads running under them."
 disclosure:
   principal:
