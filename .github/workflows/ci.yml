@@ -4259,11 +4259,31 @@ jobs:
           YAML
           sed -i 's/^          //' "$proof_project"/.ryeos/tools/proof/*.yaml
           timeout 60 ryeos --project "$proof_project" sign tool:proof/stacked_runtime tool:proof/stacked
+          # A throwaway client key for the workload proof: made here, checked
+          # to sign and verify, admitted with only the grant the proof tool
+          # needs, and revoked when the step ends.
+          proof_key="$TMPDIR/proof-client.pem"
+          openssl genpkey -algorithm ED25519 -out "$proof_key" 2>/dev/null
+          chmod 600 "$proof_key"
+          openssl pkey -in "$proof_key" -pubout -out "$TMPDIR/proof-client.pub"
+          printf 'ryeos-proof-check' >"$TMPDIR/proof-check.txt"
+          openssl pkeyutl -sign -inkey "$proof_key" -rawin -in "$TMPDIR/proof-check.txt" -out "$TMPDIR/proof-check.sig"
+          openssl pkeyutl -verify -pubin -inkey "$TMPDIR/proof-client.pub" -rawin -in "$TMPDIR/proof-check.txt" -sigfile "$TMPDIR/proof-check.sig"
+          raw_public="$(openssl pkey -in "$proof_key" -pubout -outform DER | tail -c 32 | base64 -w0)"
+          proof_fp="$(openssl pkey -in "$proof_key" -pubout -outform DER | tail -c 32 | openssl dgst -sha256 -hex | awk '{print $2}')"
+          command -v ryeos-core-tools
+          ryeos-core-tools authorize-client --app-root "$RYEOS_APP_ROOT" --public-key "$raw_public" \
+            --scopes ryeos.execute.tool.proof/stacked --label ryeos-x107-workload-proof
+          revoke_proof_key() {
+            timeout 60 ryeos stop >/dev/null 2>&1 || true
+            timeout 60 ryeos node authorization revoke --app-root "$RYEOS_APP_ROOT" --fingerprint "$proof_fp" \
+              --reason "workload proof finished"
+          }
           # The node runs under the stock restriction: the runner preparation
           # switched it off, so put the stock value back until this step ends.
           restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
           prepared="$(cat "$restrict")"
-          trap 'sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns="$prepared" >/dev/null' EXIT
+          trap 'sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns="$prepared" >/dev/null; revoke_proof_key >/dev/null 2>&1 || true' EXIT
           sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
           # Where AppArmor writes its audit lines on this runner, and proof the
           # check below can fail: a throwaway profile that denies one read, then
@@ -4322,16 +4342,16 @@ jobs:
           proof_mark="$(date '+%Y-%m-%d %H:%M:%S')"
           # The operator CLI probes isolation in its own unconfined process,
           # which a restricted host refuses, so the request goes to the node
-          # over its signed HTTP API, signed with the operator key.
-          key_pem="$RYEOS_APP_ROOT/.ryeos/node/operator/signing/private_key.pem"
+          # over its signed HTTP API, signed with a throwaway client key
+          # admitted before the node started.
           audience="$(jq -er .principal_id "$RYEOS_APP_ROOT/.ryeos/node/identity/public-identity.json")"
           body="$(jq -nc --arg pp "$proof_project" '{item_ref:"tool:proof/stacked",ref_bindings:{},project_path:$pp,parameters:{}}')"
           ts="$(date +%s)"; nonce="$(openssl rand -hex 16)"
           body_sha="$(printf '%s' "$body" | openssl dgst -sha256 -hex | awk '{print $2}')"
           canon="$(printf 'ryeos-request-v1\nPOST\n%s\n%s\n%s\n%s\n%s' /execute/stream "$body_sha" "$ts" "$nonce" "$audience")"
           printf '%s' "$(printf '%s' "$canon" | openssl dgst -sha256 -hex | awk '{print $2}')" >/tmp/canon.hash
-          sig="$(sudo -n openssl pkeyutl -sign -inkey "$key_pem" -rawin -in /tmp/canon.hash | base64 -w0)"
-          fp="$(sudo -n openssl pkey -in "$key_pem" -pubout -outform der | tail -c 32 | openssl dgst -sha256 -hex | awk '{print $2}')"
+          sig="$(openssl pkeyutl -sign -inkey "$proof_key" -rawin -in /tmp/canon.hash | base64 -w0)"
+          fp="$proof_fp"
           timeout 120 curl -sS -N -X POST http://127.0.0.1:7400/execute/stream \
             -H "x-ryeos-key-id: fp:$fp" -H "x-ryeos-timestamp: $ts" -H "x-ryeos-nonce: $nonce" \
             -H "x-ryeos-signature: $sig" -H "content-type: application/json" -d "$body" | tee /tmp/workload.json || true
@@ -4345,6 +4365,7 @@ jobs:
             echo "this runner exposes no audit line for the refused namespace; the workload's own refusal is the evidence"
           fi
           timeout 60 ryeos stop
+          revoke_proof_key
           # A second setup replaces the loaded pair from the unconfined CLI,
           # although the installed daemon that runs the rest of it is now
           # confined by that pair.
