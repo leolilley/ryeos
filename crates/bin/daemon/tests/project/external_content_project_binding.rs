@@ -31,13 +31,13 @@ use ryeos_app::execution_policy::{
 };
 use serde_json::{Value, json};
 
-const IMPORT_ROOT: &str = "project-binding-inputs";
-const PRODUCT_NAME: &str = "product.bin";
+pub(super) const IMPORT_ROOT: &str = "project-binding-inputs";
+pub(super) const PRODUCT_NAME: &str = "product.bin";
 const OTHER_PRODUCT_NAME: &str = "other-product.bin";
-const PRODUCT_BYTES: &[u8] = b"interpreter product, revision-independent\n";
+pub(super) const PRODUCT_BYTES: &[u8] = b"interpreter product, revision-independent\n";
 const OTHER_PRODUCT_BYTES: &[u8] = b"a different interpreter product\n";
 const MAXIMUM_BYTES: u64 = 1024 * 1024;
-const TOOL_REF: &str = "tool:test/product-reader";
+pub(super) const TOOL_REF: &str = "tool:test/product-reader";
 const PROJECT_NAME: &str = "binding-project";
 const BINDING_UNAVAILABLE: &str = "external_content_binding_unavailable";
 const IDENTITY_ABSENT: &str = "external_content_project_identity_absent";
@@ -46,7 +46,11 @@ const STRANDED_CAPABILITY: &str = "ryeos.execute.service.external-content/strand
 
 /// Declare `input_root` as a signed import root of the node, before the
 /// policy generation is sealed by initialization.
-fn admit_import_root(state: &Path, fixture: &FastFixture, input_root: &Path) -> Result<()> {
+pub(super) fn admit_import_root(
+    state: &Path,
+    fixture: &FastFixture,
+    input_root: &Path,
+) -> Result<()> {
     use ryeos_node_runtime::node_policy::sections::external_content::{
         ExternalContentImportPolicyRecord, ExternalContentImportRoot,
     };
@@ -124,7 +128,7 @@ print("{{}}")
 /// One revision of the consumer Tool: it mounts the retained file named by
 /// `manifest_hash` and reports the SHA-256 of the bytes it sees. `revision`
 /// changes the Tool's signed bytes without changing what it declares.
-fn write_consumer_tool(
+pub(super) fn write_consumer_tool(
     project: &Path,
     signer: &Ed25519SigningKey,
     manifest_hash: &str,
@@ -170,7 +174,7 @@ print(json.dumps({{"sha256": digest, "revision": REVISION}}))
     Ok(())
 }
 
-async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result<Value> {
+pub(super) async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result<Value> {
     let (status, response) = tokio::time::timeout(
         Duration::from_secs(120),
         h.post_execute(item_ref, ".", parameters),
@@ -188,7 +192,7 @@ async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result
         .with_context(|| format!("{item_ref} returned no result: {response}"))
 }
 
-async fn import_file(h: &DaemonHarness, name: &str) -> Result<Value> {
+pub(super) async fn import_file(h: &DaemonHarness, name: &str) -> Result<Value> {
     let imported = service(
         h,
         "service:external-content/import-filesystem",
@@ -205,7 +209,7 @@ async fn import_file(h: &DaemonHarness, name: &str) -> Result<Value> {
     Ok(imported)
 }
 
-fn manifest_hash(imported: &Value) -> Result<String> {
+pub(super) fn manifest_hash(imported: &Value) -> Result<String> {
     Ok(imported["manifest_hash"]
         .as_str()
         .context("import returned no manifest hash")?
@@ -241,7 +245,7 @@ fn refusal_code(body: &Value) -> Option<String> {
     }
 }
 
-fn completed(body: &Value) -> bool {
+pub(super) fn completed(body: &Value) -> bool {
     body.pointer("/thread/status") == Some(&json!("completed"))
 }
 
