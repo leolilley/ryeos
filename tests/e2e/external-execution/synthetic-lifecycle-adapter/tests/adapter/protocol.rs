@@ -1137,6 +1137,14 @@ fn prepare_runtime_qualification_inputs(
     let archives = runtime_qualification::archive_root(node_root);
     archive.write_into(&archives);
     let grant = archive.activation_grant(&archives);
+    eprintln!(
+        "runtime archive: expanded {} compressed {}; managed grant store budget {} max expanded {} max member {}",
+        archive.expanded_bytes,
+        archive.compressed_bytes,
+        grant.limits.store_budget_bytes,
+        grant.limits.max_expanded_bytes,
+        grant.limits.max_member_bytes,
+    );
     RuntimeQualificationInputs {
         _guest_tree: guest_tree,
         guest_manifest,
