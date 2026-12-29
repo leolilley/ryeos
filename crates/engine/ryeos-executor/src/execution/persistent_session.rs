@@ -35,6 +35,8 @@ use ryeos_state::objects::{
 mod custody;
 #[cfg(test)]
 mod guest_relay_loopback_tests;
+#[cfg(test)]
+mod member_digest_tests;
 mod program_check;
 #[cfg(test)]
 mod program_check_tests;
@@ -1923,6 +1925,75 @@ fn validate_environment_contribution(
     Ok(retained)
 }
 
+/// The kind and content digest a manifest records for `lookup_path`, or the
+/// directory it implies when only deeper entries exist.
+fn observed_manifest_entry(
+    object: &Value,
+    lookup_path: &str,
+    dependency_name: &str,
+    use_kind: &str,
+    realization_id: &str,
+) -> Result<
+    Option<(
+        ryeos_state::objects::ExternalContentManifestEntryKind,
+        Option<String>,
+    )>,
+> {
+    Ok(match object.get("kind").and_then(Value::as_str) {
+        Some(ryeos_state::objects::EXTERNAL_CONTENT_MANIFEST_KIND) => {
+            let manifest = ryeos_state::objects::ExternalContentManifestObject::from_value(object)?;
+            manifest
+                .entries
+                .iter()
+                .find(|entry| entry.path == lookup_path)
+                .map(|entry| (entry.kind, entry.blob_hash.clone()))
+                .or_else(|| {
+                    manifest
+                        .entries
+                        .iter()
+                        .any(|entry| entry.path.starts_with(&format!("{lookup_path}/")))
+                        .then_some((
+                            ryeos_state::objects::ExternalContentManifestEntryKind::Dir,
+                            None,
+                        ))
+                })
+        }
+        Some(ryeos_state::objects::EXTERNAL_LARGE_CONTENT_MANIFEST_KIND) => {
+            let manifest =
+                ryeos_state::objects::ExternalLargeContentManifestObject::from_value(object)?;
+            manifest
+                .entries
+                .iter()
+                .find(|entry| entry.path == lookup_path)
+                .map(|entry| {
+                    (
+                        entry.kind,
+                        entry
+                            .file_sha256
+                            .clone()
+                            .or_else(|| entry.blob_hash.clone()),
+                    )
+                })
+                .or_else(|| {
+                    manifest
+                        .entries
+                        .iter()
+                        .any(|entry| entry.path.starts_with(&format!("{lookup_path}/")))
+                        .then_some((
+                            ryeos_state::objects::ExternalContentManifestEntryKind::Dir,
+                            None,
+                        ))
+                })
+        }
+        Some(other) => bail!(
+            "content dependency `{dependency_name}` {use_kind} realization `{realization_id}` names unsupported manifest kind `{other}`",
+        ),
+        None => bail!(
+            "content dependency `{dependency_name}` {use_kind} realization `{realization_id}` manifest has no kind",
+        ),
+    })
+}
+
 fn validate_realization_path_exists(
     state: &AppState,
     dependency_name: &str,
@@ -1966,59 +2037,13 @@ fn validate_realization_path_exists(
                 realization.id
             )
         })?;
-    let observed = match object.get("kind").and_then(Value::as_str) {
-        Some(ryeos_state::objects::EXTERNAL_CONTENT_MANIFEST_KIND) => {
-            let manifest =
-                ryeos_state::objects::ExternalContentManifestObject::from_value(&object)?;
-            manifest
-                .entries
-                .iter()
-                .find(|entry| entry.path == lookup_path)
-                .map(|entry| (entry.kind, entry.blob_hash.clone()))
-                .or_else(|| {
-                    manifest
-                        .entries
-                        .iter()
-                        .any(|entry| entry.path.starts_with(&format!("{lookup_path}/")))
-                        .then_some((
-                            ryeos_state::objects::ExternalContentManifestEntryKind::Dir,
-                            None,
-                        ))
-                })
-        }
-        Some(ryeos_state::objects::EXTERNAL_LARGE_CONTENT_MANIFEST_KIND) => {
-            let manifest =
-                ryeos_state::objects::ExternalLargeContentManifestObject::from_value(&object)?;
-            manifest
-                .entries
-                .iter()
-                .find(|entry| entry.path == lookup_path)
-                .map(|entry| {
-                    (
-                        entry.kind,
-                        entry.file_sha256.clone().or_else(|| entry.blob_hash.clone()),
-                    )
-                })
-                .or_else(|| {
-                    manifest
-                        .entries
-                        .iter()
-                        .any(|entry| entry.path.starts_with(&format!("{lookup_path}/")))
-                        .then_some((
-                            ryeos_state::objects::ExternalContentManifestEntryKind::Dir,
-                            None,
-                        ))
-                })
-        }
-        Some(other) => bail!(
-            "content dependency `{dependency_name}` {use_kind} realization `{}` names unsupported manifest kind `{other}`",
-            realization.id
-        ),
-        None => bail!(
-            "content dependency `{dependency_name}` {use_kind} realization `{}` manifest has no kind",
-            realization.id
-        ),
-    };
+    let observed = observed_manifest_entry(
+        &object,
+        lookup_path,
+        dependency_name,
+        use_kind,
+        &realization.id,
+    )?;
     let Some((observed_kind, member_digest)) = observed else {
         bail!(
             "content dependency `{dependency_name}` {use_kind} path `{relative_path}` is absent from realization `{}`",
@@ -2043,7 +2068,10 @@ fn validate_realization_path_exists(
     }
     match (observed_kind, member_digest) {
         (ryeos_state::objects::ExternalContentManifestEntryKind::File, Some(digest)) => {
-            Ok(Some(format!("sha256:{digest}")))
+            let digest = lillux::Sha256Digest::from_bare_hex(&digest).with_context(|| {
+                format!("content dependency `{dependency_name}` path `{relative_path}` has a malformed digest")
+            })?;
+            Ok(Some(digest.to_string()))
         }
         (ryeos_state::objects::ExternalContentManifestEntryKind::File, None) => bail!(
             "content dependency `{dependency_name}` {use_kind} path `{relative_path}` has no recorded digest in realization `{}`",

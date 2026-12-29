@@ -2250,6 +2250,48 @@ mod tests {
     }
 
     #[test]
+    fn a_file_path_needs_its_member_digest_and_a_directory_path_carries_none() {
+        let path = |kind, member_sha256| {
+            BTreeMap::from([(
+                "CLAUDE_CODE_EXECUTABLE".to_owned(),
+                SessionProcessEnvironmentValue::RealizationPath {
+                    realization_id: "claude-code".to_owned(),
+                    relative_path: ".".to_owned(),
+                    path_kind: kind,
+                    member_sha256,
+                },
+            )])
+        };
+        let digest = Some(lillux::Sha256Digest::of(b"claude").to_string());
+        validate_session_process_environment(&path(
+            SessionProcessEnvironmentPathKind::File,
+            digest.clone(),
+        ))
+        .unwrap();
+        assert!(
+            validate_session_process_environment(&path(
+                SessionProcessEnvironmentPathKind::File,
+                None
+            ))
+            .is_err()
+        );
+        assert!(
+            validate_session_process_environment(&path(
+                SessionProcessEnvironmentPathKind::File,
+                Some("not-a-digest".to_owned())
+            ))
+            .is_err()
+        );
+        assert!(
+            validate_session_process_environment(&path(
+                SessionProcessEnvironmentPathKind::Directory,
+                digest
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
     fn session_process_environment_accepts_only_typed_unprotected_bindings() {
         let valid = BTreeMap::from([
             (
