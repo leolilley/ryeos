@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-29T01:02:43Z:1052bc14ed66ae19729ad789f25b4f996902f3aa4ff6661cfce6cb3ebad04c5d:ed25519.IYMJ92dn59GfVKS2HNwVGiAe/CaNMBdR5BENRVrAx3oF+8m5DZ16FzCTzf67j79QUMWNzUlppDI8j1hBTQZJDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T01:44:19Z:98d64c3dead45a78f0108a1629893a5e7ac22e5cef4c692c373418db81de425f:ed25519.ECfQZbZ/5t9g47Va+qGxQLp0wZjlnC3ie6mHbQDC66Kw/UtHC5hT5rreWO2fY7swAqEgKT0KFtyA+Z6701tMDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -228,7 +228,10 @@ head -n 1 "$role_file" 2>/dev/null | grep -q '^# ryeos:edit-signed-seal:' \
     || fail_check "5. the file's first line is not a sealing edit line"
 if start_node; then
     pass "5. the node takes the sealing edit at its start"
-    sealed_entry role_change '["change_roles"]' "5."
+    # The log keeps a role's digest, not its text, so what the edited role
+    # gave before is not known: each power its grants could have held and
+    # nobody holds after is counted as taken, here issue_grants as well.
+    sealed_entry role_change '["issue_grants", "change_roles"]' "5."
 else
     fail_check "5. the node did not start with the sealing edit: $(tail -c 600 "$work/node.log")"
 fi

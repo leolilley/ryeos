@@ -404,7 +404,11 @@ fn outcomes(
             // that is the edit itself (or a file the log does not record):
             // what it gave is not known. A live grant naming it is counted as
             // a holder before, so an edit cannot take a power from the last
-            // grants that held it through the edited role unseen.
+            // grants that held it through the edited role unseen. The log
+            // keeps a role's digest and not its text, so this counts such a
+            // grant for every power, also one the role never gave: an edit
+            // may be refused, or record as sealed, a power that was already
+            // without a holder.
             for name in before.naming(&after.written_role_names(), now) {
                 if !had.holders.contains(&name) {
                     had.holders.push(name);
