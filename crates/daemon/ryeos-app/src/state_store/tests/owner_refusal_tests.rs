@@ -178,3 +178,13 @@ fn an_adoption_placed_for_another_owner_is_refused() {
         "unexpected refusal: {error}"
     );
 }
+
+#[test]
+fn an_adoption_placed_by_a_key_fingerprint_is_left_to_the_admission_that_resolved_it() {
+    let owner = crate::state_store::fixture_owner();
+    let key = format!("fp:{}", "e".repeat(64));
+    crate::state_store::chain_owner::adoption_owner_matches(&owner, &key, "S")
+        .expect("a key form needs the succession records the admission already used");
+    crate::state_store::chain_owner::adoption_owner_matches(&owner, "not-an-owner", "S")
+        .expect_err("a value that is neither a principal id nor a key is refused");
+}
