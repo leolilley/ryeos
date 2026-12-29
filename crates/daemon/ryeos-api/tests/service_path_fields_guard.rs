@@ -6,8 +6,6 @@
 //!
 //! The classes are:
 //! * `Admitted`: the value is admitted as a live project path before use.
-//! * `OperatorOnly`: the service is refused to any key that is not the node's
-//!   operator before the request is read.
 //! * `NodeSignature`: the node's key signs the service's outbound calls, so
 //!   a caller that is not the node's key is refused without the
 //!   node-signature capability before the request is read.
@@ -36,7 +34,6 @@ use serde_json::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
     Admitted,
-    OperatorOnly,
     NodeSignature,
     ScopeAnyOnly,
     OwnerFiltered,
@@ -52,11 +49,6 @@ impl Class {
     fn enforcing_calls(self) -> &'static [&'static str] {
         match self {
             Self::Admitted => &["admit_handler_live_path(", "admit_live_project_path("],
-            Self::OperatorOnly => &[
-                "require_admitted_operator(",
-                "require_local_configured_operator(",
-                "operator_caller(",
-            ],
             Self::NodeSignature => &["require_node_signature(", "OutboundPrincipal::admit("],
             // Spelled in two parts so the owner-resolver guard, which reads
             // every source for this call, does not count a name in this list
