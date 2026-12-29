@@ -4281,6 +4281,44 @@ jobs:
           denied="$(audit_lines "$mark" | grep 'profile="ryeos-userns-' || true)"
           echo "denials of the node's profiles since setup: [$denied]"
           [ -z "$denied" ] || { echo "AppArmor denied the node something" >&2; exit 1; }
+          # A workload through the started node: its label is the daemon's
+          # profile stacked with the sandboxed one, and the kernel refuses its
+          # user namespace.
+          proof_project="$TMPDIR/proof-project"
+          mkdir -p "$proof_project/.ryeos/tools/proof"
+          cat >"$proof_project/.ryeos/tools/proof/stacked_runtime.yaml" <<'YAML'
+          category: proof
+          version: "1.0.0"
+          executor_id: "@subprocess"
+          execution_protocol: "protocol:ryeos/core/opaque"
+          description: Reports the workload's AppArmor label and a user namespace attempt
+          config:
+            command: /bin/sh
+            args:
+              - -c
+              - 'printf "workload label: %s\n" "$(cat /proc/self/attr/current)"; if unshare -U true 2>/dev/null; then echo "workload unshare: allowed"; else echo "workload unshare: refused"; fi'
+            timeout_secs: 60
+          YAML
+          cat >"$proof_project/.ryeos/tools/proof/stacked.yaml" <<'YAML'
+          category: proof
+          version: "1.0.0"
+          executor_id: "tool:proof/stacked_runtime"
+          execution_protocol: "protocol:ryeos/core/opaque"
+          description: Workload label proof
+          YAML
+          sed -i 's/^          //' "$proof_project"/.ryeos/tools/proof/*.yaml
+          timeout 60 ryeos --project "$proof_project" sign tool:proof/stacked_runtime tool:proof/stacked
+          proof_mark="$(date '+%Y-%m-%d %H:%M:%S')"
+          timeout 120 ryeos --project "$proof_project" execute tool:proof/stacked --json | tee /tmp/workload.json || true
+          sleep 2
+          sudo -n journalctl -k --no-pager --since "$proof_mark" | grep 'apparmor=' || true
+          grep -Eq 'workload label: ryeos-userns-[0-9a-f]{16}//&ryeos-userns-[0-9a-f]{16}-sandboxed \(enforce\)' /tmp/workload.json
+          grep -q 'workload unshare: refused' /tmp/workload.json
+          if sudo -n journalctl -k --no-pager --since "$proof_mark" | grep 'apparmor="DENIED"' | grep -q 'operation="userns_create".*profile="ryeos-userns-[0-9a-f]*-sandboxed"'; then
+            echo "the kernel's audit line names the sandboxed profile"
+          else
+            echo "this runner exposes no audit line for the refused namespace; the workload's own refusal is the evidence"
+          fi
           timeout 60 ryeos stop
           # A second setup replaces the loaded pair from the unconfined CLI,
           # although the installed daemon that runs the rest of it is now
