@@ -8586,6 +8586,7 @@ metadata:
             requested_by: Some("fp:test".into()),
             usage_subject: None,
             usage_subject_asserted_by: None,
+            run_owner: None,
             parameters: serde_json::Value::Null,
             root_raw_content_digest: resolved_item.raw_content_digest.clone(),
             ref_bindings: std::collections::BTreeMap::new(),
