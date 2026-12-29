@@ -10,9 +10,7 @@
 //!   grant. The row names each such key so the operator can grant it or
 //!   retire it from the record. It is information only: it grants, refuses
 //!   and changes nothing, and it appears only in the operator's own doctor
-//!   output. A key that is the node's operator (the configured operator key or
-//!   an active Operator-role signer) is never listed, because its standing
-//!   does not come from a grant.
+//!   output. No key is exempt: one that holds no live grant is listed.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -69,12 +67,10 @@ pub(crate) struct UngrantedKey {
     pub head: String,
 }
 
-/// Every key a pinned record names as active that is not the operator and
-/// has no live grant, sorted, with at most [`MAX_UNGRANTED_LISTED`] returned
+/// Every key a pinned record names as active that has no live grant, sorted, with at most [`MAX_UNGRANTED_LISTED`] returned
 /// beside the total. Retired and revoked keys are never listed.
 pub(crate) fn ungranted_keys(
     pins: &[PinnedKeys],
-    is_operator: impl Fn(&str) -> bool,
     live_grants: &BTreeSet<String>,
 ) -> (Vec<UngrantedKey>, usize) {
     let mut found: Vec<UngrantedKey> = pins
@@ -94,7 +90,7 @@ pub(crate) fn ungranted_keys(
                 .fingerprint
                 .strip_prefix("fp:")
                 .unwrap_or(&key.fingerprint);
-            !is_operator(&key.fingerprint) && !live_grants.contains(bare)
+            !live_grants.contains(bare)
         })
         .collect();
     found.sort_by(|a, b| a.fingerprint.cmp(&b.fingerprint));
@@ -165,11 +161,7 @@ pub(crate) fn principal_keys_without_grant(app_root: &Path) -> CheckResult {
             _ => None,
         })
         .collect();
-        let (found, total) = ungranted_keys(
-            &pins,
-            |key| ryeos_app::operator_authority::is_operator_key(app_root, &trust, key),
-            &live_grants,
-        );
+        let (found, total) = ungranted_keys(&pins, &live_grants);
         Ok(ungranted_row(&found, total))
     };
     gather().unwrap_or_else(|error| {
@@ -204,11 +196,9 @@ mod tests {
         }
     }
 
-    fn listed(pins: &[PinnedKeys], operator: &[u8], granted: &[u8]) -> (Vec<String>, usize) {
-        let operators: Vec<String> = operator.iter().map(|byte| fp(*byte)).collect();
+    fn listed(pins: &[PinnedKeys], granted: &[u8]) -> (Vec<String>, usize) {
         let grants: BTreeSet<String> = granted.iter().map(|byte| bare(*byte)).collect();
-        let (found, total) =
-            ungranted_keys(pins, |key| operators.iter().any(|o| o == key), &grants);
+        let (found, total) = ungranted_keys(pins, &grants);
         (
             found.into_iter().map(|key| key.fingerprint).collect(),
             total,
@@ -218,9 +208,9 @@ mod tests {
     #[test]
     fn a_record_key_with_no_live_grant_is_listed_and_one_with_a_grant_is_not() {
         let pins = [pin(&[(2, PrincipalKeyState::Active)])];
-        assert_eq!(listed(&pins, &[], &[]), (vec![fp(2)], 1));
+        assert_eq!(listed(&pins, &[]), (vec![fp(2)], 1));
         // A live grant (an expired one is left out of `granted` by the caller).
-        assert_eq!(listed(&pins, &[], &[2]), (vec![], 0));
+        assert_eq!(listed(&pins, &[2]), (vec![], 0));
     }
 
     #[test]
@@ -229,18 +219,18 @@ mod tests {
             (2, PrincipalKeyState::Retired),
             (3, PrincipalKeyState::Revoked),
         ])];
-        assert_eq!(listed(&pins, &[], &[]), (vec![], 0));
+        assert_eq!(listed(&pins, &[]), (vec![], 0));
     }
 
     #[test]
-    fn a_key_that_is_the_operator_is_never_listed() {
-        // The configured operator key and an active Operator-role signer both
-        // pass the operator judgement, grant or no grant.
+    fn a_key_is_listed_whoever_holds_it() {
+        // No key is exempt: one that signs and holds no grant file is warned
+        // on, the node's own first key included.
         let pins = [pin(&[
             (1, PrincipalKeyState::Active),
             (4, PrincipalKeyState::Active),
         ])];
-        assert_eq!(listed(&pins, &[1, 4], &[]), (vec![], 0));
+        assert_eq!(listed(&pins, &[]), (vec![fp(1), fp(4)], 2));
     }
 
     #[test]
@@ -249,10 +239,10 @@ mod tests {
             .map(|byte| (byte, PrincipalKeyState::Active))
             .collect();
         let pins = [pin(&keys)];
-        let (found, total) = listed(&pins, &[], &[]);
+        let (found, total) = listed(&pins, &[]);
         assert_eq!(found.len(), MAX_UNGRANTED_LISTED);
         assert_eq!(total, MAX_UNGRANTED_LISTED + 1);
-        let shown = ungranted_row(&ungranted_keys(&pins, |_| false, &BTreeSet::new()).0, total);
+        let shown = ungranted_row(&ungranted_keys(&pins, &BTreeSet::new()).0, total);
         assert_eq!(shown.status, WARN);
         assert_eq!(shown.detail["total"], MAX_UNGRANTED_LISTED + 1);
         assert_eq!(

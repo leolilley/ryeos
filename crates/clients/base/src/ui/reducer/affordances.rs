@@ -1735,7 +1735,7 @@ mod tests {
                     "invoke": {
                         "plane": "rye",
                         "ref": "service:projects/open",
-                        "args": { "local_id": "{record.local_id}" }
+                        "args": { "project_key": "{record.project_key}" }
                     }
                 }]
             }),
@@ -1748,7 +1748,7 @@ mod tests {
                     instance_key: source_instance,
                     view_ref: "view:test/projects".to_string(),
                     affordance_id: "open".to_string(),
-                    record: serde_json::json!({ "local_id": "project-7" }),
+                    record: serde_json::json!({ "project_key": "project-7" }),
                 },
             },
         });
@@ -1767,7 +1767,7 @@ mod tests {
                 ..
             }] if view_ref == "view:test/projects"
                 && affordance_id == "open"
-                && record == &serde_json::json!({ "local_id": "project-7" })
+                && record == &serde_json::json!({ "project_key": "project-7" })
         ));
     }
 

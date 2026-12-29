@@ -1,0 +1,51 @@
+# ryeos:signed:2026-12-25T02:33:47Z:3e417218e5ac98786e90f04d54eb219b11ef0445ee1d3cad0295182da443ddff:ed25519.skWaAxvtCjt/VMOGLt6UlgLRRpigP4kdvYXkc3Q0kUPzeswkmAJnW2Ak6FamvZnEwzu2YPgQFWg8sz+9ck+hDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, external-execution, qualification-session-compose]
+description: "Compose and sign a stopped node's qualification-only session placement binding"
+help:
+  usage: "ryeos node external-execution qualification-session-compose --id <ID> [--binding <BINDING>] [--backend <BACKEND>] [--account <ACCOUNT>] [--owner-id <OWNER_ID>] [--roots <ROOTS>] --policy-ref <POLICY_REF> --provider-declaration-id <PROVIDER_DECLARATION_ID> --runtime-manifest-hash <RUNTIME_MANIFEST_HASH> [--guest-runtime-manifest-hash <GUEST_RUNTIME_MANIFEST_HASH>] --runtime-member-sha256 <RUNTIME_MEMBER_SHA256> --snapshot-id <SNAPSHOT_ID> --plan <PLAN> --region <REGION> --private-mailbox-parent <PRIVATE_MAILBOX_PARENT> [--capacity-group <CAPACITY_GROUP>] [--limits <LIMITS>] [--app-root <APP_ROOT>] [--json]"
+  examples:
+    - "ryeos node external-execution qualification-session-compose --help"
+  options:
+    - flag: --id
+      summary: "Binding id (the file stem under `.ryeos/node/external_execution/`)"
+    - flag: --binding
+      summary: "Installed external-execution binding id to take backend, account, owner and trust roots from. Exclusive with --backend, --account, --owner-id and --roots"
+    - flag: --backend
+      summary: "Installed lifecycle adapter backend id"
+    - flag: --account
+      summary: "Provider account label that scopes capacity and the credential"
+    - flag: --owner-id
+      summary: "Provider owner id; it is also the file-relay owner workspace"
+    - flag: --roots
+      summary: "PEM file of the CERTIFICATE roots the provider API is served under"
+    - flag: --policy-ref
+      summary: "Signed qualification policy the installed bundles carry, as `config:<category>/<name>`"
+    - flag: --provider-declaration-id
+      summary: "Id of the installed provider declaration the Worker names"
+    - flag: --runtime-manifest-hash
+      summary: "Manifest hash of the runtime product being qualified"
+    - flag: --guest-runtime-manifest-hash
+      summary: "Manifest hash of the measured guest-owner runtime the provider snapshot was produced from, when the qualified runtime is not itself the snapshot's owner. Defaults to --runtime-manifest-hash"
+    - flag: --runtime-member-sha256
+      summary: "SHA-256 of the executable member inside that runtime product"
+    - flag: --snapshot-id
+      summary: "Provider snapshot (`snp-...`) the sandbox is restored from"
+    - flag: --plan
+      summary: "Provider plan of the sandbox"
+    - flag: --region
+      summary: "Provider region of the sandbox"
+    - flag: --private-mailbox-parent
+      summary: "Absolute private mailbox parent directory of the file relay"
+    - flag: --capacity-group
+      summary: "Capacity group; defaults to `candidate-workers`"
+    - flag: --limits
+      summary: "JSON file overriding the placement bounds; omitted fields keep defaults. The export budget is always signed as zero"
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_external_execution_qualification_session_compose
+  resolve: package
+  availability: any

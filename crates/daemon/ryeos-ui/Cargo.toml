@@ -88,6 +88,16 @@ path = "tests/authority_family_threads.rs"
 
 # Reads the shared probe modules in authority_tables by path beside it.
 [[test]]
+name = "authority_family_thread_acts"
+path = "tests/authority_family_thread_acts.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_sync_jobs_list_owner"
+path = "tests/authority_sync_jobs_list_owner.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
 name = "authority_family_operations"
 path = "tests/authority_family_operations.rs"
 
@@ -100,10 +110,30 @@ path = "tests/authority_family_products.rs"
 name = "authority_family_projects"
 path = "tests/authority_family_projects.rs"
 
+[[test]]
+name = "authority_family_publication"
+path = "tests/authority_family_publication.rs"
+
+# Reads the guard's classification in ryeos-api's tests and the shared probe
+# modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_path_services"
+path = "tests/authority_family_path_services.rs"
+
 # Reads the shared probe modules in authority_tables by path beside it.
 [[test]]
 name = "authority_family_bundles"
 path = "tests/authority_family_bundles.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_bundle_pull"
+path = "tests/authority_family_bundle_pull.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_bundle_registry_index"
+path = "tests/authority_family_bundle_registry_index.rs"
 
 # Reads the shared probe modules in authority_tables by path beside it.
 [[test]]
@@ -122,6 +152,10 @@ path = "tests/item_titles_retired_guard.rs"
 
 # Source guard that names its own file path.
 [[test]]
+name = "binding_principal_readers_guard"
+path = "tests/binding_principal_readers_guard.rs"
+
+[[test]]
 name = "project_identity_sites_guard"
 path = "tests/project_identity_sites_guard.rs"
 
@@ -137,3 +171,7 @@ path = "tests/signature_wording_guard.rs"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "shipped_bindings_no_free_path"
+path = "tests/shipped_bindings_no_free_path.rs"

@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T00:50:32Z:f5494ad926aaea0f9445f461f76487ac97ef10cf2f724695982f6063f6f0b2df:ed25519.7M1rLy1m3+b9WRQyv77fNhEJ+IdhTHdlxBOiQkXFqa1/ZDfZh0P+u2GtTpZLpha9lvjLLEhsuOq5ZTIRDoAHCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, reset, external-content-bindings]
+description: "Discard predecessor external-content bindings"
+help:
+  usage: "ryeos node reset external-content-bindings [--dry-run | --confirm] [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node reset external-content-bindings"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --dry-run
+      summary: "Inspect the number of binding heads without retiring them"
+    - flag: --confirm
+      summary: "Required acknowledgement that every external-content binding is discarded"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_reset_external_content_bindings
+  resolve: package
+  availability: any

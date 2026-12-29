@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:00aaa60fbae9c71d4e5d698ca74ea435570dcc070303d2d71aed23b2c318b1a0:ed25519.9idi8gFowdJeEy+GPGrB3gpRXknmSDZoEy3bK09jbzgl5cnYREie1X2ihS8iIRh6wu15ZYDit9dj0tzZYlGECg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:c3a02d2a20300dfb39e0b8785c0a7d4e3c514dfe60c8268fb58e34c18589f6ca:ed25519.YqdKTHH99R8EBCTbHkZaTF6DXq9kqcFawHmCKteXvl1GYepy+WCYpjKZXKx/0gToMy6tNFtoOLh56ikfpK+VDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.locality
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 availability: daemon_only

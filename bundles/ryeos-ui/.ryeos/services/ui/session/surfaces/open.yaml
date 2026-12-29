@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:08Z:0d5d31f5674a02ed71497a4bc9caf6dabd22582f40288fd935bbb2000e0f4191:ed25519.KExK6vfLMMR4lw+iJFqfnBK/+SjoqttfNFCRKmn7eGjFLWRJ2mvPdNkQEEvLYzgOTyEnMIkiliu1iMLvDW5MCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:afe4a1d29351279e34a5b16592a2fe356cb322f6e5be7f37de6e2b5f388b398f:ed25519.rtoiCDg0iIvydvCFXPSZ7os6amTVwXwgmaQ6nZPNAddYN0hlDShgHEnjdXLsBy8Vc0nWhPqC0zEWrc2fWyFoDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/session/surfaces/open"]
 name: session/surfaces/open
@@ -8,6 +8,7 @@ endpoint: ui.session.surfaces.open
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 record_thread: false
 ui_dispatch: session_local

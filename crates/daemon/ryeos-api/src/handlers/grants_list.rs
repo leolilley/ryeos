@@ -1,14 +1,16 @@
 //! `identity.grants.list`: the node's authorized-key grants, on the shared
 //! read envelope.
 //!
-//! The operator sees every grant file and every revocation tombstone. Any
-//! other verified key sees only the grants of keys whose owner is its own
-//! owner (its own grant and the grants of the other keys its owner's pinned
+//! A holder admitted at scope any sees every grant file and every revocation
+//! tombstone. A holder admitted at scope own sees only the grants of keys
+//! whose owner is its own owner (its own grant and the grants of the other keys its owner's pinned
 //! principal record adds). The filter runs before
 //! a row is built, so another owner's grant never reaches a row, a count, a
 //! revision or a cursor.
 //!
-//! Each current row names the roles its grant holds.
+//! Each current row names the roles its grant holds, the notice and data
+//! period those roles state now, and the grant's recorded end with the instant
+//! its data is kept until (null when it has none).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -67,7 +69,7 @@ fn bare(fingerprint: &str) -> &str {
 }
 
 /// The typed `fp:` form of a key fingerprint; anything else (a stray file
-/// name only the operator can see) is shown as it is.
+/// name only a holder at scope any can see) is shown as it is.
 fn typed(fingerprint: &str) -> String {
     key_id(fingerprint).unwrap_or_else(|_| fingerprint.to_owned())
 }
@@ -83,7 +85,27 @@ fn visible(state: &AppState, reach: &Reach, fingerprint: &str) -> bool {
     }
 }
 
-fn current_row(grant: &VerifiedAuthorizedKeyGrant) -> Value {
+/// The longest notice and data period the roles a grant names state now, read
+/// from the roles at this read. A role that cannot be read leaves both
+/// unknown, never a guess.
+fn role_terms(state: &AppState, grant: &VerifiedAuthorizedKeyGrant) -> Option<(u64, u64)> {
+    let node_fingerprint = state.identity.fingerprint();
+    let mut notice = 0;
+    let mut data_period = 0;
+    for name in &grant.content.roles {
+        let role = ryeos_node_runtime::role::Role::read_live(&state.engine, name, node_fingerprint)
+            .ok()?;
+        notice = notice.max(role.notice_before_end_days);
+        data_period = data_period.max(role.data_period_days);
+    }
+    Some((notice, data_period))
+}
+
+fn current_row(state: &AppState, grant: &VerifiedAuthorizedKeyGrant) -> Value {
+    let terms = role_terms(state, grant);
+    let kept_until = grant.ends_at.zip(terms).map(|(ends_at, (_, days))| {
+        lillux::time::iso8601_from_unix_secs(ends_at.saturating_add(days.saturating_mul(86_400)))
+    });
     json!({
         "fingerprint": typed(&grant.fingerprint),
         "label": grant.label(),
@@ -94,6 +116,10 @@ fn current_row(grant: &VerifiedAuthorizedKeyGrant) -> Value {
         "expires_at": grant.expires_at.to_grant_text(),
         "state": "current",
         "roles": grant.content.roles,
+        "notice_before_end_days": terms.map(|(notice, _)| notice),
+        "data_period_days": terms.map(|(_, days)| days),
+        "ends_at": grant.ends_at.map(lillux::time::iso8601_from_unix_secs),
+        "data_kept_until": kept_until,
     })
 }
 
@@ -110,6 +136,10 @@ fn unusable_row(fingerprint: &str, state: &str) -> Value {
         "expires_at": null,
         "state": state,
         "roles": null,
+        "notice_before_end_days": null,
+        "data_period_days": null,
+        "ends_at": null,
+        "data_kept_until": null,
     })
 }
 
@@ -129,7 +159,7 @@ fn rows_for(state: &AppState, reach: &Reach) -> HandlerResult<(Vec<(String, Valu
             continue;
         }
         let row = match &inspection.state {
-            GrantFileState::Current(grant) => current_row(grant),
+            GrantFileState::Current(grant) => current_row(state, grant),
             GrantFileState::Stale(AuthorizedKeyError::Revoked { .. }) => {
                 unusable_row(&name, "revoked")
             }
@@ -182,7 +212,10 @@ pub async fn handle(
             format!("limit must be between 1 and {MAX_LIMIT}"),
         ));
     }
-    let reach = if ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator() {
+    // Who reaches every grant is the scope the gate admitted the call at, not
+    // who the caller is: a holder at scope any sees all of them, a holder at
+    // scope own the grants of keys with its own owner.
+    let reach = if ctx.reaches_every_owner() {
         Reach::Everything
     } else {
         let resolved =

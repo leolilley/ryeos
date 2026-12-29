@@ -24,6 +24,23 @@ fn thread(state: &AppState, thread_id: &str) -> Result<RecordOwner, String> {
     Ok(owner.map_or(RecordOwner::Unowned, RecordOwner::Owned))
 }
 
+/// A chain, named by its root thread id: the owner of its current
+/// placement, as its hosted session is owned (the placement's stamp, through
+/// the chain root's). A chain with no placement names no record; one whose
+/// placement carries no stamp is owned by no identity.
+fn chain(state: &AppState, chain_root_id: &str) -> Result<RecordOwner, String> {
+    let Some(placement_thread_id) = state
+        .state_store
+        .current_chain_placement_thread_id(chain_root_id)
+        .map_err(internal)?
+    else {
+        return Ok(RecordOwner::Absent);
+    };
+    let owner = ryeos_app::record_owner::stamped_owner(state, chain_root_id, &placement_thread_id)
+        .map_err(internal)?;
+    Ok(owner.map_or(RecordOwner::Unowned, RecordOwner::Owned))
+}
+
 /// A key named by the request: the identity it acts for. A key that acts for
 /// no identity (retired, revoked, or in conflicting records) is owned by
 /// nobody, so only a scope-any entry reaches what it produced; a value that is
@@ -66,7 +83,7 @@ fn bootstrap_operation(state: &AppState, id: &str) -> Result<RecordOwner, String
     operation_owner(
         state,
         id,
-        ryeos_app::operator_runtime_snapshot::bootstrap_operation_key,
+        ryeos_app::runtime_snapshot::bootstrap_operation_key,
     )
 }
 
@@ -75,7 +92,7 @@ fn bootstrap_termination(state: &AppState, id: &str) -> Result<RecordOwner, Stri
     operation_owner(
         state,
         id,
-        ryeos_app::operator_runtime_snapshot::bootstrap_termination_key,
+        ryeos_app::runtime_snapshot::bootstrap_termination_key,
     )
 }
 
@@ -84,7 +101,7 @@ fn snapshot_operation(state: &AppState, id: &str) -> Result<RecordOwner, String>
     operation_owner(
         state,
         id,
-        ryeos_app::operator_runtime_snapshot::snapshot_operation_key,
+        ryeos_app::runtime_snapshot::snapshot_operation_key,
     )
 }
 
@@ -93,7 +110,7 @@ fn qualification_operation(state: &AppState, id: &str) -> Result<RecordOwner, St
     operation_owner(
         state,
         id,
-        ryeos_app::operator_runtime_snapshot::qualification_operation_key,
+        ryeos_app::runtime_snapshot::qualification_operation_key,
     )
 }
 
@@ -102,8 +119,105 @@ fn qualification_termination(state: &AppState, id: &str) -> Result<RecordOwner, 
     operation_owner(
         state,
         id,
-        ryeos_app::operator_runtime_snapshot::qualification_termination_key,
+        ryeos_app::runtime_snapshot::qualification_termination_key,
     )
+}
+
+/// An upload stage, read by its id: the identity the key that opened it acts
+/// for.
+fn upload_stage(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::external_content::upload_stage_key(state, id).map_err(internal)? {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// A published product witness, read by its hash: the identity the key that
+/// owns its coordinate acts for, for a local capture and a received product
+/// alike. A hash that names no product witness is absent.
+fn product_witness(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::external_content::product_witness_key(state, hash).map_err(internal)? {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// A published content or product qualification, read by its hash: the
+/// identity the key that owns it acts for. A hash that names no qualification
+/// is absent.
+fn qualification(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::external_content::qualification_owner::qualification_owner_key(state, hash)
+        .map_err(internal)?
+    {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// A project, named by its identity `pid:v1:<owner>/<name>`: the identity the
+/// name begins with. A value that is not a project identity names no project.
+fn project_identity(_state: &AppState, identity: &str) -> Result<RecordOwner, String> {
+    Ok(
+        match identity.parse::<ryeos_state::project_identity::ProjectIdentity>() {
+            Ok(project) => RecordOwner::Owned(project.owner().clone()),
+            Err(_) => RecordOwner::Absent,
+        },
+    )
+}
+
+/// An identity named by a signed statement's issuer, `fp:<key fingerprint>`:
+/// the identity that key acts for. The statement is verified under that key
+/// before anything is stored, so a forged issuer reaches no record. A value
+/// that is not a key principal names no identity.
+fn testimony_issuer(state: &AppState, issuer: &str) -> Result<RecordOwner, String> {
+    match issuer.strip_prefix("fp:") {
+        Some(key) => producing_key(state, key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// A retained binding, read by its hash: the identity the key that authorized
+/// it acts for.
+fn retained_binding(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::external_content::retained_binding_key(state, hash).map_err(internal)? {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// What a publication covers: a frozen export, named by its manifest hash (the
+/// identity that froze it; a hash the node never froze is absent), or a
+/// recorded run, named by its chain root id (the identity stamped on the run).
+/// A thread id is never a 64-digit hash, so the two forms do not meet.
+fn publication_root(state: &AppState, named: &str) -> Result<RecordOwner, String> {
+    if !lillux::valid_hash(named) {
+        return thread(state, named);
+    }
+    let node_key = state.identity.signing_key().public_key();
+    let frozen = ryeos_engine::trust::load_freeze(&state.config.app_root, &node_key, named)
+        .map_err(internal)?;
+    Ok(match frozen {
+        None => RecordOwner::Absent,
+        Some(record) => record
+            .owner
+            .parse()
+            .map_or(RecordOwner::Unowned, RecordOwner::Owned),
+    })
+}
+
+/// A stored publication, named by its id: the identity sealed on it when it
+/// was stored.
+fn publication(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    let node_key = state.identity.signing_key().public_key();
+    let loaded = ryeos_engine::trust::load_publication(&state.config.app_root, &node_key, id)
+        .map_err(internal)?;
+    Ok(match loaded.stored {
+        None => RecordOwner::Absent,
+        Some(stored) => stored
+            .owner
+            .parse()
+            .map_or(RecordOwner::Unowned, RecordOwner::Owned),
+    })
 }
 
 /// A command: the owner of the thread it was sent to.
@@ -135,6 +249,21 @@ fn project(state: &AppState, path: &str) -> Result<RecordOwner, String> {
             NamedCheckout::Unresolved
             | NamedCheckout::NotCanonical
             | NamedCheckout::Unregistered => RecordOwner::Absent,
+        },
+    )
+}
+
+/// A project named by its whole identity (`pid:v1:<owner>/<name>`): the
+/// owner the identity itself carries. This says only whose project the request
+/// claims to ask about; the gate then requires the caller to be that owner at
+/// scope own, and a read returns only what the node recorded under exactly
+/// that identity. A value that is not a well-formed identity names no record,
+/// so only a caller at scope any reaches the handler, which refuses it.
+fn sync_project(_state: &AppState, identity: &str) -> Result<RecordOwner, String> {
+    Ok(
+        match identity.parse::<ryeos_state::project_identity::ProjectIdentity>() {
+            Ok(identity) => RecordOwner::Owned(identity.owner().clone()),
+            Err(_) => RecordOwner::Absent,
         },
     )
 }
@@ -216,9 +345,17 @@ pub fn registry() -> OwnerResolvers {
             bootstrap_termination as ResolveOwner,
         ),
         ("bundle_stage", bundle_stage as ResolveOwner),
+        ("chain", chain as ResolveOwner),
         ("command", command as ResolveOwner),
         ("producing_key", producing_key as ResolveOwner),
+        ("product_witness", product_witness as ResolveOwner),
         ("project", project as ResolveOwner),
+        ("project_identity", project_identity as ResolveOwner),
+        ("publication", publication as ResolveOwner),
+        ("publication_root", publication_root as ResolveOwner),
+        ("qualification", qualification as ResolveOwner),
+        ("testimony_issuer", testimony_issuer as ResolveOwner),
+        ("retained_binding", retained_binding as ResolveOwner),
         (
             "qualification_operation",
             qualification_operation as ResolveOwner,
@@ -232,7 +369,9 @@ pub fn registry() -> OwnerResolvers {
             crate::handlers::remote_worker_workflows::record_owner as ResolveOwner,
         ),
         ("snapshot_operation", snapshot_operation as ResolveOwner),
+        ("sync_project", sync_project as ResolveOwner),
         ("thread", thread as ResolveOwner),
+        ("upload_stage", upload_stage as ResolveOwner),
     ];
     #[cfg(feature = "scheduling")]
     entries.extend([
@@ -277,15 +416,25 @@ mod tests {
         let mut expected = vec![
             "bootstrap_operation",
             "bootstrap_termination",
+            "chain",
             "command",
             "producing_key",
+            "product_witness",
             "bundle_stage",
             "project",
+            "project_identity",
+            "publication",
+            "publication_root",
+            "qualification",
             "qualification_operation",
             "qualification_termination",
             "remote_worker_workflow",
+            "retained_binding",
             "snapshot_operation",
+            "sync_project",
+            "testimony_issuer",
             "thread",
+            "upload_stage",
         ];
         if cfg!(feature = "scheduling") {
             expected.extend(["fire", "schedule"]);

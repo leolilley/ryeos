@@ -1,4 +1,5 @@
-# ryeos:signed:2026-12-18T16:24:56Z:638a1147c4412291d2cddd77763f4ca9e9e79efa9c420038e51780a7fda377b6:ed25519.nXtaadLf5MwlBLLkZZUgwDouyWNxHhVdCG+xCXcQw2diRR7lvvd/yua3qLLXsvGu4/6jw0gMgrjkr3X7Uwb/Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T08:58:33Z:5ec462670cd9a3ea45089f2e2148d9a12159d39ba93cf59a1d8fa4f46d0534dd:ed25519.7Z2FeUhc5qAdXCwEbj+w38YhECANui75RuqXLzInY34HlCQr9VCHbfgFGv0DuH7XcZEMErgPUd0TKe1Neu9VAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The route this activates is a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
 category: "ryeos-runtime"
 schema: ryeos.external_content_activation.v3
 consumer_ref: worker:local-inference/qwen3-0.6b-cpu-2048

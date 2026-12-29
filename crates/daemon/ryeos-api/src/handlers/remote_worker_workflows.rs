@@ -602,6 +602,7 @@ async fn drive_operation(
         None if create_if_absent => state.state_store.with_state_db(|db| {
             db.create_sync_job_with_initial_progress(
                 &NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: OPERATION_TYPE.to_owned(),
                     operation: serde_json::to_value(&operation)?,
@@ -1443,6 +1444,83 @@ fn environment_matches_ignoring_recipient(
     }
 }
 
+/// The eight yes/no results of the check that a bound target launch is the
+/// one the workflow asked for. The child policy is part of `project`.
+#[derive(Clone, Copy)]
+struct TargetLaunchChecks {
+    item: bool,
+    definition: bool,
+    parameters: bool,
+    snapshot: bool,
+    bindings: bool,
+    selections: bool,
+    lifecycle: bool,
+    project: bool,
+}
+
+/// The refusal for a bound target launch that differs from the retained
+/// request: one code, the eight results as typed fields.
+fn target_launch_differs(
+    checks: TargetLaunchChecks,
+    detail: String,
+) -> ryeos_app::handler_error::HandlerError {
+    ryeos_app::handler_error::HandlerError::Structured {
+        code: "remote_worker_target_launch_differs".to_owned(),
+        status: 409,
+        body: serde_json::json!({
+            "code": "remote_worker_target_launch_differs",
+            "error": format!(
+                "the bound target launch differs from the retained workflow request ({detail})"
+            ),
+            "retryable": false,
+            "item": checks.item,
+            "definition": checks.definition,
+            "parameters": checks.parameters,
+            "snapshot": checks.snapshot,
+            "bindings": checks.bindings,
+            "selections": checks.selections,
+            "lifecycle": checks.lifecycle,
+            "project": checks.project,
+        }),
+    }
+}
+
+/// Whether a target launch's sealed project authority is the workflow's:
+/// the pinned generation of the target project at the operation's snapshot,
+/// its result retained, and its children pinned at spawn with theirs kept.
+fn project_semantics_match(
+    authority: &ryeos_state::objects::ExecutionProjectAuthority,
+    expected_project_identity: &str,
+    target_project_path: &Path,
+    source_snapshot_hash: &str,
+    expected_environment: &ryeos_state::objects::EnvironmentAuthority,
+) -> bool {
+    matches!(
+        authority,
+        ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
+            stable_project_identity,
+            display_path: Some(display_path),
+            base_snapshot_hash,
+            snapshot_hash,
+            realization: ryeos_state::objects::PinnedProjectRealization::Cow {
+                terminal_publication: ryeos_state::objects::PinnedTerminalPublication::RetainResult,
+            },
+            workspace_outputs: None,
+            environment,
+            capability_ceiling: _,
+            child_policy:
+                ryeos_state::objects::ChildProjectAuthorityPolicy::PinAtSpawn {
+                    realization: ryeos_state::objects::PinnedChildProjectRealization::CowRetainResult,
+                },
+            signer_project: _,
+        } if stable_project_identity == expected_project_identity
+            && display_path == target_project_path
+            && base_snapshot_hash == source_snapshot_hash
+            && snapshot_hash == source_snapshot_hash
+            && environment_matches_ignoring_recipient(environment, expected_environment)
+    )
+}
+
 async fn verify_target_launch(
     client: &RemoteClient,
     operation: &Operation,
@@ -1535,26 +1613,12 @@ async fn verify_target_launch(
         recipient_scopes: Vec::new(),
         name_authority: ryeos_state::objects::EnvironmentNameAuthority::DeclaredRequired,
     };
-    let project_semantics_match = matches!(
+    let project_semantics_match = project_semantics_match(
         sealed.project_authority(),
-        ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
-            stable_project_identity,
-            display_path: Some(display_path),
-            base_snapshot_hash,
-            snapshot_hash,
-            realization: ryeos_state::objects::PinnedProjectRealization::Cow {
-                terminal_publication: ryeos_state::objects::PinnedTerminalPublication::RetainResult,
-            },
-            workspace_outputs: None,
-            environment,
-            capability_ceiling: _,
-            child_policy: ryeos_state::objects::ChildProjectAuthorityPolicy::Inherit,
-            signer_project: _,
-        } if stable_project_identity == &expected_project_identity
-            && display_path == Path::new(&operation.target_project_path)
-            && base_snapshot_hash == &operation.source_snapshot_hash
-            && snapshot_hash == &operation.source_snapshot_hash
-            && environment_matches_ignoring_recipient(environment, &expected_environment)
+        &expected_project_identity,
+        Path::new(&operation.target_project_path),
+        &operation.source_snapshot_hash,
+        &expected_environment,
     );
     let item_matches = sealed.item_ref() == compiled.driver;
     // Target admission finalizes receiver-local derived execution state (most
@@ -1587,17 +1651,25 @@ async fn verify_target_launch(
         && lifecycle_matches
         && project_semantics_match)
     {
-        bail!(
-            "bound target launch capsule differs from retained workflow request \
-             (item={item_matches}, definition={definition_matches}, \
-             parameters={parameters_match}, snapshot={snapshot_matches}, \
-             bindings={bindings_match}, selections={selections_match}, \
-             lifecycle={lifecycle_matches}, project={project_semantics_match}; \
-             admitted_definition={}, projected_definition={}, expected_definition={})",
-            sealed.effective_definition_digest().as_str(),
-            projected_definition_digest,
-            compiled.effective_definition_digest,
-        );
+        return Err(target_launch_differs(
+            TargetLaunchChecks {
+                item: item_matches,
+                definition: definition_matches,
+                parameters: parameters_match,
+                snapshot: snapshot_matches,
+                bindings: bindings_match,
+                selections: selections_match,
+                lifecycle: lifecycle_matches,
+                project: project_semantics_match,
+            },
+            format!(
+                "admitted_definition={}, projected_definition={}, expected_definition={}",
+                sealed.effective_definition_digest().as_str(),
+                projected_definition_digest,
+                compiled.effective_definition_digest,
+            ),
+        )
+        .into());
     }
     Ok(TargetAdmissionEvidence {
         admitted_capsule_hash: capsule_hash.to_owned(),
@@ -3015,6 +3087,11 @@ fn exact_snapshot_execution_policy(
     *source = ryeos_app::execution_policy::PinnedSource::Snapshot {
         hash: snapshot_hash.to_owned(),
     };
+    // The workflow's graph runs a worker as a followed child. A child that
+    // inherits the graph's generation gets its terminal publication
+    // discarded, which a worker refuses to start under, so the children are
+    // pinned at spawn with their results retained.
+    let policy = policy.retain_child_results()?;
     policy.validate()?;
     Ok(policy)
 }
@@ -3163,6 +3240,100 @@ pub mod plant;
 
 #[cfg(test)]
 mod tests {
+    fn sealed_project_authority(
+        child_policy: ryeos_state::objects::ChildProjectAuthorityPolicy,
+        environment: &ryeos_state::objects::EnvironmentAuthority,
+    ) -> ryeos_state::objects::ExecutionProjectAuthority {
+        ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
+            stable_project_identity: "identity".to_owned(),
+            display_path: Some(std::path::PathBuf::from("/target/project")),
+            base_snapshot_hash: "a".repeat(64),
+            snapshot_hash: "a".repeat(64),
+            realization: ryeos_state::objects::PinnedProjectRealization::Cow {
+                terminal_publication: ryeos_state::objects::PinnedTerminalPublication::RetainResult,
+            },
+            workspace_outputs: None,
+            environment: environment.clone(),
+            capability_ceiling: Vec::new(),
+            child_policy,
+            signer_project: ryeos_state::project_identity::LogicalProject::Absent(
+                ryeos_state::project_identity::LogicalProjectAbsence::NotRegistered,
+            ),
+        }
+    }
+
+    #[test]
+    fn an_inherit_target_launch_is_refused_typed_with_project_false() {
+        let environment = ryeos_state::objects::EnvironmentAuthority::ProjectOverlay {
+            project_authority_id: "id".to_owned(),
+            source_identity: "dotenv:/target/project/.env".to_owned(),
+            include_operator_vault: true,
+            recipient_principal: String::new(),
+            recipient_scopes: Vec::new(),
+            name_authority: ryeos_state::objects::EnvironmentNameAuthority::DeclaredRequired,
+        };
+        let check = |child_policy| {
+            project_semantics_match(
+                &sealed_project_authority(child_policy, &environment),
+                "identity",
+                std::path::Path::new("/target/project"),
+                &"a".repeat(64),
+                &environment,
+            )
+        };
+        assert!(check(
+            ryeos_state::objects::ChildProjectAuthorityPolicy::PinAtSpawn {
+                realization: ryeos_state::objects::PinnedChildProjectRealization::CowRetainResult,
+            }
+        ));
+        let inherit = check(ryeos_state::objects::ChildProjectAuthorityPolicy::Inherit);
+        assert!(
+            !inherit,
+            "an inherited child policy discards a worker's result"
+        );
+        let refusal = target_launch_differs(
+            TargetLaunchChecks {
+                item: true,
+                definition: true,
+                parameters: true,
+                snapshot: true,
+                bindings: true,
+                selections: true,
+                lifecycle: true,
+                project: inherit,
+            },
+            "detail".to_owned(),
+        );
+        let ryeos_app::handler_error::HandlerError::Structured { code, status, body } = refusal
+        else {
+            panic!("the refusal is structured");
+        };
+        assert_eq!(code, "remote_worker_target_launch_differs");
+        assert_eq!(status, 409);
+        assert_eq!(body["project"], false);
+        assert_eq!(body["item"], true);
+    }
+
+    #[test]
+    fn the_workflows_target_launch_pins_its_children_with_their_result_kept() {
+        let policy = exact_snapshot_execution_policy(&"a".repeat(64)).unwrap();
+        let ryeos_app::execution_policy::ProjectExecutionPolicy::Pinned { child_policy, .. } =
+            &policy.project
+        else {
+            panic!("the workflow's target launch is pinned");
+        };
+        assert!(
+            matches!(
+                child_policy,
+                ryeos_app::execution_policy::ChildProjectPolicy::PinAtSpawn {
+                    realization:
+                        ryeos_app::execution_policy::PinnedChildRealization::CowRetainResult,
+                }
+            ),
+            "a worker child refuses to start under a discarded result: {child_policy:?}"
+        );
+    }
+
     #[test]
     fn target_http_refusal_becomes_structured_with_status_and_remote_code() {
         let error = anyhow::Error::new(crate::remote::client::RemoteHttpError {
@@ -4372,6 +4543,7 @@ mod tests {
             .with_state_db(|db| {
                 db.create_sync_job_with_initial_progress(
                     &NewSyncJob {
+                        project_identity: None,
                         job_id: job_id.into(),
                         operation_type: OPERATION_TYPE.into(),
                         operation: serde_json::json!({

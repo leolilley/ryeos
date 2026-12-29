@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:b2e647ae99c959aa3473d4074c0e271df5300be723705b4dc91d8f73ff5dd838:ed25519.VvzUXyYywiwrgQcDqZGqPuXGQ9iRZhW3981GuwkH05twGHie9R7aWPqpvN5KS7YTqRDujKsWQM4f2BcPltMECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T04:10:35Z:6328fbdd6eebede20f7e8b67bd7e2f02a79d92ba2ec9d1ce99e1514f282b726e:ed25519.o9gmaE4MV4UtuFupfxZLM0R7uSwhVZNgrYEQSEePqrwTy0AlbZb+SJlR6Gi9ORLJSIDfkMDBQbDONaee2djOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.projects/open"]
 name: projects/open
@@ -8,18 +8,19 @@ endpoint: projects.open
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 record_thread: false
 ui_dispatch: session_local
 ui_result_effect: surface_opening
 schema:
-  local_id: string
+  project_key: string
   selection: object
   placement: object
   creation_request_id: string
 disclosure:
   principal:
-    - "/project/local_id"
+    - "/project/project_key"
     - "/project/added_at"
     - "/project/exists"
     - "/project/current"

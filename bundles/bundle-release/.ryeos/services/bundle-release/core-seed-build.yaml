@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:48290c6d15bd052242ce40a45c507f672a8a7e1ea66dbd59bf3a4bae341e85f8:ed25519.smrmgDCyBtMo+yNwOboZwNCweiMWpiWRqm0vv+lrb4ytj4mmFSz4INrbdSFysaSbvVEb8Gp+9DbnC5jSJqbOBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:b7ec4c4629c7f97d220e321fa4f4f16bf4f809db32f6d46ee6314eaf41312fb6:ed25519.G+hXfc+bG7z/2NCOTtQ7+Q5lhGYJfC1kiQ+9gCFjEeoevWzteve6I33be4eXkmdonhBJBhmAcuyqXzuCT64JCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-build
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.core-seed-build
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

@@ -6,6 +6,7 @@ use anyhow::Context;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
+use crate::bundle_event_owner::BundleEventOwner;
 use crate::objects::{
     BUNDLE_EVENT_KIND, BundleEventAttachment, BundleEventAttribution, BundleEventObject,
     MAX_BUNDLE_EVENT_SERIALIZED_BYTES, SCHEMA_VERSION, hash_bundle_event,
@@ -14,7 +15,7 @@ use crate::objects::{
 use crate::refs;
 use crate::signer::Signer;
 
-const BUNDLE_EVENTS_NAMESPACE: &str = "bundle_events";
+pub(crate) const BUNDLE_EVENTS_NAMESPACE: &str = "bundle_events";
 const MAX_BUNDLE_EVENT_PAYLOAD_BYTES: usize = 1024 * 1024;
 /// Maximum filesystem entries a single paged cross-chain scan may inspect while
 /// selecting the next lexicographic chain. `read_dir` order is unspecified, so
@@ -55,6 +56,9 @@ fn pin_bundle_event_authority(
 
 #[derive(Debug, Clone)]
 pub struct BundleEventAppendRequest {
+    /// Whose chain this is. Required, with no default: the service takes it
+    /// from the run's own owner stamp, never from request text.
+    pub owner: BundleEventOwner,
     pub effective_bundle_id: String,
     pub bundle_id: Option<String>,
     pub event_kind: String,
@@ -101,6 +105,8 @@ pub struct BundleEventChainPage {
 pub struct BundleEventCursor {
     pub schema: u32,
     pub kind: String,
+    /// The owner segment the cursor was minted for.
+    pub owner: String,
     pub bundle_id: String,
     pub event_kind: String,
     pub chain_id: String,
@@ -124,10 +130,25 @@ struct BundleEventHashPage {
     next_hash: Option<String>,
 }
 
+/// A cursor minted for one owner was presented for another. The only typed
+/// owner refusal: a chain id that exists under another owner answers as an
+/// absent chain, never with this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BundleEventCursorOwnerMismatch;
+
+impl std::fmt::Display for BundleEventCursorOwnerMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("bundle_event_cursor_owner_mismatch: the cursor was minted for another owner")
+    }
+}
+
+impl std::error::Error for BundleEventCursorOwnerMismatch {}
+
 const BUNDLE_EVENT_CURSOR_KIND: &str = "bundle_event_cursor";
 
 impl BundleEventCursor {
     fn new(
+        owner: &BundleEventOwner,
         bundle_id: &str,
         event_kind: &str,
         chain_id: &str,
@@ -140,6 +161,7 @@ impl BundleEventCursor {
         let mut cursor = Self {
             schema: SCHEMA_VERSION,
             kind: BUNDLE_EVENT_CURSOR_KIND.to_string(),
+            owner: owner.ref_segment(),
             bundle_id: bundle_id.to_string(),
             event_kind: event_kind.to_string(),
             chain_id: chain_id.to_string(),
@@ -152,17 +174,21 @@ impl BundleEventCursor {
         let canonical = cursor.canonical_unsigned()?;
         cursor.signature =
             base64::engine::general_purpose::STANDARD.encode(signer.sign(canonical.as_bytes()));
-        cursor.verify(bundle_id, event_kind, trust_store)?;
+        cursor.verify(owner, bundle_id, event_kind, trust_store)?;
         Ok(cursor)
     }
 
     fn verify(
         &self,
+        owner: &BundleEventOwner,
         bundle_id: &str,
         event_kind: &str,
         trust_store: &refs::TrustStore,
     ) -> anyhow::Result<()> {
         self.validate_structure(true)?;
+        if self.owner != owner.ref_segment() {
+            return Err(BundleEventCursorOwnerMismatch.into());
+        }
         if self.bundle_id != bundle_id || self.event_kind != event_kind {
             anyhow::bail!(
                 "bundle event cursor identity mismatch: expected {}/{}, got {}/{}",
@@ -194,6 +220,8 @@ impl BundleEventCursor {
         if self.kind != BUNDLE_EVENT_CURSOR_KIND {
             anyhow::bail!("invalid bundle event cursor kind: {}", self.kind);
         }
+        BundleEventOwner::from_ref_segment(&self.owner)
+            .context("bundle event cursor owner is not an owner segment")?;
         validate_bundle_identifier("cursor bundle_id", &self.bundle_id)?;
         validate_bundle_identifier("cursor event_kind", &self.event_kind)?;
         validate_bundle_identifier("cursor chain_id", &self.chain_id)?;
@@ -213,6 +241,7 @@ impl BundleEventCursor {
         lillux::canonical_json(&serde_json::json!({
             "schema": self.schema,
             "kind": self.kind,
+            "owner": self.owner,
             "bundle_id": self.bundle_id,
             "event_kind": self.event_kind,
             "chain_id": self.chain_id,
@@ -270,7 +299,8 @@ pub(crate) fn append_bundle_event_pinned(
     }
 
     validate_append_request(&bundle_id, &request)?;
-    let chain_head_name = chain_ref_name(&bundle_id, &request.event_kind, &request.chain_id);
+    let owner = &request.owner;
+    let chain_head_name = chain_ref_name(owner, &bundle_id, &request.event_kind, &request.chain_id);
     let chain_lock = refs::GenericHeadLock::acquire_in_refs_directory(
         refs_directory,
         BUNDLE_EVENTS_NAMESPACE,
@@ -364,6 +394,7 @@ pub(crate) fn append_bundle_event_pinned(
 
     if let Some(idempotency_key) = &event.idempotency_key {
         let idempotency_name = idempotency_ref_name(
+            owner,
             &bundle_id,
             &event.event_kind,
             &event.chain_id,
@@ -398,6 +429,7 @@ pub(crate) fn append_bundle_event_pinned(
 pub(crate) fn read_bundle_event_chain(
     cas_root: &Path,
     refs_root: &Path,
+    owner: &BundleEventOwner,
     bundle_id: &str,
     event_kind: &str,
     chain_id: &str,
@@ -407,6 +439,7 @@ pub(crate) fn read_bundle_event_chain(
     read_bundle_event_chain_pinned(
         &cas,
         &refs_directory,
+        owner,
         bundle_id,
         event_kind,
         chain_id,
@@ -417,6 +450,7 @@ pub(crate) fn read_bundle_event_chain(
 pub(crate) fn read_bundle_event_chain_pinned(
     cas: &lillux::CasStore,
     refs_directory: &lillux::PinnedDirectory,
+    owner: &BundleEventOwner,
     bundle_id: &str,
     event_kind: &str,
     chain_id: &str,
@@ -428,7 +462,7 @@ pub(crate) fn read_bundle_event_chain_pinned(
     let Some(head) = refs::read_verified_generic_head_ref_in_directory(
         refs_directory,
         BUNDLE_EVENTS_NAMESPACE,
-        &chain_ref_name(bundle_id, event_kind, chain_id),
+        &chain_ref_name(owner, bundle_id, event_kind, chain_id),
         trust_store,
     )?
     else {
@@ -467,36 +501,47 @@ fn read_bundle_event_chain_from_head(
 pub(crate) fn scan_bundle_events(
     cas_root: &Path,
     refs_root: &Path,
+    owner: &BundleEventOwner,
     bundle_id: &str,
     event_kind: &str,
     trust_store: &refs::TrustStore,
 ) -> anyhow::Result<Vec<BundleEventRecord>> {
     let (_runtime, cas, refs_directory) = pin_bundle_event_authority(cas_root, refs_root)?;
-    scan_bundle_events_pinned(&cas, &refs_directory, bundle_id, event_kind, trust_store)
+    scan_bundle_events_pinned(
+        &cas,
+        &refs_directory,
+        owner,
+        bundle_id,
+        event_kind,
+        trust_store,
+    )
 }
 
 pub(crate) fn scan_bundle_events_pinned(
     cas: &lillux::CasStore,
     refs_directory: &lillux::PinnedDirectory,
+    owner: &BundleEventOwner,
     bundle_id: &str,
     event_kind: &str,
     trust_store: &refs::TrustStore,
 ) -> anyhow::Result<Vec<BundleEventRecord>> {
     validate_bundle_identifier("bundle_id", bundle_id)?;
     validate_bundle_identifier("event_kind", event_kind)?;
+    let segment = owner.ref_segment();
     let prefix = format!(
-        "{}/{}/{}/chains",
-        BUNDLE_EVENTS_NAMESPACE, bundle_id, event_kind
+        "{}/{}/{}/{}/chains",
+        BUNDLE_EVENTS_NAMESPACE, segment, bundle_id, event_kind
     );
     let heads =
         refs::list_verified_generic_head_refs_in_directory(refs_directory, &prefix, trust_store)?;
     let mut records = Vec::new();
     for head in heads {
         let parts: Vec<_> = head.name.split('/').collect();
-        if parts.len() != 4
-            || parts[0] != bundle_id
-            || parts[1] != event_kind
-            || parts[2] != "chains"
+        if parts.len() != 5
+            || parts[0] != segment
+            || parts[1] != bundle_id
+            || parts[2] != event_kind
+            || parts[3] != "chains"
         {
             continue;
         }
@@ -504,7 +549,7 @@ pub(crate) fn scan_bundle_events_pinned(
             cas,
             bundle_id,
             event_kind,
-            parts[3],
+            parts[4],
             &head.target_hash,
         )?);
     }
@@ -534,6 +579,7 @@ pub fn read_bundle_event_chain_page(
     cas: &lillux::CasStore,
     refs_directory: &lillux::PinnedDirectory,
     trust_store: &refs::TrustStore,
+    owner: &BundleEventOwner,
     bundle_id: &str,
     event_kind: &str,
     chain_id: &str,
@@ -550,7 +596,7 @@ pub fn read_bundle_event_chain_page(
     let current_head = refs::read_verified_generic_head_ref_in_directory(
         refs_directory,
         BUNDLE_EVENTS_NAMESPACE,
-        &chain_ref_name(bundle_id, event_kind, chain_id),
+        &chain_ref_name(owner, bundle_id, event_kind, chain_id),
         trust_store,
     )?;
     let Some(current_head) = current_head else {
@@ -565,7 +611,7 @@ pub fn read_bundle_event_chain_page(
     let head_hash = current_head.target_hash;
     let start_hash = match cursor {
         Some(cursor) => {
-            cursor.verify(bundle_id, event_kind, trust_store)?;
+            cursor.verify(owner, bundle_id, event_kind, trust_store)?;
             if cursor.chain_id != chain_id {
                 anyhow::bail!(
                     "bundle event cursor chain mismatch: expected {}, got {}",
@@ -600,6 +646,7 @@ pub fn read_bundle_event_chain_page(
         .as_deref()
         .map(|event_hash| {
             BundleEventCursor::new(
+                owner,
                 bundle_id,
                 event_kind,
                 chain_id,
@@ -624,6 +671,7 @@ pub fn scan_bundle_events_page(
     cas: &lillux::CasStore,
     refs_directory: &lillux::PinnedDirectory,
     trust_store: &refs::TrustStore,
+    owner: &BundleEventOwner,
     bundle_id: &str,
     event_kind: &str,
     cursor: Option<&BundleEventCursor>,
@@ -637,11 +685,11 @@ pub fn scan_bundle_events_page(
 
     let Some((chain_id, head_hash, start_hash)) = (match cursor {
         Some(cursor) => {
-            cursor.verify(bundle_id, event_kind, trust_store)?;
+            cursor.verify(owner, bundle_id, event_kind, trust_store)?;
             let current_head = refs::read_verified_generic_head_ref_in_directory(
                 refs_directory,
                 BUNDLE_EVENTS_NAMESPACE,
-                &chain_ref_name(bundle_id, event_kind, &cursor.chain_id),
+                &chain_ref_name(owner, bundle_id, event_kind, &cursor.chain_id),
                 trust_store,
             )?
             .ok_or_else(|| {
@@ -661,10 +709,15 @@ pub fn scan_bundle_events_page(
                 cursor.event_hash.clone(),
             ))
         }
-        None => {
-            next_bundle_event_chain_head(refs_directory, bundle_id, event_kind, None, trust_store)?
-                .map(|(chain_id, head_hash)| (chain_id, head_hash.clone(), head_hash))
-        }
+        None => next_bundle_event_chain_head(
+            refs_directory,
+            owner,
+            bundle_id,
+            event_kind,
+            None,
+            trust_store,
+        )?
+        .map(|(chain_id, head_hash)| (chain_id, head_hash.clone(), head_hash)),
     }) else {
         return Ok(BundleEventScanPage {
             records: Vec::new(),
@@ -684,6 +737,7 @@ pub fn scan_bundle_events_page(
 
     let next_cursor = if let Some(event_hash) = page.next_hash {
         Some(BundleEventCursor::new(
+            owner,
             bundle_id,
             event_kind,
             &chain_id,
@@ -695,6 +749,7 @@ pub fn scan_bundle_events_page(
     } else {
         next_bundle_event_chain_head(
             refs_directory,
+            owner,
             bundle_id,
             event_kind,
             Some(&chain_id),
@@ -702,6 +757,7 @@ pub fn scan_bundle_events_page(
         )?
         .map(|(chain_id, head_hash)| {
             BundleEventCursor::new(
+                owner,
                 bundle_id,
                 event_kind,
                 &chain_id,
@@ -802,6 +858,7 @@ fn read_bundle_event_chain_page_from_hash(
 
 fn next_bundle_event_chain_head(
     refs_directory: &lillux::PinnedDirectory,
+    owner: &BundleEventOwner,
     bundle_id: &str,
     event_kind: &str,
     after_chain_id: Option<&str>,
@@ -812,7 +869,14 @@ fn next_bundle_event_chain_head(
             Some(directory) => directory,
             None => return Ok(None),
         };
-    for component in [BUNDLE_EVENTS_NAMESPACE, bundle_id, event_kind, "chains"] {
+    let segment = owner.ref_segment();
+    for component in [
+        BUNDLE_EVENTS_NAMESPACE,
+        segment.as_str(),
+        bundle_id,
+        event_kind,
+        "chains",
+    ] {
         chains_directory =
             match chains_directory.open_child_directory(std::ffi::OsStr::new(component))? {
                 Some(directory) => directory,
@@ -861,7 +925,7 @@ fn next_bundle_event_chain_head(
     let head = refs::read_verified_generic_head_ref_in_directory(
         refs_directory,
         BUNDLE_EVENTS_NAMESPACE,
-        &chain_ref_name(bundle_id, event_kind, &chain_id),
+        &chain_ref_name(owner, bundle_id, event_kind, &chain_id),
         trust_store,
     )?
     .ok_or_else(|| {
@@ -980,6 +1044,7 @@ fn maybe_return_idempotent(
     signer: &dyn Signer,
     trust_store: &refs::TrustStore,
 ) -> anyhow::Result<Option<BundleEventAppendResult>> {
+    let owner = &request.owner;
     let Some(idempotency_key) = &request.idempotency_key else {
         return Ok(None);
     };
@@ -987,6 +1052,7 @@ fn maybe_return_idempotent(
         refs_directory,
         BUNDLE_EVENTS_NAMESPACE,
         &idempotency_ref_name(
+            owner,
             bundle_id,
             &request.event_kind,
             &request.chain_id,
@@ -1009,6 +1075,7 @@ fn maybe_return_idempotent(
     if let Some(existing) = find_idempotent_event_in_chain(
         cas,
         refs_directory,
+        owner,
         bundle_id,
         &request.event_kind,
         &request.chain_id,
@@ -1032,6 +1099,7 @@ fn maybe_return_idempotent(
 fn find_idempotent_event_in_chain(
     cas: &lillux::CasStore,
     refs_directory: &lillux::PinnedDirectory,
+    owner: &BundleEventOwner,
     bundle_id: &str,
     event_kind: &str,
     chain_id: &str,
@@ -1041,6 +1109,7 @@ fn find_idempotent_event_in_chain(
     for record in read_bundle_event_chain_pinned(
         cas,
         refs_directory,
+        owner,
         bundle_id,
         event_kind,
         chain_id,
@@ -1062,6 +1131,7 @@ fn idempotent_result_or_conflict(
     repair_signer: Option<&dyn Signer>,
     trust_store: &refs::TrustStore,
 ) -> anyhow::Result<Option<BundleEventAppendResult>> {
+    let owner = &request.owner;
     if existing.event.request_fingerprint.as_deref() != Some(request_fingerprint) {
         anyhow::bail!(
             "IdempotencyConflict for bundle/event_kind/chain {}/{}/{}",
@@ -1074,6 +1144,7 @@ fn idempotent_result_or_conflict(
         && let Some(idempotency_key) = &existing.event.idempotency_key
     {
         let idempotency_name = idempotency_ref_name(
+            owner,
             bundle_id,
             &existing.event.event_kind,
             &existing.event.chain_id,
@@ -1097,6 +1168,7 @@ fn idempotent_result_or_conflict(
     }
     let chain_head_hash = current_chain_head_hash(
         refs_directory,
+        owner,
         bundle_id,
         &request.event_kind,
         &request.chain_id,
@@ -1113,6 +1185,7 @@ fn idempotent_result_or_conflict(
 
 fn current_chain_head_hash(
     refs_directory: &lillux::PinnedDirectory,
+    owner: &BundleEventOwner,
     bundle_id: &str,
     event_kind: &str,
     chain_id: &str,
@@ -1121,7 +1194,7 @@ fn current_chain_head_hash(
     Ok(refs::read_verified_generic_head_ref_in_directory(
         refs_directory,
         BUNDLE_EVENTS_NAMESPACE,
-        &chain_ref_name(bundle_id, event_kind, chain_id),
+        &chain_ref_name(owner, bundle_id, event_kind, chain_id),
         trust_store,
     )?
     .map(|head| head.target_hash))
@@ -1148,11 +1221,23 @@ fn validate_append_request(
     Ok(())
 }
 
-fn chain_ref_name(bundle_id: &str, event_kind: &str, chain_id: &str) -> String {
-    format!("{}/{}/chains/{}", bundle_id, event_kind, chain_id)
+fn chain_ref_name(
+    owner: &BundleEventOwner,
+    bundle_id: &str,
+    event_kind: &str,
+    chain_id: &str,
+) -> String {
+    format!(
+        "{}/{}/{}/chains/{}",
+        owner.ref_segment(),
+        bundle_id,
+        event_kind,
+        chain_id
+    )
 }
 
 fn idempotency_ref_name(
+    owner: &BundleEventOwner,
     bundle_id: &str,
     event_kind: &str,
     chain_id: &str,
@@ -1160,12 +1245,22 @@ fn idempotency_ref_name(
 ) -> String {
     let key_hash = lillux::sha256_hex(
         format!(
-            "{}\0{}\0{}\0{}",
-            bundle_id, event_kind, chain_id, idempotency_key
+            "{}\0{}\0{}\0{}\0{}",
+            owner.ref_segment(),
+            bundle_id,
+            event_kind,
+            chain_id,
+            idempotency_key
         )
         .as_bytes(),
     );
-    format!("{}/{}/idempotency/{}", bundle_id, event_kind, key_hash)
+    format!(
+        "{}/{}/{}/idempotency/{}",
+        owner.ref_segment(),
+        bundle_id,
+        event_kind,
+        key_hash
+    )
 }
 
 fn compute_request_fingerprint(
@@ -1224,8 +1319,13 @@ mod tests {
         (tmp, cas_root, refs_root)
     }
 
+    fn owner() -> BundleEventOwner {
+        BundleEventOwner::Daemon
+    }
+
     fn append_request(chain_id: &str, event_type: &str) -> BundleEventAppendRequest {
         BundleEventAppendRequest {
+            owner: owner(),
             effective_bundle_id: "ryeos-email".to_string(),
             bundle_id: Some("ryeos-email".to_string()),
             event_kind: "email_event".to_string(),
@@ -1270,6 +1370,7 @@ mod tests {
         let chain = read_bundle_event_chain(
             &cas_root,
             &refs_root,
+            &owner(),
             "ryeos-email",
             "email_event",
             "email_1",
@@ -1374,6 +1475,7 @@ mod tests {
             .join("generic")
             .join(BUNDLE_EVENTS_NAMESPACE)
             .join(idempotency_ref_name(
+                &owner(),
                 "ryeos-email",
                 "email_event",
                 "email_1",
@@ -1437,9 +1539,15 @@ mod tests {
         )
         .unwrap();
 
-        let scanned =
-            scan_bundle_events(&cas_root, &refs_root, "ryeos-email", "email_event", &trust)
-                .unwrap();
+        let scanned = scan_bundle_events(
+            &cas_root,
+            &refs_root,
+            &owner(),
+            "ryeos-email",
+            "email_event",
+            &trust,
+        )
+        .unwrap();
         assert_eq!(scanned.len(), 2);
         assert_eq!(scanned[0].event.chain_id, "email_a");
         assert_eq!(scanned[1].event.chain_id, "email_b");
@@ -1468,7 +1576,7 @@ mod tests {
         let malformed_hash = lillux::sha256_hex(malformed_json.as_bytes());
         let malformed_path = lillux::shard_path(&cas_root, "objects", &malformed_hash, ".json");
         lillux::atomic_write(&malformed_path, malformed_json.as_bytes()).unwrap();
-        let head_name = chain_ref_name("ryeos-email", "email_event", "email_1");
+        let head_name = chain_ref_name(&owner(), "ryeos-email", "email_event", "email_1");
         let head_lock =
             refs::GenericHeadLock::acquire(&refs_root, BUNDLE_EVENTS_NAMESPACE, &head_name)
                 .unwrap();
@@ -1487,6 +1595,7 @@ mod tests {
         let err = read_bundle_event_chain(
             &cas_root,
             &refs_root,
+            &owner(),
             "ryeos-email",
             "email_event",
             "email_1",
@@ -1512,6 +1621,7 @@ mod tests {
         let signer = TestSigner::default();
         let trust = trust_store(&signer);
         let cursor = BundleEventCursor::new(
+            &owner(),
             "ryeos-email",
             "email_event",
             "email_1",
@@ -1522,17 +1632,19 @@ mod tests {
         )
         .unwrap();
 
-        cursor.verify("ryeos-email", "email_event", &trust).unwrap();
+        cursor
+            .verify(&owner(), "ryeos-email", "email_event", &trust)
+            .unwrap();
         assert!(
             cursor
-                .verify("other-bundle", "email_event", &trust)
+                .verify(&owner(), "other-bundle", "email_event", &trust)
                 .is_err()
         );
 
         let mut forged = cursor;
         forged.event_hash = "c".repeat(64);
         let error = forged
-            .verify("ryeos-email", "email_event", &trust)
+            .verify(&owner(), "ryeos-email", "email_event", &trust)
             .unwrap_err();
         assert!(format!("{error:#}").contains("signature verification failed"));
     }
@@ -1560,6 +1672,7 @@ mod tests {
             &cas,
             &refs_directory,
             &trust,
+            &owner(),
             "ryeos-email",
             "email_event",
             "email_1",
@@ -1580,6 +1693,7 @@ mod tests {
             &cas,
             &refs_directory,
             &trust,
+            &owner(),
             "ryeos-email",
             "email_event",
             "email_1",

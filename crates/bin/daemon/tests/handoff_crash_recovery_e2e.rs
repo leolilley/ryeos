@@ -16,6 +16,9 @@ use ryeosd::test_support as common;
 #[path = "common/project_push.rs"]
 mod project_push;
 
+#[path = "handoff_crash_recovery/placement_refusals.rs"]
+mod placement_refusals;
+
 use ryeos_app::worker_handoff::test_support::fault_profile;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -580,6 +583,10 @@ config:
   environment_binding: null
   required_credential_state: active
   route_set: session
+  route_acts:
+    session.inspect: none
+    session.resume: none
+    session.start: none
   allowed_effect_classes: [pure_read, session_mutation]
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
@@ -1492,6 +1499,10 @@ struct LiveSyncJobRecord {
     max_attempts: u64,
     #[serde(rename = "last_error")]
     _last_error: Option<String>,
+    #[serde(rename = "error_code")]
+    _error_code: Option<String>,
+    #[serde(rename = "project")]
+    _project: Option<String>,
     result: Option<serde_json::Value>,
     #[serde(rename = "created_at")]
     _created_at: String,
@@ -3035,6 +3046,7 @@ fn seed_source_exported_handoff_with_kind(
     store.with_state_db(|db| {
         db.create_sync_job_with_initial_progress(
             &NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
                 operation: operation.to_value()?,
@@ -3432,6 +3444,7 @@ fn plant_target_abort_state(
             job_id: Some(job_id.clone()),
         },
         &NewSyncJob {
+            project_identity: None,
             job_id: job_id.clone(),
             operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
             operation: target_operation.to_value()?,

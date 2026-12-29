@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:5da4fd0c7223a69ee52742902242a56c2f96216d4b28e1f9bbe393aee8c85af8:ed25519.6yVNd+Ux4M9CEF/EOJPr6yzDtl6crDyQHToS/SPrdzyTFze9Hi4fKsOPXLo3K6Qm4IF0fq2bddRXuQKVpY1bDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:007e3129bb42e6afc6b19d18032eac615fcdcbc02656ee25c35b86ecb2e73efb:ed25519.UDppa84MssPO+8pPIVPz/Qkk1/hj1zszFSHvzJzg/Rl/RBQTSiHDj97NMGogv0vM1DUQ8AMlsE07HSTdQ0XuBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/thread/inspect"]
 name: ryeos-ui/thread/inspect
@@ -10,6 +10,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

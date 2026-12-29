@@ -210,6 +210,12 @@ pub enum DispatchError {
         /// answered as a typed field.
         step: String,
         detail: String,
+        /// The thread whose diagnostics hold the reason, set only when that
+        /// record was stored.
+        thread_id: Option<String>,
+        /// A code from a closed set naming what failed, never text from the
+        /// cause chain.
+        cause: Option<&'static str>,
     },
     /// A daemon-owned restartable launch resolved only mutable node-policy
     /// executable authority. Refuse before thread birth rather than silently
@@ -736,7 +742,7 @@ impl DispatchError {
             return crate::execution::external_content::LARGE_OBJECT_QUARANTINED_CODE;
         }
         if selected_qualification_refusal(self).is_some() {
-            return ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused::CODE;
+            return ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::CODE;
         }
         if let Some(refusal) = qualification_refusal(self) {
             return refusal.code();
@@ -869,16 +875,6 @@ fn source_owner_trust_refusal(
     }
 }
 
-/// The error behind any number of shared (cached) wrappers, which a cause
-/// chain does not descend into.
-fn unshared(error: &ryeos_engine::error::EngineError) -> &ryeos_engine::error::EngineError {
-    let mut error = error;
-    while let ryeos_engine::error::EngineError::Shared(inner) = error {
-        error = inner;
-    }
-    error
-}
-
 /// A launch item signed by a key the node revoked or retired is refused by the
 /// trust registry deep inside verification; it travels as an internal error's
 /// cause and is still a launch-policy refusal that keeps the registry's code.
@@ -891,10 +887,7 @@ pub(crate) fn signer_standing_refusal(
     };
     error.chain().find_map(|cause| {
         let trust = match cause.downcast_ref::<ryeos_engine::error::EngineError>() {
-            Some(engine) => match unshared(engine) {
-                ryeos_engine::error::EngineError::Trust(trust) => trust,
-                _ => return None,
-            },
+            Some(engine) => engine.trust_refusal()?,
             None => cause.downcast_ref::<TrustError>()?,
         };
         trust.is_signer_standing().then_some(trust)
@@ -933,12 +926,12 @@ pub(crate) fn refused_reference_large_object(
 /// changing the selection, not an internal failure, and keeps its own code.
 pub(crate) fn selected_qualification_refusal(
     error: &DispatchError,
-) -> Option<
-    &ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused,
-> {
+) -> Option<&ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused> {
     match error {
         DispatchError::Internal(error) => {
-            ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused::find(error)
+            ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::find(
+                error,
+            )
         }
         _ => None,
     }
@@ -1040,7 +1033,7 @@ mod tests {
     #[test]
     fn selected_qualification_refusal_is_a_typed_non_retryable_conflict() {
         let refusal = anyhow::Error::new(
-            ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused::new(
+            ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::new(
                 "remote product testimony differs from the selected qualification",
             ),
         )

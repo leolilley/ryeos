@@ -41,7 +41,7 @@ impl StaticAssetProvider for Assets {
 
 fn policy(frame_ancestors: &[&str]) -> UiBrowserSessionPolicy {
     UiBrowserSessionPolicy {
-        schema: 7,
+        schema: 8,
         session_ttl_secs: 28800,
         session_idle_secs: 3600,
         launch_token_ttl_secs: 60,
@@ -65,6 +65,8 @@ fn policy(frame_ancestors: &[&str]) -> UiBrowserSessionPolicy {
         },
         public_origin: None,
         frame_ancestors: frame_ancestors.iter().map(|o| (*o).to_owned()).collect(),
+        page_origins: Vec::new(),
+        preflight_max_age_secs: 600,
     }
 }
 

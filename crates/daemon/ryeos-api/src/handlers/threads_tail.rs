@@ -233,7 +233,7 @@ mod tests {
             request: Default::default(),
             source_file: Default::default(),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         }
     }
 
@@ -259,7 +259,7 @@ mod tests {
             request: Default::default(),
             source_file: Default::default(),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         }
     }
 

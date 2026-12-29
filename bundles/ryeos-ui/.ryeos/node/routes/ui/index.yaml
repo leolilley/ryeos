@@ -1,9 +1,11 @@
-# ryeos:signed:2026-12-18T16:25:04Z:d435718e316434ba8f3285ef0ac8d86493e879067897718e05ac77408cfde2da:ed25519.yUxXYRzTcTr1NdAlN8gq21Ebp7dnU5pTY/elPNQFsXbyFUOD8HYH1c05z6uVuOrO3S38+sIuM8xhViFnqvH7CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T06:23:53Z:2e3291412e3c03394c8087583d48ace8dcf016117cb35021cd7baeeec1216350:ed25519.Fp7fzXqlLCSX59F3dqLDJjoGbFpUGgxSnq34TRwrgj98tudiko60Oeyw+l/zhv/aGt24ygBb5687hXmmJKnhDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: ui/index
 path: /ui
 methods:
   - GET
 auth: none
+required_caps:
+  - ryeos.serve.route.ui/index
 limits:
   body_bytes_max: 0
   timeout_ms: 5000

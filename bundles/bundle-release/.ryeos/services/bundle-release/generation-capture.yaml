@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:f08a757d465de65d0c33c4e15214bd63c9181a22ae27f1cb8f34ddf9502db888:ed25519.p7Aky3Se4P/2JWpAfE7PVIQkrn8CTU3L1moNGV3rTvg3DYfnrD7pbp2DJ0kEyGIVZtS/dazlKfCWxeG8xQIKCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:d543c76f435b123840909fc60df8d186162b1277bc68f67bbcf5289c425afd46:ed25519.ccZGJRBr4EpiROAuds6P2764PBigzcKoTHJrj1Izw3pagXXznDPRT2q3Ncludjc4/jdfI5hlv96XuugSKvmjAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: generation-capture
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.generation-capture
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps:
   - ryeos.execute.config.bundle-release/execution-environment-products

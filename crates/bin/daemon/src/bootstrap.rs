@@ -135,7 +135,7 @@ pub fn verify_initialized(config: &Config) -> Result<()> {
 ///
 /// Signer registry records and grants are NEVER written here.
 pub fn repair_daemon_local(config: &Config) -> Result<()> {
-    let completion = ryeos_node::verify_init_completion(&config.app_root)?
+    ryeos_node::verify_init_completion(&config.app_root)?
         .context("node has no complete signed initialization transaction")?;
 
     if !config.node_signing_key_path.exists() {
@@ -182,19 +182,9 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
     refuse_retired_key_links(&config.app_root)?;
 
     // ── 4b. Signer registry. A bad record refuses startup with its typed
-    //    code. The pinned operator must have a record in it. ──
-    let trust_store = TrustStore::load_node_registry(&config.app_root)
+    //    code. ──
+    TrustStore::load_node_registry(&config.app_root)
         .map_err(|e| anyhow::anyhow!("node signer registry refused ({}): {e}", e.code()))?;
-    if trust_store
-        .signer(&completion.operator_fingerprint)
-        .is_none()
-    {
-        bail!(
-            "pinned operator {} has no signer record in the node registry at {} — run: ryeos init",
-            completion.operator_fingerprint,
-            ryeos_engine::trust::signers_dir(&config.app_root).display()
-        );
-    }
 
     // ── 5. Vault X25519 keypair (daemon-local). Decoupled from node
     //    identity so node-key rotation does not brick the vault. ──
@@ -224,6 +214,10 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
             config.authorized_keys_dir.display()
         )
     })?;
+    tracing::info!(
+        directory = %config.authorized_keys_dir.display(),
+        "grants are read from this directory"
+    );
 
     Ok(())
 }
@@ -627,14 +621,17 @@ fn load_node_config_two_phase_with_socket(
             isolation: isolation.inspection(),
             host_runtime_provider: host_runtime.map(|runtime| runtime.provider),
             provider_environment: provider_environment.environment().as_ref(),
-            publications: ryeos_node::capability_report::PublicationsReport::observe(
-                app_root,
-                &node_identity.signing_key().public_key(),
-                node_policy
-                    .require::<ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy>()?
-                    .daily_bytes,
-                lillux::time::unix_secs_now(),
-            ),
+            publications: {
+                let publication = node_policy
+                    .require::<ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy>()?;
+                ryeos_node::capability_report::PublicationsReport::observe(
+                    app_root,
+                    &node_identity.signing_key().public_key(),
+                    publication.daily_bytes,
+                    publication.retired_report_days,
+                    lillux::time::unix_secs_now(),
+                )
+            },
         },
     )
     .context("Phase 1: assemble node capability report")?;

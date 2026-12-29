@@ -263,26 +263,32 @@ class E2ESelection(unittest.TestCase):
     """Which daemon end-to-end binaries a merge gate runs, from the coverage map."""
 
     MAP = (
-        '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
-        '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n\n'
+        '[tests.one_e2e]\n\n'
+        '[tests.two_e2e]\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/a/src/lib.rs"]\n\n'
-        '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**", "crates/bin/daemon/tests/two_e2e.rs"]\n'
+        '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**", "crates/bin/daemon/tests/two_e2e.rs"]\n\n'
+        '[full_ci.init]\nreason = "init"\nclosure_of = "pkg-c"\npaths = ["bundles/*/.ryeos/node/commands/**", "tests/e2e/init-profiles/check.sh"]\n'
         '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
     BASE_FILES = {
-        "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
+        "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/c", "crates/k", "crates/bin/daemon"]\n',
         "crates/a/Cargo.toml": '[package]\nname = "pkg-a"\nversion = "0"\n',
         "crates/a/src/lib.rs": "pub fn f() {}\n",
         "crates/b/Cargo.toml": '[package]\nname = "pkg-b"\nversion = "0"\n',
         "crates/b/src/lib.rs": "pub fn f() {}\n",
+        "crates/c/Cargo.toml": '[package]\nname = "pkg-c"\nversion = "0"\n\n[dependencies]\npkg-b = { path = "../b" }\n',
+        "crates/c/src/lib.rs": "pub fn f() {}\n",
+        "tests/e2e/init-profiles/check.sh": "# init\n",
+        "bundles/core/.ryeos/node/commands/init.yaml": "tokens: [init]\n",
         "crates/k/Cargo.toml": '[package]\nname = "pkg-k"\nversion = "0"\n',
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[dependencies]\npkg-a = { path = "../../a" }\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
         "crates/bin/daemon/src/main.rs": "fn main() {}\n",
         "crates/bin/daemon/tests/one_e2e.rs": "// e2e\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",
         "crates/bin/daemon/tests/common/mod.rs": "// helper\n",
+        "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml": "payloads:\n  - cargo_package: pkg-a\n",
         "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
     }
 
@@ -311,8 +317,33 @@ class E2ESelection(unittest.TestCase):
         selected, uncovered, _ = classify_mod.select_e2e_tests(root, paths)
         return selected, uncovered
 
-    def test_covered_package_selects_its_binaries(self):
-        self.assertEqual(self.select({"crates/a/src/lib.rs": "pub fn f() { }\n"}), (["one_e2e"], []))
+    def test_a_package_in_the_daemon_closure_selects_every_binary(self):
+        self.assertEqual(self.select({"crates/a/src/lib.rs": "pub fn f() { }\n"}), (["one_e2e", "two_e2e"], []))
+
+    def test_a_tree_with_no_payload_ownership_file_is_an_error_not_an_empty_closure(self):
+        root, paths = self.repo({})
+        (Path(root) / "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml").unlink()
+        with self.assertRaises(FileNotFoundError):
+            classify_mod.select_e2e_tests(root, ["crates/a/src/lib.rs"])
+        faults, _ = classify_mod.check_e2e_coverage(root)
+        self.assertTrue(any("whole closure cannot be read" in f for f in faults), faults)
+
+    def test_a_path_glob_over_files_the_whole_closure_already_selects_is_refused(self):
+        bad = self.MAP.replace('[tests.one_e2e]\n', '[tests.one_e2e]\npaths = ["crates/a/src/**"]\n', 1)
+        root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad})
+        faults, _ = classify_mod.check_e2e_coverage(root)
+        self.assertTrue(any("crates/a/src/**" in f and "delete it" in f for f in faults), faults)
+        root, _ = self.repo({})
+        self.assertFalse(any("delete it" in f for f in classify_mod.check_e2e_coverage(root)[0]))
+
+    def test_a_binary_the_daemon_tests_name_puts_its_package_in_the_closure(self):
+        # pkg-b is not a dependency of the daemon; one test runs its binary by name.
+        files = {"crates/b/src/main.rs": "fn main() {}\n",
+                 "crates/bin/daemon/tests/one_e2e.rs": 'fn t() { run("pkg-b"); }\n'}
+        root, paths = self.repo({**files, "crates/b/src/lib.rs": "pub fn f() { }\n"})
+        selected, uncovered, _ = classify_mod.select_e2e_tests(root, ["crates/b/src/lib.rs"])
+        self.assertEqual((selected, uncovered), (["one_e2e", "two_e2e"], []))
+        self.assertIn("pkg-b", classify_mod.support_binary_packages(Path(root)))
 
     def test_path_glob_selects_and_other_paths_of_that_crate_do_not(self):
         self.assertEqual(self.select({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"}), (["two_e2e"], []))
@@ -320,6 +351,63 @@ class E2ESelection(unittest.TestCase):
 
     def test_uncovered_package_is_reported(self):
         self.assertEqual(self.select({"crates/b/src/lib.rs": "pub fn f() { }\n"}), ([], ["pkg-b"]))
+
+    def test_a_directive_definition_change_selects_the_local_worker_route_test_in_this_tree(self):
+        # next went red when a change to the crate that parses provider records
+        # (R-77c) merged without the test that plants one: the map did not name
+        # the crate for that test. A diff touching only that crate must select
+        # it, and it must land in the process-scope job.
+        top = str(TOP)
+        selected, _, _ = classify_mod.select_e2e_tests(
+            top, ["crates/kinds/directive-definition/src/provider_review.rs"]
+        )
+        self.assertIn("local_worker_route_e2e", selected)
+        groups = classify_mod.routed_groups(
+            classify_mod.load_e2e_coverage(TOP), ["local_worker_route_e2e"]
+        )
+        self.assertEqual([g["isolation"] for g in groups], ["process_scope"])
+
+    def test_a_file_outside_every_package_a_daemon_test_includes_selects_that_test_in_this_tree(self):
+        # A merge gate dispatched on a branch whose only change was a file under
+        # tests/e2e/external-execution/support/ selected 0 daemon test binaries:
+        # those files are `#[path]` modules of daemon tests, belong to no package,
+        # and no map entry named them. Every `#[path]` module of a daemon test
+        # (top-level files and the family directories alike) that no package owns
+        # must select the test that includes it.
+        import re
+
+        top = str(TOP)
+        names = set(classify_mod.e2e_layout(TOP))
+        seen = 0
+        for test in sorted((TOP / "crates/bin/daemon/tests").rglob("*.rs")):
+            if test.stem not in names:
+                continue
+            for target in re.findall(r'^\s*#\[path = "([^"]+)"\]', test.read_text(), re.M):
+                included = (test.parent / target).resolve()
+                if not included.is_file():
+                    continue
+                rel = included.relative_to(TOP).as_posix()
+                if classify_mod.owning_package(TOP, rel) is not None:
+                    continue
+                seen += 1
+                selected, _, _ = classify_mod.select_e2e_tests(top, [rel])
+                self.assertIn(test.stem, selected, f"{rel} is included by {test.name} but selects it not")
+        self.assertGreater(seen, 25)
+
+    def test_a_package_owned_file_selects_what_it_did_before_the_unowned_rule_in_this_tree(self):
+        # Only a file no Cargo package owns may start reading the map's `paths`;
+        # a package-owned file selects as it always did (here by the daemon's whole closure), and an unowned file no entry
+        # names selects nothing and is not reported as an uncovered package.
+        top = str(TOP)
+        worker = "tests/e2e/external-execution/synthetic-lifecycle-adapter/src/bin/local_route_worker.rs"
+        self.assertEqual(
+            classify_mod.select_e2e_tests(top, [worker])[:2],
+            (sorted(classify_mod.e2e_layout(TOP)), []),
+        )
+        unowned = sorted(p for p in (TOP / "tests/e2e/external-execution/fixtures").rglob("*") if p.is_file())[0]
+        self.assertEqual(
+            classify_mod.select_e2e_tests(top, [str(unowned.relative_to(TOP))])[:2], ([], [])
+        )
 
     def test_changed_test_binary_selects_itself(self):
         self.assertEqual(self.select({"crates/bin/daemon/tests/two_e2e.rs": "// changed\n"}), (["two_e2e"], []))
@@ -348,7 +436,7 @@ class E2ESelection(unittest.TestCase):
     def test_cli_prints_selection_and_shards(self):
         root, _ = self.repo({"crates/a/src/lib.rs": "pub fn f() { }\n", "crates/b/src/lib.rs": "pub fn f() { }\n"})
         out = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root], capture_output=True, text=True).stdout.splitlines()
-        self.assertIn('e2e_tests=["one_e2e"]', out)
+        self.assertIn('e2e_tests=["one_e2e","two_e2e"]', out)
         self.assertIn("e2e_shards=[1]", out)
         self.assertIn('e2e_uncovered=["pkg-b"]', out)
 
@@ -357,9 +445,9 @@ class E2ESelection(unittest.TestCase):
         return {n: on for n, (on, _) in classify_mod.select_full_ci_suites(root, paths).items()}
 
     def test_full_ci_suites_are_selected_only_by_their_declared_paths(self):
-        self.assertEqual(self.suites({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"}), {"process_scope": True, "crash": False})
-        self.assertEqual(self.suites({"crates/a/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": True})
-        self.assertEqual(self.suites({"crates/b/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": False})
+        self.assertEqual(self.suites({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"}), {"process_scope": True, "crash": False, "init": False})
+        self.assertEqual(self.suites({"crates/a/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": True, "init": False})
+        self.assertEqual(self.suites({"crates/k/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": False, "init": False})
         self.assertEqual(self.suites({"crates/bin/daemon/tests/two_e2e.rs": "// changed\n"})["process_scope"], True)
 
     def test_the_shipped_map_selects_process_scope_for_a_node_policy_change_alone(self):
@@ -371,6 +459,40 @@ class E2ESelection(unittest.TestCase):
         ):
             selected = classify_mod.select_full_ci_suites(str(TOP), [path])
             self.assertTrue(selected["process_scope"][0], path)
+
+    def test_the_shipped_map_selects_process_scope_for_the_guest_wire_probe_and_the_owner_start_it_runs(self):
+        # The native job builds and runs the guest wire verifier's probe against the owner, launcher and supervisor
+        # products and the engine's owner start: a change to any of them selects it (a plain gate once skipped it).
+        for path in (
+            "crates/tools/guest-wire-verifier/src/guest/mod.rs",
+            "crates/tools/guest-wire-verifier/src/guest/owner.rs",
+            "crates/tools/guest-wire-verifier/tests/native.rs",
+            "crates/tools/external-guest-occurrence-owner/src/main.rs",
+            "crates/tools/external-candidate-launcher/src/main.rs",
+            "crates/tools/external-candidate-supervisor/src/lib.rs",
+            "crates/engine/ryeos-external-execution/src/guest_owner_start.rs",
+        ):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertTrue(selected["process_scope"][0], path)
+        for path in (
+            "crates/tools/web-tools/src/lib.rs",
+            "crates/engine/ryeos-engine/src/lib.rs",
+        ):
+            self.assertFalse(classify_mod.select_full_ci_suites(str(TOP), [path])["process_scope"][0], path)
+
+    def test_the_shipped_map_selects_process_scope_for_the_launch_failure_slot_the_root_test_runs(self):
+        # The native job's root group runs the dropped-account test of the launch-failure slot: a change to the
+        # slot, its tests or the launcher that uses it selects the job (a plain gate once skipped it).
+        for path in (
+            "crates/daemon/ryeos-node/src/launch_failure_slot.rs",
+            "crates/daemon/ryeos-node/src/launch_failure_slot_tests.rs",
+            "crates/daemon/ryeos-node/src/supervision.rs",
+        ):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertTrue(selected["process_scope"][0], path)
+        self.assertFalse(
+            classify_mod.select_full_ci_suites(str(TOP), ["crates/daemon/ryeos-node/src/status.rs"])["process_scope"][0]
+        )
 
     def test_the_shipped_map_selects_process_scope_for_a_file_naming_a_test_isolation_constructor(self):
         # The guest relay loopback test is no longer a listed path: it names
@@ -396,6 +518,70 @@ class E2ESelection(unittest.TestCase):
         root, _ = self.repo({})
         result = classify_mod.select_full_ci_suites(root, [])
         self.assertTrue(all(on for on, _ in result.values()))
+
+    def test_the_init_suite_is_selected_by_its_paths_its_glob_and_its_closure(self):
+        # A path the suite lists, a command item the glob finds (a planted one needs no entry), a file
+        # of the package the job builds and a file of a package that package depends on.
+        for changed in (
+            {"tests/e2e/init-profiles/check.sh": "# changed\n"},
+            {"bundles/core/.ryeos/node/commands/init.yaml": "tokens: [init, changed]\n"},
+            {"bundles/core/.ryeos/node/commands/planted-lifecycle.yaml": "tokens: [planted]\n"},
+            {"crates/c/src/lib.rs": "pub fn f() { }\n"},
+            {"crates/b/src/lib.rs": "pub fn f() { }\n"},
+        ):
+            self.assertTrue(self.suites(changed)["init"], list(changed))
+        # Neither a package outside the closure nor a command item outside the glob selects it.
+        for changed in (
+            {"crates/k/src/lib.rs": "pub fn f() { }\n"},
+            {"crates/a/src/lib.rs": "pub fn f() { }\n"},
+            {"bundles/core/.ryeos/node/other/x.yaml": "x: 1\n"},
+        ):
+            self.assertFalse(self.suites(changed)["init"], list(changed))
+        root, paths = self.repo({"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        reason = classify_mod.select_full_ci_suites(root, paths)["init"][1]
+        self.assertIn("crates/b/src/lib.rs is in pkg-b", reason)
+        self.assertIn("pkg-c", reason)
+
+    def test_a_closure_of_that_is_not_a_package_is_an_error(self):
+        bad = self.MAP.replace('closure_of = "pkg-c"', 'closure_of = "no-such-package"')
+        root, paths = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad, "crates/b/src/lib.rs": "pub fn f() { }\n"})
+        with self.assertRaises(ValueError):
+            classify_mod.select_full_ci_suites(root, paths)
+        out = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root], capture_output=True, text=True).stdout.splitlines()
+        self.assertIn("init=ERROR", out)
+
+    def test_the_shipped_map_selects_the_real_init_job_for_the_files_that_can_break_it(self):
+        # The row's three examples, then a crate deeper in the CLI's closure (the engine), then a
+        # file the job's own script and wiring read. A file of a crate the CLI is not built from
+        # (the browser client) and a doc do not select it.
+        for path in (
+            "bundles/core/.ryeos/node/commands/init.yaml",
+            "bundles/core/.ryeos/node/commands/node-host-setup.yaml",
+            "crates/bin/cli/src/dispatcher.rs",
+            "crates/engine/ryeos-engine/src/lib.rs",
+            "tests/e2e/init-profiles/check.sh",
+            "scripts/pkg/bundle-sets.sh",
+            "bundles/.ryeos/node/init/profiles/standard.yaml",
+        ):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertTrue(selected["init"][0], path)
+        for path in ("README.md", "crates/clients/ryeos-client-runtime/src/lib.rs"):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertFalse(selected["init"][0], (path, selected["init"]))
+
+    def test_the_init_suite_names_the_package_the_job_builds(self):
+        # The package is data beside the job: the suite's `closure_of` must be exactly the package(s)
+        # the `init-profiles` job compiles, so a job that starts building another binary fails here.
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        built = set()
+        for step in jobs["init-profiles"]["steps"]:
+            for line in str(step.get("run", "")).splitlines():
+                if re.match(r"\s*cargo (build|test|run)\b", line):
+                    built |= set(re.findall(r"(?:^|\s)-p\s+([\w-]+)", line))
+        closure_of = classify_mod.load_full_ci(TOP)["init"]["closure_of"]
+        self.assertEqual(built, {closure_of}, "the job builds a different package than [full_ci.init].closure_of names")
 
     def test_broken_full_ci_table_is_an_error_not_none(self):
         bad = self.MAP.split("[full_ci.process_scope]")[0] + '[full_ci.process_scope]\nreason = "x"\n'
@@ -455,19 +641,30 @@ class E2ESelection(unittest.TestCase):
 
     def test_lint(self):
         root, _ = self.repo({})
-        self.assertEqual(classify_mod.check_e2e_coverage(root), ([], ["pkg-b"]))
+        self.assertEqual(classify_mod.check_e2e_coverage(root), ([], ["pkg-b", "pkg-c"]))
         bad = (
-            '[tests.one_e2e]\ncovers = ["pkg-a", "nope", "ryeosd"]\n\n'
-            '[tests.gone_e2e]\ncovers = []\npaths = ["crates/zz/**"]\n'
+            '[tests.one_e2e]\n\n'
+            '[tests.gone_e2e]\npaths = ["crates/zz/**"]\n'
         )
         root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad})
         faults, _ = classify_mod.check_e2e_coverage(root)
         joined = "\n".join(faults)
-        for needle in ("tests/two_e2e.rs has no", "[tests.gone_e2e] names no test file", "unknown package 'nope'",
-                       "covers ryeosd", "matches no tracked file", "needs exactly [full_ci."):
+        for needle in ("tests/two_e2e.rs has no", "[tests.gone_e2e] names no test file", "matches no tracked file", "needs exactly [full_ci."):
             self.assertIn(needle, joined)
         done = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root, "--check-e2e-coverage"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 1)
+
+
+class E2ECoversGone(unittest.TestCase):
+    """The map keeps no per-test package list: `covers` is refused."""
+
+    def test_a_covers_list_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, classify_mod.E2E_COVERAGE, '[tests.x]\ncovers = ["pkg-a"]\n')
+            with self.assertRaises(ValueError) as caught:
+                classify_mod.load_e2e_coverage(root)
+            self.assertIn("`covers` is gone", str(caught.exception))
 
 
 class E2EFamilySelection(unittest.TestCase):
@@ -477,8 +674,8 @@ class E2EFamilySelection(unittest.TestCase):
     select = E2ESelection.select
 
     MAP = E2ESelection.MAP + (
-        '\n[tests.three_e2e]\ncovers = ["pkg-b"]\n\n'
-        '[tests.four_e2e]\ncovers = []\npaths = ["crates/k/src/lib.rs"]\n'
+        '\n[tests.three_e2e]\n\n'
+        '[tests.four_e2e]\npaths = ["crates/k/src/lib.rs"]\n'
     )
     BASE_FILES = {
         **E2ESelection.BASE_FILES,
@@ -500,8 +697,9 @@ class E2EFamilySelection(unittest.TestCase):
     def test_a_changed_module_selects_only_that_module(self):
         self.assertEqual(self.select({"crates/bin/daemon/tests/fam/three_e2e.rs": "// changed\n"}), (["three_e2e"], []))
 
-    def test_a_covered_package_selects_the_module_through_the_map(self):
-        self.assertEqual(self.select({"crates/b/src/lib.rs": "pub fn f() { }\n"}), (["three_e2e"], []))
+    def test_a_package_in_the_daemon_closure_selects_the_module_too(self):
+        self.assertEqual(self.select({"crates/a/src/lib.rs": "pub fn f() { }\n"}),
+                         (["four_e2e", "one_e2e", "three_e2e", "two_e2e"], []))
 
     def test_a_changed_family_main_selects_the_whole_family(self):
         self.assertEqual(self.select({"crates/bin/daemon/tests/fam/main.rs": "mod four_e2e;\nmod three_e2e;\n// x\n"}),
@@ -565,7 +763,7 @@ class TestSharding(unittest.TestCase):
         (root / classify_mod.TEST_SECONDS).parent.mkdir(parents=True)
         (root / classify_mod.TEST_SECONDS).write_text(seconds)
         (root / classify_mod.E2E_COVERAGE).parent.mkdir(parents=True)
-        (root / classify_mod.E2E_COVERAGE).write_text('[tests.x]\ncovers = []\n\n' + merge_gate)
+        (root / classify_mod.E2E_COVERAGE).write_text('[tests.x]\n\n' + merge_gate)
         return root
 
     @staticmethod
@@ -666,9 +864,9 @@ class E2ERouting(unittest.TestCase):
     repo = E2ESelection.repo
     select = E2ESelection.select
     MAP = E2ESelection.MAP + (
-        '\n[tests.ra_e2e]\ncovers = ["pkg-b"]\nbundle_set = "release-authority"\nisolation = "process_scope"\n\n'
-        '[tests.bs_e2e]\ncovers = ["pkg-b"]\nbundle_set = "bundle-source"\n\n'
-        '[tests.three_e2e]\ncovers = []\n'
+        '\n[tests.ra_e2e]\nbundle_set = "release-authority"\nisolation = "process_scope"\n\n'
+        '[tests.bs_e2e]\nbundle_set = "bundle-source"\nsynthetic_bins = true\ncli_bin = true\n\n'
+        '[tests.three_e2e]\n'
     )
     BASE_FILES = {
         **E2ESelection.BASE_FILES,
@@ -677,7 +875,7 @@ class E2ERouting(unittest.TestCase):
         "crates/bin/daemon/tests/fam/main.rs": "mod three_e2e;\n",
         "crates/bin/daemon/tests/fam/three_e2e.rs": "// module\n",
         "scripts/pkg/bundle-sets.sh": "ryeos_bundle_set_ids() {\n  printf '%s\\n' development release-authority bundle-source core\n}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n' + "".join(
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[dependencies]\npkg-a = { path = "../../a" }\n' + "".join(
             f'\n[[test]]\nname = "{n}"\npath = "tests/{n}.rs"\n' for n in ("one_e2e", "two_e2e", "ra_e2e", "bs_e2e")),
         "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
     }
@@ -689,18 +887,46 @@ class E2ERouting(unittest.TestCase):
         return dict(l.split("=", 1) for l in done.stdout.splitlines() if "=" in l)
 
     def test_routed_tests_leave_the_ordinary_selection_and_are_grouped(self):
-        out = self.outputs({"crates/b/src/lib.rs": "pub fn f() { }\n"})
-        self.assertEqual(json.loads(out["e2e_tests"]), [])
+        out = self.outputs({"crates/a/src/lib.rs": "pub fn f() { }\n"})
+        self.assertEqual(json.loads(out["e2e_tests"]), ["one_e2e", "three_e2e", "two_e2e"])
         self.assertEqual(json.loads(out["e2e_routed"]), [
-            {"bundle_set": "bundle-source", "isolation": "none", "tests": ["bs_e2e"]},
+            {"bundle_set": "bundle-source", "isolation": "none", "tests": ["bs_e2e"], "synthetic_bins": True, "cli_bin": True},
             {"bundle_set": "release-authority", "isolation": "process_scope", "tests": ["ra_e2e"]},
         ])
         self.assertEqual(out["e2e_exclude"], "binary(bs_e2e) | binary(ra_e2e)")
         self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
 
+    def test_a_routed_test_that_runs_the_cli_needs_the_flag_the_job_builds_it_for(self):
+        loads = '#[path = "support/cli.rs"]\nmod cli;\n'
+        support = "pub fn run() { let _ = common::ryeos_binary(); }\n"
+        files = {
+            "crates/bin/daemon/tests/ra_e2e.rs": loads,
+            "crates/bin/daemon/tests/support/cli.rs": support,
+        }
+        root, _ = self.repo(files)
+        faults = "\n".join(classify_mod.check_e2e_coverage(root)[0])
+        self.assertIn("[tests.ra_e2e] runs the prepared ryeos CLI but its entry lacks `cli_bin = true`", faults)
+        self.assertNotIn("[tests.bs_e2e] runs", faults)
+        flagged = self.MAP.replace('isolation = "process_scope"\n', 'isolation = "process_scope"\ncli_bin = true\n', 1)
+        root, _ = self.repo({**files, "crates/bin/daemon/tests/e2e-coverage.toml": flagged})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
+        bad = self.MAP.replace("cli_bin = true", "cli_bin = false")
+        root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad})
+        self.assertIn("cli_bin must be true when present", "\n".join(classify_mod.check_e2e_coverage(root)[0]))
+
+    def test_the_routed_job_builds_the_cli_only_for_a_group_that_carries_the_flag(self):
+        workflow = (TOP / ".github/workflows/ci.yml").read_text()
+        self.assertIn("CLI_BIN: ${{ matrix.group.cli_bin || 'false' }}", workflow)
+        guarded = workflow.index('if [[ "$CLI_BIN" == true ]]; then')
+        build = workflow.index("cargo build --locked -p ryeos-cli --bin ryeos", guarded)
+        close = workflow.index("\n          fi\n", guarded)
+        self.assertTrue(guarded < build < close)
+        self.assertIn('export RYEOS_TEST_CLI_BINARY="$PWD/target/debug/ryeos"', workflow[guarded:close])
+        self.assertIn('${RYEOS_TEST_CLI_BINARY:+"RYEOS_TEST_CLI_BINARY=$RYEOS_TEST_CLI_BINARY"}', workflow)
+
     def test_an_unrouted_change_routes_nothing_but_the_full_list_stays(self):
-        out = self.outputs({"crates/a/src/lib.rs": "pub fn f() { }\n"})
-        self.assertEqual(json.loads(out["e2e_tests"]), ["one_e2e"])
+        out = self.outputs({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"})
+        self.assertEqual(json.loads(out["e2e_tests"]), ["two_e2e"])
         self.assertEqual(json.loads(out["e2e_routed"]), [])
         self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
 
@@ -738,6 +964,65 @@ class WorkflowWiring(unittest.TestCase):
             self.assertIn(f"needs.classify.outputs.{output} != 'false'", condition, job)
             self.assertIn("inputs.merge_gates", condition, job)
         self.assertIn("needs.classify.outputs.crash != 'false'", self.job_if("bundles"))
+
+    def test_the_real_init_job_is_selected_and_counted_by_the_gate(self):
+        init = self.job_if("init-profiles")
+        self.assertIn("inputs.merge_gates && needs.classify.outputs.init != 'false'", init)
+        self.assertIn("(inputs.run_tests && !inputs.merge_gates)", init)
+        # `bundles` is a need of the init job, so it runs on the same word; neither term carries the
+        # ui-only clause that would let a selected suite be skipped.
+        bundles = self.job_if("bundles")
+        self.assertIn("inputs.merge_gates && needs.classify.outputs.init != 'false'", bundles)
+        self.assertNotIn("ui-only", init)
+        clause = next(c for c in bundles.split("||") if "outputs.init" in c)
+        self.assertNotIn("ui-only", clause)
+        text = (TOP / ".github/workflows/ci.yml").read_text()
+        block = text[text.index("\n  init-profiles:\n"):]
+        self.assertRegex(block, r"(?m)^    needs: \[reuse, classify, bundles\]")
+        self.assertIn("init: ${{ steps.classify.outputs.init || 'ERROR' }}", text)
+        self.assertIn("init-profiles=init", text)
+
+    def run_merge_gate_script(self, results: dict[str, str], word: str, socket_word: str = "true") -> subprocess.CompletedProcess:
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        step = jobs["merge-gate"]["steps"][0]
+        needs = {job: {"result": "success"} for job in jobs["merge-gate"]["needs"]}
+        for job, result in results.items():
+            needs[job] = {"result": result}
+        outputs = {"browser_policy": "true", "ui_assets": "true", "dockerfile_apt": "true", "socket_authority": socket_word, "init": word}
+        env = {**os.environ, "NEEDS": json.dumps(needs), "CLASSIFY_OUTPUTS": json.dumps(outputs), **{k: v for k, v in step["env"].items() if k in ("ALWAYS", "CLASSIFIED")}}
+        return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+
+    def test_the_merge_gate_fails_a_selected_init_job_that_did_not_succeed(self):
+        for result in ("failure", "cancelled"):
+            done = self.run_merge_gate_script({"init-profiles": result}, "true")
+            self.assertNotEqual(done.returncode, 0, result)
+        # A skip is a pass only when the classifier said false; `ERROR` and `true` are not that word.
+        for word in ("true", "ERROR"):
+            done = self.run_merge_gate_script({"init-profiles": "skipped"}, word)
+            self.assertNotEqual(done.returncode, 0, word)
+            self.assertIn("init-profiles", done.stdout + done.stderr)
+        self.assertEqual(self.run_merge_gate_script({"init-profiles": "skipped"}, "false").returncode, 0)
+        self.assertEqual(self.run_merge_gate_script({"init-profiles": "success"}, "true").returncode, 0)
+
+    def test_the_merge_gate_fails_a_selected_socket_authority_job_that_did_not_succeed_and_accepts_its_skip_only_on_false(self):
+        job = "socket-authority-ignored"
+        self.assertIn(job, self.ci_jobs()["merge-gate"]["needs"])
+        for result in ("failure", "cancelled"):
+            done = self.run_merge_gate_script({job: result}, "true", "true")
+            self.assertNotEqual(done.returncode, 0, result)
+        for word in ("true", "ERROR"):
+            done = self.run_merge_gate_script({job: "skipped"}, "true", word)
+            self.assertNotEqual(done.returncode, 0, word)
+            self.assertIn(job, done.stdout + done.stderr)
+        self.assertEqual(self.run_merge_gate_script({job: "skipped"}, "true", "false").returncode, 0)
+        self.assertEqual(self.run_merge_gate_script({job: "success"}, "true", "true").returncode, 0)
+
+    def ci_jobs(self):
+        import yaml
+
+        return yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
 
     def test_a_gate_runs_the_full_process_scope_matrix_only_when_classify_selects_it(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
@@ -797,7 +1082,7 @@ class WorkflowWiring(unittest.TestCase):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("  e2e-routed:\n", text)
         self.assertIn("needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all", text)
-        self.assertIn('exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass)', text)
+        self.assertIn('selected=(-E "($run_filter) & not ($E2E_EXCLUDE)" --no-tests=pass)', text)
         self.assertIn("bundle-set: ${{ matrix.group.bundle_set }}", text)
         self.assertIn('"RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1"', text)
 
@@ -856,7 +1141,7 @@ class WorkflowWiring(unittest.TestCase):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
         self.assertIn("crash: ${{ steps.classify.outputs.crash || 'ERROR' }}", text)
-        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=", text)
+        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt|socket_authority)=", text)
         self.assertIn("e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}", text)
         self.assertIn("e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}", text)
 
@@ -870,13 +1155,16 @@ class AuthoritySelection(unittest.TestCase):
         'tokens = ["speaks_for", "remote_principal"]\n'
         'packages = ["pkg-k"]\n\n'
         '[authority.smoke]\nsuite = "one_e2e"\ntest = "smoke_one"\n\n'
-        '[tests.one_e2e]\ncovers = ["pkg-a"]\nauthority = true\n\n'
-        '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n\n'
+        '[tests.one_e2e]\nauthority = true\n\n'
+        '[tests.two_e2e]\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "r"\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.crash]\nreason = "r"\npaths = ["crates/k/src/lib.rs"]\n'
+        '\n[full_ci.init]\nreason = "init"\npaths = ["tests/e2e/init-profiles/check.sh"]\n'
         '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
     BASE_FILES = {
+        "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml": "payloads:\n  - cargo_package: pkg-a\n",
+        "tests/e2e/init-profiles/check.sh": "# init\n",
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
         "crates/a/Cargo.toml": '[package]\nname = "pkg-a"\nversion = "0"\n',
         "crates/a/src/lib.rs": "pub fn f() {}\n// a context line\npub fn g() {}\n",
@@ -888,7 +1176,7 @@ class AuthoritySelection(unittest.TestCase):
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/authority/trust.rs": "pub fn t() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[dependencies]\npkg-a = { path = "../../a" }\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
         "crates/bin/daemon/src/main.rs": "fn main() {}\n",
         "crates/bin/daemon/tests/one_e2e.rs": "#[test]\nfn smoke_one() {}\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",
@@ -951,7 +1239,7 @@ class AuthoritySelection(unittest.TestCase):
 
     def test_a_map_with_no_authority_table_selects_nothing(self):
         files = dict(self.BASE_FILES)
-        files["crates/bin/daemon/tests/e2e-coverage.toml"] = '[tests.one_e2e]\ncovers = ["pkg-a"]\n'
+        files["crates/bin/daemon/tests/e2e-coverage.toml"] = '[tests.one_e2e]\n'
         root, paths = self.repo({"crates/a/src/operator_authority.rs": "pub fn h() { }\n"}, files)
         base = classify_mod.git(root, "merge-base", "HEAD", "origin/next").decode().strip()
         self.assertFalse(classify_mod.select_authority(root, base, paths)["selected"])
@@ -971,7 +1259,7 @@ class AuthoritySelection(unittest.TestCase):
         root, _ = self.repo({"crates/a/src/operator_authority.rs": "pub fn h() { }\n"})
         out = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root], capture_output=True, text=True).stdout.splitlines()
         self.assertIn('process_scope_suites=[{"suite":"one_e2e","test":"smoke_one"}]', out)
-        self.assertIn('e2e_tests=["one_e2e"]', out)
+        self.assertIn('e2e_tests=["one_e2e","two_e2e"]', out)
         root, paths = self.repo({"crates/a/src/operator_authority.rs": "pub fn h() { }\n"})
         base = classify_mod.git(root, "merge-base", "HEAD", "origin/next").decode().strip()
         added = classify_mod.add_authority_packages(root, base, paths, [])
@@ -992,7 +1280,7 @@ class AuthoritySelection(unittest.TestCase):
         bad = (
             '[authority]\npaths = ["crates/zz/**"]\ntokens = ["speaks_for"]\npackages = ["nope"]\n\n'
             '[authority.smoke]\nsuite = "one_e2e"\ntest = "missing_test"\n\n'
-            '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n[tests.two_e2e]\ncovers = []\n'
+            '[tests.one_e2e]\n\n[tests.two_e2e]\n'
         )
         files = dict(self.BASE_FILES)
         files["crates/bin/daemon/tests/e2e-coverage.toml"] = bad
@@ -1015,12 +1303,14 @@ class DeltaSince(unittest.TestCase):
     """Whether a branch that re-merged next needs a fresh gate."""
 
     MAP = (
-        '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
+        '[tests.one_e2e]\npaths = ["crates/a/src/**"]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**"]\n'
+        '\n[full_ci.init]\nreason = "init"\npaths = ["tests/e2e/init-profiles/check.sh"]\n'
         '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
     BASE_FILES = {
+        "tests/e2e/init-profiles/check.sh": "# init\n",
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
         "Cargo.lock": "# lock\n",
         ".github/workflows/ci.yml": (
@@ -1194,9 +1484,10 @@ class DeltaSince(unittest.TestCase):
         return regate, found
 
     FULL_MAP = (
-        '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
+        '[tests.one_e2e]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/k/src/proc/**", "tools/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**"]\n'
+        '\n[full_ci.init]\nreason = "init"\npaths = ["tests/e2e/init-profiles/check.sh"]\n'
         '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
 
@@ -1483,7 +1774,7 @@ class DeltaSince(unittest.TestCase):
                     self.assertTrue(any("failed on one side" in line for line in found), found)
 
     def test_only_a_shared_e2e_test_regates(self):
-        # next edits the e2e test file; the branch edits a package that test covers.
+        # next edits the e2e test file; the branch edits a file only that test's `paths` name.
         # No shared package, dependency edge or wiring path.
         branch = {"crates/a/src/lib.rs": "pub fn f() { }\n"}
         old = self.scenario(branch, {"crates/bin/daemon/tests/one_e2e.rs": "// e2e changed\n"})
@@ -1496,7 +1787,7 @@ class DeltaSince(unittest.TestCase):
         self.setUp()
         self.new_base({"crates/bin/daemon/tests/two_e2e.rs": "// e2e\n"})
         self.new_base({"crates/bin/daemon/Cargo.toml": self.BASE_FILES["crates/bin/daemon/Cargo.toml"] + '\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
-                       classify_mod.E2E_COVERAGE: self.MAP + '\n[tests.two_e2e]\ncovers = ["pkg-b"]\n'})
+                       classify_mod.E2E_COVERAGE: self.MAP + '\n[tests.two_e2e]\n'})
         old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
         regate, found = self.regate(old)
         self.assertFalse(regate, found)
@@ -2250,6 +2541,12 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/daemon-e2e-test-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, e2e-shard-plan.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-matrix-case-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
             "reads its case lines without a YAML library and verifies no signature",
@@ -2614,9 +2911,12 @@ class FullCiSubjects(unittest.TestCase):
         import tomllib
 
         data = tomllib.loads((root / self.SUBJECTS_FILE).read_text())
-        coverage = classify_mod.load_full_ci(root)
+        loaded = classify_mod.load_full_ci(root)
         features = {name: entry["feature"] for name, entry in data["suite"].items()}
-        self.assertEqual(set(features), set(coverage), "a feature for each full-CI suite")
+        # A suite of test subjects has a feature; a job suite (it names the package its
+        # job builds, `closure_of`) has no subject files to pin.
+        coverage = {name: entry for name, entry in loaded.items() if entry["closure_of"] is None}
+        self.assertEqual(set(features), set(coverage), "a feature for each full-CI suite of test subjects")
         tests = {
             "crash": self.crash_phase_tests((root / "scripts/gate.sh").read_text()),
             "process_scope": self.process_scope_tests((root / ".github/workflows/ci.yml").read_text()),
@@ -2897,10 +3197,10 @@ class ProductionSpawns(unittest.TestCase):
             "the web client opens the operator's browser; the crate takes no fork-sensitive lock",
         ("crates/clients/web/src/bin/web.rs", "Command::new(\"open\").arg(url).spawn()"):
             "the web client opens the operator's browser; the crate takes no fork-sensitive lock",
-        ("crates/host-adapters/lillux-oci-hook/src/docker_runtime.rs", "Err(std::process::Command::new(runtime)"):
-            "exec of the installed runtime in place, no fork",
-        ("crates/host-adapters/modal-guest-launcher/src/main.rs", "let status = std::process::Command::new(program)"):
-            "the guest launcher runs its owner as a child; the crate takes no fork-sensitive lock",
+        ("crates/host-adapters/lillux-oci-hook/src/docker_runtime.rs", "let mut command = std::process::Command::new(held.path());"):
+            "replaces this process with the digest-checked runtime from its held descriptor through Lillux's inheritance and process replacement, no fork",
+        ("crates/host-adapters/modal-guest-launcher/src/main.rs", 'let mut child = std::process::Command::new(format!("/proc/self/fd/{descriptor}"))'):
+            "the guest launcher runs its sealed owner as a child with inherited output; the crate takes no fork-sensitive lock",
         ("crates/tools/browser-tools/src/browser.rs", "let mut command = Command::new(node_path);"):
             "the node runner: the action's session flock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (std OpenOptions)",
         ("crates/tools/session-exec/src/main.rs", "let error = std::process::Command::new(&target).args(arguments).exec();"):
@@ -3336,9 +3636,14 @@ class MergeGateJob(unittest.TestCase):
 
     CI = TOP / ".github/workflows/ci.yml"
 
-    @staticmethod
-    def job_ids(text: str) -> list[str]:
-        return re.findall(r"^  ([a-z0-9_-]+):\n", text[text.index("\njobs:"):], re.M)
+    # Jobs that only cancel the run after a red policy job. They are not in the gate's needs on purpose:
+    # the gate already fails on the red job they react to, and a cancelled stopper must not add a second
+    # reason. `ci_permissions_check.py` holds what they may do.
+    STOPPERS = {"stop-after-static-policy", "stop-after-rust-policy"}
+
+    @classmethod
+    def job_ids(cls, text: str) -> list[str]:
+        return [j for j in re.findall(r"^  ([a-z0-9_-]+):\n", text[text.index("\njobs:"):], re.M) if j not in cls.STOPPERS]
 
     @staticmethod
     def gate_needs(text: str) -> set[str]:
@@ -3356,6 +3661,28 @@ class MergeGateJob(unittest.TestCase):
         text = text.replace("\n  merge-gate:\n", "\n  planted-job:\n    runs-on: ubuntu-latest\n\n  merge-gate:\n", 1)
         missing = [j for j in self.job_ids(text) if j != "merge-gate" and j not in self.gate_needs(text)]
         self.assertEqual(missing, ["planted-job"])
+
+    def test_the_aggregators_do_not_outlive_a_cancel(self):
+        """A cancelled run must not wait for a runner to start an aggregating job (a cancelled queued gate
+        stayed `queued` for 45 minutes behind `always()`); a failure still runs them."""
+        text = self.CI.read_text()
+        for job in ("merge-gate", "test", "crash-qualification", "process-scope-e2e"):
+            block = text[text.index(f"\n  {job}:\n"):]
+            condition = re.search(r"^    if: (.*)$", block, re.M).group(1)
+            self.assertTrue(condition.startswith("${{ !cancelled() &&"), f"{job}: {condition[:60]}")
+            self.assertNotIn("always()", condition, job)
+
+    def test_a_skipped_merge_gate_is_never_read_as_passed(self):
+        """merge-one.sh land and promote need the run's conclusion `success`; a cancelled run (the only
+        way the Merge gate job is skipped under its `if`) concludes `cancelled`. The job's own `if` can
+        skip it for no other reason than not being a merge_gates dispatch or a reuse skip."""
+        text = self.CI.read_text()
+        block = text[text.index("\n  merge-gate:\n"):]
+        condition = re.search(r"^    if: (.*)$", block, re.M).group(1)
+        self.assertEqual(
+            condition,
+            "${{ !cancelled() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}",
+        )
 
     def test_the_gate_fails_on_failed_cancelled_or_unrun_required_jobs(self):
         text = self.CI.read_text()

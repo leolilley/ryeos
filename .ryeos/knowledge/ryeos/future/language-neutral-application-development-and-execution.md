@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:14Z:06f8cd7e748d02863ef34707e6e9d1b6e930329b04559ea4a5485b4f1ce7e50f:ed25519.f+aeRDyL8i+LIBG7H/x2S4N4xJBcBR2hi83x1g8nddjawg+8dDvvLX61ztvkhl8oYQpQGNhvoaaAxHxszQMBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:20Z:739ec97a469f6df43b08ad7a7741c1637a11d0efb61d4ba998cfbc5cfe156114:ed25519.0utbTO8yrJJ77IjwzBGFjf2E+EoWo2DQr95RPPgwzzrwWwUyAeDTJLJ6llq+FsOsOxLsF5fRQEzuF/SHEQRTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: language-neutral-application-development-and-execution
@@ -331,10 +331,10 @@ staged SDK questions. Existing documents retain their mechanism ownership:
   placement/federation and inference/training sequencing.
 - [Large-content follow-ons](large-content-realization-follow-ons.md): wider
   artifact/content storage and composition work.
-- [Python runtime contract](../../../../bundles/standard/.ryeos/knowledge/ryeos/core/runtimes/python-runtime-contract.md),
-  [HTTP API](../../../../bundles/standard/.ryeos/knowledge/ryeos/core/node/http-api.md),
-  [worker-hosted execution](../../../../bundles/standard/.ryeos/knowledge/ryeos/core/execution/worker-hosted-execution.md)
-  and [execution isolation](../../../../bundles/standard/.ryeos/knowledge/ryeos/core/node/execution-isolation.md):
+- [Python runtime contract](../../../../bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/runtimes/python-runtime-contract.md),
+  [HTTP API](../../../../bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/http-api.md),
+  [worker-hosted execution](../../../../bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/execution/worker-hosted-execution.md)
+  and [execution isolation](../../../../bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/execution-isolation.md):
   existing operating surfaces; source documentation is not current qualification.
 
 The companion [Language-Neutral Integration Adapters](language-neutral-integration-adapters.md)

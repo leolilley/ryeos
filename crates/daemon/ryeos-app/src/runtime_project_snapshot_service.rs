@@ -279,7 +279,9 @@ pub fn checkout_status(
     // The path names a live directory on the host, so it is admitted like any
     // other live project path.
     let project_path =
-        crate::live_project_path::admit_handler_live_path(state, caller, project_path)?.canonical;
+        crate::live_project_path::admit_handler_live_path(state, caller, project_path)?
+            .into_parts()
+            .0;
     let canonical = project_path
         .to_str()
         .ok_or_else(|| anyhow!("canonical project_path is not valid UTF-8"))?;

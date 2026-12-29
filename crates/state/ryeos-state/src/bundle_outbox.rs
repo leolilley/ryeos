@@ -338,6 +338,7 @@ mod tests {
 
     fn append_request(chain_id: &str) -> BundleEventAppendRequest {
         BundleEventAppendRequest {
+            owner: crate::BundleEventOwner::Daemon,
             effective_bundle_id: "ryeos-email".to_string(),
             bundle_id: Some("ryeos-email".to_string()),
             event_kind: "email_event".to_string(),

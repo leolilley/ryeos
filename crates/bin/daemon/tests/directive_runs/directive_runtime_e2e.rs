@@ -47,6 +47,7 @@ fn plant_mock_provider(
     let body = format!(
         r#"family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"
@@ -1521,6 +1522,7 @@ fn plant_rebind_provider(
     let body = format!(
         r#"family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{base_url}"
@@ -2288,16 +2290,16 @@ async fn threads_listed_to(
     .expect("decode threads/list rows")
 }
 
-/// A caller who is not the operator and who owns the thread asks to rebind
-/// it. Every request naming the operator-declared `model` binding is refused
-/// alike with `rebind_operator_only`, and one naming a binding the contract
-/// never lets be replaced with `continuation_rebind_never`, before the
-/// thread's binding, the ref's shape or any choice is looked at: an offered
-/// choice, the thread's own current binding (no change for an operator, so
-/// answering it differently would be an oracle) and a malformed ref. No
-/// successor is created and no provider is contacted.
+/// A caller who owns the thread and may follow it up, but holds no rebind
+/// capability, asks to rebind it. The service gate refuses every request that
+/// names a rebind alike, `service_cap_denied` naming the rebind capability,
+/// before the thread's binding, the ref's shape or any choice is looked at:
+/// an offered choice, the thread's own current binding (no change, so
+/// answering it differently would be an oracle), a malformed ref and a
+/// binding the contract never lets be replaced. No successor is created and
+/// no provider is contacted.
 #[tokio::test(flavor = "multi_thread")]
-async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
+async fn e2e_directive_rebind_without_the_rebind_capability_is_refused_uniformly() {
     const FIRST: &str = "directive:ryeos/models/rebind-first";
     const SECOND: &str = "directive:ryeos/models/rebind-second";
 
@@ -2338,16 +2340,21 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
                 Ok(())
             },
         )?;
-        // The member may run directives and continue its own threads. It
-        // holds the operator-vault capability the execution environment
-        // requires of any launch (as the vault-ceiling e2e's members do) but
-        // no operator authority: it is not a pinned operator signer.
+        // The member may run directives, list its threads and continue them
+        // (the follow-up act), named one by one so that no wildcard reaches
+        // the rebind capability. It holds the operator-vault capability the
+        // execution environment requires of any launch (as the vault-ceiling
+        // e2e's members do) but no operator authority: it is not a pinned
+        // operator signer.
         common::fast_fixture::write_member_key(
             state_path,
             &member_for_plant,
             &fixture.node,
             &[
-                "ryeos.execute.*",
+                "ryeos.execute.directive.*",
+                "ryeos.execute.service.threads/list",
+                "ryeos.execute.service.threads/input",
+                "ryeos.act.thread.followup",
                 ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
             ],
             &["ryeos.use.vault.operator"],
@@ -2405,29 +2412,18 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
     assert_eq!(mock_one.captured_bodies().await.len(), 1);
     assert!(mock_two.captured_bodies().await.is_empty());
 
-    for (what, rebind, expected_code) in [
-        (
-            "an offered choice",
-            serde_json::json!({"model": SECOND}),
-            "rebind_operator_only",
-        ),
+    for (what, rebind) in [
+        ("an offered choice", serde_json::json!({"model": SECOND})),
         (
             "the thread's current binding",
             serde_json::json!({"model": FIRST}),
-            "rebind_operator_only",
         ),
-        (
-            "a malformed ref",
-            serde_json::json!({"model": "not a ref"}),
-            "rebind_operator_only",
-        ),
-        // A binding the sealed contract does not let anyone replace is refused
-        // by name, to the non-operator and the operator alike.
+        ("a malformed ref", serde_json::json!({"model": "not a ref"})),
         (
             "a binding the contract never lets be replaced",
             serde_json::json!({"extra": SECOND}),
-            "continuation_rebind_never",
         ),
+        ("an empty rebind", serde_json::json!({})),
     ] {
         let (status, body) = execute_as_key(
             &h,
@@ -2449,13 +2445,17 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
         assert_eq!(
             status,
             reqwest::StatusCode::FORBIDDEN,
-            "{what}: a non-operator rebind is refused: {body:#}"
+            "{what}: a rebind without the rebind capability is refused: {body:#}"
         );
         assert_eq!(
-            body["code"], expected_code,
-            "{what}: the refusal names its code: {body:#}"
+            body["code"], "service_cap_denied",
+            "{what}: the gate refuses it: {body:#}"
         );
         let text = body.to_string();
+        assert!(
+            text.contains("ryeos.execute.service.threads/input.rebind"),
+            "{what}: the refusal names the rebind capability: {text}"
+        );
         for leaked in [
             "rebind-first",
             "rebind-second",
@@ -2523,7 +2523,10 @@ async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
                 )?;
                 Ok(())
             },
-        )
+        )?;
+        // The caller's grant is in the authority log, as a first run leaves
+        // it: a live input pins the grant it is admitted on.
+        common::fast_fixture::log_genesis_for_holders(state_path, &[&fixture.user])
     };
     let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
         cmd.env(

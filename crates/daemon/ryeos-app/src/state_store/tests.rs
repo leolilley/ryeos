@@ -809,6 +809,7 @@ pub(super) fn seed_projected_target_adoption_job(
         .with_state_db(|db| {
             db.create_sync_job_with_initial_progress(
                 &ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: crate::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION
                         .to_owned(),
@@ -891,7 +892,7 @@ pub(super) fn follow_waiter_for_admission() -> runtime_db::FollowWaiter {
     }
 }
 
-pub(super) fn thread_record(thread_id: &str, chain_root_id: &str) -> NewThreadRecord {
+pub(crate) fn thread_record(thread_id: &str, chain_root_id: &str) -> NewThreadRecord {
     let captured_history_policy = (thread_id == chain_root_id).then(|| {
         let hash = "a".repeat(64);
         ryeos_state::objects::CapturedThreadHistoryPolicy {
@@ -1184,6 +1185,7 @@ pub(super) fn continuation_resume_context(
         executor_ref: Some("native:test".to_string()),
         runtime_ref: None,
         live_root_identity: None,
+        confined_workspace: None,
     }
 }
 

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:01Z:7f017cc48be1013052d3ebdf606fbdeee6eea0d083323d08263ab2c434ca202f:ed25519.zHCrKBtUXgL+vxvjhWdegsk5/vVyOVYX6UsxlMzyCuL6WRqh0FTDxGM83QfoWmV/QmDfxj3vv1X0aGPvCpKGCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:20Z:6faa51bdb3988ac0f45da5765351c85a65e37321a6d5d21b0a122b69bfbc27ab:ed25519.0WVa/yVyyvwQgwBvGsfrBcIhpTHb4if3K9WREc0oUHiw4k9uSu/egOmSvepCdKOCtoEFpSWkKZtdC9NPZKD5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/tools
 tags: [tool, sign, signatures, authoring]
@@ -8,7 +8,7 @@ description: Core signing and content-pin authoring reference.
 
 # Sign and content-pin authoring
 
-Invariant: `ryeos sign` signs project/user items with the operator key; system bundle items are signed by publishers during bundle publish.
+Invariant: `ryeos sign` signs project items with the operator key; system bundle items are signed by publishers during bundle publish.
 
 Signing runs in the CLI, in the operator's own process, whether the daemon is
 healthy or stopped. The daemon holds no operator private key and exposes no

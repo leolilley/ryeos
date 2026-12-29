@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:10Z:541e54c97e8ae3570ed2cba91227d3386b26e15fc835f4d5291f3491a70f41ba:ed25519.vHZIYDCAtG3nJKhzKQQtd7QmwPOx7A+HW8rmf3gVGXwjZ7RZaZP+qNvEk8Cb3uZ9iVojz5b3RpD3VsgPPnSTCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:31:57Z:d8eaa36e7c88cec0cbfc2f65f9f58b411694d8d7a0758a58baf1ab41522ddbd8:ed25519.RK+3nEi3dM3KNpGYhHfYe8lSgDYpMDmIkMiILEWMyo2GObcFh0J8zqakvfe3ZXYPOuQZjkfp2403Mg8MF00gAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: projects-list
 title: Projects
 version: "1.0.0"
@@ -21,7 +21,7 @@ affordances:
       ref: service:projects/open
       args:
         placement: { kind: new_surface }
-        local_id: "{record.local_id}"
+        project_key: "{record.project_key}"
         selection:
           kind: authored
           surface_ref: surface:ryeos/ui/project
@@ -43,7 +43,7 @@ affordances:
       ref: service:projects/open
       args:
         placement: { kind: new_surface }
-        local_id: "{record.local_id}"
+        project_key: "{record.project_key}"
         selection:
           kind: authored
           surface_ref: "{record.surface_ref}"

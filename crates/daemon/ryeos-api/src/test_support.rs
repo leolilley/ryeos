@@ -12,6 +12,10 @@
 //!   bundles (slower, for happy-path tests; requires populated bundles)
 
 pub mod dedicated_session_fixtures;
+pub mod gated;
+pub mod product_witness_fixtures;
+
+pub use gated::gated;
 
 use std::sync::Arc;
 
@@ -55,8 +59,36 @@ pub fn reopen_test_state(tmpdir: &tempfile::TempDir) -> (TestStateStore, AppStat
 /// Build an AppState backed by the live workspace bundles.
 /// Suitable for resolution paths that must distinguish a missing item from an
 /// unknown kind using the real kind, parser, and composer registries.
+///
+/// The node's own space (the state's app root) is the engine's node-config
+/// root, so an item planted under it (a role, for one) is found.
 pub fn build_test_state_with_bundles() -> (tempfile::TempDir, TestStateStore, AppState) {
-    build_test_state_with_engine(Arc::new(build_live_bundle_engine()))
+    let tmpdir = tempfile::TempDir::new().unwrap();
+    // The node's key is made first so the engine trusts the roles it signs
+    // in the node's own space.
+    let key_path = tmpdir.path().join("identity").join("node-key.pem");
+    let identity = ryeos_node_runtime::identity::NodeIdentity::create(&key_path).unwrap();
+    let mut engine = build_live_bundle_engine().with_node_config_root(tmpdir.path().to_path_buf());
+    engine.trust_store = engine
+        .trust_store
+        .with_added_signer(
+            identity.verifying_key(),
+            "test-support: node",
+            ryeos_engine::trust::SignerScope {
+                spaces: vec![ryeos_engine::trust::SignerSpace::Node],
+                kinds: vec!["*".to_string()],
+                projects: Vec::new(),
+            },
+        )
+        .unwrap();
+    identity
+        .write_public_identity(&ryeos_engine::trust::node_public_identity_path(
+            tmpdir.path(),
+        ))
+        .unwrap();
+    ryeos_node_runtime::operator_identity::test_support::install_operator(tmpdir.path(), &identity);
+    let (store_owner, state) = build_test_state_at(tmpdir.path(), Arc::new(engine), false);
+    (tmpdir, store_owner, state)
 }
 
 pub fn build_test_state_with_engine(
@@ -87,6 +119,14 @@ fn build_test_state_at(
     } else {
         ryeos_node_runtime::identity::NodeIdentity::load(&key_path).unwrap()
     };
+    // The node's own roles are read against its authority log, as the
+    // daemon's engine reads them.
+    let engine = Arc::new(engine.as_ref().clone().with_node_role_record(Arc::new(
+        ryeos_node_runtime::authority_log::node_roles::LoggedNodeRoles::new(
+            root,
+            identity.verifying_key().clone(),
+        ),
+    )));
     // Admission classifies the configured operator separately from remote
     // node claimants. Keep that authority real in the shared fixture so tests
     // exercise the production identity check instead of failing before the
@@ -156,7 +196,14 @@ fn build_test_state_at(
 }
 
 fn build_live_bundle_engine() -> ryeos_engine::engine::Engine {
+    // A node registry with no recorded succession, so every key owns its own
+    // solo principal, as on a node that has not rotated.
     let trust_store = ryeos_engine::test_support::live_trust_store();
+    let trust_store = if trust_store.succession().is_none() {
+        trust_store.with_succession_chain(&[])
+    } else {
+        trust_store
+    };
     let core_bundle = ryeos_engine::test_support::core_bundle_root();
     let workflow_bundles = ryeos_engine::test_support::workflow_bundle_roots();
     let ryeos_ui_bundle = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui");
@@ -224,6 +271,9 @@ fn set_hosted_policy(state: &mut AppState, admission_enabled: bool, token_ttl_se
         ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
             ryeos_node_runtime::node_policy::default_launch_trust_record(),
             ryeos_node_runtime::node_policy::shipped_client_address_record(),
+            // A node that admits keys by token names the token ceiling, as
+            // each shipped profile that admits by token does.
+            ryeos_node_runtime::node_policy::caller_roles_record_with_token_ceiling("full"),
             ryeos_node_runtime::node_policy::default_authorization_record(),
             ryeos_node_runtime::node_policy::shipped_event_storage_record(),
             ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
@@ -263,6 +313,7 @@ fn build_app_state(
 ) -> AppState {
     let snapshot = ryeos_app::node_config::NodeConfigSnapshot {
         stale_bindings: Vec::new(),
+        unadmitted_commands: Vec::new(),
         external_execution: Vec::new(),
         guest_runtime_materialization: Vec::new(),
         runtime_snapshot_production: Vec::new(),
@@ -299,6 +350,7 @@ fn build_app_state(
         extensions: {
             let extensions = ryeos_app::extension_state::ExtensionState::new();
             extensions.insert(Arc::new(crate::owner_resolvers::registry()));
+            extensions.insert(Arc::new(crate::value_resolvers::registry()));
             Arc::new(extensions)
         },
         write_barrier: Arc::new(write_barrier),
@@ -320,6 +372,7 @@ fn build_app_state(
             ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                 ryeos_node_runtime::node_policy::default_launch_trust_record(),
                 ryeos_node_runtime::node_policy::shipped_client_address_record(),
+                ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
                 ryeos_node_runtime::node_policy::default_authorization_record(),
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
@@ -363,7 +416,7 @@ fn build_app_state(
 fn test_object_closure_policy()
 -> ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
     ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
-        schema: 1,
+        schema: 2,
         max_roots: 256,
         max_objects: 32_768,
         max_blobs: 32_768,
@@ -373,6 +426,7 @@ fn test_object_closure_policy()
         max_total_blob_bytes: 128 * 1024 * 1024,
         max_response_bytes: 256 * 1024 * 1024,
         max_links_per_object: 100_000,
+        restore_history_walk_limit: 10_000,
         local_verification: None,
     }
 }
@@ -570,10 +624,71 @@ pub fn forwarding_proof_headers(
     ]
 }
 
+/// The role the fixture operator's grant names: every capability, and the
+/// longest grant its holder may issue.
+pub const OPERATOR_FIXTURE_ROLE: &str = "fixture-operator";
+
+/// The longest grant, in seconds, the fixture operator's role lets it issue.
+pub const OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS: u64 = 31_536_000;
+
+fn plant_operator_fixture_role(state: &AppState) {
+    let body = format!(
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    pass_on: true\nlimits:\n  {}: {}\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
+        ryeos_node_runtime::issued_grant_lifetime::ISSUED_GRANT_LIFETIME_LIMIT,
+        OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS,
+    );
+    plant_node_role(
+        state,
+        OPERATOR_FIXTURE_ROLE,
+        &lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
+    );
+}
+
+/// The role that gives only the three issuing services and the longest grant
+/// they may issue: for a key that issues grants without holding everything.
+pub const ISSUER_FIXTURE_ROLE: &str = "fixture-issuer";
+
+/// Plant [`ISSUER_FIXTURE_ROLE`]. The state must read roles.
+pub fn plant_issuer_fixture_role(state: &AppState) {
+    start_authority_log(state);
+    let entries: String = ["authorize-key", "authorize-client", "renew-key"]
+        .iter()
+        .map(|service| {
+            format!(
+                "\n  - name: ryeos.execute.service.identity/{service}\n    scope: any\n    pass_on: false"
+            )
+        })
+        .collect();
+    let body = format!(
+        "capabilities:{entries}\nlimits:\n  {}: {}\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
+        ryeos_node_runtime::issued_grant_lifetime::ISSUED_GRANT_LIFETIME_LIMIT,
+        OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS,
+    );
+    plant_node_role(
+        state,
+        ISSUER_FIXTURE_ROLE,
+        &lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
+    );
+}
+
 /// Give the node's operator its own grant, every capability at scope any,
 /// and return the issuance of a grant the operator passes on: a grant passed
 /// on stands only while its issuer holds what it gives.
 pub fn operator_passes_on(state: &AppState) -> ryeos_node_runtime::identity::Issuance {
+    operator_grant(state, false)
+}
+
+/// [`operator_passes_on`] with the operator's grant naming the role
+/// [`OPERATOR_FIXTURE_ROLE`], which holds every capability and the longest
+/// grant it may issue: for a test that issues a grant. The state must read
+/// roles (a live-bundle state).
+pub fn operator_issues_under_role(state: &AppState) -> ryeos_node_runtime::identity::Issuance {
+    start_authority_log(state);
+    plant_operator_fixture_role(state);
+    operator_grant(state, true)
+}
+
+fn operator_grant(state: &AppState, under_role: bool) -> ryeos_node_runtime::identity::Issuance {
     use base64::Engine as _;
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
@@ -588,11 +703,18 @@ pub fn operator_passes_on(state: &AppState) -> ryeos_node_runtime::identity::Iss
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
-        &ryeos_node_runtime::identity::GrantContent::direct_any(
-            identity.clone(),
-            "operator",
-            &["*".to_owned()],
-        ),
+        &{
+            let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
+                identity.clone(),
+                "operator",
+                &["*".to_owned()],
+            );
+            if under_role {
+                content.roles = vec![OPERATOR_FIXTURE_ROLE.to_owned()];
+                content.capabilities.clear();
+            }
+            content
+        },
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms {
             issued: ryeos_node_runtime::identity::Issuance::admission(identity.clone(), "genesis"),
@@ -621,4 +743,176 @@ pub fn call_endpoint(
         .find(|descriptor| descriptor.endpoint == endpoint)
         .unwrap_or_else(|| panic!("no shipped service serves {endpoint}"));
     ryeos_app::state::test_support::call_service(descriptor, params, ctx, state)
+}
+
+/// The context the signed invokers give a verified local key's request: the
+/// route principal carries the digest of the request it verified, and its
+/// mechanical conversion marks the call as the person's own fresh act. Tests
+/// that call an act whose item requires a fresh act take their context from
+/// here, so the fact comes from the same code a real entry runs, never from
+/// a setter. `request` stands in for the signed request's bytes.
+pub fn signed_request_context(
+    principal_id: String,
+    scopes: Vec<String>,
+    class: ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass,
+    request: &[u8],
+) -> ryeos_app::handler_context::HandlerContext {
+    let mut principal =
+        crate::routes::invocation::RoutePrincipal::anonymous(principal_id, "ryeos_signed");
+    principal.scopes = scopes;
+    principal.verified = true;
+    principal.authorized_key_class = Some(class);
+    principal.metadata.insert(
+        crate::routes::invocation::SIGNED_REQUEST_DIGEST_METADATA_KEY.to_owned(),
+        lillux::sha256_hex(request),
+    );
+    principal.handler_context()
+}
+
+/// Write `key` a grant of `scopes` held by the identity the node's trust
+/// store resolves the key to, so what the key holds is judged live as that
+/// identity's (as `gated` calls are).
+pub fn grant_key(state: &AppState, key: &lillux::crypto::Ed25519SigningKey, scopes: &[&str]) {
+    write_key_grant(state, key, scopes, false);
+}
+
+/// [`grant_key`] with the grant also naming [`ISSUER_FIXTURE_ROLE`], so the
+/// key may issue a grant up to that role's limit. The state must read roles.
+pub fn grant_key_under_issuing_role(
+    state: &AppState,
+    key: &lillux::crypto::Ed25519SigningKey,
+    scopes: &[&str],
+) {
+    plant_issuer_fixture_role(state);
+    write_key_grant(state, key, scopes, true);
+}
+
+fn write_key_grant(
+    state: &AppState,
+    key: &lillux::crypto::Ed25519SigningKey,
+    scopes: &[&str],
+    under_role: bool,
+) {
+    use base64::Engine as _;
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint)
+        .expect("the key's identity")
+        .principal;
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint,
+        &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
+        &{
+            let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
+                identity.clone(),
+                "granted-test",
+                &scopes
+                    .iter()
+                    .map(|scope| (*scope).to_owned())
+                    .collect::<Vec<_>>(),
+            );
+            if under_role {
+                content.roles = vec![ISSUER_FIXTURE_ROLE.to_owned()];
+            }
+            content
+        },
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(identity, "test-fixture"),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
+        state.identity.signing_key(),
+        ryeos_node_runtime::identity::WildcardPolicy::Reject,
+    )
+    .expect("the key's grant");
+}
+
+/// Start the fixture node's authority log, as a node's genesis starts it:
+/// a live act appends under the window its first head states.
+/// The kinds of the node's authority log entries, oldest first.
+pub fn authority_log_kinds(state: &AppState) -> Vec<String> {
+    ryeos_node_runtime::act_applier::Applier {
+        app_root: &state.config.app_root,
+        held: state.controller_lifetime.as_ref(),
+        node_key: state.identity.signing_key(),
+        retention: None,
+        now: lillux::time::unix_secs_now(),
+    }
+    .entries()
+    .expect("read the authority log")
+    .into_iter()
+    .map(|entry| entry.envelope.kind)
+    .collect()
+}
+
+pub fn start_authority_log(state: &AppState) {
+    const RETENTION: ryeos_node_runtime::authority_log::trim::Retention =
+        ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: 86_400,
+            envelope_retention_secs: 86_400,
+            max_bytes: 1 << 30,
+        };
+    let applier = ryeos_node_runtime::act_applier::Applier {
+        app_root: &state.config.app_root,
+        held: state.controller_lifetime.as_ref(),
+        node_key: state.identity.signing_key(),
+        retention: Some(&RETENTION),
+        now: lillux::time::unix_secs_now(),
+    };
+    if applier.head().expect("read the log head").is_none() {
+        applier
+            .apply(
+                ryeos_node_runtime::act_applier::Admission::Gated,
+                ryeos_node_runtime::act_applier::Act {
+                    kind: "test_fixture".to_owned(),
+                    actor: ryeos_node_runtime::grant_body::test_identity(),
+                    subject: None,
+                    act: serde_json::json!({}),
+                    writes: Vec::new(),
+                },
+            )
+            .expect("start the authority log");
+    }
+}
+
+/// Put the node-space role file `name` with `text` as a logged act, so the
+/// log's head records it and the node reads it.
+pub fn plant_node_role(state: &AppState, name: &str, text: &str) {
+    const RETENTION: ryeos_node_runtime::authority_log::trim::Retention =
+        ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: 86_400,
+            envelope_retention_secs: 86_400,
+            max_bytes: 1 << 30,
+        };
+    let target =
+        std::path::PathBuf::from(ryeos_node_runtime::authority_log::node_roles::NODE_ROLES_DIR)
+            .join(format!("{name}.yaml"));
+    let current = std::fs::read(state.config.app_root.join(&target))
+        .ok()
+        .map(|bytes| lillux::cas::sha256_hex(&bytes));
+    ryeos_node_runtime::act_applier::Applier {
+        app_root: &state.config.app_root,
+        held: state.controller_lifetime.as_ref(),
+        node_key: state.identity.signing_key(),
+        retention: Some(&RETENTION),
+        now: lillux::time::unix_secs_now(),
+    }
+    .apply(
+        ryeos_node_runtime::act_applier::Admission::Gated,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "role_change".to_owned(),
+            actor: ryeos_node_runtime::grant_body::test_identity(),
+            subject: None,
+            act: serde_json::json!({ "role": name }),
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::put(
+                target,
+                text.as_bytes().to_vec(),
+                current,
+            )],
+        },
+    )
+    .expect("put the role file as a logged act");
 }

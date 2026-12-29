@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-23T22:27:37Z:1336e6a6b5ba92309dbbb19890c59cae7da9c62b8c11d9f1c1bd2f148bc4d7db:ed25519.nwLv+04I64JjhVvWzhiANLLZQiwAqqsGvtitZLFN1engaxwJn4iZBj9Fd1y9HzCyXdU8vax6ni0Vdlt60Xn4Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: system.sync-table
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: []
+description: "Get the remote node's sync table: the roots below .ryeos that a pushed project may carry, as the node composes them from its installed bundles"
+disclosure:
+  principal:
+    - /schema
+    - /entries/*/root
+    - /entries/*/shape
+  max_items: 1024
+  max_result_bytes: 262144

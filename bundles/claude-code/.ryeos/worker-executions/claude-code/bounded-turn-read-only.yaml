@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:31:19Z:8c08f314198216eabbf3f853b44ddbe06df5ce8c09dc49015e5fc2178bc1cdb0:ed25519.y2/iBIGgyTA5sMtUWpsJA2SM9fg5IbvUe1rKLINiWy8QqeTwSkNo4ZeJovx/EZnW9ZSZW8xm6VmRHXfbLdhECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:59:38Z:e6ac26bac90d731ea328ec841ddfa25e7b55cbdb1e41feebf22ddfabf12fd4ac:ed25519.ixOQTDuyA3iL6PmGkazp2NAjb4ISsmmdS6LtNASq5bAZgIB9gbinhy40Tc0GK7+iScUM75wLWvp2euABEIwoCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: claude-code
 description: "Run one completion-fenced read-only Claude Code turn and retain its private candidate for owner review."
@@ -7,6 +7,14 @@ config:
   environment_binding: environment
   required_credential_state: active
   route_set: read_only
+  # The thread act each route of the set is, as the word a service
+  # item's capability clause maps to a capability.
+  route_acts:
+    session.read: none
+    session.resume: none
+    session.start_read_only: none
+    turn.interrupt: interrupt
+    turn.start: followup
   allowed_effect_classes:
     - external_effect
     - pure_read

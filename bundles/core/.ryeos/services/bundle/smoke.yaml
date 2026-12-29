@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:43Z:1b33253b11ba5faa2ca84377a8d86718a96c7793ecad3dc543f3977483664b09:ed25519.iBdPv6F+I+fQ0zeGAMMwyj2CclZKjuoUszOCGYTfbuWXX/THy6R4lMPSUOEI3RZqrBtSMPnOzYWyein6+lkPAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:52Z:9a6eb9597a97d2e440accb78abec30dcf18e887a915022612cb6771c1a333166:ed25519.zdpbDJlzPoO/a7EBoovlo/r0WRl+x6GuFKoRC+LyI6Nbhh+NJgzwPF8qZEHalml7bhToNV87nVuhdowVHXzYBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.smoke
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 # Cap enforcement reads the VERIFIED YAML, not the Rust descriptor — this
 # service dispatches arbitrary manifest-declared items, so it must be gated
 # here.

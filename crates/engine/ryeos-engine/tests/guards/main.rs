@@ -7,3 +7,4 @@
 
 mod authored_qualification_profiles;
 mod control_directory_guard;
+mod node_name_readers;

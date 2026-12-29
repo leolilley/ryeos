@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T00:50:31Z:127440c0e83b4f1b5796bf754f132ddb8d8b9ac697e470bd238df3ddc6ae031b:ed25519.etPiKrqzWYTZ3c9e/YIXilR4ik89nIva0ZvZ6d+zpg/WkWsGds4ftwdWHcopTTRmek95biLHKYSpI3dNWE93AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, authority-log, check]
+description: "Check the node's authority log against this client's pinned head, and pin the new head"
+help:
+  usage: "ryeos node authority-log check [OPTIONS] --pin-file <PIN_FILE>"
+  examples:
+    - "ryeos node authority-log check"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --pin-file
+      summary: "The client's pin file. Keep it off the node's volume: a pin restored from the node's own backup proves nothing"
+    - flag: --json
+      summary: "Print the result as JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_authority_log_check
+  resolve: package
+  availability: any

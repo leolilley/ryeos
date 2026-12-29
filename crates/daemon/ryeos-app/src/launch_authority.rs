@@ -15,8 +15,7 @@ use ryeos_engine::trust::{OwnerRefusal, ResolvedOwner};
 use ryeos_node_runtime::condition::{RequestFacts, judge_all, key_custody, names_custody};
 use ryeos_node_runtime::grant_body::IssueKind;
 use ryeos_node_runtime::identity::{
-    AuthorizedKeyError, VerifiedAuthorizedKeyGrant, load_verified_authorized_key,
-    refuse_moved_genesis_holder,
+    AuthorizedKeyError, VerifiedAuthorizedKeyGrant, refuse_moved_genesis_holder,
 };
 use ryeos_node_runtime::role::Role;
 use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
@@ -289,6 +288,101 @@ pub fn identity_holds(
     Ok(false)
 }
 
+/// The holdings the grant `grant` gives now, a grant that stands on its
+/// issuer judged live through the chain: what a request under it is judged
+/// by, as data.
+pub fn grant_live_holdings(
+    state: &AppState,
+    grant: &VerifiedAuthorizedKeyGrant,
+) -> Result<Vec<ryeos_node_runtime::issuer_chain::Holding>, String> {
+    use ryeos_node_runtime::issuer_chain::{IssuerRefusal, judge_grant};
+    use ryeos_node_runtime::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
+    let reader = GrantReader::from_state(state);
+    let node_fingerprint = reader.node.fingerprint().to_owned();
+    let read_role = |name: &str| {
+        Role::read_live(reader.engine, name, &node_fingerprint)
+            .map_err(|refusal| refusal.to_string())
+    };
+    let presented = held_grant(grant, read_role)?;
+    let mut source = DirectoryIssuerGrants::new(
+        reader.authorized_keys_dir,
+        reader.node,
+        lillux::time::unix_secs_now(),
+        |key| issuer_key_identity(reader.engine.trust_store.owner_for(key)),
+        read_role,
+    )?;
+    match judge_grant(&presented, &mut source) {
+        Ok((live, _)) => Ok(live),
+        Err(refusal @ IssuerRefusal::Store(_)) => Err(format!("{}: {refusal:?}", refusal.code())),
+        Err(_) => Ok(Vec::new()),
+    }
+}
+
+/// The live grant of the key `key` (bare fingerprint) when it bounds an
+/// enrolment for `identity`: current, unexpired, held by a key that acts for
+/// `identity`, and not itself enrolled (an enrolled grant bounds nothing).
+pub fn enrolment_bounding_grant(
+    state: &AppState,
+    identity: &PrincipalId,
+    key: &str,
+) -> anyhow::Result<Option<VerifiedAuthorizedKeyGrant>> {
+    let key = key.strip_prefix("fp:").unwrap_or(key);
+    if !state
+        .engine
+        .trust_store
+        .owner_for(key)
+        .is_ok_and(|owner| &owner.principal == identity)
+    {
+        return Ok(None);
+    }
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+        key,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )?;
+    Ok(grant.filter(|grant| {
+        grant.issued.kind != IssueKind::Enrolled
+            && grant
+                .ensure_unexpired(lillux::time::unix_secs_now())
+                .is_ok()
+    }))
+}
+
+/// The key (bare fingerprint) of the first grant of `identity` that bounds
+/// an enrolment of `capabilities`: one whose live holdings hold each with
+/// leave to pass it on, by [`pass_on_bound`](ryeos_node_runtime::issuer_chain::pass_on_bound),
+/// the check a request by the enrolled key is judged by. None when no single
+/// grant does.
+pub fn enrolment_bound_by(
+    state: &AppState,
+    identity: &PrincipalId,
+    capabilities: &[String],
+    except: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let except = except.map(|key| key.strip_prefix("fp:").unwrap_or(key));
+    for inspection in ryeos_node_runtime::identity::inspect_authorized_keys(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )? {
+        let key = inspection.name.as_str();
+        if Some(key) == except {
+            continue;
+        }
+        let Some(grant) = enrolment_bounding_grant(state, identity, key)? else {
+            continue;
+        };
+        let Ok(holdings) = grant_live_holdings(state, &grant) else {
+            continue;
+        };
+        if ryeos_node_runtime::issuer_chain::pass_on_bound(identity, &holdings, capabilities)
+            .is_ok()
+        {
+            return Ok(Some(key.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
 /// [`admit_launch`] over a [`GrantReader`].
 pub fn judge_launch(reader: &GrantReader<'_>, inputs: &LaunchInputs) -> Result<(), LaunchRefusal> {
     let principal = inputs.acting_principal.as_str();
@@ -302,22 +396,25 @@ pub fn judge_launch(reader: &GrantReader<'_>, inputs: &LaunchInputs) -> Result<(
             format!("the launch acts for `{principal}`, which names no key"),
         ));
     }
-    let grant =
-        match load_verified_authorized_key(fingerprint, reader.authorized_keys_dir, reader.node) {
-            Ok(Some(grant)) => grant,
-            Ok(None) => {
-                return Err(LaunchRefusal::refused(
-                    "launch_grant_missing",
-                    format!("key {fingerprint} holds no grant on this node"),
-                ));
-            }
-            Err(error) => {
-                return Err(match error.downcast_ref::<AuthorizedKeyError>() {
-                    Some(refusal) => LaunchRefusal::refused(refusal.code(), refusal.to_string()),
-                    None => LaunchRefusal::Unavailable(format!("{error:#}")),
-                });
-            }
-        };
+    let grant = match ryeos_node_runtime::identity::load_grant_through_end(
+        fingerprint,
+        reader.authorized_keys_dir,
+        reader.node,
+    ) {
+        Ok(Some(grant)) => grant,
+        Ok(None) => {
+            return Err(LaunchRefusal::refused(
+                "launch_grant_missing",
+                format!("key {fingerprint} holds no grant on this node"),
+            ));
+        }
+        Err(error) => {
+            return Err(match error.downcast_ref::<AuthorizedKeyError>() {
+                Some(refusal) => LaunchRefusal::refused(refusal.code(), refusal.to_string()),
+                None => LaunchRefusal::Unavailable(format!("{error:#}")),
+            });
+        }
+    };
     let owner = inputs.owner.clone()?;
     let unattended = inputs.request_facts.is_none();
     let caller = live_caller_grant(reader, fingerprint, &grant, inputs.request_facts.as_ref())
@@ -385,6 +482,19 @@ fn live_caller_grant(
     refuse_moved_genesis_holder(fingerprint, content, &grant.issued, identity.as_ref())
         .map_err(|refusal| LaunchRefusal::refused(refusal.code(), refusal.to_string()))?;
     let node_fingerprint = reader.node.fingerprint().to_owned();
+    let effective =
+        ryeos_node_runtime::role_gate::content_at(grant, lillux::time::unix_secs_now(), |name| {
+            Role::read_live(reader.engine, name, &node_fingerprint)
+        })
+        .map_err(|refused| match refused {
+            ryeos_node_runtime::role_gate::StandingRefusal::Role(refusal) => {
+                LaunchRefusal::refused(refusal.code(), refusal.to_string())
+            }
+            ryeos_node_runtime::role_gate::StandingRefusal::Ended(error) => {
+                LaunchRefusal::refused(error.code(), error.to_string())
+            }
+        })?;
+    let content = &effective;
     let roles = content
         .roles
         .iter()
@@ -470,7 +580,7 @@ pub fn judge_issuer_chain(
 ) -> Result<CallerGrant, String> {
     use ryeos_node_runtime::issuer_chain::{IssuerRefusal, judge_grant, mark_broken};
     use ryeos_node_runtime::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
-    if grant.issued.kind != IssueKind::PassedOn {
+    if !grant.issued.kind.stands_on_issuer() {
         return Ok(caller_grant);
     }
     let node_fingerprint = reader.node.fingerprint().to_owned();

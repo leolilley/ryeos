@@ -24,6 +24,16 @@ pub fn plant_release_catalog(
     fixture: &FastFixture,
     catalog_namespace: &str,
 ) -> Result<()> {
+    plant_release_catalog_frozen(state_path, fixture, catalog_namespace, false)
+}
+
+/// [`plant_release_catalog`], with the namespace frozen or not.
+pub fn plant_release_catalog_frozen(
+    state_path: &Path,
+    fixture: &FastFixture,
+    catalog_namespace: &str,
+    frozen: bool,
+) -> Result<()> {
     let publisher = fixture.node.public_key();
     let operator = lillux::crypto::fingerprint(&fixture.user.public_key());
     plant_catalog_authority(
@@ -33,6 +43,7 @@ pub fn plant_release_catalog(
             namespace: catalog_namespace,
             publisher: &publisher,
             authorized_uploaders: &[operator],
+            frozen,
         }],
     )
 }

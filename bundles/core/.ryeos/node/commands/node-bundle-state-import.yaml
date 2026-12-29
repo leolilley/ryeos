@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T01:39:48Z:4ae679ff2c60a1434cbdeafca706e0b41a59b93f3c4352ecb701b09fd4fedd51:ed25519.DhpR6PPSMWBKRjNkt08xuizuktIDXfa3VFsgLsuSDsugsz//FlwvV7cp21/qnwYmjZB4VJlzJrw68iQ8RyPBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, bundle-state, import]
+description: "Install a verified bundle state archive into a stopped node"
+help:
+  usage: "ryeos node bundle-state import [OPTIONS] --archive <ARCHIVE>"
+  examples:
+    - "ryeos node bundle-state import"
+  options:
+    - flag: --archive
+      summary: "The archive to install"
+    - flag: --replace-namespace
+      summary: "Replace this existing namespace (repeatable)"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_bundle_state_import
+  resolve: package
+  availability: any

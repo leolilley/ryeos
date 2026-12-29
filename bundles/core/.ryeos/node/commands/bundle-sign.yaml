@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:32Z:6e6332b6d2fd2733a3927922ab0b84d1aacc513e6e6361eeb8e8e092df0be9a9:ed25519.3olsazMXvgWswDH25DTWV6pfrBRZMeJ80cfG02E3fcNFTuo7lkh8yWU8gi7qGXDpCvpV0cCT+FaC1mCKTaQeCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:d5369adef3ad70b47021ab2774598cd179adb27a8dda300cf02d27c7f92f2557:ed25519.Ojxs1Uv9BvcK+pwxh1n07MBQrnfTOHoYBCiA3l+YAACNq3dB2ssfSdinSSgxx+35dTwvPTfeu4aWTlh8ezn1Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - bundle
 - sign
@@ -17,4 +17,4 @@ parameter_binding:
 dispatch:
   kind: local_handler
   handler: bundle_sign
-  bootstrap: false
+  resolve: node

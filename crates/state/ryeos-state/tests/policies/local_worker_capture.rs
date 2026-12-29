@@ -72,6 +72,7 @@ fn shipped_local_worker_pins_the_production_capture_digest() {
         .join("bundles/local-inference/.ryeos/workers/local-inference/lib/local-tinygrad");
     let observed = captured_directory_digest(&worker_root);
 
+    // The qwen3-0.6b routes named here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
     for profile in ["qwen3-0.6b-cpu-4096", "qwen3-0.6b-cpu-2048"] {
         let worker_item = std::fs::read_to_string(
             repository

@@ -21,8 +21,15 @@ use serde_json::Value;
 
 use crate::grant_body::PrincipalId;
 
+pub mod dropped;
+pub mod examine;
+mod grant_keep;
+pub mod node_policies;
 pub mod node_roles;
 pub mod pin;
+pub mod position;
+pub mod repair;
+pub mod scan;
 mod store;
 pub mod trim;
 
@@ -140,6 +147,22 @@ pub struct Checkpoint {
     pub trimmed_to_time: u64,
     /// The envelope window the trim applied, in seconds.
     pub envelope_window_secs: u64,
+    /// The newest entry of every grant still in force whose envelope this
+    /// checkpoint or an earlier one dropped. A grant's position is found here
+    /// once its envelope is gone. Always written, empty when there is none.
+    pub retained: Vec<Retained>,
+}
+
+/// One grant's newest entry, kept past the envelope window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retained {
+    pub seq: u64,
+    pub envelope_hash: String,
+    /// The grant's key, as the act names it.
+    pub key: String,
+    /// The digest of the grant file the entry issued.
+    pub after: String,
 }
 
 /// The node-signed head of the log.
@@ -158,6 +181,11 @@ pub struct HeadBody {
     /// a head that records them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_roles: Option<std::collections::BTreeMap<String, String>>,
+    /// The node policy generation's files as they stand once the head's acts
+    /// are published, by name and digest ([`node_policies`]). Absent only on
+    /// a head signed before the node recorded them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_policies: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +244,11 @@ pub enum LogError {
     /// The head's signature is not the node's.
     #[error("authority_log_head_unsigned: the head is not signed by this node")]
     HeadUnsigned,
+    /// A checkpoint is stored in a shape this build does not read.
+    #[error(
+        "authority_log_checkpoint_old_form: the checkpoint at seq {seq} was written by an older build ({reason}); set this node up again"
+    )]
+    CheckpointOldForm { seq: u64, reason: String },
 }
 
 impl LogError {
@@ -223,6 +256,7 @@ impl LogError {
         match self {
             Self::ChainBroken { .. } => "authority_log_chain_broken",
             Self::HeadUnsigned => "authority_log_head_unsigned",
+            Self::CheckpointOldForm { .. } => "authority_log_checkpoint_old_form",
         }
     }
 }

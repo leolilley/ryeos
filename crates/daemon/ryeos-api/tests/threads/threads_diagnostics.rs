@@ -116,14 +116,15 @@ async fn the_reason_is_served_beside_the_thread_and_never_in_its_read() {
     create_thread(&state, "T-quiet", MEMBER);
     fail_at_spawn(&state, "T-fail");
     let reason = "spawn item: subprocess launch failed: No such file or directory";
-    assert!(
+    assert_eq!(
         state
             .state_store
             .record_thread_failure_diagnostics(
                 "T-fail",
                 &ThreadFailureDiagnostics::new("spawn", reason),
             )
-            .unwrap()
+            .unwrap(),
+        ryeos_app::runtime_db::FailureRecord::Written
     );
     let state = Arc::new(state);
 
@@ -158,6 +159,8 @@ async fn the_reason_is_served_beside_the_thread_and_never_in_its_read() {
     let read = threads_get::handle(
         threads_get::Request {
             thread_id: "T-fail".to_owned(),
+            include: Vec::new(),
+            event_limit: None,
         },
         HandlerContext::new(MEMBER.to_owned(), Vec::new(), true)
             .with_identity(Some(identity(MEMBER))),
@@ -168,4 +171,43 @@ async fn the_reason_is_served_beside_the_thread_and_never_in_its_read() {
     let text = read.to_string();
     assert!(text.contains("engine_error"), "{text}");
     assert!(!text.contains("No such file or directory"), "{text}");
+}
+
+#[tokio::test]
+async fn a_reason_recorded_before_the_thread_has_a_runtime_row_is_served_and_kept() {
+    use ryeos_app::runtime_db::FailureRecord;
+
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let first = "admit: the launch was refused before the thread started";
+    // The failure is recorded while the thread has no runtime row yet.
+    assert_eq!(
+        state
+            .state_store
+            .record_thread_failure_diagnostics(
+                "T-early",
+                &ThreadFailureDiagnostics::new("admit", first),
+            )
+            .unwrap(),
+        FailureRecord::Written
+    );
+    // The thread is then born and finalized as failed.
+    create_thread(&state, "T-early", MEMBER);
+    fail_at_spawn(&state, "T-early");
+    // A later failure for the same thread does not replace the first reason.
+    assert_eq!(
+        state
+            .state_store
+            .record_thread_failure_diagnostics(
+                "T-early",
+                &ThreadFailureDiagnostics::new("spawn", "a later reason"),
+            )
+            .unwrap(),
+        FailureRecord::AlreadyHeld
+    );
+    let state = Arc::new(state);
+    let answer = diagnostics(state, "T-early").await.unwrap();
+    assert_eq!(
+        answer["diagnostics"],
+        json!({ "schema_version": 1, "step": "admit", "reason": first })
+    );
 }

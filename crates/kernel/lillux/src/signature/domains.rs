@@ -27,6 +27,7 @@ pub const SIGNING_DOMAINS: &[&str] = &[
     "ryeos-document-line-v1",
     "ryeos-endorsement-v2",
     "ryeos-evidence-line-v1",
+    "ryeos-first-holder-top-up-v1",
     "ryeos-forwarded-request-v1",
     "ryeos-item-line-v1",
     "ryeos-node-space-edit-v1",

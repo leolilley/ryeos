@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:51Z:c6509aab1f464100a912a411a5f21a1df415e1b96b0088a43112a67a03e1ce71:ed25519.D1Uoky7Gkj5witQ6Tn8T7JrnTeqcQE8G6ZTQF5AE6n3182+2jrIZOPmlE2gds7ddRh6p3yNvpP09jdxMsI8xBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:00Z:a744889044d41f71e3224122109bb83d558bdb6b3d75788d45e436f40800fa4e:ed25519.su6SRIp1D2KnoZ3RDCebxqLsFs3jmAjJdyJUNrzlsBIxRH4XDxbWZ3gZ2Y3UU0jB5G4U3b4zd31uVV62e/CzCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.handoff-preflight
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.worker-executions/handoff-preflight"]
 schema:
   chain_root_id: string

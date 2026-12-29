@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:35:14Z:ed3be05946530643d3644696a9da678ed6c1015aba64a49ee8b41b45437235e4:ed25519.b+4OzZ716pweNb9mqYG98ELdG8/KCTJbai4JVv7vZ0TX/2kW145ia+tarYpqDche9m6gCjGgtL4uNDAZmJ76BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:722ac75c0c6e18b22512a0e041ce03c41190ccca3235fa56ffa1823cf6542d00:ed25519.qlNnqrTLeBSyzkguXjDfRcJfu12beAxLRDB9EUYJVMsynmj6/rjNURR1ZRRqkLgqn4NyGk5Xr+yl6XKaK5qfAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "tail"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.threads/tail"]

@@ -47,6 +47,13 @@ allow = [
     "Zlib",
 ]
 
+# Rune's font crate is MIT code that bundles the Inter and IBM Plex Mono fonts, which are under the
+# SIL Open Font License 1.1, so it declares `MIT AND OFL-1.1`. The licence is allowed for that
+# crate alone, not for the whole tree.
+exceptions = [
+    { allow = ["OFL-1.1"], crate = "rune-text-fonts" },
+]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "allow"

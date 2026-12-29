@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-25T00:50:32Z:1be4c7e32ce020469d3f19331e323bd168ce33195c74baf4bfeccbdc785dd993:ed25519.T3dc7yyRqsi1OrLVNHzYzRfkY05wQXS0QDnba2ggPQlGQ24rru794h3YCmOMnTFGDFF36iu4xMyZZ/6ypJVWDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, substrate-digest]
+description: "Print the identity digest (sha256:<hex>) of the native ryeosd and ryeos binaries in a directory; touches no node"
+help:
+  usage: "ryeos node substrate-digest --bin-dir <BIN_DIR>"
+  examples:
+    - "ryeos node substrate-digest"
+  options:
+    - flag: --bin-dir
+      summary: "Directory holding the installed `ryeosd` and `ryeos` binaries"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_substrate_digest
+  resolve: package
+  availability: any

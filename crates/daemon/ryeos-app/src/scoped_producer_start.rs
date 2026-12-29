@@ -21,7 +21,7 @@ use ryeos_state::external_content::products::producer_recipe::{
 };
 use ryeos_state::external_content::qualification_execution::QualificationExecutionPurposeView;
 
-use crate::operator_external_content::product_qualification::{
+use crate::external_content::product_qualification::{
     CurrentBundleProducerRecipe, resolve_current_bundle_producer_recipe_for_purpose,
 };
 use crate::scoped_producer_authority::{
@@ -88,7 +88,7 @@ pub fn start_scoped_producer(
     // before consuming its live process authority. A validated view is data,
     // and cannot supply a different purpose or producer input for this owner.
     ensure!(
-        crate::operator_external_content::product_qualification::admitted_root_producer_stdin(
+        crate::external_content::product_qualification::admitted_root_producer_stdin(
             state,
             &key.root_thread_id,
             purpose,
@@ -216,9 +216,13 @@ pub fn start_scoped_producer(
         if let Some(gate) = state.extensions.get::<test_support::ReservedAttemptGate>() {
             gate.reach(key, coordinate, release_deadline)?;
         }
-        let scope = state
-            .isolation
-            .allocate_process_scope(&initial.scope_allocation)?;
+        // Entered only from the scoped-child handler, which runs on a
+        // blocking thread.
+        let scope = crate::execution_resources::allocate_scope(
+            state,
+            &initial.scope_allocation,
+            crate::execution_resources::CapacityWaitSite::Blocking,
+        )?;
         let recovery = scope.recovery().clone();
         if let Err(error) = state
             .state_store
@@ -247,12 +251,22 @@ pub fn start_scoped_producer(
                 .min(ceiling.maximum_memory_bytes);
             limits.maximum_processes = limits.maximum_processes.min(ceiling.maximum_processes);
         }
-        let limited = scope.into_resource_limited(limits).map_err(|(_, reason)| {
-            anyhow::Error::new(crate::execution_resources::JobMemoryLimitUnavailable {
-                limit_bytes: limits.maximum_memory_bytes,
-                reason,
-            })
-        })?;
+        let memory_policy =
+            crate::execution_resources::job_memory_policy(state).map_err(|error| {
+                anyhow::Error::new(crate::execution_resources::JobMemoryLimitUnavailable {
+                    limit_bytes: limits.maximum_memory_bytes,
+                    reason: format!("{error:#}"),
+                })
+            })?;
+        let limited =
+            scope
+                .into_resource_limited(limits, memory_policy)
+                .map_err(|(_, reason)| {
+                    anyhow::Error::new(crate::execution_resources::JobMemoryLimitUnavailable {
+                        limit_bytes: limits.maximum_memory_bytes,
+                        reason,
+                    })
+                })?;
         let (interactive_parent, target_channels) = if matches!(
             selected.recipe.stdin_source,
             ProducerStdinSource::InteractiveVerifierChannel { .. }

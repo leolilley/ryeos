@@ -42,10 +42,11 @@ fn signed_command_selects_node_service_without_a_private_key_tool_bridge() {
 
 #[tokio::test]
 async fn local_operator_merges_exact_scopes_without_changing_remote_identity() {
-    let (_node, _state_owner, state) = test_state::build_test_state();
+    ryeos_engine::skip_without_live_bundles!();
+    let (_node, _state_owner, state) = test_state::build_test_state_with_bundles();
     // The operator passes on only what it holds: its own grant, as a node's
     // initialization writes it.
-    test_state::operator_passes_on(&state);
+    test_state::operator_issues_under_role(&state);
     let state = Arc::new(state);
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
@@ -54,12 +55,16 @@ async fn local_operator_merges_exact_scopes_without_changing_remote_identity() {
     let client = NodeIdentity::create(&client_dir.path().join("client.pem")).unwrap();
     let public_key =
         base64::engine::general_purpose::STANDARD.encode(client.verifying_key().raw_bytes());
-    let context = HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec!["*".into()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    let context = test_state::gated(
+        &state,
+        HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec!["*".into()],
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.identity/authorize-client",
     );
     let request = |scopes: &str, merge: bool| -> Request {
         serde_json::from_value(json!({
@@ -137,42 +142,8 @@ async fn local_operator_merges_exact_scopes_without_changing_remote_identity() {
     assert!(!state.config.runtime_root().node_signing_key_path().exists());
 }
 
-#[tokio::test]
-async fn non_operator_callers_are_rejected_before_decoding_or_grant_access() {
-    let (_node, _state_owner, state) = test_state::build_test_state();
-    let state = Arc::new(state);
-    let operator =
-        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-            .unwrap();
-    for context in [
-        HandlerContext::new_with_authority(
-            operator.principal_id(),
-            vec!["*".into()],
-            true,
-            Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
-            Some("site:source".into()),
-        ),
-        HandlerContext::new_with_authority(
-            "fp:not-the-operator".into(),
-            vec!["*".into()],
-            true,
-            Some(AuthorizedKeyPrincipalClass::LocalClient),
-            None,
-        ),
-        HandlerContext::new_with_authority(
-            operator.principal_id(),
-            vec!["*".into()],
-            false,
-            Some(AuthorizedKeyPrincipalClass::LocalClient),
-            None,
-        ),
-    ] {
-        let request =
-            serde_json::from_value(json!({"public_key":"not-base64","scopes":"*"})).unwrap();
-        let error = handle(request, context, state.clone()).await.unwrap_err();
-        assert!(format!("{error:#}").contains("configured local operator"));
-        assert!(!format!("{error:#}").contains("invalid base64"));
-    }
+#[test]
+fn the_request_takes_no_caller_chosen_paths_or_wildcard_switch() {
     for field in [
         "app_root",
         "node_signing_key_path",
@@ -187,8 +158,9 @@ async fn non_operator_callers_are_rejected_before_decoding_or_grant_access() {
 
 #[tokio::test]
 async fn semantic_conversion_borrows_only_the_exact_standalone_lock() {
-    let (_node, state_owner, state) = test_state::build_test_state();
-    test_state::operator_passes_on(&state);
+    ryeos_engine::skip_without_live_bundles!();
+    let (_node, state_owner, state) = test_state::build_test_state_with_bundles();
+    test_state::operator_issues_under_role(&state);
     let mut state = Arc::new(state);
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
@@ -197,12 +169,16 @@ async fn semantic_conversion_borrows_only_the_exact_standalone_lock() {
     let client = NodeIdentity::create(&client_dir.path().join("client.pem")).unwrap();
     let public_key =
         base64::engine::general_purpose::STANDARD.encode(client.verifying_key().raw_bytes());
-    let context = HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec!["*".into()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    let context = test_state::gated(
+        &state,
+        HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec!["*".into()],
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.identity/authorize-client",
     );
     let request = |origin: &str, conversion: bool| -> Request {
         serde_json::from_value(json!({
@@ -261,12 +237,16 @@ async fn authorize_client_refuses_to_rewrite_the_operator_grant() {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    let context = HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec!["*".into()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    let context = test_state::gated(
+        &state,
+        HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec!["*".into()],
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.identity/authorize-client",
     );
     let request: Request = serde_json::from_value(json!({
         "public_key": base64::engine::general_purpose::STANDARD
@@ -294,12 +274,12 @@ async fn the_authorize_client_service_refuses_offline_bind_and_writes_no_grant()
             .unwrap();
     let client_dir = tempfile::tempdir().unwrap();
     let client = NodeIdentity::create(&client_dir.path().join("client.pem")).unwrap();
-    let context = HandlerContext::new_with_authority(
+    // The operator's own signed request: authorize-client is a fresh act.
+    let context = ryeos_api::test_support::signed_request_context(
         operator.principal_id(),
         vec!["*".into()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+        AuthorizedKeyPrincipalClass::LocalClient,
+        b"authorize-client with offline_bind",
     );
     let params = json!({
         "public_key": base64::engine::general_purpose::STANDARD.encode(client.verifying_key().raw_bytes()),

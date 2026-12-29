@@ -4,3 +4,4 @@ crates/engine/ryeos-runtime/src/verified_loader.rs	1	copies the signed time into
 crates/engine/ryeos-engine/src/item_resolution.rs	1	copies the signed time into the resolved item's signature header
 crates/engine/ryeos-engine/src/registry/executor_resolution.rs	1	checks the shape of the claimed time; no decision rests on its value
 crates/engine/ryeos-engine/src/registry/binary_resolver.rs	1	checks the shape of the claimed time; no decision rests on its value
+crates/tools/core-tools/src/actions/profile_sign.rs	1	signs an unchanged profile again at the signed time its first line carries, keeps it only when it equals the file byte for byte; the time decides nothing else

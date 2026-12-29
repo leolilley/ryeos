@@ -162,6 +162,27 @@ pub async fn live_surface_presentation_as(
     Ok((id, ctx, producer, coordinate))
 }
 
+/// The context of a caller that carries no key on a node with the UI
+/// installed: unverified, no identity, holding exactly the shipped `no-key-ui`
+/// role (the role the UI profiles name for a keyless request), read from its
+/// signed file in the workspace's bundles.
+pub fn keyless_ui_context() -> ryeos_app::handler_context::HandlerContext {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/ryeos-ui/.ryeos/node/roles/no-key-ui.yaml");
+    let text = std::fs::read_to_string(&path).expect("read the shipped no-key-ui role");
+    let body: serde_yaml::Value =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&text))
+            .expect("the no-key-ui role is YAML");
+    let role = ryeos_node_runtime::role::Role::parse("no-key-ui", &body)
+        .expect("the shipped no-key-ui role reads");
+    let grant = ryeos_node_runtime::role_gate::keyless_grant_for_test("no-key-ui", &role);
+    let mut context =
+        ryeos_app::handler_context::HandlerContext::anonymous().arriving_without_a_key();
+    context.scopes = grant.unnarrowed_names();
+    context.caller_grant = Some(grant);
+    context
+}
+
 /// The node operator's launch authority: the context a project-bound launch
 /// mints under. A non-operator seat is refused project roots until the
 /// identity cut, so project-bound fixtures run as the configured operator.
@@ -224,8 +245,7 @@ async fn operator_seat_store(state: &AppState) -> ryeos_app::principal::LockedPr
 /// [`live_shipped_presentation`] seat reads: the operator's own.
 pub async fn seat_registered_roots(state: &AppState) -> Vec<String> {
     let store = operator_seat_store(state).await;
-    let projects: crate::handlers::ui_projects::ProjectsFile =
-        store.load_yaml(&store.paths().projects_config()).unwrap();
+    let projects = crate::handlers::ui_projects::load_projects(&store, state).unwrap();
     projects
         .projects
         .into_iter()
@@ -240,11 +260,27 @@ pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Pat
     let store = operator_seat_store(state).await;
     let mut projects: crate::handlers::ui_projects::ProjectsFile =
         store.load_yaml(&store.paths().projects_config()).unwrap();
-    let local_id = format!("prj_{}", uuid::Uuid::new_v4().simple());
+    let name = format!("second-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let identity = register_operator_checkout(state, &project_root, &name);
+    let checkout_id = ryeos_app::project_registry::load_registrations(
+        &state.config.app_root,
+        state.identity.verifying_key(),
+    )
+    .expect("the registrations")
+    .into_iter()
+    .find(|loaded| loaded.registration.identity == identity)
+    .and_then(|loaded| {
+        loaded
+            .registration
+            .checkout_id(&project_root)
+            .map(str::to_owned)
+    })
+    .expect("the checkout's id");
+    let project_key = format!("{identity}/{checkout_id}");
     projects
         .projects
         .push(crate::handlers::ui_projects::ProjectEntry {
-            local_id: local_id.clone(),
+            project_key: project_key.clone(),
             name: "Second".into(),
             root: project_root.display().to_string(),
             added_at: lillux::time::iso8601_now(),
@@ -253,7 +289,7 @@ pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Pat
     store
         .write_yaml(&store.paths().projects_config(), &projects)
         .unwrap();
-    local_id
+    project_key
 }
 
 /// A presentation under the shipped shared Config bound to `project_root`,
@@ -505,7 +541,7 @@ pub async fn live_presentation_with_surface_in_project(
 
 /// The key fixture seats are minted for and fixture threads are launched by.
 /// It has no registry record, so it acts for its own solo principal.
-pub const FIXTURE_KEY: &str = "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57";
+pub const FIXTURE_KEY: &str = "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7";
 
 /// The project identity a fixture checkout at `root` states for
 /// [`FIXTURE_KEY`]'s principal, named after the checkout's directory.
@@ -555,7 +591,7 @@ pub fn launch_context(
             binding: CompiledUiBinding {
                 view_sets: Default::default(),
                 contract_revision: crate::UI_BINDING_CONTRACT_REVISION.to_string(),
-                principal_id: FIXTURE_KEY.to_string(),
+                principal: crate::binding_principal::Principal::Named(FIXTURE_KEY.to_string()),
                 signer_project: ryeos_engine::contracts::LogicalProject::Absent(
                     ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered,
                 ),
@@ -571,6 +607,7 @@ pub fn launch_context(
                 },
                 views: BTreeMap::new(),
                 sources: BTreeMap::new(),
+                published_sources: Default::default(),
                 affordances: BTreeMap::new(),
                 surface_route: None,
                 attenuated: Vec::new(),
@@ -604,10 +641,41 @@ pub fn launch_context(
     }
 }
 
+/// Give [`FIXTURE_KEY`] the live grant a session's minting key stands on: a
+/// session acts with its minter's authority, so a fixture session is only as
+/// live as this grant. Idempotent.
+pub fn grant_fixture_minter(state: &AppState) {
+    use base64::Engine as _;
+    let bare = FIXTURE_KEY
+        .strip_prefix("fp:")
+        .expect("fixture key is a fingerprint");
+    let path = state
+        .config
+        .authorized_keys_dir
+        .join(format!("{bare}.toml"));
+    if path.exists() {
+        return;
+    }
+    // The grant file names the fingerprint and carries some public key; the
+    // fixture key has no private half, so any key stands in.
+    let stand_in = lillux::crypto::Ed25519SigningKey::from_seed(&[0x7e; 32]);
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        bare,
+        &base64::engine::general_purpose::STANDARD.encode(stand_in.public_key().raw_bytes()),
+        &ryeos_node_runtime::identity::GrantContent::for_tests("fixture-minter", &[]),
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .expect("the fixture minter's grant");
+}
+
 pub fn mint_launch(
     state: &AppState,
     mut context: crate::browser_session::LaunchContext,
 ) -> (String, String) {
+    grant_fixture_minter(state);
     let identity = state
         .engine
         .with_checked_bundle_generation(|generation| -> anyhow::Result<String> {
@@ -672,10 +740,27 @@ fn test_node_policy(
     public_origin: Option<String>,
     seat_reads: Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy>,
 ) -> Arc<ryeos_node_runtime::node_policy::NodePolicySnapshot> {
+    test_node_policy_with_pages(public_origin, seat_reads, &[])
+}
+
+fn test_node_policy_with_pages(
+    public_origin: Option<String>,
+    seat_reads: Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy>,
+    page_origins: &[&str],
+) -> Arc<ryeos_node_runtime::node_policy::NodePolicySnapshot> {
     Arc::new(
             ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                 ryeos_node_runtime::node_policy::default_launch_trust_record(),
                 ryeos_node_runtime::node_policy::shipped_client_address_record(),
+                Arc::new(ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy {
+                    schema: ryeos_node_runtime::node_policy::sections::caller_roles::CURRENT_SCHEMA,
+                    no_key: "no-key-ui".to_owned(),
+                    unknown_key: ryeos_node_runtime::node_policy::sections::caller_roles::UnknownKeyRoles {
+                        token: None,
+                        listed: None,
+                        open: None,
+                    },
+                }),
                 ryeos_node_runtime::node_policy::default_authorization_record(),
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 Arc::new(
@@ -683,7 +768,7 @@ fn test_node_policy(
                 ),
                 Arc::new(
                     ryeos_node_runtime::node_policy::sections::ui_browser_sessions::UiBrowserSessionPolicy {
-                        schema: 7,
+                        schema: 8,
                         session_ttl_secs: 28800,
                         session_idle_secs: 3600,
                         launch_token_ttl_secs: 60,
@@ -707,6 +792,8 @@ fn test_node_policy(
                         },
                         public_origin,
                         frame_ancestors: Vec::new(),
+                        page_origins: page_origins.iter().map(|o| (*o).to_owned()).collect(),
+                        preflight_max_age_secs: 600,
                     },
                 ),
                 seat_reads,
@@ -783,6 +870,16 @@ pub fn build_test_state_with_public_origin(
     state.node_policy =
         test_node_policy(Some(public_origin.to_owned()), shipped_seat_reads_record());
     (tmp, store, state)
+}
+
+/// Give `state` a signed browser-session policy with a public origin and the
+/// page origins it lists.
+pub fn set_page_origins(state: &mut AppState, public_origin: &str, page_origins: &[&str]) {
+    state.node_policy = test_node_policy_with_pages(
+        Some(public_origin.to_owned()),
+        shipped_seat_reads_record(),
+        page_origins,
+    );
 }
 
 /// Build a minimal AppState with an empty engine.
@@ -1022,6 +1119,7 @@ fn build_app_state(
     let service_descriptors = service_descriptors();
     let snapshot = ryeos_app::node_config::NodeConfigSnapshot {
         stale_bindings: Vec::new(),
+        unadmitted_commands: Vec::new(),
         external_execution: Vec::new(),
         runtime_snapshot_production: Vec::new(),
         runtime_snapshot_qualification: Vec::new(),
@@ -1060,6 +1158,7 @@ fn build_app_state(
             let ext = ryeos_app::extension_state::ExtensionState::new();
             ext.insert(std::sync::Arc::new(crate::UiState::new()));
             ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
+            ext.insert(Arc::new(ryeos_api::value_resolvers::registry()));
             Arc::new(ext)
         },
         write_barrier: Arc::new(write_barrier),
@@ -1106,6 +1205,8 @@ fn build_app_state(
         qualification_workspace_custody: Arc::new(Default::default()),
     };
     admit_test_member(&state);
+    grant_fixture_operator(&state);
+    grant_fixture_minter(&state);
 
     (tmpdir, store_owner, state)
 }
@@ -1122,6 +1223,25 @@ pub fn test_member_principal() -> String {
         "fp:{}",
         lillux::signature::compute_fingerprint(&test_member_key().public_key())
     )
+}
+
+/// Give the fixture operator the live grant a node's first holder has, so a
+/// session the operator mints stands on it.
+fn grant_fixture_operator(state: &AppState) {
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .expect("load fixture operator");
+    let bare = operator.principal_id();
+    let bare = bare.strip_prefix("fp:").unwrap_or(&bare).to_owned();
+    if state
+        .config
+        .authorized_keys_dir
+        .join(format!("{bare}.toml"))
+        .exists()
+    {
+        return;
+    }
+    ryeos_api::test_support::admit_key(state, operator.signing_key(), &["*"]);
 }
 
 fn admit_test_member(state: &AppState) {
@@ -1157,7 +1277,7 @@ fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {
         },
         source_file: "/test/route.yaml".into(),
         authority: None,
-        public: false,
+        required_caps: Vec::new(),
     };
     vec![
         route(

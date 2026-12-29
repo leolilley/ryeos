@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:59Z:22ddcbb72796ead84bc38c4c52287c50df07c7e7c298fbe4ab5ab687a8515d45:ed25519.RzptFO0drwlgwtvHI76p4ES774WuyJ/Q3V5D0y23Ywo5NIRQBU8gBtfgHBk2Qoa+IAtGjnZRhKnABw2hTGfaCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:38:51Z:2fb1e25652fff5a3665b09a42b186a85f21cf0f242b878c9f9e9b4af44282307:ed25519.iQo4yrStUGoFQrCywd+1tYPM7WKIxxi8dIGJX+JuRzlPrv5lOAUb+A87PCPs7112CPqzoqtscXvy9IQV4S/hCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -48,6 +48,7 @@ The repository's development publisher key (`741a8bc6…`) has a published priva
 |---|---|
 | `ryeos project register <path> [--name <name>] [--owner pid:v1:<hex>]` | Register a live checkout under `pid:v1:<owner>/<name>`. The checkout's `.ryeos/manifest.yaml` must carry the name (its top-level `name:`), and `--name` defaults to it and must equal it. The owner defaults to the node's operator and is never the node key or the authoring key |
 | `ryeos project unregister <path> [--name <name>] [--owner pid:v1:<hex>]` | Remove the checkout from the registration; the record is deleted when no checkout remains. A checkout that no longer exists is unregistered by naming `--name` |
+| `ryeos project move <from> <to> [--name <name>] [--owner pid:v1:<hex>]` | Record that the checkout registered at `<from>` now lives at `<to>`, keeping its registration id, so revision heads and announce cursors stay in place. `<to>` must declare the registered name; `<from>` may no longer exist |
 
 Both are signed offline operations (`node.project.register`,
 `node.project.unregister`; local signer only) and refuse on a running node with

@@ -108,10 +108,36 @@ pub struct GuestProductStorage {
     pub maximum_total_bytes: u64,
 }
 
-fn guest_runtime_recipe_source(
+pub fn guest_runtime_recipe_source(
     guest_runtime_manifest_hash: &str,
     required_claims: &[&str],
     product: &GuestProductStorage,
+) -> String {
+    guest_runtime_recipe(guest_runtime_manifest_hash, required_claims, product, false)
+}
+
+/// The relationship a product-slot tool consumes the guest product through,
+/// beside [`GUEST_RUNTIME_RELATIONSHIP`].
+pub const GUEST_RUNTIME_SLOT_RELATIONSHIP: &str = "guest_runtime_to_slot_tool";
+/// The tool that consumes it, and the slot id it declares.
+pub const GUEST_RUNTIME_SLOT_CONSUMER: &str = "tool:test/product-slot-reader";
+pub const GUEST_RUNTIME_SLOT_ID: &str = "slot";
+
+/// The guest-runtime recipe with a second relationship, naming the
+/// product-slot tool as consumer of the same product under the same policy.
+pub fn guest_runtime_recipe_source_with_slot_consumer(
+    guest_runtime_manifest_hash: &str,
+    required_claims: &[&str],
+    product: &GuestProductStorage,
+) -> String {
+    guest_runtime_recipe(guest_runtime_manifest_hash, required_claims, product, true)
+}
+
+fn guest_runtime_recipe(
+    guest_runtime_manifest_hash: &str,
+    required_claims: &[&str],
+    product: &GuestProductStorage,
+    with_slot_consumer: bool,
 ) -> String {
     use ryeos_state::external_content::products::composition::ProductRelationships;
     use ryeos_state::external_content::products::{
@@ -149,7 +175,37 @@ product_relationships:
       qualification:
         policy_ref: {GUEST_RUNTIME_POLICY_REF}
         required_claims:
+{claims}{slot_relationship}"#,
+        slot_relationship = if with_slot_consumer {
+            format!(
+                r#"    - name: {GUEST_RUNTIME_SLOT_RELATIONSHIP}
+      producer:
+        canonical_ref: graph:fixtures/build_guest_runtime
+        recipe_binding: product_recipe
+        product_name: {GUEST_RUNTIME_PRODUCT}
+        parameters: {{}}
+      consumer:
+        canonical_ref: {GUEST_RUNTIME_SLOT_CONSUMER}
+        declaration_id: {GUEST_RUNTIME_SLOT_ID}
+      required_product:
+        shape: tree
+        storage: {storage}
+        bounds:
+          maximum_entries: 16
+          maximum_depth: 4
+          maximum_file_bytes: {maximum_file_bytes}
+          maximum_total_bytes: {maximum_total_bytes}
+      qualification:
+        policy_ref: {GUEST_RUNTIME_POLICY_REF}
+        required_claims:
 {claims}"#,
+                storage = product.storage,
+                maximum_file_bytes = product.maximum_file_bytes,
+                maximum_total_bytes = product.maximum_total_bytes,
+            )
+        } else {
+            String::new()
+        },
         storage = product.storage,
         maximum_file_bytes = product.maximum_file_bytes,
         maximum_total_bytes = product.maximum_total_bytes,
@@ -186,6 +242,43 @@ product_relationships:
     source
 }
 
+/// The product-slot tool the second relationship names as consumer: one
+/// pinned tree of its own and one product slot on the guest product, through
+/// the guest recipe's slot relationship.
+pub fn product_slot_reader_tool_source(own_tree_manifest_hash: &str) -> String {
+    format!(
+        r#"category: test
+name: product-slot-reader
+version: "1.0.0"
+description: Reads the guest product the node binds into its slot
+executor_id: "@subprocess"
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: node_policy
+network_authority: isolated
+external_content:
+  - id: own
+    kind: tree
+    mode: pinned
+    digest: {own_tree_manifest_hash}
+    mount_root: execution_runtime
+    mount: slot-reader/own
+external_product_slots:
+  - id: {GUEST_RUNTIME_SLOT_ID}
+    relationship_ref: config:fixtures/guest_runtime_recipe
+    relationship: {GUEST_RUNTIME_SLOT_RELATIONSHIP}
+    kind: tree
+    mount_root: execution_runtime
+    mount: slot-reader/guest
+config:
+  command: /bin/true
+  args: []
+  env: {{}}
+  timeout_secs: 30
+"#
+    )
+}
+
 /// Write the guest-runtime recipe, policy and verifier into a signed authoring
 /// bundle, before its node starts, for a guest runtime stored as `product`.
 /// `required_claims` is the relationship's selection and must be a sorted
@@ -201,6 +294,30 @@ pub fn write_guest_runtime_sources_for(
     product: &GuestProductStorage,
     launch_shape: &ryeos_external_execution_contract::runtime_snapshot::LaunchShape,
 ) {
+    write_guest_runtime_sources(
+        bundle_root,
+        identity,
+        guest_runtime_manifest_hash,
+        verifier_runtime_manifest_hash,
+        required_claims,
+        product,
+        launch_shape,
+        false,
+    );
+}
+
+/// As [`write_guest_runtime_sources_for`]; `with_slot_consumer` adds the
+/// second relationship that names the product-slot tool as consumer.
+pub fn write_guest_runtime_sources(
+    bundle_root: &Path,
+    identity: &ryeos_node_runtime::identity::NodeIdentity,
+    guest_runtime_manifest_hash: &str,
+    verifier_runtime_manifest_hash: &str,
+    required_claims: &[&str],
+    product: &GuestProductStorage,
+    launch_shape: &ryeos_external_execution_contract::runtime_snapshot::LaunchShape,
+    with_slot_consumer: bool,
+) {
     assert!(
         required_claims.windows(2).all(|pair| pair[0] < pair[1])
             && required_claims
@@ -213,8 +330,24 @@ pub fn write_guest_runtime_sources_for(
         bundle_root,
         "config/fixtures/guest_runtime_recipe.yaml",
         identity,
-        &guest_runtime_recipe_source(guest_runtime_manifest_hash, required_claims, product),
+        &if with_slot_consumer {
+            guest_runtime_recipe_source_with_slot_consumer(
+                guest_runtime_manifest_hash,
+                required_claims,
+                product,
+            )
+        } else {
+            guest_runtime_recipe_source(guest_runtime_manifest_hash, required_claims, product)
+        },
     );
+    if with_slot_consumer {
+        write_signed(
+            bundle_root,
+            "tools/test/product-slot-reader.yaml",
+            identity,
+            &product_slot_reader_tool_source(verifier_runtime_manifest_hash),
+        );
+    }
     write_signed(
         bundle_root,
         "config/fixtures/guest-runtime-qualification.yaml",
@@ -493,10 +626,10 @@ pub async fn qualify_published_guest_runtime(
         .expect("qualification launch returned no exact verifier thread")
         .to_owned();
     wait_for_completed_thread(state, &verifier_thread_id).await;
-    let qualification = ryeos_app::operator_external_content::product_qualification::qualify(
+    let qualification = ryeos_app::external_content::product_qualification::qualify(
         state.clone(),
         context.clone(),
-        ryeos_app::operator_external_content::product_qualification::ProductQualificationRequest {
+        ryeos_app::external_content::product_qualification::ProductQualificationRequest {
             witness_hash: witness_hash.clone(),
             witness_source: ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
             relationship_name: GUEST_RUNTIME_RELATIONSHIP.into(),
@@ -524,7 +657,7 @@ pub async fn qualify_published_guest_runtime(
     let measured_hash = qualification.qualification_hash.clone();
     let owner = context.fingerprint.clone();
     let measured = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority(
+        ryeos_app::external_content::product_qualification::measure_current_qualification_authority(
             &measured_state,
             &measured_context,
             &measured_authority,
@@ -968,11 +1101,11 @@ pub async fn qualify_activated_runtime(
         .expect("content qualification launch returned no exact verifier thread")
         .to_owned();
     wait_for_completed_thread(state, &verifier_thread_id).await;
-    let qualification = ryeos_app::operator_external_content::content_qualification::qualify(
+    let qualification = ryeos_app::external_content::content_qualification::qualify(
         state.clone(),
         context.clone(),
-        ryeos_app::operator_external_content::content_qualification::ContentQualificationProofRequest {
-            launch: ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest {
+        ryeos_app::external_content::content_qualification::ContentQualificationProofRequest {
+            launch: ryeos_app::external_content::content_qualification::ContentQualificationLaunchRequest {
                 launch_id,
                 activation_ref: CONTENT_ACTIVATION_REF.to_owned(),
                 declaration_id: CONTENT_DECLARATION_ID.to_owned(),

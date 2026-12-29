@@ -123,7 +123,7 @@ async fn chain_threads(rig: &Rig, root: &str) -> Vec<(String, String)> {
 
 /// Wait until every thread of the chain is terminal and the count has held
 /// across several polls.
-async fn wait_chain_settled(rig: &Rig, root: &str) -> Vec<(String, String)> {
+pub(crate) async fn wait_chain_settled(rig: &Rig, root: &str) -> Vec<(String, String)> {
     let deadline = std::time::Instant::now() + Duration::from_secs(300);
     let (mut stable, mut last_count) = (0u32, 0usize);
     loop {

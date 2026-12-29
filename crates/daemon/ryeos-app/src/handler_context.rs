@@ -183,6 +183,21 @@ pub struct HandlerContext {
     /// it is never serialized and never caller input.
     #[serde(skip)]
     pub signed_request_digest: Option<String>,
+    /// Whether this call is itself an act of the person it acts for: set only
+    /// by the entry that authenticated the request (the signed invokers, the
+    /// browser-session invoker, the stopped-node host), never by a handler.
+    /// A service item that declares `requires_fresh_act: true` is refused when
+    /// it is false. Nested work (a run's callback, a detached or followed
+    /// child) never carries it. Local dispatch context only: never serialized
+    /// and never caller input.
+    #[serde(skip)]
+    pub fresh_act: bool,
+    /// The fresh act of the request that authenticated this caller, held for
+    /// the one in-process service step of the request's root item. It is not
+    /// the fresh act itself: nothing reads it as one, and narrowing clears it.
+    /// Local dispatch context only: never serialized and never caller input.
+    #[serde(skip)]
+    root_fresh_act: Option<crate::root_fresh_act::RootFreshAct>,
     /// Site of the node that forwarded this request under a delegation the
     /// caller signed. The caller is the delegating principal; this names the
     /// node that acted for it. `None` for every request that was not
@@ -232,6 +247,12 @@ pub struct HandlerContext {
     /// `gate_proof`.
     #[serde(skip)]
     pub gate_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
+    /// The record instance the service gate read a declared word at, when
+    /// the service's capability clause takes its word from a record: the
+    /// handler acts at that instance or refuses. Local dispatch context
+    /// only, like `gate_proof`.
+    #[serde(skip)]
+    pub declared_at: Option<String>,
     /// Thread of the currently executing recorded service invocation: its own
     /// chain root for a direct invocation, or an inline in-process child in
     /// its callback parent's chain. The executor supplies this only after that
@@ -271,6 +292,11 @@ pub struct HandlerContext {
     /// and never serialized.
     #[serde(skip)]
     service_limits: crate::service_registry::ServiceLimits,
+    /// The media types the invoked service's signed item declares, when its
+    /// handler labels what it returns. Set only by the executor from the
+    /// verified item; never request input and never serialized.
+    #[serde(skip)]
+    service_media_types: Option<crate::service_media_types::ServiceMediaTypes>,
     /// The thread reader of the browser seat whose compiled binding made this
     /// call, set by that dispatch alone. A core thread read judges the seat
     /// through it instead of its bare key. It is never serialized, never
@@ -278,6 +304,12 @@ pub struct HandlerContext {
     /// execution: it belongs to the one call the seat made.
     #[serde(skip)]
     seat_reader: Option<crate::seat_authority::ThreadReader>,
+    /// Set only where the `none` verifier's principal becomes a context: the
+    /// request carried no key and no session. The keyless grant an unverified
+    /// context may carry is accepted only beside this mark. Never serialized,
+    /// never caller input, and dropped when the context is narrowed.
+    #[serde(skip)]
+    arrived_without_a_key: bool,
 }
 
 /// The grant a live browser session was minted with.
@@ -298,6 +330,8 @@ impl HandlerContext {
             authenticated_origin_site_id: None,
             authenticated_grant_authority: None,
             signed_request_digest: None,
+            fresh_act: false,
+            root_fresh_act: None,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -308,12 +342,15 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
+            arrived_without_a_key: false,
             identity: None,
             facts: Default::default(),
             caller_grant: None,
             gate_proof: None,
             gate_grant: None,
+            declared_at: None,
         }
     }
 
@@ -331,6 +368,8 @@ impl HandlerContext {
             authenticated_origin_site_id,
             authenticated_grant_authority: None,
             signed_request_digest: None,
+            fresh_act: false,
+            root_fresh_act: None,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -341,12 +380,15 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
+            arrived_without_a_key: false,
             identity: None,
             facts: Default::default(),
             caller_grant: None,
             gate_proof: None,
             gate_grant: None,
+            declared_at: None,
         }
     }
 
@@ -365,6 +407,8 @@ impl HandlerContext {
             authenticated_origin_site_id,
             authenticated_grant_authority: None,
             signed_request_digest: None,
+            fresh_act: false,
+            root_fresh_act: None,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -375,12 +419,15 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
+            arrived_without_a_key: false,
             identity: None,
             facts: Default::default(),
             caller_grant: None,
             gate_proof: None,
             gate_grant: None,
+            declared_at: None,
         }
     }
 
@@ -400,6 +447,8 @@ impl HandlerContext {
             authenticated_origin_site_id,
             authenticated_grant_authority: Some(authenticated_grant_authority),
             signed_request_digest: None,
+            fresh_act: false,
+            root_fresh_act: None,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -410,12 +459,15 @@ impl HandlerContext {
             task_scope: None,
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
+            service_media_types: None,
             seat_reader: None,
+            arrived_without_a_key: false,
             identity: None,
             facts: Default::default(),
             caller_grant: None,
             gate_proof: None,
             gate_grant: None,
+            declared_at: None,
         }
     }
 
@@ -527,6 +579,55 @@ impl HandlerContext {
         self
     }
 
+    /// Record that this call is itself the act of the person it acts for.
+    /// Only an entry that authenticated the request calls it.
+    pub fn with_fresh_act(mut self, fresh: bool) -> Self {
+        self.fresh_act = fresh;
+        self
+    }
+
+    /// Whether this call is itself the act of the person it acts for.
+    pub fn is_fresh_act(&self) -> bool {
+        self.fresh_act
+    }
+
+    /// What this request's own act is, read before the context is narrowed
+    /// for nested work: `Some` only when an entry authenticated this very
+    /// request.
+    pub fn request_fresh_act(&self) -> Option<crate::root_fresh_act::RootFreshAct> {
+        self.fresh_act
+            .then(|| crate::root_fresh_act::RootFreshAct::new(self.signed_request_digest.clone()))
+    }
+
+    /// Hold the request's own act for its root service step.
+    pub fn holding_root_fresh_act(
+        mut self,
+        act: Option<crate::root_fresh_act::RootFreshAct>,
+    ) -> Self {
+        self.root_fresh_act = act;
+        self
+    }
+
+    /// Take the request's own act out of the context, whether it is held
+    /// beside it or still set on it by an ingress that does not narrow, and
+    /// leave a context that carries none.
+    pub fn take_request_act(&mut self) -> Option<crate::root_fresh_act::RootFreshAct> {
+        let held = self.root_fresh_act.take();
+        let set = self.request_fresh_act();
+        self.fresh_act = false;
+        self.signed_request_digest = None;
+        held.or(set)
+    }
+
+    /// The context of the request's root in-process service step: the act and
+    /// the digest the request was signed under, given back.
+    pub fn with_root_service_act(mut self, act: crate::root_fresh_act::RootFreshAct) -> Self {
+        self.fresh_act = true;
+        self.signed_request_digest = act.into_request_digest();
+        self.root_fresh_act = None;
+        self
+    }
+
     /// Record the node that forwarded this request under the caller's
     /// delegation.
     pub fn with_delegated_via(mut self, site_id: Option<String>) -> Self {
@@ -573,6 +674,11 @@ impl HandlerContext {
     /// Record the grant the service gate judged the call by.
     pub fn with_gate_grant(mut self, grant: ryeos_runtime::grant_check::CallerGrant) -> Self {
         self.gate_grant = Some(grant);
+        self
+    }
+
+    pub fn with_declared_at(mut self, declared_at: Option<String>) -> Self {
+        self.declared_at = declared_at;
         self
     }
 
@@ -631,6 +737,19 @@ impl HandlerContext {
     }
 
     /// Record the facts admission verified for the request.
+    /// Whether the `none` verifier made this context (see
+    /// [`Self::arriving_without_a_key`]).
+    pub fn arrived_without_a_key(&self) -> bool {
+        self.arrived_without_a_key
+    }
+
+    /// Mark this context as the `none` verifier's: a request with no key and
+    /// no session. Only the route principal of that verifier sets it.
+    pub fn arriving_without_a_key(mut self) -> Self {
+        self.arrived_without_a_key = self.minted_session_grant.is_none();
+        self
+    }
+
     pub fn with_request_facts(
         mut self,
         facts: ryeos_node_runtime::condition::RequestFacts,
@@ -663,6 +782,29 @@ impl HandlerContext {
         self.service_limits.get(name).ok_or_else(|| {
             HandlerError::Internal(format!("the service definition declares no `{name}` limit"))
         })
+    }
+
+    /// Install the media types the invoked service's signed item declares.
+    pub fn with_service_media_types(
+        mut self,
+        media_types: Option<crate::service_media_types::ServiceMediaTypes>,
+    ) -> Self {
+        self.service_media_types = media_types;
+        self
+    }
+
+    /// The media type the service's item declares for the file `name`, or its
+    /// declared default when there is no name or no listed extension. A
+    /// handler whose item declares no media types cannot run.
+    pub fn service_media_type(&self, name: Option<&str>) -> Result<String, HandlerError> {
+        self.service_media_types
+            .as_ref()
+            .map(|declared| declared.for_name(name).to_owned())
+            .ok_or_else(|| {
+                HandlerError::Internal(
+                    "the service definition declares no `media_types`".to_owned(),
+                )
+            })
     }
 
     pub fn recorded_service_root_id(&self) -> Option<&str> {
@@ -922,6 +1064,7 @@ impl HandlerContext {
     /// Prove that this transport-authenticated context is the exact authority
     /// represented by a sealed execution principal and site pair. Scope order
     /// is not authority; duplicate or reordered grants compare canonically.
+    #[track_caller]
     pub fn validate_execution_authority(
         &self,
         principal: &str,
@@ -939,7 +1082,23 @@ impl HandlerContext {
         actual_scopes.sort();
         actual_scopes.dedup();
         if actual_scopes != expected_scopes {
-            anyhow::bail!("handler scopes differ from sealed execution scopes");
+            let only = |from: &[String], other: &[String]| {
+                let held: Vec<&String> =
+                    from.iter().filter(|scope| !other.contains(scope)).collect();
+                format!(
+                    "{} entries, first {:?}",
+                    held.len(),
+                    held.iter().take(6).collect::<Vec<_>>()
+                )
+            };
+            anyhow::bail!(
+                "handler scopes differ from sealed execution scopes (checked at {}; handler holds {} and the sealed set {}; only in the sealed set: {}; only in the handler: {})",
+                std::panic::Location::caller(),
+                actual_scopes.len(),
+                expected_scopes.len(),
+                only(&expected_scopes, &actual_scopes),
+                only(&actual_scopes, &expected_scopes),
+            );
         }
         if !self.verified && self.carries_verified_authority() {
             anyhow::bail!("unverified handler context carries authenticated execution authority");
@@ -965,12 +1124,16 @@ impl HandlerContext {
             || self.authenticated_origin_site_id.is_some()
             || self.authenticated_grant_authority.is_some()
             || self.identity.is_some()
-            || self.caller_grant.is_some()
+            || self
+                .caller_grant
+                .as_ref()
+                .is_some_and(|grant| !(self.arrived_without_a_key && is_keyless_role_grant(grant)))
             || self.facts != unverified_facts
     }
 
     /// Narrow only the capability vector while preserving the exact
     /// authenticated principal class and origin established at ingress.
+    #[track_caller]
     pub fn narrowed_for_execution(
         &self,
         scopes: Vec<String>,
@@ -983,6 +1146,7 @@ impl HandlerContext {
         // caller's grant at scope own, for named owners or narrowed to
         // resources is never handed on.
         narrowed.caller_grant = None;
+        narrowed.arrived_without_a_key = false;
         narrowed.gate_grant = None;
         // A nested execution receives its own lifecycle root. The parent
         // service's append authority must never cross that boundary.
@@ -990,8 +1154,14 @@ impl HandlerContext {
         // The bounds belong to the service that was invoked, not to whatever
         // the nested execution runs.
         narrowed.service_limits = crate::service_registry::ServiceLimits::default();
+        narrowed.service_media_types = None;
         // A seat reader belongs to the one call its seat made.
         narrowed.seat_reader = None;
+        // Nested work is neither the request that launched it nor the
+        // person's own act: the fact and the digest end here.
+        narrowed.fresh_act = false;
+        narrowed.root_fresh_act = None;
+        narrowed.signed_request_digest = None;
         // A nested execution's own service calls are bound by the executor
         // from that execution's chain, never from this caller's.
         narrowed.invoking_chain_root = None;
@@ -1554,6 +1724,20 @@ pub mod budget_test_support {
     }
 }
 
+/// Whether `grant` is what a caller with no key holds: no identity, and every
+/// entry from a role (the node's no-key role, read live by the `none`
+/// verifier). It is the one grant an unverified context may carry; it names
+/// no owner, so it earns nothing a verified key does.
+fn is_keyless_role_grant(grant: &ryeos_runtime::grant_check::CallerGrant) -> bool {
+    grant.identity.is_none()
+        && grant.entries.iter().all(|entry| {
+            matches!(
+                entry.source,
+                ryeos_runtime::grant_check::EntrySource::Role { .. }
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1790,6 +1974,32 @@ mod tests {
     }
 
     #[test]
+    fn a_scope_mismatch_names_the_entries_that_differ() {
+        let context = HandlerContext::new("fp:caller".into(), vec!["*".into(), "a".into()], true);
+        let refusal = context
+            .validate_execution_authority(
+                "fp:caller",
+                &["a".into(), "b".into()],
+                "site:a",
+                "site:a",
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("handler holds 2 and the sealed set 2"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("only in the sealed set: 1 entries, first [\"b\"]"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("only in the handler: 1 entries, first [\"*\"]"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
     fn an_unverified_context_carries_no_authority() {
         let bare = HandlerContext::new("fp:caller".into(), vec!["cap".into()], false);
         assert!(
@@ -1814,9 +2024,64 @@ mod tests {
         let mut with_class = bare.clone();
         with_class.authorized_key_class =
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient);
+        // A keyless caller's grant (no identity, every entry from a role) is
+        // the one grant an unverified context may carry.
+        let entry = |source| ryeos_runtime::grant_check::GrantEntry {
+            capability: "cap".into(),
+            scope: ryeos_runtime::grant_check::Scope::Any,
+            resources: None,
+            conditions: ryeos_runtime::grant_check::Judged::Met,
+            source,
+        };
+        let role = || ryeos_runtime::grant_check::EntrySource::Role {
+            name: "no-key".into(),
+        };
+        let mut keyless = bare.clone().arriving_without_a_key();
+        keyless.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: None,
+            entries: vec![entry(role())],
+        });
+        assert!(
+            keyless
+                .validate_execution_authority("fp:caller", &["cap".into()], "site:a", "site:a")
+                .is_ok()
+        );
+        // The same shape of grant from another role, on a context the
+        // keyless verifier did not make, is refused: only the origin mark
+        // lets an unverified context carry a grant.
+        let mut unmarked = bare.clone();
+        unmarked.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: None,
+            entries: vec![entry(ryeos_runtime::grant_check::EntrySource::Role {
+                name: "full".into(),
+            })],
+        });
+        assert!(
+            unmarked
+                .validate_execution_authority("fp:caller", &["cap".into()], "site:a", "site:a")
+                .is_err()
+        );
+        // A session context cannot take the mark.
+        assert!(
+            !session
+                .clone()
+                .arriving_without_a_key()
+                .arrived_without_a_key
+        );
         let mut with_grant = bare.clone();
-        with_grant.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant::default());
-        let mut planted = vec![with_identity, with_class, with_grant];
+        with_grant.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: None,
+            entries: vec![
+                entry(role()),
+                entry(ryeos_runtime::grant_check::EntrySource::Direct),
+            ],
+        });
+        let mut with_owned_grant = bare.clone();
+        with_owned_grant.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: Some(format!("pid:v1:{}", "cd".repeat(32)).parse().unwrap()),
+            entries: vec![entry(role())],
+        });
+        let mut planted = vec![with_identity, with_class, with_grant, with_owned_grant];
         let facts: [fn(&mut ryeos_node_runtime::condition::RequestFacts); 7] = [
             |facts| facts.local_socket = true,
             |facts| facts.origin_site = Some("site:other".into()),
@@ -1981,6 +2246,7 @@ mod tests {
             max_invocations_per_boot: 1,
             max_lifetime_seconds: 5,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         let delegated_budget =
             |stored_grant: Option<crate::callback_token::AdmittedWorkloadClientGrant>,

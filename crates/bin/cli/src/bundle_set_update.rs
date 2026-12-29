@@ -6,9 +6,10 @@ use std::path::PathBuf;
 #[command(
     name = "ryeos node bundle-set update",
     about = "Install one exact remotely published bundle set",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct Args {
+pub(crate) struct Args {
     /// Strict current-schema JSON request; URLs and implicit keys are unsupported.
     request: PathBuf,
     #[arg(long)]

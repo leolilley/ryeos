@@ -8,7 +8,6 @@ use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::handler_context::HandlerContext;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::handler_error::{HandlerError, typed_refusal};
 use ryeos_app::managed_external_content_operation::{
@@ -77,10 +76,9 @@ pub struct Response {
     pub receipt: Option<ReceiptView>,
 }
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    // The operator check comes first, so a caller who is not the operator gets
-    // the same refusal whether or not the id exists.
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
+    // The gate judges the capability before this runs, so a caller without it
+    // gets the same refusal whether or not the id exists.
     let response = read_activation(&state.state_store, state.identity.fingerprint(), &req)?;
     Ok(serde_json::to_value(response)?)
 }
@@ -222,10 +220,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/activation",
     endpoint: "external-content.activation",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await
+            handle(req, state).await
         })
     },
 };

@@ -451,6 +451,16 @@ async fn check_every_shipped_service() {
                 problems.push(format!("no row for shipped service {}", service.id));
             }
         }
+        // `have` is keyed by row id, so a shorter set than the row list means
+        // an id appears twice.
+        if have.len() != table.rows.len() {
+            let mut seen = BTreeSet::new();
+            for row in &table.rows {
+                if !seen.insert(row.id.as_str()) {
+                    problems.push(format!("row {} appears more than once", row.id));
+                }
+            }
+        }
         for row in &table.rows {
             if !services.iter().any(|service| service.id == row.id) {
                 problems.push(format!("row {} names no shipped service", row.id));

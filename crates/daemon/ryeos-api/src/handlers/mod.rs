@@ -15,12 +15,15 @@ use crate::registry::ServiceDescriptor;
 pub mod accounting_summary;
 pub mod admission_attestations_for_subject;
 pub mod admission_claim;
+mod admission_claim_act;
 pub mod admission_status;
 pub mod admission_submit;
 pub mod admission_token;
 pub mod authority_log_read;
 pub mod authorize_client;
 pub mod authorize_key;
+pub mod blob_diff;
+pub mod blob_read;
 pub mod bundle_catalog;
 pub mod bundle_catalog_publish;
 pub mod bundle_export;
@@ -32,6 +35,7 @@ pub(crate) mod bundle_release_execution;
 pub mod bundle_remove;
 pub mod bundle_smoke;
 pub mod bundle_stage_clear;
+pub mod bundle_stage_plan;
 pub mod bundle_verify;
 pub mod commands_dispatch;
 pub mod commands_get;
@@ -40,6 +44,7 @@ pub mod commands_submit;
 pub mod commands_wait;
 pub mod credential_profiles;
 pub mod dedicated_sessions;
+pub mod end_grant;
 pub mod endorsements;
 pub mod events_chain_replay;
 pub mod events_replay;
@@ -68,6 +73,7 @@ pub mod external_execution_status;
 pub mod federated_follow;
 pub mod federation_capabilities;
 pub mod federation_heads_list;
+pub(crate) mod grant_acts;
 pub(crate) mod grant_schedules;
 pub(crate) mod grant_terms;
 pub mod grants_list;
@@ -78,13 +84,14 @@ pub mod ingest_ignore;
 pub mod items_effective;
 pub mod items_list;
 pub mod items_revised;
-pub(crate) mod lane_update;
 pub mod launch_cancel;
 pub mod launch_status;
 pub mod maintenance_gc;
 #[cfg(feature = "model-provider-setup")]
 pub mod model_providers_validate;
 pub mod models_options;
+pub mod models_routing;
+pub mod models_set_routing;
 pub mod node_journal;
 pub mod node_locality;
 pub mod node_locality_groups;
@@ -99,10 +106,12 @@ pub mod objects_has;
 pub mod objects_put;
 pub mod objects_stage_chunk;
 pub mod offline_operations;
+pub(crate) mod offline_stop_declaration;
 pub mod product_qualification_launch;
 pub mod project_apply_published;
 pub mod project_apply_snapshot;
 pub mod project_owner;
+pub mod project_restore;
 pub mod project_snapshot_status;
 pub mod project_status;
 pub mod publication;
@@ -144,6 +153,7 @@ pub mod remote_worker_workflows;
 pub mod renew_key;
 pub mod revisions;
 pub mod revoke_key;
+mod revoke_pass;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_deregister;
 #[cfg(feature = "scheduling")]
@@ -152,6 +162,8 @@ pub mod scheduler_explain;
 pub mod scheduler_explain_fire;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_list;
+#[cfg(feature = "scheduling")]
+pub mod scheduler_next_fires;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_pause;
 #[cfg(feature = "scheduling")]
@@ -163,9 +175,13 @@ pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub mod self_enrol;
+mod self_enrol_act;
+mod self_enrol_open;
+pub(crate) mod service_bounds;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
+pub mod sync_table;
 pub mod system_routes;
 pub mod threads_attestation;
 pub mod threads_cancel;
@@ -186,6 +202,8 @@ pub mod threads_tree;
 pub mod tool_env_check;
 pub mod trace_branch;
 pub mod trace_inspect;
+pub mod tree_diff;
+pub mod tree_list;
 pub mod trust_list;
 pub mod usage_summary;
 pub mod usage_window;
@@ -214,6 +232,19 @@ const DECLARED_LIMITS: &[(&str, &[&str])] = &[
         threads_run_chains::DESCRIPTOR.service_ref,
         threads_run_chains::LIMITS,
     ),
+    (
+        models_set_routing::DESCRIPTOR.service_ref,
+        models_set_routing::LIMITS,
+    ),
+    (tree_list::DESCRIPTOR.service_ref, tree_list::LIMITS),
+    (tree_diff::DESCRIPTOR.service_ref, tree_diff::LIMITS),
+    (blob_diff::DESCRIPTOR.service_ref, blob_diff::LIMITS),
+    (blob_read::DESCRIPTOR.service_ref, blob_read::LIMITS),
+    #[cfg(feature = "scheduling")]
+    (
+        scheduler_next_fires::DESCRIPTOR.service_ref,
+        scheduler_next_fires::LIMITS,
+    ),
 ];
 
 /// The limits the handler of `service_ref` reads from its signed item.
@@ -222,6 +253,16 @@ pub fn declared_limits(service_ref: &str) -> &'static [&'static str] {
         .iter()
         .find(|(declared, _)| *declared == service_ref)
         .map_or(&[], |(_, limits)| limits)
+}
+
+/// The services whose handler labels what it returns with the media types its
+/// signed item declares.
+const READS_MEDIA_TYPES: &[&str] = &[blob_read::DESCRIPTOR.service_ref];
+
+/// Whether the handler of `service_ref` reads `media_types` and
+/// `default_media_type` from its signed item.
+pub fn reads_media_types(service_ref: &str) -> bool {
+    READS_MEDIA_TYPES.contains(&service_ref)
 }
 
 pub const ALL: &[ServiceDescriptor] = &[
@@ -245,9 +286,14 @@ pub const ALL: &[ServiceDescriptor] = &[
     model_providers_validate::DESCRIPTOR,
     system_routes::DESCRIPTOR,
     ingest_ignore::DESCRIPTOR,
+    sync_table::DESCRIPTOR,
     objects_has::DESCRIPTOR,
     objects_put::DESCRIPTOR,
     objects_get::DESCRIPTOR,
+    tree_list::DESCRIPTOR,
+    tree_diff::DESCRIPTOR,
+    blob_read::DESCRIPTOR,
+    blob_diff::DESCRIPTOR,
     objects_get::ANY_DESCRIPTOR,
     objects_stage_chunk::DESCRIPTOR,
     objects_closure_describe::DESCRIPTOR,
@@ -256,6 +302,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     project_apply_published::DESCRIPTOR,
     project_apply_snapshot::DESCRIPTOR,
     project_owner::DESCRIPTOR,
+    project_restore::DESCRIPTOR,
     project_status::DESCRIPTOR,
     project_snapshot_status::DESCRIPTOR,
     launch_cancel::DESCRIPTOR,
@@ -283,9 +330,14 @@ pub const ALL: &[ServiceDescriptor] = &[
     usage_summary::DESCRIPTOR,
     usage_window::DESCRIPTOR,
     models_options::DESCRIPTOR,
+    models_routing::DESCRIPTOR,
+    models_set_routing::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
-    external_content_import::DESCRIPTOR,
+    external_content_import::FILESYSTEM,
+    external_content_import::RETAINED_RESULT,
+    external_content_import::RETAINED_BINDING,
+    external_content_import::RETAINED_PRODUCT,
     external_content_product_receive::DESCRIPTOR,
     external_content_product_offer::DESCRIPTOR,
     external_content_product_accept::DESCRIPTOR,
@@ -318,7 +370,9 @@ pub const ALL: &[ServiceDescriptor] = &[
     product_qualification_launch::CONTENT_DESCRIPTOR,
     external_content_activate::DESCRIPTOR,
     external_content_activation::DESCRIPTOR,
-    external_content_bind::DESCRIPTOR,
+    external_content_bind::INSTALLED,
+    external_content_bind::PROJECT_PRODUCT,
+    external_content_bind::SELECTED,
     external_content_rebind::BINDINGS_DESCRIPTOR,
     external_content_rebind::REBIND_DESCRIPTOR,
     external_content_release::DESCRIPTOR,
@@ -364,9 +418,11 @@ pub const ALL: &[ServiceDescriptor] = &[
     worker_placements::ABORT_DESCRIPTOR,
     bundle_install::DESCRIPTOR,
     bundle_pull::DESCRIPTOR,
+    bundle_pull::registry_index::DESCRIPTOR,
     bundle_export::DESCRIPTOR,
     bundle_list::DESCRIPTOR,
     bundle_stage_clear::DESCRIPTOR,
+    bundle_stage_plan::DESCRIPTOR,
     trust_list::LIST_DESCRIPTOR,
     records::GET_DESCRIPTOR,
     records::LIST_DESCRIPTOR,
@@ -419,6 +475,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     authorize_key::DESCRIPTOR,
     authority_log_read::DESCRIPTOR,
     grants_list::DESCRIPTOR,
+    end_grant::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
     self_enrol::DESCRIPTOR,
@@ -454,6 +511,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     scheduler_list::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_show_fires::DESCRIPTOR,
+    #[cfg(feature = "scheduling")]
+    scheduler_next_fires::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_pause::DESCRIPTOR,
     #[cfg(feature = "scheduling")]

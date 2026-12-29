@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:31:19Z:e02010cd009e57d7c826d97e03d4708aaead7fed0c4c9f15b192ad7b671c0cab:ed25519.QY2xAv22Ovg/ICRNJ/atW9NQCSM0VWpsfzEIPYLFj3OYt61GFCRTN86rgYnmcfEzlLjWK9hVcbyDA8m1ou93DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:59:38Z:9909a95e622592e3409474bf5e3620aac258a40113691a20c8ca86c28d3fa2c9:ed25519.B53LnjIc6bghMT0VC36y8zyMsZUm/Wlclj6lAIgInM4PmEXV1TRCb+GEL2sipoGwrppuJ/eqv/k3RWA+PeykCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: >-
@@ -10,6 +10,19 @@ config:
   environment_binding: environment
   required_credential_state: active
   route_set: session
+  # The thread act each route of the set is, as the word a service
+  # item's capability clause maps to a capability.
+  route_acts:
+    credential.account.read: none
+    credential.rate_limits.read: none
+    model.list: none
+    session.persist: none
+    session.read: none
+    session.resume: none
+    session.start: none
+    turn.interrupt: interrupt
+    turn.start: followup
+    turn.steer: followup
   allowed_effect_classes:
     - credential_read
     - external_effect

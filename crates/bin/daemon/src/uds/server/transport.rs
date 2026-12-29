@@ -80,22 +80,38 @@ pub(super) async fn handle_connection(
         // The owner is registered with the state-holding task tracker, which
         // shutdown joins before it closes the scheduler database and the live
         // Store: a detached owner would otherwise keep a clone of both alive.
-        let request_owner = state.state_tasks().spawn(tracing::Instrument::instrument(
-            async move {
-                let _frame_permit = frame_permit;
-                let response = super::routing::dispatch_dynamic_with_credentials(
-                    request,
-                    &request_state,
-                    peer.as_ref(),
-                    credentials,
-                    surface,
-                )
-                .await;
-                drop(_frame_permit);
-                response
-            },
-            span,
-        ))?;
+        let request_id = request.request_id;
+        let owner_label = super::owner_label::request_owner_label(&request.method);
+        let request_owner = match state.state_tasks().spawn_labelled(
+            owner_label,
+            tracing::Instrument::instrument(
+                async move {
+                    let _frame_permit = frame_permit;
+                    let response = super::routing::dispatch_dynamic_with_credentials(
+                        request,
+                        &request_state,
+                        peer.as_ref(),
+                        credentials,
+                        surface,
+                    )
+                    .await;
+                    drop(_frame_permit);
+                    response
+                },
+                span,
+            ),
+        ) {
+            Ok(owner) => owner,
+            // Shutdown closed admission after this frame was read: nothing ran,
+            // so the caller is told so and writes nothing.
+            Err(closed) => {
+                let refused = super::routing::shutting_down(request_id, &closed);
+                let encoded =
+                    rmp_serde::to_vec_named(&refused).context("failed to encode response")?;
+                write_frame(&mut stream, &encoded).await?;
+                return Ok(());
+            }
+        };
         let response = request_owner
             .await
             .context("UDS request owner task failed")?;

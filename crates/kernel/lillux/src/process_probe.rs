@@ -23,6 +23,20 @@ pub fn process_group_of(pid: i32) -> io::Result<Option<i32>> {
     }
 }
 
+/// The calling process's effective user id.
+#[cfg(unix)]
+pub fn effective_user_id() -> u32 {
+    // SAFETY: `geteuid` takes no arguments and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// The calling process's real user id.
+#[cfg(unix)]
+pub fn real_user_id() -> u32 {
+    // SAFETY: `getuid` takes no arguments and cannot fail.
+    unsafe { libc::getuid() }
+}
+
 /// The calling process's own process group.
 pub fn own_process_group() -> i64 {
     // SAFETY: `getpgid(0)` reads kernel state and takes no pointers.
@@ -271,5 +285,25 @@ mod tests {
             signal_process_group(pid, libc::SIGKILL).unwrap();
             child.wait().unwrap();
         }
+    }
+
+    #[test]
+    fn user_ids_match_the_proc_status_of_this_process() {
+        let (real, effective) = (super::real_user_id(), super::effective_user_id());
+        #[cfg(target_os = "linux")]
+        {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let ids: Vec<u32> = status
+                .lines()
+                .find(|line| line.starts_with("Uid:"))
+                .unwrap()
+                .split_whitespace()
+                .skip(1)
+                .map(|value| value.parse().unwrap())
+                .collect();
+            assert_eq!((real, effective), (ids[0], ids[1]));
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (real, effective);
     }
 }

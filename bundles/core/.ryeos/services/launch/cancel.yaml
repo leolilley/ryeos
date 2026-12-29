@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:ba2a76785a4ce1a0c5514847cb19ff9182704366b89ddd5ec2abcd294cc7930f:ed25519.G0tzdmJ1Xqx1HIibn6sfaSm499fJoJlPzpypuFlTQ1iYl0RHYLMyDfVEH5DshDLjmVPDoJGclZKUNUe58C7NCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:1cfea321d70e27d30321982b63f2f333bf57fe9ab22af9ee986d1fc7962360fd:ed25519.SWa+0C8Ze5vLlnYTVMIgddGkG6FA+mj3crJC0FE2jgRxbczI3svM9aj3G+4rqBKuBahS9vxOgpRzNmU/GF23BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: launch.cancel
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.launch/cancel"]
 schema:
   launch_id: string

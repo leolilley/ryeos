@@ -472,6 +472,7 @@ mod tests {
                 declared_bounds: root.bounds.clone(),
                 effective_bounds: root.bounds.clone(),
                 effective_blob_file_bytes: 32 * 1024 * 1024,
+                effective_manifest_bytes: 1024 * 1024,
             })
             .collect();
         let mut result = WorkspaceOutputPartition {

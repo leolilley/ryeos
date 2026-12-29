@@ -67,8 +67,10 @@ pub struct ItemRevised {
 /// carrying the identity the producer's admission established, and no path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevisedAt {
-    /// Canonical root path of the checkout (the revision heads' project key).
-    pub checkout: String,
+    /// The checkout's key in the revision heads and the announce cursor.
+    pub key: String,
+    /// Canonical root path of the checkout.
+    pub root: PathBuf,
     /// Canonical ref of the item.
     pub item_ref: String,
     /// Digest of the item as of this revision; absent when removed.
@@ -187,9 +189,9 @@ pub fn announce(
     project: Option<ProjectIdentity>,
     change: RevisedAt,
 ) {
-    if let Err(error) = cursor.record(&change.checkout, &change.item_ref, change.revision) {
+    if let Err(error) = cursor.record(&change.key, &change.item_ref, change.revision) {
         tracing::warn!(
-            checkout = %change.checkout,
+            checkout = %change.key,
             item_ref = %change.item_ref,
             error = %format!("{error:#}"),
             "could not record an announced revision; startup will announce it again"
@@ -213,19 +215,19 @@ pub struct ReconcileReport {
 }
 
 /// Announce the revisions that are newer than the cursor says, for each of
-/// `checkouts`. `identity_of` resolves a checkout to the identity the node's
+/// `checkouts` (each a key and the path the checkout is at). `identity_of` resolves a checkout to the identity the node's
 /// registry holds for it, or `None` when the registry holds none (or more than
 /// one owner claims the same path).
 pub fn reconcile_projects(
     hub: &ItemRevisedHub,
     cursor: &PublishedHeads,
-    checkouts: &[String],
+    checkouts: &[(String, PathBuf)],
     identity_of: &dyn Fn(&Path) -> Option<ProjectIdentity>,
 ) -> ReconcileReport {
     let mut report = ReconcileReport::default();
-    for project in checkouts {
+    for (project, root) in checkouts {
         report.projects += 1;
-        let root = Path::new(project);
+        let root = root.as_path();
         let identity = identity_of(root);
         let announced = match cursor.read(project) {
             Ok(announced) => announced,
@@ -244,7 +246,7 @@ pub fn reconcile_projects(
             }
         };
         for chain in chains {
-            match chain_head_event(project, &chain) {
+            match chain_head_event(project, root, &chain) {
                 Ok(Some(change)) => {
                     if announced.get(&change.item_ref).copied().unwrap_or(0) < change.revision {
                         announce(hub, cursor, identity.clone(), change);
@@ -275,22 +277,35 @@ pub fn reconcile_published_heads(
     hub: &ItemRevisedHub,
     identity_of: &dyn Fn(&Path) -> Option<ProjectIdentity>,
 ) -> Result<ReconcileReport> {
-    let heads = RevisionHeads::for_reader(app_root, node_key);
-    let projects = heads.attested_projects()?;
+    let keys = std::sync::Arc::new(crate::project_registry::RegistryKeys::new(
+        app_root,
+        node_key.clone(),
+    ));
+    let heads = RevisionHeads::for_reader(app_root, node_key).with_keys(keys);
+    let mut checkouts = Vec::new();
+    for key in heads.attested_projects()? {
+        match heads.checkout_of(&key) {
+            Some(root) => checkouts.push((key.to_string(), root)),
+            None => {
+                tracing::warn!(key = %key, "a revision head names a checkout no registration holds")
+            }
+        }
+    }
     Ok(reconcile_projects(
         hub,
         &PublishedHeads::open(app_root),
-        &projects,
+        &checkouts,
         identity_of,
     ))
 }
 
 /// The change a chain's current head stands for, or `None` when the item has
 /// no chain.
-pub fn chain_head_event(checkout: &str, chain: &ChainItem) -> Result<Option<RevisedAt>> {
+pub fn chain_head_event(key: &str, root: &Path, chain: &ChainItem) -> Result<Option<RevisedAt>> {
     Ok(
-        item_revision::tip_summary(Path::new(checkout), chain)?.map(|tip| RevisedAt {
-            checkout: checkout.to_owned(),
+        item_revision::tip_summary(root, chain)?.map(|tip| RevisedAt {
+            key: key.to_owned(),
+            root: root.to_path_buf(),
             item_ref: chain.item_ref(),
             digest: tip.after_digest,
             revision: tip.seq,
@@ -302,6 +317,7 @@ pub fn chain_head_event(checkout: &str, chain: &ChainItem) -> Result<Option<Revi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ryeos_node_runtime::item_revision::CheckoutKeys;
     use std::collections::BTreeMap;
 
     fn event(_checkout: &str, item_ref: &str, revision: u64) -> ItemRevised {
@@ -358,7 +374,8 @@ mod tests {
 
     fn change(checkout: &str, item_ref: &str, revision: u64) -> RevisedAt {
         RevisedAt {
-            checkout: checkout.to_owned(),
+            key: checkout.to_owned(),
+            root: PathBuf::from(checkout),
             item_ref: item_ref.to_owned(),
             digest: Some("d".repeat(64)),
             revision,
@@ -431,16 +448,22 @@ mod tests {
     #[test]
     fn startup_reconcile_announces_the_registry_identity_and_no_path() {
         let project = checkout_with_one_revision();
-        let checkout = RevisionHeads::project_key(project.path()).unwrap();
+        let checkout = ryeos_node_runtime::item_revision::PathKeys
+            .key_for(project.path())
+            .unwrap()
+            .to_string();
         let state = tempfile::tempdir().unwrap();
         let hub = ItemRevisedHub::new(4);
         let cursor = PublishedHeads::open(state.path());
         let mut rx = hub.subscribe();
         let registered = identity('a', "acme");
 
-        let report = reconcile_projects(&hub, &cursor, std::slice::from_ref(&checkout), &|_| {
-            Some(registered.clone())
-        });
+        let report = reconcile_projects(
+            &hub,
+            &cursor,
+            &[(checkout.clone(), PathBuf::from(&checkout))],
+            &|_| Some(registered.clone()),
+        );
 
         assert_eq!(report.announced, 1);
         let event = rx.try_recv().unwrap();
@@ -453,20 +476,33 @@ mod tests {
         );
         // The cursor is keyed by the checkout, so a second run announces nothing.
         assert_eq!(cursor.read(&checkout).unwrap().len(), 1);
-        let again = reconcile_projects(&hub, &cursor, &[checkout], &|_| None);
+        let again = reconcile_projects(
+            &hub,
+            &cursor,
+            &[(checkout.clone(), PathBuf::from(&checkout))],
+            &|_| None,
+        );
         assert_eq!(again.announced, 0);
     }
 
     #[test]
     fn startup_reconcile_of_an_unregistered_checkout_announces_with_none() {
         let project = checkout_with_one_revision();
-        let checkout = RevisionHeads::project_key(project.path()).unwrap();
+        let checkout = ryeos_node_runtime::item_revision::PathKeys
+            .key_for(project.path())
+            .unwrap()
+            .to_string();
         let state = tempfile::tempdir().unwrap();
         let hub = ItemRevisedHub::new(4);
         let cursor = PublishedHeads::open(state.path());
         let mut rx = hub.subscribe();
 
-        reconcile_projects(&hub, &cursor, &[checkout], &|_| None);
+        reconcile_projects(
+            &hub,
+            &cursor,
+            &[(checkout.clone(), PathBuf::from(&checkout))],
+            &|_| None,
+        );
 
         assert_eq!(rx.try_recv().unwrap().project, None);
     }

@@ -58,7 +58,7 @@ impl Request {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
     req.validate()?;
     let policy = state
         .node_policy
@@ -110,7 +110,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     let acceptance_state = Arc::clone(&state);
     let (accepted, product) = tokio::task::spawn_blocking(move || {
         require_local_large_object_dependencies(&acceptance_state, &large_hashes)?;
-        ryeos_app::operator_external_content::product_receipt::accept_imported_product(
+        ryeos_app::external_content::product_receipt::accept_imported_product(
             &acceptance_state,
             &ctx,
             &req.origin_admission_hash,

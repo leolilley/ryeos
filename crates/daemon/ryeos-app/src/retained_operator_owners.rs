@@ -20,9 +20,7 @@
 //!   authority (a remotely adopted execution), pinned by that authority's
 //!   owner principal;
 //! - unsettled qualification candidate allocations, pinned by the operator
-//!   principal their reservation names;
-//! - active external-content bindings, pinned by the operator that authorized
-//!   them.
+//!   principal their reservation names.
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
@@ -58,8 +56,6 @@ pub enum RetainedOperatorOwnerKind {
     /// An unsettled qualification candidate allocation; the item is its
     /// placement thread id.
     QualificationAllocation,
-    /// An active external-content binding; the item is its binding subject id.
-    BindingOwner,
 }
 
 /// One retained item pinned by a key that is not the operator.
@@ -170,26 +166,5 @@ pub fn retained_operator_owners(state: &AppState) -> Result<Vec<RetainedOperator
         }
     }
 
-    let authority = state.state_store.pinned_state_authority()?;
-    let _guard = authority.acquire_shared_guard()?;
-    let cas = authority.cas_store()?;
-    let heads = state.state_store.with_state_db(|db| {
-        db.list_generic_head_refs(ryeos_state::objects::EXTERNAL_CONTENT_BINDING_HEAD_NAMESPACE)
-    })?;
-    for head in heads {
-        let value = cas
-            .get_object(&head.target_hash)?
-            .with_context(|| format!("binding head `{}` target is absent", head.name))?;
-        let binding = ryeos_state::objects::ExternalContentBinding::from_value(&value)
-            .with_context(|| format!("binding head `{}`", head.name))?;
-        if binding.state != ryeos_state::objects::ExternalContentBindingState::Active {
-            continue;
-        }
-        note(
-            RetainedOperatorOwnerKind::BindingOwner,
-            &binding.binding_subject_id,
-            &format!("fp:{}", binding.authorized_by),
-        );
-    }
     Ok(owners)
 }

@@ -260,21 +260,13 @@ impl Envelope<'_> {
         request
             .verify_signature(&grant.public_key)
             .map_err(|e| Refusal::new(RefusalReason::BadSignature, format!("{e:#}")))?;
-        if !remote {
-            // A signer on this machine is judged against its grant as it
-            // stands; it names no grant and no origin site.
-            if body.signer_grant_digest.is_some() || body.signer_origin_site_id.is_some() {
-                return refuse(
-                    RefusalReason::OriginMismatch,
-                    "a signer on this node's own machine names no grant digest or origin site",
-                );
-            }
-            return Ok(grant);
-        }
         let Some(signed_under) = &body.signer_grant_digest else {
             return refuse(
-                RefusalReason::GrantChanged,
-                "a remote operator's request names the grant it was signed under",
+                RefusalReason::GrantMissing,
+                format!(
+                    "{}: the request names no grant digest; sign it again with this build",
+                    super::contract::GRANT_MISSING
+                ),
             );
         };
         if *signed_under != grant.source_file_hash {
@@ -282,6 +274,16 @@ impl Envelope<'_> {
                 RefusalReason::GrantChanged,
                 "the signer's grant on this node is not the one the request was signed under",
             );
+        }
+        if !remote {
+            // A signer on this machine names no origin site.
+            if body.signer_origin_site_id.is_some() {
+                return refuse(
+                    RefusalReason::OriginMismatch,
+                    "a signer on this node's own machine names no origin site",
+                );
+            }
+            return Ok(grant);
         }
         let configured = grant.configured_origin_site_id.clone().unwrap_or_default();
         if body.signer_origin_site_id.as_deref() != Some(configured.as_str()) {

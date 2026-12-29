@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:28Z:ffe90a6f0abbe2cad5bf9bb2ba6fb14db9759ffbc7dd71a34ce0508aa116115b:ed25519.699d/A/Qqgx58HYJmn+dIravkThZcTsDQjqT5j2abfhjXrMDZga+wQ2xevFgBo8QjFavLYpZIUx9ZSLllY/cDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:51257417f5d940cea228533db28bec17ef716955478a71af45b06604d439d66a:ed25519.M2LuT02J/9TDegvNVetp+vcXtpg8d+eZ/aDoRcwdvFLox4VQEbY9ZKgE3+l9ZL7MYiIX+jPEKqvV88hMKyf+Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: restore-genesis
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-catalog.restore-genesis
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: true
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-catalog/restore-genesis"]
 schema:

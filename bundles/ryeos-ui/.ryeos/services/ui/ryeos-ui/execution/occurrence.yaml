@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:bd5785dd6a298b4e7574126352167eee826ddbb84e877b63acd290b91ce727a8:ed25519.e21cJ29tQiyByQc/9JiY+SFcOFgF1YuvWuIzJUMwCLTYC4Mj7PDMSNE9CJDVc8thi1L+g8XwtHyOY1HisfXODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:7555003f6b5d49f04c92701c3eba8364f8b0b2f17a458a18ad620c346eb3e38a:ed25519.jJ/ZuQccdxELb1qZMxD06E202BjsgoBmPpNzUp0OvPtqvaNwXgE5USs+Lua7nUCar3y0pAsZoj0mhbIkPfOZAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/execution/occurrence"]
 name: ryeos-ui/execution/occurrence
@@ -10,6 +10,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

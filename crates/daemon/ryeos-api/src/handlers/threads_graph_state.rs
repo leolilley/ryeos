@@ -47,7 +47,9 @@ fn not_found(code: &str, message: String) -> HandlerError {
 /// event of the highest step wins.
 fn fold(best: Option<Value>, event: Value, step: Option<u32>) -> Option<Value> {
     let step_of = |event: &Value| event.get("step").and_then(Value::as_u64);
-    let this = step_of(&event)?;
+    let Some(this) = step_of(&event) else {
+        return best;
+    };
     match (step, &best) {
         (Some(wanted), _) if u64::from(wanted) != this => best,
         (Some(_), _) => Some(event),
@@ -156,6 +158,19 @@ mod tests {
         events
             .into_iter()
             .fold(None, |best, event| fold(best, event, step))
+    }
+
+    #[test]
+    fn an_event_without_a_step_leaves_the_best_match_alone() {
+        let events = vec![
+            json!({"step": 1, "state": {"marker": "a"}}),
+            json!({"state": {"marker": "stray"}}),
+        ];
+        assert_eq!(
+            fold_all(events.clone(), None).unwrap()["state"]["marker"],
+            "a"
+        );
+        assert_eq!(fold_all(events, Some(1)).unwrap()["state"]["marker"], "a");
     }
 
     #[test]

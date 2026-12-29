@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-24T23:40:58Z:f1425333f70171b60bd124c7c1a3afa94ca8c9d63be71a6fd7a5446133e9d52c:ed25519.4LWPRYGb5tWGTklUWyZZuJXIfb5l8BXELZHWHYJaSX7NRNHqaWq55orLwgnqJBq/LlhOMvPcx6cBwioLt7kqAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, status]
+description: Show local node lifecycle status
+help:
+  usage: "ryeos node status [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node status"
+    - "ryeos node status --json"
+  options:
+    - flag: --json
+      summary: "Print the status as JSON"
+    - flag: --app-root
+      summary: "Application root (default: RYEOS_APP_ROOT, else the platform data directory)"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_status
+  resolve: package
+  availability: any

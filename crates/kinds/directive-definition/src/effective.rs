@@ -720,7 +720,7 @@ mod tests {
         );
 
         let provider: crate::ProviderConfig = serde_json::from_value(json!({
-            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true}, "reviewed": "unreviewed",
             "transport": {
                 "kind": "admitted_local_worker",
                 "execute": "worker:fixtures/local-recorded",
@@ -816,7 +816,7 @@ mod tests {
 
     fn provider_with(transport: serde_json::Value) -> crate::ProviderConfig {
         serde_json::from_value(json!({
-            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true}, "reviewed": "unreviewed",
             "transport": transport,
         }))
         .unwrap()
@@ -902,7 +902,7 @@ mod tests {
 
     fn provider_with_tool_choice(tool_choice: serde_json::Value) -> crate::ProviderConfig {
         let mut value = json!({
-            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true}, "reviewed": "unreviewed",
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid/v1"}
         });
         if !tool_choice.is_null() {

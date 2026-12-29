@@ -1,9 +1,13 @@
-# ryeos:signed:2026-12-18T16:24:44Z:e4377d7aeb0aa352ec3aa35cb6a747ed905e5ca01a75eba5ef6d8500ed2179db:ed25519.mLE4IPr4v8+W/jBkaMKRt55bw+jEyAas+7yLuVq7rQokHng91aDY+pWbPpJPC8ufPJkTDsXmJTfZHakXJcuWCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:27Z:09220d0b0250e09ffd99d53eaee82fd0b01d2418b148e1bcb27e30b255699b51:ed25519.84hAnpbn9qZaum7uJeN5gISXzvDYdBLbehcODo2BAAnHCutxYHbv9SJ2N8usnDn1UbK3d18DjyL5ZIFIbZ0dDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.compose-product
 owner:
-  none: true
+  records:
+    - record_kind: product_witness
+      request_field: selections.*.witness_hash
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/compose-product"]
 schema:
   consumer_ref: string
@@ -11,5 +15,5 @@ schema:
   selections: array
   maximum_bytes: integer
 description: Bind a complete bounded product selection to one exact signed consumer using an explicit nullable project context (null means projectless)
-# Composes a product selection under the admitted operator's grant; operator-only.
+# Judged at the owner of every selected product witness; one identity's products are composed per call.
 disclosure: {}

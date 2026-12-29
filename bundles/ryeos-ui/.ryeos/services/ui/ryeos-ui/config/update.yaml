@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:7460cd7440bbb54f4ebabf8f7b80580b183b5eb316b1d17ceb503635b58eb7e0:ed25519.QXWvLRYMYZxUTH854hw7WhMTRuOjNwtryq+0gZDXl4W5bXLLI7KB0ng/HHJRid4JZSzbwFwAsh91Tfh4KH3gBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:82ec492f1597faa3ce3d22e453bdb06d511fdbb5b397589a298cb32c2052ec69:ed25519.hpAZBE4brPdSDP++iaGTOteBVPutUmtgWJ4yVnT+IbRi4iE5YhmHAiuHrSfJq7GX4h1ko0wj3TiQWHOh/mHzBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/config/update"]
 name: ryeos-ui/config/update
@@ -9,6 +9,7 @@ owner:
   record_kind: config
   of: caller
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 disclosure:
   principal:

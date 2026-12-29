@@ -502,6 +502,7 @@ impl StateStore {
                 state: ryeos_state::CasEntryState::Local,
             })?;
         g.state_db.create_sync_job(&ryeos_state::NewSyncJob {
+            project_identity: None,
             job_id: job_id.clone(),
             operation_type: crate::federated_follow::REMOTE_FOLLOW_DELIVERY_OPERATION.to_owned(),
             operation: operation.to_value()?,

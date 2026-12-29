@@ -657,12 +657,21 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     // A live publication's frozen manifest, and through it every blob it
     // serves, stays reachable until the publication is retired or expires. A
     // store that cannot be read fails the pass rather than risk collecting one.
-    let publication_manifest_roots = ryeos_engine::trust::PublicationLedger::load(
+    let mut publication_manifest_roots = ryeos_engine::trust::PublicationLedger::load(
         &state.config.app_root,
         &state.identity.signing_key().public_key(),
     )
     .map_err(|error| anyhow::anyhow!("read the publication store before CAS sweep: {error}"))?
     .pinned_manifest_hashes(lillux::time::unix_secs_now());
+    // A bundle set fetched for a signed update request stays reachable until
+    // its stage record is removed (applied, refused or withdrawn).
+    publication_manifest_roots.extend(
+        ryeos_node::bundle_set_update_stage::object_roots(
+            &state.config.app_root,
+            &state.identity.signing_key().public_key(),
+        )
+        .context("read the bundle-set update stages before CAS sweep")?,
+    );
     let release_records =
         ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
             &state.config.app_root,
@@ -835,11 +844,19 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
         .map(|parked| parked.ids().to_vec())
         .unwrap_or_default();
     if !params.dry_run {
-        crate::authority_log_trim::trim_authority_log(
-            state,
-            lillux::time::unix_secs_now(),
-            &mut gc_result,
-        )?;
+        // The trim takes the node's authority-act lock, which blocks, so it
+        // runs on a blocking thread.
+        let trim_state = state.clone();
+        gc_result = tokio::task::spawn_blocking(move || -> Result<GcResult> {
+            crate::authority_log_trim::trim_authority_log(
+                &trim_state,
+                lillux::time::unix_secs_now(),
+                &mut gc_result,
+            )?;
+            Ok(gc_result)
+        })
+        .await
+        .context("the authority log trim task panicked")??;
     }
 
     Ok(gc_result)

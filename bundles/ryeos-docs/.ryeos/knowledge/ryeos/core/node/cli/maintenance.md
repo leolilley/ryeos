@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:59Z:07db9ffb736cf8e3f5dbec49d6af06cd87f5332bd43891eb6d6a5f08ee07049c:ed25519.B3OSkRBbZzZEYk2PN1wKQj4vfraKEoNvLjv1K/wgM6OgBKoaV0KPf5hN72sAa1rwYAxdXjAykE0MquaH8U0CDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T07:11:25Z:4f84bada8e7d1b2f77cfaaf7487705c60f8858549a30ee8cfe1c06052e0e9a82:ed25519.mEKoA1DGegKlNBUgWcqZc/yLCpsY+GydOahn69frLGyU7UiuH+zWn4zHbLyO+mNWb/X91mtIZzDU5rj3l1yfCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, maintenance, reset, capacity]
@@ -120,6 +120,7 @@ daemon to be stopped:
 ryeos node reset authorization --confirm
 ryeos node reset replay-indexes --confirm
 ryeos node reset external-content-bindings [--dry-run | --confirm]
+ryeos node reset bundle-events [--dry-run | --confirm]
 ryeos node reset policy-generation --node-profile <name> --host-class <class> --confirm [--source <dir>] [--trust-file <file>]... [--keep-section <section>]... [--reset-section <section>]... [--invalidate-binding <section>/<id>]...
 ```
 

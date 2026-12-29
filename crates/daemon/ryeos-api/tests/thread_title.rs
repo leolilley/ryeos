@@ -136,6 +136,8 @@ async fn a_thread_started_without_a_title_reads_back_the_one_derived_at_start() 
     let read = threads_get::handle(
         threads_get::Request {
             thread_id: "T-derived".to_owned(),
+            include: Vec::new(),
+            event_limit: None,
         },
         ctx(OWNER),
         state,

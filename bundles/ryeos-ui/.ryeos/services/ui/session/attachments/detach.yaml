@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:08Z:700b02081ff3cf49e6b792d6be77ee0c59a6e930f75856c69ffc37159a3d8e9a:ed25519.HAxcIMVKFZy+TOYA+hs8Q0k3qYz0UtHJPtSZt1yv+DZMkS8TWhQU5Pd3f7V32FShg4nXQ9IbsSDcmL67jDaABw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:eaa77eb9d0260ee62add6f634779d9c2241dccbb3a2b0bb740b0d1c3a49c67c3:ed25519.9F7oYj2G8khiOSHQeoF+t/pzRiFJQve/8CU3P3oa6p/7INfn7uMEk+3pCnDWAmSD+39beGIkWKyT9JZmTdqZBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: session-attachment-detach
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: ui.session.attachments.detach
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 # Lifecycle routes preserve the authenticated browser context directly.
 ui_dispatch: verified
 record_thread: false

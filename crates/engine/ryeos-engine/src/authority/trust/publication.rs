@@ -36,11 +36,12 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use lillux::crypto::{Ed25519SigningKey, PublicKey};
+use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    MAX_TRUST_DOCUMENT_BYTES, MAX_TRUST_DOCUMENTS, MAX_TRUST_TRAVERSAL_ENTRIES, SignerRole,
-    SignerStatus, TrustStore, verify_node_signed_text,
+    MAX_TRUST_DOCUMENT_BYTES, MAX_TRUST_DOCUMENTS, MAX_TRUST_TRAVERSAL_ENTRIES, SignerStatus,
+    TrustStore, verify_node_signed_text,
 };
 use crate::roots::RuntimeRoot;
 
@@ -75,37 +76,46 @@ pub fn is_normalised_file_mode(mode: u32) -> bool {
 /// Object kind the frozen manifest carries, so the content store's
 /// reachability walk can follow its entries to their blobs.
 pub const PUBLICATION_MANIFEST_KIND: &str = "publication_manifest";
-/// Root kind of a publication that serves a frozen bundle export.
-pub const PUBLICATION_ROOT_BUNDLE_EXPORT: &str = "bundle_export";
 /// What every record states about retiring and copying.
-pub const PUBLICATION_STATEMENT: &str = "published by the operator of this node; retiring it stops this node serving it; copies already taken are not recalled and remain verifiable against the publisher's signature";
+pub const PUBLICATION_STATEMENT: &str = "published by the owner of this content; retiring it stops this node serving it; copies already taken are not recalled and remain verifiable against the owner's signature";
 /// What the tombstone and the capability report state about who retired.
-pub const PUBLICATION_RETIREMENT_NOTE: &str = "version 1 does not record which operator request retired a publication; the tombstone is node-signed and names only when and why";
+pub const PUBLICATION_RETIREMENT_NOTE: &str = "the tombstone is node-signed and names when, why and the identity that retired the publication";
 /// What the capability report states about node key rotation.
 pub const PUBLICATION_KEY_ROTATION_NOTE: &str = "a node key rotation invalidates every printed node pin: existing publication links stop verifying; re-share them";
 
-const OPERATOR_DOMAIN: &str = "ryeos-publication-v1";
+const PUBLICATION_SIGNATURE_DOMAIN: &str = "ryeos-publication-v1";
 /// Domain the node countersignature is signed under. It is the countersignature's
 /// format identifier: a different domain is a different format, and such a
 /// countersignature does not verify.
 pub const NODE_DOMAIN: &str = "ryeos-publication-node-v1";
-const STORE_SCHEMA_VERSION: u32 = 1;
+const STORE_SCHEMA_VERSION: u32 = 2;
 /// Name of the directory below the state directory.
 pub const PUBLICATIONS_DIR: &str = "publications";
 /// Directory of tombstones inside it.
 pub const RETIRED_DIR: &str = "retired";
-/// Longest lifetime code allows a publication, whatever node data says.
-pub const PUBLICATION_HARD_MAX_LIFETIME_DAYS: u32 = 180;
-/// Most publications one node stores, live or retired.
-pub const MAX_PUBLICATIONS: usize = 256;
-/// How long the capability report lists a retired publication.
-pub const RETIRED_REPORT_WINDOW_SECS: u64 = 30 * 24 * 60 * 60;
-/// How far a record's creation time may differ from the node's clock.
-pub const MAX_PUBLICATION_CLOCK_SKEW_SECS: u64 = 300;
-/// Smallest and largest per-request read bound a record may carry.
+/// The limits a node's policy sets on what it stores: how far ahead a
+/// publication's `not_after` may be, how many publications the store holds
+/// (live and retired), and how far a record's creation time may differ from
+/// the node's clock. All three come from node policy; none has a default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublishLimits {
+    pub max_lifetime_days: u32,
+    pub max_stored: usize,
+    pub clock_skew_secs: u64,
+}
+
+/// Smallest per-request read bound a record may carry. Kept in code: a
+/// bound below one response frame cannot carry a single reply, and a puller
+/// that has no node policy checks it before trusting anything.
 pub const MIN_PUBLICATION_READ_BYTES: u64 = 4096;
+/// Largest per-request read bound a record may carry. Kept in code: it is
+/// part of the record's format check, which a puller runs with no node
+/// policy, and it bounds what a reader agrees to read per request before it
+/// trusts the node.
 pub const MAX_PUBLICATION_READ_BYTES: u64 = 32 * 1024 * 1024;
-/// Bounds on the frozen manifest.
+/// Bounds on the frozen manifest. Kept in code: a puller with no node policy
+/// reads a manifest before it trusts anything about the node, so the bound
+/// is what protects the reader.
 pub const MAX_PUBLICATION_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_PUBLICATION_MANIFEST_ENTRIES: usize = 10_000;
 
@@ -131,10 +141,21 @@ pub enum PublicationRefusal {
     )]
     BadSignature,
     #[error(
-        "publication_signer_not_operator: the signer is not an active operator in this node's \
-         signer registry"
+        "publication_signer_not_owner: the signing key does not act for the identity that owns \
+         what the record covers"
     )]
-    SignerNotOperator,
+    SignerNotOwner,
+    #[error(
+        "publication_signer_key_not_active: the signing key is not an active key of any identity \
+         on this node; sign again with an active key"
+    )]
+    SignerKeyNotActive,
+    #[error("publication_root_unowned: what the record covers has no owner identity")]
+    RootUnowned,
+    #[error("publication_root_unknown: no such frozen export or run on this node")]
+    RootUnknown,
+    #[error("publication_frozen_by_another: this export was frozen by another identity")]
+    FrozenByAnother,
     #[error("publication_expired: not_after has passed")]
     Expired,
     #[error("publication_not_after_too_far: not_after is more than {max_days} days away")]
@@ -158,7 +179,11 @@ impl PublicationRefusal {
             Self::Malformed(_) => "publication_malformed",
             Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BadSignature => "publication_bad_signature",
-            Self::SignerNotOperator => "publication_signer_not_operator",
+            Self::SignerNotOwner => "publication_signer_not_owner",
+            Self::SignerKeyNotActive => "publication_signer_key_not_active",
+            Self::RootUnowned => "publication_root_unowned",
+            Self::RootUnknown => "publication_root_unknown",
+            Self::FrozenByAnother => "publication_frozen_by_another",
             Self::Expired => "publication_expired",
             Self::NotAfterTooFar { .. } => "publication_not_after_too_far",
             Self::NotFound => "publication_not_found",
@@ -173,7 +198,7 @@ impl PublicationRefusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PublicationReason {
-    Operator,
+    Retired,
     Expired,
     VersionCut,
 }
@@ -181,7 +206,7 @@ pub enum PublicationReason {
 impl PublicationReason {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Operator => "operator",
+            Self::Retired => "retired",
             Self::Expired => "expired",
             Self::VersionCut => "version_cut",
         }
@@ -213,9 +238,26 @@ pub fn is_publication_id(value: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PublicationRoot {
-    pub kind: String,
-    pub manifest_hash: String,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PublicationRoot {
+    /// A frozen bundle export, named by its manifest hash.
+    BundleExport { manifest_hash: String },
+    /// A recorded run, named by its chain root id and the head digest it was
+    /// read at.
+    RecordedRun {
+        chain_root_id: String,
+        head_digest: String,
+    },
+}
+
+impl PublicationRoot {
+    /// The manifest hash of a bundle export, or `None` for any other root.
+    pub fn bundle_export_manifest_hash(&self) -> Option<&str> {
+        match self {
+            Self::BundleExport { manifest_hash } => Some(manifest_hash),
+            Self::RecordedRun { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,8 +327,7 @@ impl PublicationRecord {
             id: id.to_owned(),
             nonce: nonce.to_owned(),
             node_fingerprint: node_fingerprint.to_owned(),
-            root: PublicationRoot {
-                kind: PUBLICATION_ROOT_BUNDLE_EXPORT.to_owned(),
+            root: PublicationRoot::BundleExport {
                 manifest_hash: manifest_hash.to_owned(),
             },
             bundle_name: bundle_name.to_owned(),
@@ -316,10 +357,28 @@ impl PublicationRecord {
         if !is_publication_hash(&self.node_fingerprint) {
             return malformed("node_fingerprint is not a fingerprint");
         }
-        if self.root.kind != PUBLICATION_ROOT_BUNDLE_EXPORT
-            || !is_publication_hash(&self.root.manifest_hash)
-        {
-            return malformed("root must be a bundle_export naming a manifest hash");
+        match &self.root {
+            PublicationRoot::BundleExport { manifest_hash } => {
+                if !is_publication_hash(manifest_hash) {
+                    return malformed("a bundle_export root must name a manifest hash");
+                }
+            }
+            PublicationRoot::RecordedRun {
+                chain_root_id,
+                head_digest,
+            } => {
+                if chain_root_id.is_empty()
+                    || chain_root_id.len() > 128
+                    || chain_root_id.contains(['\0', '/'])
+                {
+                    return malformed("a recorded_run root must name a chain root id");
+                }
+                if !is_publication_hash(head_digest) {
+                    return malformed(
+                        "a recorded_run root must name the head digest it was read at",
+                    );
+                }
+            }
         }
         if self.bundle_name.is_empty()
             || self.bundle_name.len() > 128
@@ -362,26 +421,29 @@ impl PublicationRecord {
 
     /// The text the operator signs.
     pub fn operator_signing_text(&self) -> Result<String, PublicationRefusal> {
-        Ok(format!("{OPERATOR_DOMAIN}\n{}", self.body_hash()?))
+        Ok(format!(
+            "{PUBLICATION_SIGNATURE_DOMAIN}\n{}",
+            self.body_hash()?
+        ))
     }
 
     /// Sign with the operator's own key; the signature is base64.
-    pub fn sign_operator(&self, key: &Ed25519SigningKey) -> Result<String, PublicationRefusal> {
+    pub fn sign_as_owner(&self, key: &Ed25519SigningKey) -> Result<String, PublicationRefusal> {
         let signature = key.sign(self.operator_signing_text()?.as_bytes());
         Ok(base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()))
     }
 
-    fn verify_operator(&self, signature: &str, key: &PublicKey) -> Result<(), PublicationRefusal> {
+    fn verify_owner(&self, signature: &str, key: &PublicKey) -> Result<(), PublicationRefusal> {
         // The ledger keys on the signature's text (its digest is
         // countersigned, and a republish compares it), so one signature
-        // has one text: standard padded base64, exactly as sign_operator
+        // has one text: standard padded base64, exactly as sign_as_owner
         // writes it.
         let canonical = base64::engine::general_purpose::STANDARD
             .decode(signature)
             .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
         if canonical.as_deref() != Ok(signature) {
             return Err(PublicationRefusal::Malformed(
-                "operator_signature is not standard padded base64".into(),
+                "owner_signature is not standard padded base64".into(),
             ));
         }
         if lillux::signature::verify_signature(&self.operator_signing_text()?, signature, key) {
@@ -397,7 +459,7 @@ impl PublicationRecord {
 }
 
 /// Digest of an operator signature, as the countersignature binds it.
-pub fn operator_signature_digest(signature: &str) -> String {
+pub fn owner_signature_digest(signature: &str) -> String {
     lillux::sha256_hex(signature.as_bytes())
 }
 
@@ -412,7 +474,7 @@ fn countersign_text(node_fingerprint: &str, body_hash: &str, operator_digest: &s
 pub struct ServedPublication {
     pub record: PublicationRecord,
     pub record_hash: String,
-    pub operator_signature_digest: String,
+    pub owner_signature_digest: String,
     pub node_signature: String,
 }
 
@@ -431,7 +493,7 @@ impl ServedPublication {
         let text = countersign_text(
             &self.record.node_fingerprint,
             &self.record_hash,
-            &self.operator_signature_digest,
+            &self.owner_signature_digest,
         );
         if lillux::signature::verify_signature(&text, &self.node_signature, node_key) {
             Ok(())
@@ -441,16 +503,63 @@ impl ServedPublication {
     }
 }
 
+/// Who owns what a record covers, as the node knows it. The lookup is given
+/// to the verifier so this crate does not depend on the app's stores.
+pub trait RootOwners {
+    /// The identity that owns `root`: `RootUnowned` when it has none (its key
+    /// was retired before the identity was sealed, or its owner no longer
+    /// resolves) and `RootUnknown` when the node holds no such root.
+    fn owner_of(&self, root: &PublicationRoot) -> Result<PrincipalId, PublicationRefusal>;
+}
+
+/// The one verifier of a publication: `signer` is an active key of the
+/// registry, it acts for `owner`, and its signature over `record` verifies.
+/// No role or grant is read; nothing but the owner's own key signs.
+pub fn verify_signed_by_owner(
+    trust: &TrustStore,
+    record: &PublicationRecord,
+    signer: &str,
+    signature: &str,
+    owner: &PrincipalId,
+) -> Result<(), PublicationRefusal> {
+    use super::OwnerRefusal;
+    let acts_for = match trust.owner_for(signer) {
+        Ok(resolved) => resolved.principal,
+        Err(OwnerRefusal::KeyNotActive { .. }) => {
+            return Err(PublicationRefusal::SignerKeyNotActive);
+        }
+        Err(OwnerRefusal::Unavailable) => {
+            return Err(PublicationRefusal::Store(
+                "this node cannot resolve key owners".into(),
+            ));
+        }
+        Err(_) => return Err(PublicationRefusal::SignerNotOwner),
+    };
+    if &acts_for != owner {
+        return Err(PublicationRefusal::SignerNotOwner);
+    }
+    let key = trust
+        .signer(signer)
+        .filter(|record| record.status == SignerStatus::Active)
+        .ok_or(PublicationRefusal::SignerKeyNotActive)?
+        .verifying_key()
+        .map_err(store_error)?;
+    record.verify_owner(signature, &key)
+}
+
 /// A publication as the node stores it, inside a node-signed file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredPublication {
     pub schema_version: u32,
-    /// Fingerprint of the operator whose signature the node verified. Never
+    /// Fingerprint of the key whose signature the node verified. Never
     /// served.
-    pub operator: String,
-    /// Base64 operator signature. Never served.
-    pub operator_signature: String,
+    pub signer: String,
+    /// The identity that owns what the record covers, sealed when the
+    /// record was stored. Never served.
+    pub owner: String,
+    /// Base64 signature of the owner's key. Never served.
+    pub owner_signature: String,
     pub node_signature: String,
     pub received_at: String,
     pub record: PublicationRecord,
@@ -461,25 +570,28 @@ impl StoredPublication {
         Ok(ServedPublication {
             record: self.record.clone(),
             record_hash: self.record.body_hash()?,
-            operator_signature_digest: operator_signature_digest(&self.operator_signature),
+            owner_signature_digest: owner_signature_digest(&self.owner_signature),
             node_signature: self.node_signature.clone(),
         })
     }
 
-    /// The read-time check: the recorded signer is still an active operator
-    /// and its signature still verifies. A retired or revoked operator key
-    /// stops the node serving until the operator signs again.
-    pub fn check_operator(&self, trust: &TrustStore) -> Result<(), PublicationRefusal> {
-        let record = trust
-            .signer(&self.operator)
-            .filter(|record| {
-                record.role == SignerRole::Operator && record.status == SignerStatus::Active
-            })
-            .ok_or(PublicationRefusal::SignerNotOperator)?;
-        let key = record.verifying_key().map_err(store_error)?;
-        self.record
-            .verify_operator(&self.operator_signature, &key)
-            .map_err(|_| PublicationRefusal::SignerNotOperator)
+    /// The read-time check: the recorded signing key still acts for the
+    /// identity that owns what the record covers, and its signature still
+    /// verifies. A retired or revoked key stops the node serving until its
+    /// owner signs again with an active key.
+    pub fn check_signed(
+        &self,
+        trust: &TrustStore,
+        owners: &dyn RootOwners,
+    ) -> Result<(), PublicationRefusal> {
+        let owner = owners.owner_of(&self.record.root)?;
+        verify_signed_by_owner(
+            trust,
+            &self.record,
+            &self.signer,
+            &self.owner_signature,
+            &owner,
+        )
     }
 
     fn verify_stored(&self, node_key: &PublicKey) -> Result<(), PublicationRefusal> {
@@ -495,6 +607,9 @@ pub struct PublicationTombstone {
     pub id: String,
     pub retired_at: String,
     pub reason: PublicationReason,
+    /// The identity that retired it: its owner, or a holder of the retire
+    /// capability at scope any.
+    pub retired_by: String,
 }
 
 // ── The frozen manifest and its closure ─────────────────────────────
@@ -852,7 +967,13 @@ impl PublicationLedger {
                     PublicationStatus::Live(_)
                 )
             })
-            .map(|stored| stored.record.root.manifest_hash.clone())
+            .filter_map(|stored| {
+                stored
+                    .record
+                    .root
+                    .bundle_export_manifest_hash()
+                    .map(str::to_owned)
+            })
             .collect();
         hashes.sort();
         hashes.dedup();
@@ -908,23 +1029,24 @@ fn child_directory(
     }
 }
 
-/// Check, countersign and store one publication the operator signed.
+/// Check, countersign and store one publication its owner signed.
 ///
-/// `operator` is the fingerprint of the key that signed: it must be an active
-/// operator in `trust`, the signature must verify under that operator's pinned
-/// key, the record must be for this node, `not_after` must be in the future
-/// and within `max_lifetime_days` (itself capped by
-/// [`PUBLICATION_HARD_MAX_LIFETIME_DAYS`]). The caller serializes writes and
-/// has already checked that the manifest the record names is frozen.
+/// `signer` is the fingerprint of the key that signed: it must act for the
+/// identity `owners` gives as the owner of what the record covers, and the
+/// signature must verify under its pinned key. The record must be for this
+/// node, and `not_after` must be in the future and within `max_lifetime_days`.
+/// The caller serializes writes and has already checked that the manifest the
+/// record names is frozen.
 #[allow(clippy::too_many_arguments)]
 pub fn publish_record(
     app_root: &Path,
     node_key: &Ed25519SigningKey,
     trust: &TrustStore,
-    operator: &str,
+    owners: &dyn RootOwners,
+    signer: &str,
     record: PublicationRecord,
-    operator_signature: String,
-    max_lifetime_days: u32,
+    owner_signature: String,
+    limits: PublishLimits,
     now: u64,
 ) -> Result<StoredPublication, PublicationRefusal> {
     record.validate_shape()?;
@@ -934,27 +1056,22 @@ pub fn publish_record(
             "the record is for another node".into(),
         ));
     }
-    let signer = trust
-        .signer(operator)
-        .filter(|signer| {
-            signer.role == SignerRole::Operator && signer.status == SignerStatus::Active
-        })
-        .ok_or(PublicationRefusal::SignerNotOperator)?;
-    let key = signer.verifying_key().map_err(store_error)?;
-    record.verify_operator(&operator_signature, &key)?;
+    let owner = owners.owner_of(&record.root)?;
+    verify_signed_by_owner(trust, &record, signer, &owner_signature, &owner)?;
 
     let created = lillux::time::unix_secs_from_iso8601(&record.created_at).unwrap_or(0);
-    if created.abs_diff(now) > MAX_PUBLICATION_CLOCK_SKEW_SECS {
+    if created.abs_diff(now) > limits.clock_skew_secs {
         return Err(PublicationRefusal::Malformed(format!(
-            "created_at is more than {MAX_PUBLICATION_CLOCK_SKEW_SECS} seconds from the node's \
-             clock; sign again and check the signing machine's clock"
+            "created_at is more than {} seconds from the node's \
+             clock; sign again and check the signing machine's clock",
+            limits.clock_skew_secs
         )));
     }
     let not_after = record.not_after_secs();
     if not_after <= now {
         return Err(PublicationRefusal::Expired);
     }
-    let max_days = max_lifetime_days.min(PUBLICATION_HARD_MAX_LIFETIME_DAYS);
+    let max_days = limits.max_lifetime_days;
     if not_after > now.saturating_add(u64::from(max_days) * 86_400) {
         return Err(PublicationRefusal::NotAfterTooFar { max_days });
     }
@@ -965,15 +1082,15 @@ pub fn publish_record(
         return Err(PublicationRefusal::AlreadyExists);
     }
     if let Some(existing) = state.stored {
-        if existing.record == record && existing.operator_signature == operator_signature {
+        if existing.record == record && existing.owner_signature == owner_signature {
             return Ok(existing);
         }
         return Err(PublicationRefusal::AlreadyExists);
     }
-    if ledger.publications.len() + ledger.tombstones.len() >= MAX_PUBLICATIONS {
+    if ledger.publications.len() + ledger.tombstones.len() >= limits.max_stored {
         return Err(PublicationRefusal::Store(format!(
-            "the store holds {MAX_PUBLICATIONS} publications; retired ones are kept, so none can \
-             be added"
+            "the store holds {} publications; retired ones are kept, so none can be added",
+            limits.max_stored
         )));
     }
 
@@ -981,14 +1098,15 @@ pub fn publish_record(
     let text = countersign_text(
         &record.node_fingerprint,
         &body_hash,
-        &operator_signature_digest(&operator_signature),
+        &owner_signature_digest(&owner_signature),
     );
     let node_signature =
         base64::engine::general_purpose::STANDARD.encode(node_key.sign(text.as_bytes()).as_bytes());
     let stored = StoredPublication {
         schema_version: STORE_SCHEMA_VERSION,
-        operator: operator.to_owned(),
-        operator_signature,
+        signer: signer.to_owned(),
+        owner: owner.to_string(),
+        owner_signature,
         node_signature,
         received_at: lillux::time::iso8601_from_unix_secs(now),
         record,
@@ -1012,6 +1130,7 @@ pub fn retire_publication(
     node_key: &Ed25519SigningKey,
     id: &str,
     reason: PublicationReason,
+    retired_by: &PrincipalId,
     now: u64,
 ) -> Result<(PublicationTombstone, bool), PublicationRefusal> {
     if !is_publication_id(id) {
@@ -1031,12 +1150,123 @@ pub fn retire_publication(
         id: id.to_owned(),
         retired_at: lillux::time::iso8601_from_unix_secs(now),
         reason,
+        retired_by: retired_by.to_string(),
     };
     let json = serde_json::to_string(&tombstone).map_err(store_error)?;
     let directory = child_directory(app_root, Some(RETIRED_DIR))?;
     write_node_signed(&directory, &format!("{id}.json"), &json, node_key)?;
     directory.sync().map_err(store_error)?;
     Ok((tombstone, true))
+}
+
+// ── The freeze record ───────────────────────────────────────────────
+
+/// Name of the directory, beside `publications`, that holds one freeze
+/// record per frozen manifest. Nothing sweeps it: a record stays while a
+/// live publication or a tombstone names its manifest, and after.
+pub const FROZEN_DIR: &str = "publication-frozen";
+
+/// Who froze a manifest. A manifest is content-addressed and public, so the
+/// freezer is recorded here, node-signed, and never in the manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FreezeRecord {
+    pub schema_version: u32,
+    pub manifest_hash: String,
+    /// `pid:v1:` identity sealed at freeze.
+    pub owner: String,
+    pub frozen_at: String,
+}
+
+fn frozen_dir(app_root: &Path) -> PathBuf {
+    RuntimeRoot::new(app_root.to_path_buf())
+        .state()
+        .join(FROZEN_DIR)
+}
+
+/// The freeze record of `manifest_hash`, if the node holds one.
+pub fn load_freeze(
+    app_root: &Path,
+    node_key: &PublicKey,
+    manifest_hash: &str,
+) -> Result<Option<FreezeRecord>, PublicationRefusal> {
+    if !is_publication_hash(manifest_hash) {
+        return Ok(None);
+    }
+    let path = frozen_dir(app_root).join(format!("{manifest_hash}.json"));
+    let Some(text) = read_node_signed(&path, node_key)? else {
+        return Ok(None);
+    };
+    let record: FreezeRecord = serde_json::from_str(&text).map_err(store_error)?;
+    if record.schema_version != STORE_SCHEMA_VERSION || record.manifest_hash != manifest_hash {
+        return Err(PublicationRefusal::Store(format!(
+            "{} names another manifest or schema",
+            path.display()
+        )));
+    }
+    Ok(Some(record))
+}
+
+/// Record that `owner` froze `manifest_hash`. The first freeze owns the
+/// manifest; the same identity freezing it again changes nothing; another
+/// identity is refused and nothing is transferred.
+pub fn record_freeze(
+    app_root: &Path,
+    node_key: &Ed25519SigningKey,
+    manifest_hash: &str,
+    owner: &PrincipalId,
+    now: u64,
+) -> Result<FreezeRecord, PublicationRefusal> {
+    if !is_publication_hash(manifest_hash) {
+        return Err(PublicationRefusal::Malformed(
+            "manifest hash is not a SHA-256 digest".into(),
+        ));
+    }
+    if let Some(existing) = load_freeze(app_root, &node_key.public_key(), manifest_hash)? {
+        return if existing.owner == owner.to_string() {
+            Ok(existing)
+        } else {
+            Err(PublicationRefusal::FrozenByAnother)
+        };
+    }
+    let record = FreezeRecord {
+        schema_version: STORE_SCHEMA_VERSION,
+        manifest_hash: manifest_hash.to_owned(),
+        owner: owner.to_string(),
+        frozen_at: lillux::time::iso8601_from_unix_secs(now),
+    };
+    let json = serde_json::to_string(&record).map_err(store_error)?;
+    let directory =
+        lillux::PinnedDirectory::open_or_create(&frozen_dir(app_root)).map_err(store_error)?;
+    write_node_signed(
+        &directory,
+        &format!("{manifest_hash}.json"),
+        &json,
+        node_key,
+    )?;
+    directory.sync().map_err(store_error)?;
+    Ok(record)
+}
+
+/// The owners of the node's frozen bundle exports, read from its freeze
+/// records.
+pub struct FrozenExportOwners<'a> {
+    pub app_root: &'a Path,
+    pub node_key: PublicKey,
+}
+
+impl RootOwners for FrozenExportOwners<'_> {
+    fn owner_of(&self, root: &PublicationRoot) -> Result<PrincipalId, PublicationRefusal> {
+        let Some(manifest_hash) = root.bundle_export_manifest_hash() else {
+            return Err(PublicationRefusal::RootUnknown);
+        };
+        let record = load_freeze(self.app_root, &self.node_key, manifest_hash)?
+            .ok_or(PublicationRefusal::RootUnknown)?;
+        record
+            .owner
+            .parse()
+            .map_err(|_| PublicationRefusal::RootUnowned)
+    }
 }
 
 #[cfg(test)]

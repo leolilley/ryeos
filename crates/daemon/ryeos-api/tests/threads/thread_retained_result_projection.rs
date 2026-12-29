@@ -96,6 +96,8 @@ async fn get(state: Arc<AppState>, id: &str, owner: &str) -> Result<Value, Handl
     threads_get::handle(
         threads_get::Request {
             thread_id: id.to_owned(),
+            include: Vec::new(),
+            event_limit: None,
         },
         HandlerContext::new(owner.to_owned(), Vec::new(), true)
             .with_identity(Some(identity(owner))),

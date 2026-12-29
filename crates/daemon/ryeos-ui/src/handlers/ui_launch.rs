@@ -33,8 +33,9 @@ pub const DESCRIPTOR: ryeos_api::registry::ServiceDescriptor =
     };
 
 pub async fn handle(input: Value, _ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    let req: Request = serde_json::from_value(input)
-        .map_err(|e| anyhow::anyhow!("invalid ui.launch request: {e}"))?;
+    // A malformed request is the caller's to fix, typed alike for every
+    // caller, never an untyped failure.
+    let req: Request = ryeos_app::handler_error::parse_request(input)?;
 
     // A token activates once. An unknown, spent or expired token gets one
     // refusal that names nothing about it.

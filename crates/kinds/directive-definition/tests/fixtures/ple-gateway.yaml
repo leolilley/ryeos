@@ -24,6 +24,7 @@ category: "ryeos-runtime/model-providers"
 # route reports usage, which is recorded, and nothing is priced.
 family: chat_completions
 capabilities: {seed: true, temperature: true}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "https://gateway.invalid/v1"

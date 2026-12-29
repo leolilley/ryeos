@@ -1284,6 +1284,10 @@ fn resolve_offline_cwd(
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+#[path = "offline_dispatch_node_hooks_tests.rs"]
+mod node_hooks_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use lillux::crypto::Ed25519SigningKey;
@@ -1396,17 +1400,17 @@ mod tests {
         ));
     }
 
-    struct Fixture {
+    pub(super) struct Fixture {
         _tmp: tempfile::TempDir,
-        system: PathBuf,
+        pub(super) system: PathBuf,
         project: PathBuf,
         bundle: PathBuf,
-        key: Ed25519SigningKey,
+        pub(super) key: Ed25519SigningKey,
         node_key: Ed25519SigningKey,
     }
 
     impl Fixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             // Exec tests are re-entered in a subprocess. Their parent owns
             // cleanup because successful exec cannot run Rust destructors.
             let tmp = match std::env::var_os("RYEOS_CLIENT_EXEC_TEST_ROOT") {
@@ -1560,7 +1564,7 @@ mod tests {
                     .join("services")
                     .join("custom.yaml"),
                 &format!(
-                    "kind: service\nendpoint: custom\nowner: {{none: true}}\nissues_authority: false\navailability: local\n{local_execute_line}schema:\n  name: string?\n  project_path: string?\n"
+                    "kind: service\nendpoint: custom\nowner: {{none: true}}\nissues_authority: false\nrequires_fresh_act: false\navailability: local\n{local_execute_line}schema:\n  name: string?\n  project_path: string?\n"
                 ),
             );
             self.write_signed(
@@ -1599,10 +1603,7 @@ mod tests {
             // the profile's unconfined class.
             let profile = profile.for_host_class("local_unconfined").unwrap();
             for (name, source_policy) in profile.policies() {
-                let mut policy = source_policy.clone();
-                if name == "command_registration" {
-                    policy["bundle_source_caps"]["test"] = serde_json::json!([]);
-                }
+                let policy = source_policy.clone();
                 self.write_signed(
                     &self
                         .system
@@ -1877,6 +1878,50 @@ else:
         "x86_64-apple-darwin"
     }
 
+    /// Write the node-signed admission record of every registered bundle, as
+    /// an install's act leaves it, so the commands each carries register.
+    fn admit_registered_bundles(app_root: &std::path::Path) {
+        let node = ryeos_node_runtime::identity::NodeIdentity::load(
+            &app_root
+                .join(ryeos_engine::AI_DIR)
+                .join("node/identity/private_key.pem"),
+        )
+        .expect("the fixture node identity");
+        let registrations = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
+        let Ok(read) = std::fs::read_dir(&registrations) else {
+            return;
+        };
+        for entry in read {
+            let file = entry.unwrap().path();
+            let text = std::fs::read_to_string(&file).unwrap();
+            let Some(root) = text
+                .lines()
+                .find_map(|line| line.strip_prefix("path: "))
+                .map(PathBuf::from)
+            else {
+                continue;
+            };
+            let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+            let installer = format!("pid:v1:{}", "ab".repeat(32)).parse().unwrap();
+            let act = ryeos_node_runtime::bundle_admission::admission_act(
+                app_root,
+                node.signing_key(),
+                &name,
+                &root,
+                installer,
+                &[],
+            )
+            .unwrap();
+            let write = &act.writes[0];
+            let target = app_root.join(&write.target);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            let ryeos_node_runtime::act_applier::Change::Put(bytes) = &write.change else {
+                panic!("a record is put");
+            };
+            std::fs::write(target, bytes).unwrap();
+        }
+    }
+
     /// Tests exercise the public entry point with the snapshot loaded
     /// the same way `dispatcher::run` does.
     fn try_offline_dispatch_for_test(
@@ -1884,6 +1929,7 @@ else:
         app_root: &std::path::Path,
         project_path: &str,
     ) -> Result<Option<OfflineDispatchOutcome>, CliError> {
+        admit_registered_bundles(app_root);
         let snapshot =
             crate::node_descriptors::load_verified_snapshot(app_root).map_err(local_err)?;
         tokio::runtime::Runtime::new()
@@ -1898,10 +1944,13 @@ else:
 
     #[test]
     fn help_shows_node_metadata_only_for_an_explicitly_selected_node() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
+        admit_registered_bundles(&fixture.system);
         let tokens = vec!["custom".to_string()];
         let help = crate::help_source::HelpCommands {
             commands: Vec::new(),
+            refused: Vec::new(),
             source: crate::help_source::HelpSource::BuiltinOnly,
         };
         let node = crate::help::SelectedNode {
@@ -1930,6 +1979,7 @@ else:
 
     #[test]
     fn offline_dispatch_executes_descriptor_declared_tool() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         let argv = vec!["custom".to_string(), "leo".to_string()];
 
@@ -1945,6 +1995,7 @@ else:
 
     #[test]
     fn live_project_flag_is_carried_off_the_parameter_tail_and_runs_a_live_tool() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_standard_descriptors(Some("local_execute: tool:custom/echo\n"));
         fixture.write_signed(
@@ -2020,6 +2071,7 @@ else:
 
     #[test]
     fn a_registered_engine_refuses_a_project_at_the_node_config_directory() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         let roots: Vec<PathBuf> = crate::node_descriptors::load_verified_snapshot(&fixture.system)
             .unwrap()
@@ -2114,6 +2166,7 @@ else:
 
     #[test]
     fn offline_service_without_tool_impl_dispatches_standalone_service() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_standard_descriptors(None);
 
@@ -2137,6 +2190,7 @@ else:
 
     #[test]
     fn offline_dispatch_maps_project_flag_to_project_path_schema() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
 
         let result = expect_json(
@@ -2191,17 +2245,6 @@ else:
             "tokens: [\"custom\"]\ndescription: Other offline command\ndispatch:\n  kind: execute_ref\n  execute: service:other\n",
         );
 
-        // Authorize both sources so this reaches token collision validation,
-        // rather than correctly failing the earlier source-authority gate.
-        let policy_path = fixture
-            .system
-            .join(".ryeos/node/policies/command_registration.yaml");
-        let raw = std::fs::read_to_string(&policy_path).unwrap();
-        let mut policy: Value =
-            serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap();
-        policy["bundle_source_caps"]["second"] = serde_json::json!([]);
-        fixture.write_signed(&policy_path, &serde_yaml::to_string(&policy).unwrap());
-
         let err = try_offline_dispatch_for_test(&["custom".to_string()], &fixture.system, ".")
             .unwrap_err();
         match err {
@@ -2214,6 +2257,7 @@ else:
 
     #[test]
     fn offline_tool_rejects_non_bin_command() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_signed(
             &fixture
@@ -2244,6 +2288,7 @@ else:
 
     #[test]
     fn offline_tool_accepts_path_style_binary_ref() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_signed(
             &fixture
@@ -2270,6 +2315,7 @@ else:
 
     #[test]
     fn offline_tool_rejects_removed_runtime_interpolation() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_signed(
             &fixture
@@ -2298,6 +2344,7 @@ else:
 
     #[test]
     fn offline_tool_rejects_invalid_runtime_argument_shape() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_signed(
             &fixture
@@ -2325,6 +2372,7 @@ else:
 
     #[test]
     fn offline_tool_preserves_literal_runtime_argument() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_bin(
             "capture-arg",
@@ -2389,6 +2437,7 @@ else:
 
     #[test]
     fn offline_client_exec_forwards_tail() {
+        ryeos_engine::skip_without_live_bundles!();
         if let Some((project, captured)) = run_client_exec_test("offline_client_exec_forwards_tail")
         {
             let lines: Vec<&str> = captured.lines().collect();
@@ -2442,6 +2491,7 @@ else:
 
     #[test]
     fn offline_client_maps_command_defaults_through_launch_args() {
+        ryeos_engine::skip_without_live_bundles!();
         if let Some((project, captured)) =
             run_client_exec_test("offline_client_maps_command_defaults_through_launch_args")
         {
@@ -2519,6 +2569,7 @@ config:
     /// found under the app root.
     #[test]
     fn project_sign_uses_exactly_the_selected_key() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         let item = write_signable_project_tool(&fixture);
         let selected_fingerprint =
@@ -2563,6 +2614,7 @@ config:
 
     #[test]
     fn project_sign_refuses_an_untrusted_selected_key() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         let item = write_signable_project_tool(&fixture);
         let untrusted = Ed25519SigningKey::generate();

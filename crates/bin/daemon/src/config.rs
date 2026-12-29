@@ -127,10 +127,6 @@ pub enum DaemonCommand {
     InitPolicyPreflight {
         #[arg(long)]
         app_root: PathBuf,
-        /// Exact bundle names selected by the installer for the prospective
-        /// init. Each must appear in the current signed command policy.
-        #[arg(long = "active-bundle")]
-        active_bundles: Vec<String>,
         /// Verify only the complete node-signed predecessor occupant when an
         /// explicit clean schema cut has already been selected.
         #[arg(long)]
@@ -146,6 +142,11 @@ pub enum DaemonCommand {
         controller_account_json: String,
         #[arg(long)]
         node_resources_json: String,
+        /// The `PATH` the node's service is given, as a compact canonical
+        /// JSON array of absolute directories; `[]` gives the service no
+        /// `PATH`. Host setup passes it after `--node-resources-json`.
+        #[arg(long)]
+        service_path_json: String,
         /// The node's declared constrained bundle publisher, as compact
         /// canonical JSON. Host setup passes it last, after
         /// `--node-resources-json`.
@@ -425,32 +426,7 @@ mod tests {
             Some(DaemonCommand::InitPolicyPreflight {
                 app_root,
                 schema_cut: true,
-                active_bundles,
             }) if app_root.as_path() == Path::new("/home/example/.local/share/ryeos")
-                && active_bundles.is_empty()
-        ));
-    }
-
-    #[test]
-    fn init_policy_preflight_retains_selected_bundle_names() {
-        let cli = Cli::try_parse_from([
-            "ryeosd",
-            "init-policy-preflight",
-            "--app-root",
-            "/home/example/.local/share/ryeos",
-            "--active-bundle",
-            "core",
-            "--active-bundle",
-            "test-bundle",
-        ])
-        .unwrap();
-        assert!(matches!(
-            cli.command,
-            Some(DaemonCommand::InitPolicyPreflight {
-                schema_cut: false,
-                active_bundles,
-                ..
-            }) if active_bundles == ["core", "test-bundle"]
         ));
     }
 }
@@ -508,6 +484,8 @@ mod bundle_publisher_launch_tests {
             account,
             "--node-resources-json",
             resources,
+            "--service-path-json",
+            "[]",
             "--bundle-publisher-json",
             &json,
         ])
@@ -536,6 +514,8 @@ mod bundle_publisher_launch_tests {
             account,
             "--node-resources-json",
             resources,
+            "--service-path-json",
+            "[\"/opt/node/bin\"]",
         ])
         .unwrap();
         assert!(matches!(

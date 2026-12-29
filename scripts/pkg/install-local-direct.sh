@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:25:13Z:da80d5a54234b653d431bc1db18419e52004b2a00a91d47b4a8f5d6f2a740bfb:ed25519.pXDKJa7XbNWpfsLhgGN5Vmne/z8O2/P965dqf9eKWW4D1UKvVhrhLp7yGDv89ZLy7LBrXGN+qHjNbtgN5JzjAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T12:48:54Z:988554f7b861a0593dcb9857902de59cb17be80c699eee169f5c05be0023a16a:ed25519.NiRKifMa4sEdfkbFeHcM3BzpmrWJ4tqNaTinAVXG4XGJrSSEIuu3ZRAKEPZXQZ0tN98u3+3f8mKY0KYhUgayCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Fast local packaged-layout install from this checkout.
 #
 # This intentionally skips yay/makepkg but installs the same runtime layout
@@ -363,7 +363,6 @@ build_install_init_profile_args() {
 preflight_existing_node_policy() {
     local policy_generation_path="$1"
     local reset_generation="$2"
-    shift 2
     local -a command=(
         "$target_dir/ryeosd"
         init-policy-preflight
@@ -378,11 +377,6 @@ preflight_existing_node_policy() {
     }
     if [[ "$reset_generation" == "1" ]]; then
         command+=(--schema-cut)
-    else
-        local bundle_name
-        for bundle_name in "$@"; do
-            command+=(--active-bundle "$bundle_name")
-        done
     fi
     if [[ "$invoking_user" != "$(id -un)" ]]; then
         sudo -H -u "$invoking_user" "${command[@]}"
@@ -910,7 +904,7 @@ required_bins=(
 # release-authority install carries only an identity-equivalent local copy so
 # authority-measure can observe the final executable path; the standalone
 # service owns its own key, endpoint, and process lifecycle. Do not include it
-# in native_substrate_digest or ship it in general node images/bundle payloads.
+# in the staged native substrate digest or ship it in general node images/bundle payloads.
 # It is host-scoped and deliberately not removed when this shared host later
 # installs another bundle set; process/key lifecycle needs separate authority.
 mapfile -t host_support_bins < <(ryeos_bundle_set_host_support_bins "$bundle_set")
@@ -922,15 +916,6 @@ mapfile -t host_support_bins < <(ryeos_bundle_set_host_support_bins "$bundle_set
 optional_bins=(lillux)
 installed_user_bins=("${required_bins[@]}")
 installed_user_bins+=("${host_support_bins[@]}")
-
-native_substrate_digest() {
-    # The digest recipe lives in the installed ryeos binary; print the hex only.
-    local digest
-    [[ -x "$target_dir/ryeos" && ! -L "$target_dir/ryeos" ]] || return 1
-    digest="$("$target_dir/ryeos" node substrate-digest --bin-dir "$target_dir")" || return 1
-    [[ "$digest" == sha256:* ]] || return 1
-    printf '%s\n' "${digest#sha256:}"
-}
 
 if [[ $run_populate -eq 1 && $install_transaction_active -eq 0 ]]; then
     [[ -s "$key" ]] || die "publisher key missing or empty: $key"
@@ -1055,7 +1040,7 @@ if [[ $run_init -eq 1 ]]; then
         "$init_host_class" || \
         die "could not resolve init-profile arguments"
     if ! preflight_existing_node_policy \
-        "$policy_generation_path" "$reset_node_policy_generation" "${bundle_names[@]}"; then
+        "$policy_generation_path" "$reset_node_policy_generation"; then
         if [[ $reset_node_policy_generation -eq 1 ]]; then
             die "existing node policy generation is not a complete signed schema-cut occupant; node lifecycle was not changed"
         fi
@@ -1290,7 +1275,7 @@ if [[ $run_init -eq 1 ]]; then
             die "could not collect selected source publisher documents"
         trust_args=("${SELECTED_SOURCE_TRUST_ARGS[@]}")
     fi
-    init_args=(init --non-interactive --source "$share_dir")
+    init_args=(init --non-interactive --confirm-plan --source "$share_dir")
     if [[ -n "$init_app_root" ]]; then
         init_args+=(--app-root "$init_app_root")
     fi
@@ -1298,10 +1283,14 @@ if [[ $run_init -eq 1 ]]; then
     init_args+=("${policy_carry_args[@]}")
     substrate_identity_path="$state_root/.ryeos/node/substrate-identity.json"
     if [[ ! -e "$substrate_identity_path" && ! -L "$substrate_identity_path" ]]; then
-        native_substrate_sha256="$(native_substrate_digest)" || \
+        [[ -x "$target_dir/ryeos" && ! -L "$target_dir/ryeos" ]] || \
+            die "cannot measure the staged native substrate"
+        staged_substrate_digest="$("$target_dir/ryeos" node substrate-digest --bin-dir "$target_dir")" || \
+            die "cannot measure the staged native substrate"
+        [[ "$staged_substrate_digest" == sha256:* ]] || \
             die "cannot measure the staged native substrate"
         init_args+=(
-            --substrate-image-digest "sha256:$native_substrate_sha256"
+            --substrate-image-digest "$staged_substrate_digest"
             --substrate-protocol 1
         )
         ryeos_term_note "binding fresh node to staged native substrate protocol 1"

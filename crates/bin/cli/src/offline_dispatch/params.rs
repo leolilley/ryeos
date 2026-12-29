@@ -257,17 +257,6 @@ mod tests {
             ("remote-execute", true, vec!["test", "tool:test/read"]),
             ("remote-doctor", false, vec!["test"]),
             ("fetch", false, vec!["tool:test/read"]),
-            (
-                "external-content-bind",
-                false,
-                vec![
-                    "stage",
-                    "request",
-                    "manifest",
-                    "worker:test/run",
-                    "installed_bundle",
-                ],
-            ),
         ] {
             let command: CommandDef = serde_yaml::from_str(
                 &std::fs::read_to_string(

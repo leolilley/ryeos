@@ -254,10 +254,13 @@ pub struct AdmittedWorkloadClientGrant {
     pub max_invocations_per_boot: u32,
     pub max_lifetime_seconds: u64,
     pub max_request_bytes: u32,
+    /// Most bytes of a collected child's result and error together, fixed
+    /// at admission from the node policy.
+    pub max_collect_result_bytes: u32,
 }
 
 impl AdmittedWorkloadClientGrant {
-    pub const SCHEMA: u32 = 3;
+    pub const SCHEMA: u32 = 4;
 
     pub fn validate(&self) -> Result<()> {
         ryeos_runtime::workload_client::validate_execution_presentation(
@@ -300,6 +303,9 @@ impl AdmittedWorkloadClientGrant {
             || self.max_request_bytes == 0
             || self.max_request_bytes as usize
                 > ryeos_runtime::workload_client::MAX_WORKLOAD_CLIENT_FRAME_BYTES
+            || self.max_collect_result_bytes == 0
+            || self.max_collect_result_bytes as usize
+                > ryeos_runtime::workload_client::MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES
         {
             bail!("admitted workload-client grant is outside its closed structural bounds");
         }
@@ -2021,7 +2027,12 @@ mod tests {
     fn provenance(path: PathBuf) -> TestProvenance {
         let authority =
             crate::execution_policy::synthetic_test_live_project_authority(path.as_path());
-        ExecutionProvenance::root_live_fs(path, minimal_engine(), authority).unwrap()
+        ExecutionProvenance::root_live_fs(
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&path).unwrap(),
+            minimal_engine(),
+            authority,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -2587,7 +2598,10 @@ mod tests {
             expires_at: MonotonicDeadline::after(Duration::from_secs(300)),
             effective_caps: vec![],
             provenance: ExecutionProvenance::root_live_fs(
-                PathBuf::from("/project"),
+                crate::live_project_path::AdmittedLiveProject::for_test_named(&PathBuf::from(
+                    "/project",
+                ))
+                .unwrap(),
                 engine.clone(),
                 crate::execution_policy::synthetic_test_live_project_authority(Path::new(
                     "/project",
@@ -2852,6 +2866,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         grant.execution_presentation = serde_json::Value::Array(
             grant

@@ -171,6 +171,22 @@ fn owned_session(
     // timing do not turn owner rows into an accidental multi-tenant boundary.
     ryeos_app::operator_authority::require_admitted_operator(state, ctx)
         .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
+    let session = chain_session(state, chain_root_id)?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
+    )?;
+    Ok(session)
+}
+
+/// The hosted session of chain `chain_root_id`: the chain's current
+/// placement and its session record. It judges nothing: a service whose item
+/// names the chain as its owner record is judged by the gate before its
+/// handler loads the session here.
+fn chain_session(
+    state: &AppState,
+    chain_root_id: &str,
+) -> Result<ryeos_app::state_store::DedicatedSessionRecord, HandlerError> {
     let placement_thread_id = state
         .state_store
         .current_chain_placement_thread_id(chain_root_id)
@@ -186,10 +202,6 @@ fn owned_session(
             "hosted execution projection contradicts its authoritative chain",
         ));
     }
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
-    )?;
     Ok(session)
 }
 
@@ -3308,6 +3320,7 @@ async fn handoff_preflight(
                     job_id: Some(job_id.clone()),
                 },
                 &ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type:
                         ryeos_app::worker_handoff::WORKER_SESSION_HANDOFF_PREFLIGHT_OPERATION
@@ -3403,6 +3416,7 @@ fn retain_preflight_read_grant(
     );
     state.state_store.with_state_db(|db| {
         db.create_sync_job(&ryeos_state::NewSyncJob {
+            project_identity: None,
             job_id: job_id.clone(),
             operation_type: PREFLIGHT_READ_GRANT_OPERATION.to_owned(),
             operation: json!({
@@ -3888,6 +3902,7 @@ async fn handoff(
         .create_worker_handoff_source_job(
             &prepared_transfer,
             &ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: ryeos_app::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION
                     .to_owned(),
@@ -6238,6 +6253,26 @@ fn verify_target_placement_attestation(
     Ok(())
 }
 
+/// The route's word was judged at the placement the gate read; a chain that
+/// has moved to another placement since is not the execution the word was
+/// judged for, so the command is refused and the caller sends it again.
+fn judged_at_this_placement(
+    ctx: &HandlerContext,
+    placement_thread_id: &str,
+) -> Result<(), HandlerError> {
+    if ctx.declared_at.as_deref() == Some(placement_thread_id) {
+        return Ok(());
+    }
+    Err(HandlerError::Structured {
+        code: "worker_execution_placement_moved".to_owned(),
+        status: 409,
+        body: json!({
+            "error": "the chain moved to another placement after its route was judged; send the command again",
+            "error_code": "worker_execution_placement_moved",
+        }),
+    })
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandRequest {
@@ -6275,7 +6310,8 @@ async fn command(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let session = chain_session(&state, &req.chain_root_id)?;
+    judged_at_this_placement(&ctx, &session.placement_thread_id)?;
     if req.route_id.is_empty()
         || req.route_id.len() > 256
         || req.route_id.chars().any(char::is_control)
@@ -6514,6 +6550,16 @@ fn repair_approval_outbox_for_session(
                 decision,
                 decision_digest,
                 decision_principal,
+                // A fact lost before its append is rebuilt from the retained
+                // decision, which carries no reason: the reason was never
+                // retained beside it, and a rebuilt fact says none.
+                None,
+                decider_is_thread_owner(
+                    state,
+                    &session.chain_root_id,
+                    &session.placement_thread_id,
+                    decision_principal,
+                )?,
             )?,
         )?;
         // No worker contact was possible yet. Retain the reservation until
@@ -7101,6 +7147,8 @@ pub fn decision_reserved_fact_payload(
     decision: &Value,
     decision_digest: &str,
     decision_principal: &str,
+    reason: Option<&str>,
+    decider_is_owner: bool,
 ) -> Result<Value, HandlerError> {
     let field = |key: &str| {
         decision
@@ -7114,7 +7162,7 @@ pub fn decision_reserved_fact_payload(
             "approval decision is outside its fixed vocabulary",
         ));
     }
-    Ok(json!({
+    let mut fact = json!({
         "schema":1,
         "origin":"owner_authorized",
         "chain_root_id":chain_root_id,
@@ -7129,7 +7177,88 @@ pub fn decision_reserved_fact_payload(
         "reply_digest":field("reply_digest")?,
         "worker_option_label":field("worker_option_label")?,
         "worker_option_scope":field("worker_option_scope")?,
-    }))
+        "decider_is_owner":decider_is_owner,
+    });
+    // The bounded reason of a decline: recorded for the owner to read, and
+    // never sent to a worker on a non-owner's word (see
+    // `ryeos_app::thread_acts::decline_for_worker`).
+    if let Some(reason) = reason {
+        fact["reason"] = json!(reason);
+    }
+    Ok(fact)
+}
+
+/// The reason this decision carries, bounded by the thread's item: `None` for
+/// an accept (a reason belongs to a decline only) and for no or blank text.
+fn decline_reason_for(
+    state: &AppState,
+    placement_thread_id: &str,
+    req: &ApprovalResolveRequest,
+) -> Result<(Option<String>, bool), HandlerError> {
+    if req.accept {
+        return match req
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            Some(_) => Err(approval_refusal(
+                "decline_reason_on_accept",
+                "a reason goes with a decline; an accept carries none",
+            )),
+            None => Ok((None, false)),
+        };
+    }
+    let acts = match state
+        .state_store
+        .admitted_launch_capsule(placement_thread_id)
+        .map_err(internal)?
+    {
+        Some(capsule) => {
+            ryeos_app::thread_acts::SealedThreadActs::from_capsule(&capsule).map_err(internal)?
+        }
+        None => None,
+    };
+    match (acts, req.reason.as_deref()) {
+        (Some(acts), reason) => {
+            let bounded = acts.bound_decline_reason(reason)?;
+            let next_prompt = bounded.is_some() && acts.decline == "next_prompt";
+            Ok((bounded, next_prompt))
+        }
+        (None, reason) => match reason.map(str::trim).filter(|text| !text.is_empty()) {
+            Some(_) => Err(ryeos_app::handler_error::typed_refusal(
+                ryeos_app::thread_acts::DECLINE_REASON_NOT_TAKEN,
+                409,
+                "this thread sealed no decline block, so it takes no reason with a decline",
+            )),
+            None => Ok((None, false)),
+        },
+    }
+}
+
+/// Whether the key deciding acts for the thread's owner. A decision by anyone
+/// else is recorded under that identity and its reason never reaches the
+/// worker.
+fn decider_is_thread_owner(
+    state: &AppState,
+    chain_root_id: &str,
+    thread_id: &str,
+    decider_fingerprint: &str,
+) -> Result<bool, HandlerError> {
+    let owner = state
+        .state_store
+        .thread_owner(chain_root_id, thread_id)
+        .map_err(internal)?;
+    let key = decider_fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(decider_fingerprint);
+    let decider = state
+        .engine
+        .trust_store
+        .owner_for(key)
+        .ok()
+        .map(|owner| owner.principal);
+    Ok(matches!((owner, decider), (Some(owner), Some(decider)) if owner == decider))
 }
 
 #[derive(Debug, Deserialize)]
@@ -7142,6 +7271,11 @@ pub struct ApprovalResolveRequest {
     /// approval's request fact records it.
     option_set_digest: String,
     accept: bool,
+    /// Why the decider declines, for an item whose signed `decline` block takes
+    /// a reason. Bounded by that item's limit; refused, never cut, when over
+    /// it, and refused when the item takes none.
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 async fn resolve_approval(
@@ -7149,7 +7283,7 @@ async fn resolve_approval(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let initial_session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let initial_session = chain_session(&state, &req.chain_root_id)?;
     let placement_thread_id = initial_session.placement_thread_id.clone();
     let _delivery_guard = approval_delivery_lock(&placement_thread_id)
         .lock_owned()
@@ -7166,7 +7300,7 @@ async fn resolve_approval(
     )
     .await
     .map_err(internal)?;
-    let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let session = chain_session(&state, &req.chain_root_id)?;
     if session.placement_thread_id != placement_thread_id {
         return Err(HandlerError::BadRequest(
             "hosted execution placement changed while approval delivery was reserved".into(),
@@ -7217,6 +7351,30 @@ async fn resolve_approval(
         .get("request_id")
         .cloned()
         .ok_or_else(|| internal("pending approval has no upstream request id"))?;
+    let (reason, reason_for_next_prompt) = decline_reason_for(&state, &placement_thread_id, &req)?;
+    // A `next_prompt` reason travels as a queued act: it is recorded now with
+    // the grant it was admitted on and judged again at the boundary that takes
+    // it, through the one hook, like a follow-up.
+    let queued_decline = if reason_for_next_prompt {
+        Some(
+            ryeos_app::queued_acts::record_queued(
+                &state,
+                &session.chain_root_id,
+                &placement_thread_id,
+                &ctx.fingerprint,
+                ryeos_app::queued_acts::QueuedActKind::Decline,
+            )
+            .map_err(queued_act_refusal)?,
+        )
+    } else {
+        None
+    };
+    let decider_is_owner = decider_is_thread_owner(
+        &state,
+        &session.chain_root_id,
+        &placement_thread_id,
+        &ctx.fingerprint,
+    )?;
     let reservation_token = ryeos_app::thread_lifecycle::new_thread_id();
     let decision = approval_decision_control(&approval, req.accept, &reservation_token)?;
     let decision_digest =
@@ -7266,6 +7424,8 @@ async fn resolve_approval(
             &decision,
             &decision_digest,
             &ctx.fingerprint,
+            reason.as_deref(),
+            decider_is_owner,
         )?,
     )?;
     let contacting_operation_id = ryeos_state::objects::canonical_value_digest(&json!({
@@ -7598,7 +7758,17 @@ async fn resolve_approval(
         "decision": if req.accept { "accepted" } else { "denied" },
         "delivery_state": "settled",
         "delivery": delivery,
+        "queued_decline_chain_seq": queued_decline,
     }))
+}
+
+/// A refusal `record_queued` named is the answer; anything else is the node's
+/// own fault.
+fn queued_act_refusal(error: anyhow::Error) -> HandlerError {
+    match error.downcast::<HandlerError>() {
+        Ok(refusal) => refusal,
+        Err(error) => internal(format!("record the queued act: {error:#}")),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -13629,6 +13799,7 @@ mod tests {
             };
             let operation = status_handoff_operation(index, &chain_root_id);
             db.create_sync_job(&NewSyncJob {
+                project_identity: None,
                 job_id: format!("worker-handoff-target:{}", operation.operation_id),
                 operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
                 operation: operation.to_value().unwrap(),
@@ -13742,6 +13913,55 @@ mod tests {
             >(invalid)
             .is_err()
         );
+    }
+
+    /// A chain whose placement hosts no dedicated session declares no route
+    /// word, so the gate answers the route as absent (400 naming `route_id`)
+    /// rather than as an unavailable node; the placement the word was read
+    /// at is named for the handler all the same.
+    #[test]
+    fn a_chain_with_no_hosted_session_declares_no_route_word_at_its_placement() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (_store_owner, state) =
+            ryeos_app::state::test_support::build(root.path()).expect("test application");
+        state
+            .state_store
+            .create_thread_for_test(&placement_thread("T-root", "T-root"))
+            .expect("root thread");
+        let resolve = crate::value_resolvers::registry()
+            .get("session_route")
+            .expect("registered");
+        assert_eq!(
+            resolve(&state, "T-root", "turn.start").unwrap(),
+            ryeos_app::value_resolvers::Resolved {
+                word: None,
+                at: Some("T-root".to_owned()),
+            }
+        );
+        assert_eq!(
+            resolve(&state, "T-unknown", "turn.start").unwrap(),
+            ryeos_app::value_resolvers::Resolved::default()
+        );
+    }
+
+    /// The command runs at the placement its route word was judged at, or not
+    /// at all.
+    #[test]
+    fn a_command_judged_at_another_placement_is_refused() {
+        let ctx = |at: Option<&str>| {
+            super::HandlerContext::new("fp:caller".to_owned(), Vec::new(), true)
+                .with_declared_at(at.map(str::to_owned))
+        };
+        super::judged_at_this_placement(&ctx(Some("T-placement")), "T-placement").unwrap();
+        for judged in [Some("T-earlier"), None] {
+            match super::judged_at_this_placement(&ctx(judged), "T-placement") {
+                Err(super::HandlerError::Structured { code, status, .. }) => {
+                    assert_eq!(code, "worker_execution_placement_moved");
+                    assert_eq!(status, 409);
+                }
+                other => panic!("{judged:?}: {other:?}"),
+            }
+        }
     }
 
     #[test]

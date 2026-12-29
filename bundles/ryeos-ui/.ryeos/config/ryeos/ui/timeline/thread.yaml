@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T10:16:13Z:31a2a377e9685a60f0c5f56edfdf839e2ce6e1e6ee6763b83accc0c06232e03e:ed25519.ji57vP29YfFsoTswRots2vpgw3iW3981QKY+Lja/3c2Cy5begeaFuSybrXegNmbE+kp8AZ4nMMMHt1Y21sX7Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T20:03:39Z:267105ba63c2b06cc04383ffdb61395f1b434224813aba58e4ffedcf2f1df204:ed25519.rFlqA6EUPGmQvJP2tLRO4b7gP/l3FxyYH3rlFH+ukeBnM9yuhwngxDGH4tjD1vMXsUGP91lTsNeY6mp+vjhLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -76,6 +76,7 @@ events:
   resource_budget_transition_v1: [{drop: true}]  # accounting evidence
   resource_precontact_budget_transition_v1: [{drop: true}]  # accounting evidence
   attention_acknowledged: [{drop: true}]  # triage record for the attention queue, not part of the run's story
+  act_queued: [{drop: true}]  # the admission record of a queued act; its outcome is what the run's story shows
   # Live stream fragments: the finished cognition_out and tool events carry the content.
   token_delta: [{drop: true}]
   stream_snapshot: [{drop: true}]
@@ -199,6 +200,20 @@ events:
           key: [thread_id, payload.kind]
           state: answered
           tone: [{default: good}]
+    - drop: true
+
+  # What became of a queued follow-up, interrupt or decline: delivered, or
+  # refused with its typed code. The owner reads it here.
+  act_outcome:
+    - when: {has: payload.result}
+      emit:
+        - type: marker
+          project:
+            headline:
+              join:
+                - {path: payload.act, prefix: "queued act "}
+                - {path: payload.result, prefix: ": "}
+                - {path: payload.code, prefix: " · "}
     - drop: true
 
   # What the launch prepared the run with: the model and provider it was bound
@@ -572,7 +587,10 @@ events:
           key: [payload.approval_id]
           state: {from: payload.decision, map: {accept: accepted, decline: declined}, default: decided}
           tone: [{default: accent}]
-          project: {decision: payload.decision}
+          # The bounded reason of a decline, as the daemon recorded it after
+          # checking it against the item's signed limit; the owner reads it
+          # here, and it is never worker text.
+          project: {decision: payload.decision, reason: payload.reason, decided_by_owner: payload.decider_is_owner}
   hosted_approval.delivery_contacting:
     - emit:
         - {type: ask, key: [payload.approval_id], state: delivering}

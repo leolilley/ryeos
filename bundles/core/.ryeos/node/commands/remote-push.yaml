@@ -1,8 +1,15 @@
-# ryeos:signed:2026-12-18T16:24:36Z:2928b81707f63c682d1ec13f7b461675b096f792cf1bd9b7062e83c107eb0d7e:ed25519.CNIa7maf6C1OSORZdjc2AAljMQohT8KrATxWs5s7FmhWZNBK08S3iLq50epGXXMIIF17noI0kYxlybrN4FIzAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T07:22:10Z:97e89febc7214496078b281f54007053d5ede3528dae2706976831c88115faf9:ed25519.9PYFduYKui+VVFiARSTK8NHjHW9BjWTkUVIiwNHLz7qMqxwfA1cyKmgPcAB1tEaN2FySsPlhzbEWJYD1HVKJAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - remote
 - push
 description: Push project content to a remote node
+arguments:
+  - name: strict
+    kind: json
+    positional: 2
+    required: false
+    arity: optional
+    description: "true refuses the push, before anything is uploaded, when the remote cannot take every root of this node's sync table; the default drops those roots and reports them"
 forms:
 - slots:
   - field: remote

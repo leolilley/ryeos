@@ -152,11 +152,18 @@ async fn publish_for(a: &DaemonHarness, fixture: &FastFixture, window_secs: u64)
         &lillux::time::iso8601_from_unix_secs(now),
         read_bound,
     );
-    let signature = record.sign_operator(&fixture.user).expect("sign");
+    let signature = record.sign_as_owner(&fixture.user).expect("sign");
     let (status, published) = service(
         a,
         "service:publication/publish",
-        json!({ "record": record, "signature": signature }),
+        json!({
+            "record": record,
+            "signature": signature,
+            "signer": format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&fixture.user.public_key())
+            ),
+        }),
     )
     .await;
     assert_eq!(status, 200, "{published:#}");
@@ -280,7 +287,11 @@ async fn sign_apply(
             limits: ryeos_node::offline_operation::limits::from_report(&report)
                 .expect("the node records offline limits"),
             lifetime_minutes: None,
-            remote: None,
+            grant: ryeos_node::offline_operation::sign::signer_authority(
+                &report,
+                report["signer"]["fingerprint"].as_str().expect("signer"),
+            )
+            .expect("the signing key holds a grant on the node"),
         },
         key,
     )
@@ -451,6 +462,68 @@ async fn a_staged_bundle_is_installed_by_the_operators_signed_request_at_the_nex
     b.stop_gracefully().await.expect("stop");
     b.respawn_with(|_| {}).await.expect("boot again");
     assert!(is_installed(&listing(&b).await, BUNDLE));
+}
+
+/// A bundle activated from a stage leaves the registration and the admission
+/// record that `ryeos bundle install` of the same source leaves on a node that
+/// has started once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_staged_apply_leaves_what_bundle_install_leaves() {
+    let (_a, mut b, _fixture, _publication, digest) = puller_with_a_stage().await;
+    let args = arguments(&b, BUNDLE, &digest);
+    queue_apply(&b, &args).await;
+    restart_to_apply(&mut b).await;
+    assert!(is_installed(&listing(&b).await, BUNDLE));
+    b.stop_gracefully().await.expect("stop the applying node");
+
+    let (mut other, _other_fixture) =
+        DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
+            Ed25519SigningKey::from_seed(&[0x5d; 32]),
+            Ed25519SigningKey::from_seed(&[0x5e; 32]),
+        )
+        .await
+        .expect("start the installing node once");
+    other.stop_gracefully().await.expect("stop it");
+    let source = common::workspace_root().join("bundles").join(BUNDLE);
+    let installed = std::process::Command::new(common::ryeos_binary())
+        .args(["bundle", "install", BUNDLE])
+        .arg(&source)
+        .env("RYEOS_APP_ROOT", &other.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", other.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos");
+    assert!(
+        installed.status.success(),
+        "bundle install failed: {}",
+        printed(&installed)
+    );
+
+    let (staged_registration, staged_record) =
+        common::bundle_left_behind::left_behind(app_root(&b), BUNDLE);
+    // A staged bundle's registration also names the publication it came from;
+    // nothing else may differ.
+    assert!(
+        staged_registration.contains("\nlane:\n"),
+        "a staged apply's registration names its publication: {staged_registration}"
+    );
+    let staged_registration = staged_registration
+        .lines()
+        .filter(|line| *line != "lane:" && !line.starts_with("  "))
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    let (install_registration, install_record) =
+        common::bundle_left_behind::left_behind(&other.state_path, BUNDLE);
+    assert_eq!(
+        staged_registration, install_registration,
+        "the registration differs between a staged apply and bundle install"
+    );
+    assert_eq!(
+        staged_record, install_record,
+        "the admission record differs between a staged apply and bundle install"
+    );
 }
 
 /// `ryeos start` applies the offline inbox in its own process before it
@@ -1170,8 +1243,8 @@ async fn start_puller_with_tiny_staging_caps() -> (DaemonHarness, FastFixture) {
     start_puller_with_staging_caps([1, 1, 1, 1]).await
 }
 
-/// The same, with the four caps stated: node bytes, node stages, key bytes,
-/// key stages.
+/// The same, with the four caps stated: node bytes, node stages, owner bytes,
+/// owner stages.
 async fn start_puller_with_staging_caps(caps: [u64; 4]) -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
         Ed25519SigningKey::from_seed(&[0x5d; 32]),
@@ -1180,11 +1253,11 @@ async fn start_puller_with_staging_caps(caps: [u64; 4]) -> (DaemonHarness, FastF
             let path = state_path.join(".ryeos/node/policies/bundle_staging.yaml");
             assert!(path.is_file(), "the profile wrote no bundle_staging member");
             let body = serde_yaml::to_string(&json!({
-                "schema": 1,
+                "schema": 2,
                 "max_node_bytes": caps[0],
                 "max_node_stages": caps[1],
-                "max_key_bytes": caps[2],
-                "max_key_stages": caps[3],
+                "max_owner_bytes": caps[2],
+                "max_owner_stages": caps[3],
             }))?;
             std::fs::write(
                 &path,
@@ -1243,7 +1316,7 @@ async fn the_caps_a_node_stages_under_are_the_ones_its_signed_policy_states() {
     let (status, refused) = service(&key_capped, "service:bundle/pull", pull_request.clone()).await;
     assert_eq!(status, 429, "{refused:#}");
     assert!(
-        refused.to_string().contains("bundle_stage_key_bytes_cap"),
+        refused.to_string().contains("bundle_stage_owner_bytes_cap"),
         "{refused:#}"
     );
     // The same stage passes under the shipped caps (2 GiB / 64, 512 MiB / 16).

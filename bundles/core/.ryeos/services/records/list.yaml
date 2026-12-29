@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:48Z:a7e52c2337ec7d263f581a8fb1ca3055360528b7806ddd6c2b49e956ad0ee88e:ed25519.RdpWQTDHYM16UUIBaupTQNYtqD+rGiRdwCUrdZAm6iMX9At4IyPzF1H5edZlTcrG5sRmR97dNYymN0bdEvq/DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:edb53b296f642b11e26cc983b2aded24d499940f88426445476f97ee9191cab3:ed25519.X4sFmRRXWGEYE2pv+GWEOHk5CSefCXr65Tk4KPIF3YIcAlhYaZ1p9BtLgy+hFcn7uJvGeCzJHM1vicZSmspnAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: records.list
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: both
 ui_read_only: true
 state_access: read_only_existing

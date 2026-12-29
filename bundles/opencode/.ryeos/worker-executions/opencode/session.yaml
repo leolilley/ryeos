@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:31:20Z:b5848885d17df8a366b3dcfd64e2def4a46315f067f76dd7ef3cc73fbfb3b454:ed25519.FQhJkG8P3ZS6n5WB/ZEOSRoIebYSbd2UgEpxRm+f2tB2v8nxLV2POrVaOBdf6Rvx1nlxr+VIyVWJeRSstVlIDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:59:38Z:9391d31adff4204cb9145a79486e3fe4a5bd8ef4f2ad4b1edc275b4797a838ef:ed25519.SklhH+qT8JqXQWpSAkhYVNmCjWC14cOtkuNWGerZiM64+hJmUhIUEsgiYIjb5ZEQaBfiOZoHAHKDd95+ZUwyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: opencode
 description: Open one RyeOS-owned opencode session against an immutable project generation.
@@ -7,6 +7,16 @@ config:
   environment_binding: environment
   required_credential_state: active
   route_set: session
+  # The thread act each route of the set is, as the word a service
+  # item's capability clause maps to a capability.
+  route_acts:
+    credential.providers.read: none
+    session.persist: none
+    session.read: none
+    session.resume: none
+    session.start: none
+    turn.interrupt: interrupt
+    turn.start: followup
   allowed_effect_classes:
     - credential_read
     - external_effect

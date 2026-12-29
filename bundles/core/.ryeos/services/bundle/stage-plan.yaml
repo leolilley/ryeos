@@ -1,0 +1,36 @@
+# ryeos:signed:2026-12-24T03:38:19Z:aaa9379d6b8a47bfc332c4ed70f103bb27990a6dd164948518bd55eb13cda61a:ed25519.ukiLRpDnafFn0IRS02vwx02a4StnVw7zJXjxsi+JVVTurH4O7EZzCIjjvmNwuW1UYqMEpEkrwkn6z1LTcaMKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.stage-plan
+owner:
+  record_kind: bundle_stage
+  request_field: staged_digest
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.bundle/stage-plan"]
+schema:
+  name: string
+  staged_digest: string
+  replace: boolean?
+description: "Read the plan a signed apply of one staged bundle would make at the node's next start, the same plan the apply is checked against: the digest of the bundle set the apply leaves (the value a signed `node.bundle.apply-staged` request carries as `expected_bundle_set`), the names installed now, the stage and whether its name is installed, the first refusal the apply would make before it copies a byte (stage not found, record unverified, name mismatch), and the command line that queues the apply. Nothing is written: no marker, no removal, no ledger entry. The answer lists what it does not predict (the replace rule, the publication lane's audit and version order, a change of the installed bundles before the next start, and the signer's grant). A holder at scope own reads the plan of a stage its identity staged and another's is not found; a holder at scope any reads every stage."
+disclosure:
+  principal:
+    - "/operation"
+    - "/expected_bundle_set"
+    - "/installed/*"
+    - "/stages/*/name"
+    - "/stages/*/staged_digest"
+    - "/stages/*/replace"
+    - "/stages/*/installed"
+    - "/refusal/code"
+    - "/refusal/staged_digest"
+    - "/requires_stopped_node"
+    - "/not_predicted/*"
+    - "/command/*"
+  free_text:
+    - "/refusal/detail"
+  max_items: 512
+  max_result_bytes: 65536

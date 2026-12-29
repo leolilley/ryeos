@@ -113,6 +113,10 @@ pub const ATTACHMENT_REFUSED_CODE: &str = "attachment_refused";
 #[error("attachment_refused: {0}")]
 pub struct AttachmentRefused(pub String);
 
+/// The code the daemon answers a callback with when the error behind it is
+/// not one it classifies. Any other code is a classified answer.
+pub const UNCLASSIFIED_CALLBACK_CODE: &str = "request_failed";
+
 #[derive(Debug, thiserror::Error)]
 pub enum CallbackError {
     #[error("{code}: {message}")]
@@ -1676,7 +1680,7 @@ mod tests {
                 )
                 .with_counter_coordinate("turn", 3),
                 hook_id: "continuation-audit".to_string(),
-                layer: crate::hooks_loader::HookLayer::Operator,
+                layer: crate::hooks_loader::HookLayer::Node,
                 result_mode: crate::hooks_loader::HookResultMode::Control,
                 context_contract: ryeos_engine::hooks::HookContextContract {
                     schema: ryeos_engine::hooks::HOOK_CONTEXT_SCHEMA.to_string(),

@@ -86,6 +86,10 @@ def daemon_features(root, stage_map, source):
     body = stage_map.get(source)
     if body is None:
         return None
+    # A daemon taken from a release was built there by the stage this names.
+    released = re.search(r"^ARG RELEASED_DAEMON_STAGE=(\S+)$", body, re.M)
+    if released:
+        return daemon_features(root, stage_map, released.group(1))
     match = re.search(r"ryeos_bundle_set_cargo_features (\S+) ", body)
     if not match:
         return set()

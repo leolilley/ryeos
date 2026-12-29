@@ -1175,6 +1175,8 @@ async fn dispatch_tool_subprocess(
                 item_ref: resolved.item_ref.clone(),
                 step: "join".to_owned(),
                 detail: "the validate-only run failed at step `join`".to_owned(),
+                thread_id: None,
+                cause: None,
             }
         })?
         .map_err(|error| {
@@ -1278,13 +1280,18 @@ async fn dispatch_tool_subprocess(
         request.parent_execution_context.as_ref(),
         handler_context.as_ref(),
     );
-    let thread_id_for_error = request.pre_minted_thread_id.clone();
+    // The id is fixed before anything in the run can fail, so a failure that
+    // happens before the thread row exists still stores its reason under it.
+    let thread_id_for_error = request
+        .pre_minted_thread_id
+        .clone()
+        .unwrap_or_else(ryeos_app::thread_lifecycle::new_thread_id);
     let params = crate::execution::runner::ExecutionParams {
         resolved,
         acting_principal: request.acting_principal.to_string(),
         handler_context,
         parameters: request.params.clone(),
-        pre_minted_thread_id: request.pre_minted_thread_id.clone(),
+        pre_minted_thread_id: Some(thread_id_for_error.clone()),
         initial_facets: request.initial_facets.clone(),
         effective_caps,
         provenance,
@@ -1321,7 +1328,7 @@ async fn dispatch_tool_subprocess(
         .map_err(|error| {
             settle_runner_error(
                 state,
-                thread_id_for_error.as_deref(),
+                Some(thread_id_for_error.as_str()),
                 item_ref_for_error.clone(),
                 error,
             )
@@ -1340,7 +1347,7 @@ async fn dispatch_tool_subprocess(
         .map_err(|error| {
             settle_runner_error(
                 state,
-                thread_id_for_error.as_deref(),
+                Some(thread_id_for_error.as_str()),
                 item_ref_for_error,
                 error,
             )
@@ -1514,7 +1521,8 @@ fn validate_direct_source_closure(
 fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
     use ryeos_app::thread_lifecycle::RealizationMemberRefused;
     use ryeos_engine::error::{
-        EngineError, INTERPRETER_NOT_ADMITTED_CODE, RUNTIME_BINARY_NOT_FOUND_CODE,
+        CommandCaptureStep, EngineError, INTERPRETER_NOT_ADMITTED_CODE,
+        RUNTIME_BINARY_NOT_FOUND_CODE,
     };
     if let Some(refusal) = error
         .chain()
@@ -1554,6 +1562,34 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
                     binding: None,
                 })
             }
+            // An executable the node did not verify, refused before any
+            // process was created, keeps its own code.
+            refusal @ EngineError::ExecutableNotPinned { reason, .. } => {
+                Some(DispatchError::LaunchPolicyForbidden {
+                    code: reason.code().to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                })
+            }
+            // A command with no admitted identity that did not resolve, or
+            // whose file was refused while it was captured. A sealing failure
+            // is the node's own and stays a run failure with its cause code.
+            refusal @ EngineError::CommandNotCaptured { step, .. } => match step {
+                CommandCaptureStep::Resolve => Some(DispatchError::LaunchResourceNotFound {
+                    code: step.code().to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                }),
+                CommandCaptureStep::NotAbsolute
+                | CommandCaptureStep::Read
+                | CommandCaptureStep::NotExecutable
+                | CommandCaptureStep::Changed => Some(DispatchError::LaunchPolicyForbidden {
+                    code: step.code().to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                }),
+                CommandCaptureStep::Seal => None,
+            },
             _ => None,
         })
 }
@@ -1652,12 +1688,72 @@ fn map_runner_error(item_ref: String, error: &anyhow::Error) -> DispatchError {
     // record through `settle_runner_error`, which a caller holding the
     // diagnostics capability reads.
     let step = runner_step(error);
+    let code = runner_cause(error);
     DispatchError::SubprocessRunFailed {
         item_ref,
         step: step.to_owned(),
-        detail: format!(
-            "the run failed at step `{step}`; the reason is in the thread's diagnostics"
-        ),
+        detail: format!("the run failed at step `{step}` (cause `{code}`)"),
+        thread_id: None,
+        cause: Some(code),
+    }
+}
+
+/// A code from a closed set for what failed, read by type from the error
+/// chain, never from its text.
+fn runner_cause(error: &anyhow::Error) -> &'static str {
+    use ryeos_engine::error::EngineError;
+    error
+        .chain()
+        .find_map(|link| {
+            if link
+                .downcast_ref::<ryeos_app::execution_resources::JobMemoryLimitUnavailable>()
+                .is_some()
+                || link
+                    .downcast_ref::<ryeos_app::thread_lifecycle::ProcessContainmentUnavailable>()
+                    .is_some()
+            {
+                return Some("process_scope_unavailable");
+            }
+            match link.downcast_ref::<EngineError>()? {
+                EngineError::SubprocessSpawnFailed { .. } => Some("spawn_failed"),
+                EngineError::IsolationPolicyRefused { .. }
+                | EngineError::IsolationPolicyValueAboveMaximum { .. } => Some("isolation_refused"),
+                EngineError::CommandNotCaptured { step, .. } => Some(step.code()),
+                _ => None,
+            }
+        })
+        .unwrap_or("unclassified")
+}
+
+/// What a caller is told when the failure's reason was stored under a thread:
+/// the sentence that points at diagnostics, and the thread to read. A run
+/// whose reason was not stored points at nothing.
+fn point_at_stored_reason(
+    mapped: DispatchError,
+    thread_id: &str,
+    record: ryeos_app::runtime_db::FailureRecord,
+) -> DispatchError {
+    use ryeos_app::runtime_db::FailureRecord;
+    match (mapped, record) {
+        (
+            DispatchError::SubprocessRunFailed {
+                item_ref,
+                step,
+                cause: code,
+                ..
+            },
+            FailureRecord::Written | FailureRecord::AlreadyHeld,
+        ) => DispatchError::SubprocessRunFailed {
+            item_ref,
+            detail: format!(
+                "the run failed at step `{step}`{}; the reason is in the diagnostics of thread {thread_id}",
+                code.map_or_else(String::new, |code| format!(" (cause `{code}`)")),
+            ),
+            step,
+            thread_id: Some(thread_id.to_owned()),
+            cause: code,
+        },
+        (mapped, _) => mapped,
     }
 }
 
@@ -1678,22 +1774,24 @@ fn settle_runner_error(
     error: anyhow::Error,
 ) -> DispatchError {
     let mapped = map_runner_error(item_ref, &error);
-    if matches!(mapped, DispatchError::SubprocessRunFailed { .. }) {
-        let cause: &(dyn std::error::Error + 'static) = error.as_ref();
-        match thread_id {
-            Some(thread_id) => crate::execution::runner::record_engine_error_diagnostics(
-                state,
-                thread_id,
-                runner_step(&error),
-                cause,
-            ),
-            None => tracing::warn!(
-                error = %format!("{error:#}"),
-                "subprocess run failed before a thread was recorded"
-            ),
-        }
+    if !matches!(mapped, DispatchError::SubprocessRunFailed { .. }) {
+        return mapped;
     }
-    mapped
+    let cause: &(dyn std::error::Error + 'static) = error.as_ref();
+    let Some(thread_id) = thread_id else {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "subprocess run failed before a thread id was fixed"
+        );
+        return mapped;
+    };
+    let record = crate::execution::runner::record_engine_error_diagnostics(
+        state,
+        thread_id,
+        runner_step(&error),
+        cause,
+    );
+    point_at_stored_reason(mapped, thread_id, record)
 }
 
 /// Static control: no production `DispatchRequest`/`DispatchLaunchOptions`
@@ -1841,9 +1939,104 @@ mod runner_error_tests {
         assert_eq!(item_ref, "tool:test/run");
         assert_eq!(
             detail,
-            "the run failed at step `run`; the reason is in the thread's diagnostics"
+            "the run failed at step `run` (cause `unclassified`)"
         );
         assert!(!detail.contains("lillux"), "{detail}");
+    }
+
+    fn mapped_failure() -> DispatchError {
+        map_runner_error("tool:test/run".to_owned(), &anyhow::anyhow!("hidden cause"))
+    }
+
+    #[test]
+    fn a_stored_reason_points_at_its_thread_and_a_missing_one_points_at_nothing() {
+        use ryeos_app::runtime_db::FailureRecord;
+        for record in [FailureRecord::Written, FailureRecord::AlreadyHeld] {
+            let DispatchError::SubprocessRunFailed {
+                detail, thread_id, ..
+            } = point_at_stored_reason(mapped_failure(), "T-1", record)
+            else {
+                panic!("class kept");
+            };
+            assert_eq!(thread_id.as_deref(), Some("T-1"));
+            assert!(detail.contains("the reason is in the diagnostics of thread T-1"));
+        }
+        let DispatchError::SubprocessRunFailed {
+            detail, thread_id, ..
+        } = point_at_stored_reason(mapped_failure(), "T-1", FailureRecord::NothingWritten)
+        else {
+            panic!("class kept");
+        };
+        assert_eq!(thread_id, None);
+        assert!(!detail.contains("diagnostics"), "{detail}");
+    }
+
+    #[test]
+    fn the_cause_code_comes_from_the_error_type_and_never_its_text() {
+        let spawn = anyhow::Error::new(ryeos_engine::error::EngineError::IsolationPolicyRefused {
+            reason: "/srv/secret".to_owned(),
+        })
+        .context("spawn item");
+        assert_eq!(runner_cause(&spawn), "isolation_refused");
+        let scope = anyhow::Error::new(ryeos_app::execution_resources::JobMemoryLimitUnavailable {
+            limit_bytes: 1,
+            reason: "/srv/secret".to_owned(),
+        })
+        .context("spawn item");
+        assert_eq!(runner_cause(&scope), "process_scope_unavailable");
+        assert_eq!(runner_cause(&anyhow::anyhow!("anything")), "unclassified");
+        let seal = anyhow::Error::new(ryeos_engine::error::EngineError::CommandNotCaptured {
+            step: ryeos_engine::error::CommandCaptureStep::Seal,
+            detail: "/srv/secret".to_owned(),
+        })
+        .context("spawn item");
+        assert_eq!(runner_cause(&seal), "command_capture_seal_failed");
+    }
+
+    #[test]
+    fn a_command_that_was_not_captured_keeps_its_step_code() {
+        use ryeos_engine::error::{CommandCaptureStep, EngineError};
+        let not_captured = |step| {
+            anyhow::Error::new(EngineError::CommandNotCaptured {
+                step,
+                detail: "command /opt/tool".to_owned(),
+            })
+            .context("spawn item")
+        };
+        match typed_interpreter_refusal(&not_captured(CommandCaptureStep::Resolve)) {
+            Some(DispatchError::LaunchResourceNotFound { code, .. }) => {
+                assert_eq!(code, "command_capture_resolve_failed");
+            }
+            other => panic!("expected a typed not-found refusal, got {other:?}"),
+        }
+        for (step, expected) in [
+            (CommandCaptureStep::NotAbsolute, "command_path_not_absolute"),
+            (CommandCaptureStep::Read, "command_capture_read_failed"),
+            (
+                CommandCaptureStep::NotExecutable,
+                "command_capture_not_executable",
+            ),
+            (CommandCaptureStep::Changed, "command_capture_changed"),
+        ] {
+            match typed_interpreter_refusal(&not_captured(step)) {
+                Some(DispatchError::LaunchPolicyForbidden { code, .. }) => {
+                    assert_eq!(code, expected);
+                }
+                other => panic!("expected a typed forbidden refusal, got {other:?}"),
+            }
+        }
+        assert!(typed_interpreter_refusal(&not_captured(CommandCaptureStep::Seal)).is_none());
+        let not_pinned = anyhow::Error::new(EngineError::ExecutableNotPinned {
+            reason: ryeos_engine::error::ExecutableNotPinnedReason::NoVerifiedIdentity,
+            detail: "node or bundle executable /opt/tool".to_owned(),
+        })
+        .context("spawn item");
+        match typed_interpreter_refusal(&not_pinned) {
+            Some(DispatchError::LaunchPolicyForbidden { code, .. }) => {
+                assert_eq!(code, "executable_not_pinned_no_verified_identity");
+            }
+            other => panic!("expected a typed forbidden refusal, got {other:?}"),
+        }
     }
 
     #[test]

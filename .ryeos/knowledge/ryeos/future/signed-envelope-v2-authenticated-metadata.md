@@ -24,7 +24,7 @@ This note records the advanced signature-envelope path that came up while diagno
 
 The current fix should keep publish idempotent by preserving existing valid signatures and avoiding unnecessary strip/delete/re-sign cycles. That does not require changing signature semantics. However, the current signature format signs only the body content hash. The timestamp and other signature-line metadata are visible but not themselves authenticated.
 
-If RyeOS later needs stronger audit or tamper-evidence semantics for signature metadata, introduce a new signed-envelope version instead of overloading the current format.
+If ryeos later needs stronger audit or tamper-evidence semantics for signature metadata, introduce a new signed-envelope version instead of overloading the current format.
 
 ## Current behavior
 

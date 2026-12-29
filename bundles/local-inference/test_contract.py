@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Bundle-owned conformance tests for the local-inference fixture."""
+# The qwen3-0.6b routes tested here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
 
 from __future__ import annotations
 

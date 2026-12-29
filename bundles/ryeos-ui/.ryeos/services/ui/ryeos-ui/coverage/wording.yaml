@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:102f73373475b3b6d0d9e49d5b32318e1e1fb2f78de664c9e8aa74543d717c57:ed25519.2z20tOnb4cfBmB0PAedVguKWLaTINBaNbIBRiTTQ29fZbFTMkgi5osMmX6mhfHV/4DSJKsjBKz9ULpc1ZyagDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:4e7389a5ae9db18fc43c31ce1aac3edcc819b7ded196409eaf352e48eda88ff2:ed25519.FNXqha85UshVx2l06UFPgQCX2rv/fNItqLkebAGHgLiB4QPPIH3WKr7aGgEUteqlVaX6BufmNimdjraARl5NDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/coverage/wording"]
 name: ryeos-ui/coverage/wording
@@ -10,6 +10,7 @@ endpoint: ui.ryeos.coverage.wording
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

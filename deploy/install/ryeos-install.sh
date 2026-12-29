@@ -210,6 +210,11 @@ for binary in ryeos ryeosd; do
         || fail "ARCHIVE INVALID" "the node archive has no bin/$binary" "$tampered"
 done
 [[ -d "$work/bundles/$bundles_name/.ryeos" ]] || fail "ARCHIVE INVALID" "the bundles archive has no .ryeos tree" "$tampered"
+# The signed record of the node's `ryeosd` ships in the node archive; a node
+# starts only the `ryeosd` it names, so an archive without one installs nothing.
+record="$work/node/$node_name/share/ryeos/binaries.yaml"
+[[ -f "$record" && ! -L "$record" ]] \
+    || fail "ARCHIVE INVALID" "the node archive has no share/ryeos/binaries.yaml, the signed record of its ryeosd" "$tampered"
 
 install -d -m 0755 "$prefix/bin" "$prefix/share"
 install -m 0755 "$work/node/$node_name/bin/ryeos" "$prefix/bin/ryeos"
@@ -222,11 +227,12 @@ if [[ -e "$share" ]]; then
     rm -rf "$share"
 fi
 mv "$staged" "$share"
+install -m 0644 "$record" "$share/binaries.yaml"
 
 printf 'ryeos-install: installed ryeos %s: %s/bin/ryeos, %s/bin/ryeosd, bundles in %s\n' \
     "$version" "$prefix" "$prefix" "$share"
 printf 'ryeos-install: next, initialise a node:\n'
-printf '  %s/bin/ryeos init --non-interactive --source %s --node-profile standard --host-class local\n' \
+printf '  %s/bin/ryeos init --non-interactive --confirm-plan --source %s --node-profile standard --host-class local\n' \
     "$prefix" "$share"
 
 # On a bare machine the standard profile runs under a host service, and host

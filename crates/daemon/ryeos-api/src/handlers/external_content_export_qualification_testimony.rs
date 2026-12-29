@@ -9,9 +9,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
+use ryeos_app::external_content::qualification_testimony::ContentExportSelection;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::typed_refusal;
-use ryeos_app::operator_external_content::qualification_testimony::ContentExportSelection;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::objects::Attestation;
@@ -124,7 +124,7 @@ impl Request {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
     req.validate()?;
     let request = QualificationTestimonyExportRequest {
         remote: req.remote,

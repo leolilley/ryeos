@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:49Z:3984b8d4802e26a8d6aab2e86398b7dc5feb4106a6c534028120fc83c4345516:ed25519.DEE4qfj9h8nC3R0pi3SHEwTGyRrCDLaAXF6IVhlK3v0SjiNhUwCD0bLzmxH0A7mA6WImqiawWFYWc9K1VafZCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:92f4a1671d8a8f96fc191cbd2deb33aaabae74db7461afb9785497a9365e6cff:ed25519.n8xbwVoy/p35qb2WN4D4vqvLwe8siR6vtOmVwt44bcPWRe1+ZtxhlBbAKxAD6FGRJlPM1xM/MY1vtoy5jDuvAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.pull-worker-result
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/pull-worker-result"]
 schema:
   remote: string?

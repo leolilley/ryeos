@@ -195,6 +195,77 @@ pub mod test_support {
         unsafe { libc::umask(mask as libc::mode_t) as u32 }
     }
 
+    /// True when the close-on-exec flag is set on `descriptor`.
+    pub fn is_close_on_exec(descriptor: &impl std::os::fd::AsRawFd) -> std::io::Result<bool> {
+        // SAFETY: F_GETFD only observes the descriptor `descriptor` keeps open for the call.
+        let flags = unsafe { libc::fcntl(descriptor.as_raw_fd(), libc::F_GETFD) };
+        if flags < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(flags & libc::FD_CLOEXEC != 0)
+        }
+    }
+
+    /// Duplicate `descriptor` onto the lowest free descriptor at or above `minimum`, close-on-exec.
+    /// The caller owns the returned descriptor.
+    pub fn duplicate_close_on_exec_at_or_above(
+        descriptor: std::os::fd::RawFd,
+        minimum: i32,
+    ) -> std::io::Result<std::os::fd::RawFd> {
+        // SAFETY: F_DUPFD_CLOEXEC takes only integers.
+        let duplicate = unsafe { libc::fcntl(descriptor, libc::F_DUPFD_CLOEXEC, minimum) };
+        if duplicate < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(duplicate)
+        }
+    }
+
+    /// A pipe whose two ends are close-on-exec and non-blocking: `(read end, write end)`.
+    pub fn nonblocking_pipe() -> std::io::Result<(std::fs::File, std::fs::File)> {
+        use std::os::fd::FromRawFd as _;
+        let mut descriptors = [-1; 2];
+        // SAFETY: `pipe2` fills the two-element array it is given.
+        if unsafe { libc::pipe2(descriptors.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: both descriptors are fresh and owned by nothing else.
+        Ok(unsafe {
+            (
+                std::fs::File::from_raw_fd(descriptors[0]),
+                std::fs::File::from_raw_fd(descriptors[1]),
+            )
+        })
+    }
+
+    /// Set only the modification time of `path` to `seconds` and `nanoseconds`, leaving the access time as it is.
+    pub fn set_modification_time(
+        path: &Path,
+        seconds: i64,
+        nanoseconds: i64,
+    ) -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt as _;
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes())
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        let times = [
+            libc::timespec {
+                tv_sec: 0,
+                tv_nsec: libc::UTIME_OMIT,
+            },
+            libc::timespec {
+                tv_sec: seconds as libc::time_t,
+                tv_nsec: nanoseconds as _,
+            },
+        ];
+        // SAFETY: a valid NUL-terminated path and a two-element timespec array.
+        if unsafe { libc::utimensat(libc::AT_FDCWD, name.as_ptr(), times.as_ptr(), 0) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
     /// Create a named pipe at `path`.
     pub fn make_fifo(path: &Path) -> std::io::Result<()> {
         use std::os::unix::ffi::OsStrExt as _;

@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-19T16:14:44Z:15d7f00358c56ac428e317cbcdb732dce4e7db4f7e667581a815313114eaeecf:ed25519.dHgKpsAwLb3CXqIeegmdA7EdOHSRclPWT9+ZTYX2AjaRL1rmscgso1vTnwqj6WAIOjZl3wp2ScZO6VGY2BD6DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:2516ae719ecffff280c372060866cb79e4124279ae262941e7f6f970d7dbb69d:ed25519.Ku5Z0bYT68i6PLzfrG7LoEDA0vAHp0OcWM/YbjjMLZl7np61DKT32gxsRiDm+zbRSY3dVI3EPAGUx4ZembTGDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: offline-operations.facts
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.offline-operations/facts"]
 description: "The node's offline-operation precondition facts and ledger head, which a request is signed against, and under `signer` the authority the caller holds on the node: the local operator, or its grant's current digest and origin site, which `sign` names in the request"
 disclosure:

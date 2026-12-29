@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:43Z:619df4da810d3f01caca5793358c31d46acfc351d5850c52eb9b35aff285fde1:ed25519.EO+oTzxzEqMiQgWugIB/AIKMLeiJb5uJ7C5+90xQmRMZIBMPqP2txUZP17NxhL0u6hkeBEp9REEfj4w2EOFECg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:52Z:b3fc4914d138daf60390e449e8a1a0778e1243235df22eb344833205f2bb292e:ed25519.R6XjR2IXE1XJJcLhUShTU2Wr53pMD/1yfVchThnYIuzhk6fm6jLHtFqhXz7bwQpi7bCFzF82a9X/UZ98oe72DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.get
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.credential-profiles/get"]
 schema:
   profile_id: string

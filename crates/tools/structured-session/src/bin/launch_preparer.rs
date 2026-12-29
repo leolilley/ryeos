@@ -387,6 +387,9 @@ fn validate_execution_config(
         "mode",
         "candidate_disposition",
         "workload_client_delegation_caps",
+        // The signed word of each route's act; the session start judges it
+        // against the admitted profile.
+        "route_acts",
         // Carried into the sealed config; the kind's contract judges its
         // shape when the item loads.
         "thread_acts",
@@ -408,6 +411,9 @@ fn validate_execution_config(
             "worker execution config has an unknown or missing field",
         ));
     }
+    ryeos_engine::route_acts::parse_route_acts(&object["route_acts"]).map_err(|error| {
+        wire_error("worker_execution_route_acts_invalid", &format!("{error:#}"))
+    })?;
     if let Some(pinned) = object.get("route_fixed_params") {
         // Shape and bounds only: the preparer sees no profile. Session start
         // judges the named routes and fields against the admitted profile.
@@ -1303,12 +1309,35 @@ mod tests {
             "mode": {"kind":"session"},
             "candidate_disposition":"owner_decision",
             "workload_client_delegation_caps": [],
+            "route_acts": {"session.start": "none", "turn.start": "followup"},
             "thread_acts": {
                 "interrupt": {"mode": "none"},
                 "followup": {"mode": "none"},
                 "decline": {"reason": "none"}
             }
         })
+    }
+
+    #[test]
+    fn route_acts_are_a_required_closed_shape() {
+        let mut missing = valid_config();
+        missing.as_object_mut().unwrap().remove("route_acts");
+        assert_eq!(
+            validate_execution_config(&missing).unwrap_err().code,
+            "worker_execution_config_invalid"
+        );
+        for invalid in [
+            serde_json::json!({}),
+            serde_json::json!({"turn.start": "Follow Up"}),
+            serde_json::json!(["turn.start"]),
+        ] {
+            let mut config = valid_config();
+            config["route_acts"] = invalid;
+            assert_eq!(
+                validate_execution_config(&config).unwrap_err().code,
+                "worker_execution_route_acts_invalid"
+            );
+        }
     }
 
     #[test]

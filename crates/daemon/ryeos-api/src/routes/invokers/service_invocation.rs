@@ -156,11 +156,14 @@ impl CompiledRouteInvocation for CompiledServiceInvocation {
         }
         let required_caps =
             ryeos_app::service_registry::extract_required_caps(&verified.resolved.metadata.extra);
+        // A caller that carries no key reaches a service only through what
+        // its no-key role holds; one whose role does not cover the service is
+        // asked to authenticate before anything runs. The gate judges every
+        // caller, keyed or not, after this.
         if !required_caps.is_empty()
-            && !inv_ctx
-                .principal
-                .as_ref()
-                .is_some_and(|principal| principal.verified)
+            && !inv_ctx.principal.as_ref().is_some_and(|principal| {
+                principal.verified || keyless_holds(&inv_ctx.state, principal, &required_caps)
+            })
         {
             return Err(RouteDispatchError::Unauthorized);
         }
@@ -236,6 +239,38 @@ impl CompiledRouteInvocation for CompiledServiceInvocation {
     }
 }
 
+/// Whether `principal` came from the `none` verifier: a request that
+/// carries no key and no session. Every other unverified principal (a browser
+/// session, a hand-built anonymous one) is not keyless here.
+fn is_keyless(principal: &crate::routes::invocation::RoutePrincipal) -> bool {
+    principal.verifier_key == "none" && principal.minted_session_grant.is_none()
+}
+
+/// Whether a keyless principal reaches every one of `required_caps` at some
+/// owner through the node's no-key role, read live now rather than taken from
+/// the principal, judged by the one check.
+fn keyless_holds(
+    state: &ryeos_app::state::AppState,
+    principal: &crate::routes::invocation::RoutePrincipal,
+    required_caps: &[String],
+) -> bool {
+    if !is_keyless(principal) {
+        return false;
+    }
+    let Ok(grant) = super::none_invocation::no_key_grant_now(state) else {
+        return false;
+    };
+    let names: Vec<&str> = required_caps.iter().map(String::as_str).collect();
+    crate::routes::caller_check::check_caller(
+        &state.authorizer,
+        Some(&grant),
+        &grant.unnarrowed_names(),
+        &ryeos_runtime::authorizer::AuthorizationPolicy::require_all(&names),
+        &ryeos_runtime::grant_check::Target::reachable(),
+    )
+    .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -287,6 +322,26 @@ mod tests {
             context.authenticated_origin_site_id,
             principal.authenticated_origin_site_id
         );
+    }
+
+    #[test]
+    fn only_a_principal_from_the_none_verifier_is_keyless() {
+        let keyless =
+            crate::routes::invocation::RoutePrincipal::anonymous("route:probe".into(), "none");
+        assert!(is_keyless(&keyless));
+        let mut session = keyless.clone();
+        session.verifier_key = "browser_session";
+        session.minted_session_grant = Some(ryeos_app::handler_context::MintedSessionGrant {
+            session_id: "s-1".to_owned(),
+            granted_caps: vec!["ryeos.execute.service.admission/claim".to_owned()],
+        });
+        assert!(!is_keyless(&session));
+        let mut minted = keyless.clone();
+        minted.minted_session_grant = session.minted_session_grant.clone();
+        assert!(!is_keyless(&minted));
+        let other =
+            crate::routes::invocation::RoutePrincipal::anonymous("route:probe".into(), "webhook");
+        assert!(!is_keyless(&other));
     }
 
     #[test]

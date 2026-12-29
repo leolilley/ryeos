@@ -77,7 +77,8 @@ pub fn capture_native_workspace_outputs(
                     bounds.maximum_entries,
                     bounds.maximum_file_bytes,
                     bounds.maximum_total_bytes,
-                )?;
+                )?
+                .bounding_manifest(root.effective_manifest_bytes);
                 let manifest = ryeos_state::external_content::capture_tree(
                     &directory,
                     &[],
@@ -110,6 +111,7 @@ pub fn capture_native_workspace_outputs(
                         max_file_bytes: bounds.maximum_file_bytes,
                         max_total_bytes: bounds.maximum_total_bytes,
                         max_blob_file_bytes: root.effective_blob_file_bytes,
+                        max_manifest_bytes: root.effective_manifest_bytes,
                     },
                 )?;
                 match ryeos_state::external_content::capture_large_tree_optional(

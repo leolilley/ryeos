@@ -5,8 +5,12 @@ pub(crate) const NODE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::n
 
 pub mod accounting_reset;
 pub mod apply_authority;
+pub mod bundle_install;
 pub mod bundle_set_apply;
 pub mod bundle_set_update;
+pub mod bundle_set_update_outcome;
+pub mod bundle_set_update_prepared;
+pub mod bundle_set_update_stage;
 pub mod bundle_staging;
 pub mod capability_report;
 pub mod capability_report_depths;
@@ -18,6 +22,7 @@ pub mod init;
 pub mod init_check;
 pub mod journal_view;
 pub mod key_rotation;
+mod launch_failure_slot;
 pub mod lifecycle_marker;
 pub mod lifecycle_wire;
 pub mod metadata;
@@ -29,6 +34,9 @@ pub mod offline_operation;
 pub mod operator_layout;
 pub mod project_registry;
 pub mod provider_env;
+pub mod ryeosd_record;
+pub mod service_path;
+pub mod shipped_profile_judgement;
 mod signed_chain;
 pub mod signer_grants;
 pub mod start;
@@ -48,6 +56,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub use bundle_set_update::load_current_consumer_publication_policy;
+pub use init::first_holder_top_up::{ScopeAdditions, ShownAddition};
 pub use init::{
     InitAuthority, InitCompletionReport, InitOperatorCeremony, InitOperatorProfile, InitOptions,
     InitPhase, InitProgress, InitReport, OfflineInitCompletionSigner,
@@ -66,8 +75,8 @@ pub use init::{
 };
 pub use init_check::{InitDiagnostics, InitState, require_initialized};
 pub use lifecycle_wire::{
-    LIFECYCLE_FRAME_MAX_BYTES, LIFECYCLE_PROTOCOL_VERSION, LifecycleIdentity, LifecycleResponse,
-    LifecycleWireState, ServiceWindow, StartupPhase, StartupSnapshot,
+    CapacityWaiting, LIFECYCLE_FRAME_MAX_BYTES, LIFECYCLE_PROTOCOL_VERSION, LifecycleIdentity,
+    LifecycleResponse, LifecycleWireState, ServiceWindow, StartupPhase, StartupSnapshot,
 };
 pub use metadata::DaemonMetadata;
 pub use model_setup::{

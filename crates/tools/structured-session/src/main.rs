@@ -9224,7 +9224,7 @@ server.serve_forever()
         // installed by an earlier child-only hook.
         unsafe {
             command.pre_exec(|| {
-                libc::umask(0o000);
+                lillux::tree_entry::test_support::set_process_umask(0o000);
                 Ok(())
             });
         }
@@ -9306,12 +9306,9 @@ server.serve_forever()
 
     #[test]
     fn control_descriptor_is_close_on_exec() {
-        use std::os::fd::AsRawFd as _;
         let (left, _right) = UnixStream::pair().unwrap();
         lillux::protect_descriptor_from_exec(&left).unwrap();
-        // SAFETY: F_GETFD only observes the borrowed descriptor.
-        let flags = unsafe { libc::fcntl(left.as_raw_fd(), libc::F_GETFD) };
-        assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
+        assert!(lillux::tree_entry::test_support::is_close_on_exec(&left).unwrap());
     }
 
     #[test]
@@ -9581,7 +9578,9 @@ server.serve_forever()
         // The reader adopts and closes its own descriptor, so hand it a
         // duplicate and keep the original owner intact.
         let original = sealed.inherited_descriptor().unwrap() as i32;
-        let duplicate = unsafe { libc::fcntl(original, libc::F_DUPFD_CLOEXEC, 3) };
+        let duplicate =
+            lillux::tree_entry::test_support::duplicate_close_on_exec_at_or_above(original, 3)
+                .unwrap();
         assert!(duplicate >= 3);
         // SAFETY: this test is the only user of the slot name.
         unsafe { std::env::set_var(SLOT, duplicate.to_string()) };

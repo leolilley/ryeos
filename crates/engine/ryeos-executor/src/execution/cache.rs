@@ -374,6 +374,23 @@ impl MaterializationCache {
         lillux::PinnedDirectory::open_or_create(&self.cache_root)
     }
 
+    /// The completion marker of a snapshot, read through the pinned cache root and its pinned
+    /// `.complete` directory: a link at either, or at the marker, is refused, and a missing root,
+    /// directory or marker is one "missing" answer.
+    fn read_marker(&self, snapshot_hash: &str) -> Result<CompletionMarker> {
+        let missing = || anyhow::anyhow!("materialization completion marker is missing");
+        let path = self.cache_root.join(".complete").join(snapshot_hash);
+        let root = lillux::PinnedDirectory::open(&self.cache_root)?.ok_or_else(missing)?;
+        let markers = root
+            .open_child_directory(OsStr::new(".complete"))?
+            .ok_or_else(missing)?;
+        let file = markers
+            .open_regular(OsStr::new(snapshot_hash), false)
+            .with_context(|| format!("expected a regular cache file: {}", path.display()))?
+            .ok_or_else(missing)?;
+        read_completion_marker_file(file, &path, snapshot_hash)
+    }
+
     /// Publish a complete snapshot tree without replacing a winning builder.
     /// The cache parent and staging directory are the exact descriptors used
     /// to construct the generation; publication never reopens either path.
@@ -524,10 +541,7 @@ impl MaterializationCache {
 
     fn verify_complete(&self, snapshot_hash: &str) -> Result<()> {
         validate_canonical_hash("materialization snapshot hash", snapshot_hash)?;
-        let expected = read_completion_marker(
-            &self.cache_root.join(".complete").join(snapshot_hash),
-            snapshot_hash,
-        )?;
+        let expected = self.read_marker(snapshot_hash)?;
         let observed = inspect_tree(&self.cache_dir(snapshot_hash), snapshot_hash)?;
         if observed != expected {
             anyhow::bail!(
@@ -548,10 +562,7 @@ impl MaterializationCache {
         snapshot_hash: &str,
     ) -> Result<()> {
         let expected = expected_completion_marker(cas, tree, snapshot_hash)?;
-        let marker = read_completion_marker(
-            &self.cache_root.join(".complete").join(snapshot_hash),
-            snapshot_hash,
-        )?;
+        let marker = self.read_marker(snapshot_hash)?;
         if marker != expected {
             anyhow::bail!(
                 "materialization marker for {snapshot_hash} contradicts the authoritative CAS tree"
@@ -578,10 +589,7 @@ impl MaterializationCache {
         snapshot_hash: &str,
     ) -> Result<()> {
         let expected = expected_completion_marker(cas, tree, snapshot_hash)?;
-        let marker = read_completion_marker(
-            &self.cache_root.join(".complete").join(snapshot_hash),
-            snapshot_hash,
-        )?;
+        let marker = self.read_marker(snapshot_hash)?;
         if marker != expected {
             anyhow::bail!(
                 "materialization marker for {snapshot_hash} contradicts the authoritative CAS tree"
@@ -596,10 +604,7 @@ impl MaterializationCache {
         snapshot_hash: &str,
     ) -> Result<()> {
         let expected = expected_completion_marker_from_files(files, snapshot_hash)?;
-        let marker = read_completion_marker(
-            &self.cache_root.join(".complete").join(snapshot_hash),
-            snapshot_hash,
-        )?;
+        let marker = self.read_marker(snapshot_hash)?;
         if marker != expected {
             anyhow::bail!(
                 "materialization marker for {snapshot_hash} contradicts the authoritative CAS tree"
@@ -1145,12 +1150,6 @@ fn expected_completion_marker_from_files(
     })
 }
 
-fn read_completion_marker(path: &Path, snapshot_hash: &str) -> Result<CompletionMarker> {
-    let file = open_regular_no_follow(path)?
-        .ok_or_else(|| anyhow::anyhow!("materialization completion marker is missing"))?;
-    read_completion_marker_file(file, path, snapshot_hash)
-}
-
 fn read_completion_marker_file(
     file: fs::File,
     path: &Path,
@@ -1215,26 +1214,6 @@ fn read_completion_marker_file(
         );
     }
     Ok(marker)
-}
-
-fn open_regular_no_follow(path: &Path) -> Result<Option<fs::File>> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    match options.open(path) {
-        Ok(file) => {
-            if !file.metadata()?.file_type().is_file() {
-                anyhow::bail!("expected a regular cache file: {}", path.display());
-            }
-            Ok(Some(file))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
 }
 
 fn remove_file_if_present(path: &Path) -> Result<()> {
@@ -1823,6 +1802,93 @@ pub(super) mod tests {
         cache.prune_abandoned_staging().unwrap();
         assert!(fs::symlink_metadata(tree_staging).is_err());
         assert!(fs::symlink_metadata(marker_staging).is_err());
+    }
+
+    #[cfg(unix)]
+    fn marker_cache(root: &Path) -> (MaterializationCache, PathBuf, String) {
+        let cache_root = root.join("cache");
+        fs::create_dir_all(cache_root.join(".complete")).unwrap();
+        (
+            MaterializationCache::new(cache_root.clone()),
+            cache_root,
+            "ab".repeat(32),
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_completion_marker_is_read_through_the_pinned_root() {
+        let root = tempfile::tempdir().unwrap();
+        let (cache, cache_root, hash) = marker_cache(root.path());
+        let marker = expected_completion_marker_from_files(&BTreeMap::new(), &hash).unwrap();
+        let bytes = canonical_completion_marker(&marker).unwrap();
+        write_regular(&cache_root.join(".complete").join(&hash), bytes.as_bytes());
+        assert_eq!(cache.read_marker(&hash).unwrap(), marker);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_marker_directory_or_root_is_one_missing_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let (cache, cache_root, hash) = marker_cache(root.path());
+        let missing = |error: anyhow::Error| error.to_string();
+        assert_eq!(
+            missing(cache.read_marker(&hash).unwrap_err()),
+            "materialization completion marker is missing"
+        );
+        fs::remove_dir(cache_root.join(".complete")).unwrap();
+        assert_eq!(
+            missing(cache.read_marker(&hash).unwrap_err()),
+            "materialization completion marker is missing"
+        );
+        fs::remove_dir(&cache_root).unwrap();
+        assert_eq!(
+            missing(cache.read_marker(&hash).unwrap_err()),
+            "materialization completion marker is missing"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_or_a_directory_where_the_marker_belongs_is_refused() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let (cache, cache_root, hash) = marker_cache(root.path());
+        let marker = expected_completion_marker_from_files(&BTreeMap::new(), &hash).unwrap();
+        let bytes = canonical_completion_marker(&marker).unwrap();
+        let real = root.path().join("real-marker");
+        write_regular(&real, bytes.as_bytes());
+
+        // A link at the marker, even to a valid marker.
+        let at = cache_root.join(".complete").join(&hash);
+        symlink(&real, &at).unwrap();
+        let error = cache.read_marker(&hash).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("expected a regular cache file"),
+            "{error:#}"
+        );
+        fs::remove_file(&at).unwrap();
+
+        // A directory in its place.
+        fs::create_dir(&at).unwrap();
+        let error = cache.read_marker(&hash).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("expected a regular cache file"),
+            "{error:#}"
+        );
+        fs::remove_dir(&at).unwrap();
+
+        // A link at the `.complete` directory, to a directory that holds a valid marker.
+        let elsewhere = root.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        write_regular(&elsewhere.join(&hash), bytes.as_bytes());
+        fs::remove_dir(cache_root.join(".complete")).unwrap();
+        symlink(&elsewhere, cache_root.join(".complete")).unwrap();
+        assert!(cache.read_marker(&hash).is_err());
     }
 
     #[cfg(unix)]

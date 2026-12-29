@@ -175,6 +175,11 @@ pub struct Request {
     /// when the caller is the node itself.
     #[serde(default)]
     pub outbound_principal: Option<OutboundPrincipal>,
+    /// Refuse, before anything is uploaded, when the remote cannot take every
+    /// root of this node's sync table; without it those roots are dropped and
+    /// reported in the result's `left_out`.
+    #[serde(default)]
+    pub strict: bool,
 }
 
 fn default_remote() -> String {
@@ -198,7 +203,8 @@ pub async fn handle(
     // other live project path.
     let canonical_abs =
         ryeos_app::live_project_path::admit_handler_live_path(&state, &context, &req.project)?
-            .canonical;
+            .into_parts()
+            .0;
     let mut project_path_for_ref = config::local_project_identity(&canonical_abs)?.to_owned();
     let abs_project_path = canonical_abs;
 
@@ -244,6 +250,15 @@ pub async fn handle(
     let project_name = config::push_project_name(binding.as_ref(), &abs_project_path)?;
     let remote_owner = binding.as_ref().map(|binding| binding.remote_owner.clone());
 
+    let identity = crate::remote::move_job::checkout_identity(&state, &abs_project_path)?;
+    let job = crate::remote::move_job::begin(
+        &state,
+        crate::remote::move_job::MoveKind::Push,
+        &req.remote,
+        &project_name,
+        identity.as_ref(),
+    )?;
+    let outcome: Result<Value> = async {
     match scope {
         ProjectSyncScope::AiOnly => {
             // Apply remote ignore rules client-side so `.pyc`,
@@ -274,6 +289,7 @@ pub async fn handle(
                 &project_name,
                 &remote_ignore,
                 remote_owner.as_ref(),
+                req.strict,
             )
             .await?;
             Ok(ai_only_push_json(
@@ -323,12 +339,18 @@ pub async fn handle(
                 "tree_entries": result.tree_entries,
                 "blobs_uploaded": result.blobs_uploaded,
                 "blobs_skipped": result.blobs_skipped,
+                "objects_uploaded": result.objects_uploaded,
+                "objects_skipped": result.objects_skipped,
                 // See ai_only branch: push uploads only, it does not deploy.
                 "applied": false,
                 "note": "objects uploaded to the remote CAS and the snapshot recorded, but NOT applied to the live project worktree. `remote push` uploads only — it does not deploy.",
             }))
         }
     }
+    }
+    .await;
+    crate::remote::move_job::finish(&state, &job, &outcome);
+    outcome
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
@@ -360,6 +382,8 @@ fn ai_only_push_json(
         "tree_entries": result.tree_entries,
         "blobs_uploaded": result.blobs_uploaded,
         "blobs_skipped": result.blobs_skipped,
+        "objects_uploaded": result.objects_uploaded,
+        "objects_skipped": result.objects_skipped,
         "left_out": result.left_out_json(),
         // `remote push` uploads CAS objects and records the snapshot; it
         // does NOT apply the snapshot to the live project. Say so, so a
@@ -388,6 +412,8 @@ mod tests {
             tree_entries: 0,
             blobs_uploaded: 0,
             blobs_skipped: 0,
+            objects_uploaded: 0,
+            objects_skipped: 0,
             left_out: vec![LeftOutPath {
                 path: ".ryeos/custom".into(),
                 reason: LeftOutReason::NotInSyncInclude,

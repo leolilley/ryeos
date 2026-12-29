@@ -207,6 +207,7 @@ fn page<'a>(pages: &'a [PageSpec], id: &str) -> Result<&'a PageSpec> {
 }
 
 struct OperatorProfileInput {
+    node_name: Option<String>,
     profile: InitOperatorProfile,
     contribution: Option<Zeroizing<Vec<u8>>>,
 }
@@ -216,6 +217,29 @@ struct OperatorProfileInput {
 struct InteractiveInitCancelled;
 
 async fn collect_operator_profile(ui: &mut FlowUi) -> Result<Option<OperatorProfileInput>> {
+    // Asked first. The text says what the name is and offers none: not the
+    // host's name, not the user's, so nothing private becomes public by
+    // pressing enter.
+    let mut node_name_note =
+        "Public to anyone who can reach this node. A label only: nothing trusts \
+         or routes by it. 1 to 32 lowercase letters, digits or hyphens, starting with a letter. \
+         Leave empty for none."
+            .to_owned();
+    let node_name = loop {
+        match ui
+            .text_field("Node name (optional)", &node_name_note, 32)
+            .await?
+        {
+            Some(value) => match nonempty(value) {
+                Some(name) => match ryeos_node_runtime::node_name::validate_node_name(&name) {
+                    Ok(()) => break Some(name),
+                    Err(error) => node_name_note = format!("{error}. Try again, or leave empty."),
+                },
+                None => break None,
+            },
+            None => return Ok(None),
+        }
+    };
     let display_name = match ui
         .text_field(
             "Operator display name (optional)",
@@ -266,6 +290,7 @@ async fn collect_operator_profile(ui: &mut FlowUi) -> Result<Option<OperatorProf
         return Ok(None);
     }
     Ok(Some(OperatorProfileInput {
+        node_name,
         profile: InitOperatorProfile {
             display_name,
             identity_statement,
@@ -303,6 +328,8 @@ async fn run_core_initialization(
         entropy_contribution: profile.contribution,
         supplied_key: None,
         holders: Vec::new(),
+        node_name: profile.node_name,
+        confirm_first_holder_scope_additions: None,
     };
     let mut task = tokio::task::spawn_blocking(move || {
         ryeos_node::run_init_with_operator_ceremony(&options, ceremony, |progress| {
@@ -954,6 +981,11 @@ impl FlowUi {
         configured_keys: &[String],
         warnings: &[String],
     ) -> Result<Option<usize>> {
+        let today = ryeos_directive_definition::utc_date(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs()),
+        );
         let mut items = providers
             .iter()
             .enumerate()
@@ -980,7 +1012,7 @@ impl FlowUi {
                             } else {
                                 "credential needed"
                             }
-                        ),
+                        ) + &review_suffix(provider, &today),
                     ),
                 )
             })
@@ -1746,6 +1778,16 @@ fn wrap_indented(value: &str, width: usize) -> Vec<String> {
 
 fn terminal_terminated() -> anyhow::Error {
     anyhow!("interactive onboarding terminated by signal")
+}
+
+/// ` · <notice>` when the provider's prices were never reviewed or the review
+/// is older than its record says it stands; nothing for a review that stands.
+#[cfg(feature = "model-provider-setup")]
+fn review_suffix(provider: &ProviderSetupProjection, today: &str) -> String {
+    match provider.review.notice(today) {
+        Ok(Some(notice)) => format!(" · {}", notice.line()),
+        Ok(None) | Err(_) => String::new(),
+    }
 }
 
 #[cfg(test)]

@@ -76,6 +76,7 @@ pub fn plant_numbered_workflow(state: &AppState, operator_fingerprint: &str, n: 
         .with_state_db(|db| {
             db.create_sync_job_with_initial_progress(
                 &NewSyncJob {
+                    project_identity: None,
                     job_id: job_id(&source_work_id),
                     operation_type: OPERATION_TYPE.into(),
                     operation: serde_json::to_value(&operation).unwrap(),

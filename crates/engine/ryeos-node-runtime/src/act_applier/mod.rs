@@ -17,7 +17,9 @@
 //! discards what a crash left between those steps.
 //!
 //! Each act states how it is admitted ([`Admission`]). A stopped-node act is
-//! judged by the one check as a stopped-node read. The node's genesis is
+//! judged by the one check as a stopped-node read. A key's first contact is
+//! admitted by the running node under its signed open role. A live act is
+//! judged by the gate's record of the call, judged again ([`LiveAct`]). The node's genesis is
 //! admitted only on a node whose first run has not completed. A retention
 //! checkpoint ([`Applier::checkpoint`]) judges nothing: maintenance admits
 //! the trim that writes it, and it changes no grant, role or policy.
@@ -34,12 +36,43 @@ use crate::grant_body::PrincipalId;
 use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
 use crate::state_lock::HeldStateLock;
 
+mod act_lock;
+mod enrolment;
+#[cfg(feature = "test-support")]
+mod fixture;
+mod live;
+mod log_repair;
 mod recover;
+mod rotate;
+mod token_claim;
+mod top_up;
 
+pub use enrolment::{EnrolmentAct, EnrolmentFacts, EnrolmentJudge, EnrolmentRefusal, OwnerGrant};
+pub use live::{LiveAct, LiveHolding, LiveHoldings};
+pub use log_repair::LogRepairRefusal;
 pub use recover::RecoverReport;
+pub use rotate::{GrantRotation, ROTATE_KIND};
+pub use token_claim::{
+    MinterFacts, MinterRefusal, TOKEN_INVALID_CODE, TokenClaim, TokenMinterJudge,
+};
+pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};
 
 /// The kind of a node's genesis grant entry.
 pub const GENESIS_GRANT_KIND: &str = "genesis_grant";
+
+/// The kind of a log entry that issues a grant.
+pub const GRANT_ISSUE_KIND: &str = "grant_issue";
+
+/// The kind of a log entry that ends a grant.
+pub const GRANT_WITHDRAW_KIND: &str = "grant_withdraw";
+
+/// The kind of a log entry that renews a grant: its file is replaced by one
+/// with a later expiry.
+pub const GRANT_RENEW_KIND: &str = "grant_renew";
+
+/// The kind of a log entry that ends a grant early, keeping its file as the
+/// record that it ended.
+pub const GRANT_END_KIND: &str = "grant_end";
 
 /// The file a node's first run completes by writing; genesis is admitted
 /// only before it exists.
@@ -60,6 +93,26 @@ pub enum Admission<'a> {
         scope: &'a str,
         local_socket: bool,
     },
+    /// A key's first contact, admitted by the running node itself under the
+    /// role its signed `caller_roles.unknown_key.open` names. The caller has
+    /// judged that role, its capabilities and its bound against the live
+    /// policy and this log; nothing here has a signer to judge.
+    OpenContact,
+    /// An act of an operation the one service gate already judged: the gate
+    /// admitted the caller's grant for the operation's capability before the
+    /// handler ran, so the applier judges nothing more.
+    Gated,
+    /// The caller of a live service, as its handler context recorded the
+    /// call: judged again by the applier ([`LiveAct`]).
+    Live(LiveAct<'a>),
+    /// A key enrolling itself, or renewing its enrolment, under the node's
+    /// policy: judged against the log and what the node holds now
+    /// ([`EnrolmentAct`]).
+    Enrolment(EnrolmentAct<'a>),
+    /// A key claiming a one-time admission token: judged against the token
+    /// file, the log and the token's minter, and the claim's grant is
+    /// written as the act that spends the token ([`TokenClaim`]).
+    Token(TokenClaim<'a>),
 }
 
 /// One path an act changes: where it is under the app root, the change,
@@ -180,13 +233,19 @@ impl Applier<'_> {
     }
 
     fn open_log(&self) -> Result<AuthorityLog> {
-        AuthorityLog::open(
+        let log = AuthorityLog::open(
             self.app_root,
             self.held,
             self.node_key,
             self.first_window(),
             self.now,
-        )
+        )?;
+        // The open verified the whole chain and signed a head at its last
+        // entry: a role read refuses any head behind it from now on.
+        if let Some(head) = log.head() {
+            crate::authority_log::node_roles::raise_head_floor(self.app_root, head.body.seq);
+        }
+        Ok(log)
     }
 
     /// Open the log to write it, after settling what a crash left staged,
@@ -197,15 +256,25 @@ impl Applier<'_> {
         Ok(log)
     }
 
+    /// Finish what a crash left staged, under the held lock, before anything
+    /// reads the files an act changes.
+    pub fn settle(&self) -> Result<()> {
+        let _held = act_lock::take(self.app_root)?;
+        self.open_settled().map(|_| ())
+    }
+
     /// The log's head, verified under the node key and against the stored
     /// chain, read under the held lock after settling what a crash left
     /// staged.
     pub fn head(&self) -> Result<Option<crate::authority_log::SignedHead>> {
+        let _held = act_lock::take(self.app_root)?;
         Ok(self.open_settled()?.head().cloned())
     }
 
     /// The log's entries, read under the held lock.
     pub fn entries(&self) -> Result<Vec<Entry>> {
+        // Opening the log can settle a crash's leftovers, a write.
+        let _held = act_lock::take(self.app_root)?;
         Ok(self.open_log()?.entries().to_vec())
     }
 
@@ -223,15 +292,28 @@ impl Applier<'_> {
         admission: Admission<'_>,
         acts: Vec<Act>,
     ) -> Result<Vec<Envelope>, ActRefusal> {
-        self.judge(&admission)?;
+        // The act is judged and written under one lock, so what it was
+        // judged on is what holds when it is written.
+        let _held = act_lock::take(self.app_root).map_err(ActRefusal::Failed)?;
+        let mut acts = acts;
+        self.judge(&admission, &mut acts)?;
         let mut log = self.open_settled()?;
         acts.into_iter()
             .map(|act| self.write(&mut log, act).map_err(ActRefusal::Failed))
             .collect()
     }
 
-    fn judge(&self, admission: &Admission<'_>) -> Result<(), ActRefusal> {
+    fn judge(&self, admission: &Admission<'_>, acts: &mut [Act]) -> Result<(), ActRefusal> {
         match admission {
+            // The one service gate judged the caller's grant before the handler ran.
+            Admission::Gated => Ok(()),
+            Admission::Live(live) => live::judge(live, acts),
+            Admission::Enrolment(enrolment) => {
+                enrolment::judge(enrolment, &self.open_log()?, self.now, acts)
+            }
+            Admission::Token(claim) => {
+                token_claim::judge(claim, self.app_root, &self.open_log()?, self.now, acts)
+            }
             Admission::Offline {
                 authorized_keys_dir,
                 node,
@@ -259,6 +341,8 @@ impl Applier<'_> {
                     ActRefusal::Failed(anyhow!("the signer cannot be judged now: {detail}"))
                 }
             }),
+            // The caller judged the open role against the live policy and the log.
+            Admission::OpenContact => Ok(()),
         }
     }
 
@@ -352,10 +436,15 @@ impl Applier<'_> {
                         if let Change::Tree(tree) = change {
                             change_json["tree"] =
                                 Value::String(tree.to_string_lossy().into_owned());
+                            // Each file the directory holds once published,
+                            // so a head can state a directory file by file.
+                            let members = tree_members(&self.app_root.join(tree))?
+                                .context("the built directory exists")?;
+                            change_json["members"] = serde_json::to_value(members)?;
                         }
-                        change_json
+                        Ok(change_json)
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>>>()?,
             ),
         );
         refuse_role_directory_trees(&planned)?;
@@ -425,10 +514,12 @@ impl Applier<'_> {
     }
 
     /// The node's genesis entries, `bodies` in order. Admitted only before
-    /// the node's first run completes, into an empty log or the start of
-    /// these same entries that a crashed first run left; it appends what
-    /// is missing.
+    /// the node's first run completes, into an empty log, the start of these
+    /// same entries that a crashed first run left, or all of them followed by
+    /// the acts the same run applied after them (a bundle's admission); it
+    /// appends what is missing and nothing when none is.
     pub fn genesis(&self, bodies: Vec<Body>) -> Result<(), ActRefusal> {
+        let _held = act_lock::take(self.app_root).map_err(ActRefusal::Failed)?;
         if init_completion_path(self.app_root).exists() {
             return Err(ActRefusal::Genesis(
                 "this node's first run has completed; genesis is written once".to_owned(),
@@ -436,15 +527,12 @@ impl Applier<'_> {
         }
         let mut log = self.open_settled()?;
         let held = log.entries().len();
-        let is_prefix = held <= bodies.len()
-            && log.entries().iter().zip(&bodies).all(|(entry, want)| {
-                entry.envelope.kind == GENESIS_GRANT_KIND
-                    && entry.body.as_ref().is_some_and(|body| {
-                        body.subject == want.subject
-                            && body.act == want.act
-                            && body.after == want.after
-                    })
-            });
+        let is_prefix = log.entries().iter().zip(&bodies).all(|(entry, want)| {
+            entry.envelope.kind == GENESIS_GRANT_KIND
+                && entry.body.as_ref().is_some_and(|body| {
+                    body.subject == want.subject && body.act == want.act && body.after == want.after
+                })
+        });
         if !is_prefix {
             return Err(ActRefusal::Genesis(format!(
                 "authority_log_genesis_mismatch: the authority log holds {held} entries that \
@@ -473,12 +561,14 @@ impl Applier<'_> {
             "authority_log_retention_unknown: trimming the authority log waits for a node \
              policy generation that loads",
         )?;
+        let _held = act_lock::take(self.app_root)?;
         let mut log = self.open_settled()?;
         log.trim(self.held, self.node_key, node, *retention, self.now)
     }
 
     /// Finish or discard what a crash left between an act's steps.
     pub fn recover(&self) -> Result<RecoverReport> {
+        let _held = act_lock::take(self.app_root)?;
         let log = self.open_log()?;
         recover::recover(self.app_root, &log)
     }
@@ -533,12 +623,27 @@ fn relative_target(target: &Path) -> Result<PathBuf> {
 /// file is refused (`authority_act_tree_not_flat`) rather than named
 /// without its content.
 pub fn tree_digest(path: &Path) -> Result<Option<String>> {
+    Ok(tree_members(path)?.map(|members| {
+        let mut lines: Vec<String> = members
+            .iter()
+            .map(|(name, digest)| format!("file:{name}:{digest}"))
+            .collect();
+        // The order of the whole lines, which is not always the names' order.
+        lines.sort();
+        lillux::cas::sha256_hex(lines.join("\n").as_bytes())
+    }))
+}
+
+/// Each file of a flat directory by name, with the digest of its bytes;
+/// none when it does not exist. An entry that is not a regular file is
+/// refused as [`tree_digest`] refuses it.
+pub fn tree_members(path: &Path) -> Result<Option<std::collections::BTreeMap<String, String>>> {
     let read = match std::fs::read_dir(path) {
         Ok(read) => read,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
     };
-    let mut lines = Vec::new();
+    let mut members = std::collections::BTreeMap::new();
     for item in read {
         let item = item?;
         let name = item.file_name().to_string_lossy().into_owned();
@@ -549,10 +654,9 @@ pub fn tree_digest(path: &Path) -> Result<Option<String>> {
             );
         }
         let digest = file_digest(&item.path())?.unwrap_or_default();
-        lines.push(format!("file:{name}:{digest}"));
+        members.insert(name, digest);
     }
-    lines.sort();
-    Ok(Some(lillux::cas::sha256_hex(lines.join("\n").as_bytes())))
+    Ok(Some(members))
 }
 
 /// The digest of a file's bytes, or none when it does not exist.

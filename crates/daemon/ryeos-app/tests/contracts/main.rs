@@ -7,3 +7,4 @@
 
 mod bundle_release_feature_admission;
 mod external_content_profile_limits;
+mod run_context_narrowing;

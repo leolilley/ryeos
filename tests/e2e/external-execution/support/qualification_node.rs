@@ -127,6 +127,7 @@ pub(super) fn large_capture_policy(
             max_file_bytes: 512 * 1024 * 1024,
             max_total_bytes: 1024 * 1024 * 1024,
             max_blob_file_bytes: 32 * 1024 * 1024,
+            max_manifest_bytes: ryeos_state::MAX_CAPTURE_MANIFEST_BYTES,
         },
     )
     .unwrap()
@@ -459,7 +460,7 @@ fn install_bundle_engine(
             Arc::new(import_policy),
             Arc::new(
                 ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
-                    schema: 1,
+                    schema: 2,
                     max_roots: 256,
                     max_objects: 32_768,
                     max_blobs: 32_768,
@@ -469,6 +470,7 @@ fn install_bundle_engine(
                     max_total_blob_bytes: 640 * 1024 * 1024,
                     max_response_bytes: 1024 * 1024 * 1024,
                     max_links_per_object: 100_000,
+                    restore_history_walk_limit: 10_000,
                     local_verification: None,
                 },
             ),

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T17:19:25Z:4a8e419e09bafa1e17e83b7b4584ccbf910157733aa9db38d63e9c0da318d001:ed25519.ViBJ+o9I3MTlFECZm56ZPIpuAfiAyKeAcoB6B8jT4YcMl2b4JJNRGvwEf1IZc9oKE6OSuNfXzjtgdAFVsjRYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:54Z:17a2bcf644dfe7d84647375488448ae41dce69f5af7d80b481eeb0727201a661:ed25519.OY1QHebkQBgb2q6/Ub1eIa32XWdislAt++ilo/ep4qQBzY0x5WDVjxy86kAdon/KK3zLlXR+8dOlIE1f4W6XDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.runtime-snapshot-qualification-termination
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: operation_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/runtime-snapshot-qualification-termination"]
 schema:
   operation_id: string

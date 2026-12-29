@@ -73,6 +73,10 @@ name = "ryeos-synthetic-native-mechanism-probe"
 path = "src/bin/native_mechanism_probe.rs"
 
 [[bin]]
+name = "ryeos-synthetic-local-route-worker"
+path = "src/bin/local_route_worker.rs"
+
+[[bin]]
 name = "ryeos-synthetic-routed-guest"
 path = "src/bin/routed_guest.rs"
 

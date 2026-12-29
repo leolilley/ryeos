@@ -183,7 +183,7 @@ impl GraphDefinition {
             (HookLayer::Builtin, &hook_sources.builtin),
             (HookLayer::Infrastructure, &hook_sources.infrastructure),
             (HookLayer::Context, &hook_sources.context),
-            (HookLayer::Operator, &hook_sources.operator),
+            (HookLayer::Node, &hook_sources.node),
             (HookLayer::Project, &hook_sources.project),
         ];
         let sources = configured_layers
@@ -192,10 +192,10 @@ impl GraphDefinition {
             .map(|(layer, _)| {
                 // Each configured layer demands the source authority that
                 // actually owns it: bundle content for the bundle-shipped
-                // layers, the node for operator policy, the project for
+                // layers, the node for its own policy, the project for
                 // project policy.
                 let (source_space, trust_class) = match layer {
-                    HookLayer::Operator => (
+                    HookLayer::Node => (
                         ryeos_engine::contracts::ItemSpace::Node,
                         TrustClass::TrustedNode,
                     ),
@@ -233,7 +233,7 @@ impl GraphDefinition {
             builtin: layer(hook_sources.builtin),
             infrastructure: layer(hook_sources.infrastructure),
             context: layer(hook_sources.context),
-            operator: layer(hook_sources.operator),
+            node: layer(hook_sources.node),
             project: layer(hook_sources.project),
             sources,
         };
@@ -523,7 +523,7 @@ mod tests {
             builtin: empty.clone(),
             infrastructure: empty.clone(),
             context: empty.clone(),
-            operator: empty.clone(),
+            node: empty.clone(),
             project: empty,
             sources: Vec::new(),
         }

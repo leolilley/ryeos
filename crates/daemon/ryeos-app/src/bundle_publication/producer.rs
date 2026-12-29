@@ -2052,10 +2052,7 @@ impl PersistentBundleReleaseAdapter {
         };
         if let Some(namespace) = namespace {
             let catalog = self.policy.require_catalog(namespace)?;
-            anyhow::ensure!(
-                !catalog.frozen,
-                "bundle publication catalog is frozen by node policy"
-            );
+            catalog.ensure_not_frozen()?;
         }
         Ok(())
     }

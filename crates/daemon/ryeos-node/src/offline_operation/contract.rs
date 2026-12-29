@@ -94,6 +94,9 @@ impl CanonicalInstant {
     }
 }
 
+/// The refusal code of a request that names no grant digest.
+pub const GRANT_MISSING: &str = "offline_request_grant_missing";
+
 /// The body of a request: everything the signer commits to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,12 +105,12 @@ pub struct RequestBody {
     /// The node this request is for.
     pub node_fingerprint: String,
     pub signer_fingerprint: String,
-    /// Digest of the signer's grant file as it stood at signing time. Present
-    /// for a remote operator, who signs under that grant; absent for a signer
-    /// on the node's own machine, whose grant is judged as it stands.
+    /// Digest of the signer's grant file as it stood at signing time. Every
+    /// request names it; the field is optional on the wire only so a request
+    /// signed without one is refused with `offline_request_grant_missing`.
     pub signer_grant_digest: Option<String>,
-    /// The origin site the signer's grant is bound to. Present exactly when
-    /// the grant digest is.
+    /// The origin site the signer's grant is bound to. Present only for a
+    /// request signed for delivery from outside the node's own machine.
     pub signer_origin_site_id: Option<String>,
     pub operation: String,
     pub arguments: Value,
@@ -134,14 +137,17 @@ impl RequestBody {
             is_digest(&self.node_fingerprint) && is_digest(&self.signer_fingerprint),
             "request fingerprints are not SHA-256 digests"
         );
-        match (&self.signer_grant_digest, &self.signer_origin_site_id) {
-            (Some(digest), Some(site)) => {
-                ensure!(is_digest(digest), "signer grant digest is not a digest");
-                ryeos_node_runtime::identity::validate_canonical_site_id(site)
-                    .context("signer origin site id is not canonical")?;
-            }
-            (None, None) => {}
-            _ => bail!("signer grant digest and origin site are given together or not at all"),
+        let Some(digest) = &self.signer_grant_digest else {
+            bail!(
+                "{GRANT_MISSING}: the request names no grant digest; every request names the \
+                 grant its signer holds on the node. Read the signer's grant with `ryeos node \
+                 offline-operation facts --json` and sign the request again with this build"
+            );
+        };
+        ensure!(is_digest(digest), "signer grant digest is not a digest");
+        if let Some(site) = &self.signer_origin_site_id {
+            ryeos_node_runtime::identity::validate_canonical_site_id(site)
+                .context("signer origin site id is not canonical")?;
         }
         ensure!(
             self.arguments.is_object(),
@@ -277,6 +283,13 @@ pub struct ReceiptBody {
     /// Digest of every grant an authorization reset discarded, recorded
     /// before the grants were replaced. Empty for every other operation.
     pub discarded_grant_digests: Vec<String>,
+    /// The signer's public key as the grant held it when the request was
+    /// applied, tagged `<algorithm>:<base64>`. Set by operations whose
+    /// applied effect later stands for the signer's consent, so a reader can
+    /// verify the request itself without the signer's grant. Absent on every
+    /// other receipt, which keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_public_key: Option<String>,
     pub recorded_at: String,
 }
 
@@ -371,6 +384,9 @@ pub enum RefusalReason {
     /// The grant of a signer whose class may not sign offline operations.
     SignerClassNotPermitted,
     BadSignature,
+    /// The request names no grant digest.
+    #[serde(rename = "offline_request_grant_missing")]
+    GrantMissing,
     /// The grant on disk is not the one the request was signed under.
     GrantChanged,
     /// The grant names another origin site than the request.
@@ -397,6 +413,9 @@ pub enum RefusalReason {
     InputOversized,
     ExpectedResultMismatch,
     HandlerFailed,
+    /// A receipt-first handler refused the request before any receipt was
+    /// written, with a typed code of its own in the detail.
+    HandlerRefused,
     /// The handler failed, or the node died inside it, three startups running.
     Stuck,
     /// The inbox of a running node holds as many requests as it may.
@@ -414,6 +433,7 @@ impl RefusalReason {
             Self::UnknownSigner => "unknown_signer",
             Self::SignerClassNotPermitted => "signer_class_not_permitted",
             Self::BadSignature => "bad_signature",
+            Self::GrantMissing => GRANT_MISSING,
             Self::GrantChanged => "grant_changed",
             Self::OriginMismatch => "origin_mismatch",
             Self::UnknownOperation => "unknown_operation",
@@ -433,6 +453,7 @@ impl RefusalReason {
             Self::InputOversized => "input_oversized",
             Self::ExpectedResultMismatch => "expected_result_mismatch",
             Self::HandlerFailed => "handler_failed",
+            Self::HandlerRefused => "handler_refused",
             Self::Stuck => "stuck",
             Self::InboxFull => "inbox_full",
             Self::OfflineLimitsUnconfigured => "offline_limits_unconfigured",
@@ -452,6 +473,18 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    /// The refusal of a document that did not parse as a request: one that
+    /// names no grant digest has its own reason, any other is malformed.
+    pub fn unparsed(error: &anyhow::Error) -> Self {
+        let detail = format!("{error:#}");
+        let reason = if detail.starts_with(GRANT_MISSING) {
+            RefusalReason::GrantMissing
+        } else {
+            RefusalReason::Malformed
+        };
+        Self::new(reason, detail)
+    }
+
     pub fn new(reason: RefusalReason, detail: impl Into<String>) -> Self {
         Self {
             reason,
@@ -553,7 +586,7 @@ mod tests {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: "a".repeat(64),
             signer_fingerprint: "b".repeat(64),
-            signer_grant_digest: None,
+            signer_grant_digest: Some("c".repeat(64)),
             signer_origin_site_id: None,
             operation: "node.allow-restart".to_owned(),
             arguments: serde_json::json!({}),
@@ -584,12 +617,28 @@ mod tests {
     }
 
     #[test]
-    fn grant_digest_and_origin_come_together() {
-        let mut half = body();
-        half.signer_grant_digest = Some("c".repeat(64));
-        assert!(half.validate_shape().is_err());
-        half.signer_origin_site_id = Some("site:origin".to_owned());
-        half.validate_shape().unwrap();
+    fn every_request_names_its_grant_and_the_origin_site_is_optional() {
+        // A grant digest and no site: a request signed on the node's own
+        // machine.
+        body().validate_shape().unwrap();
+        // The same with the site the grant is bound to.
+        let mut remote = body();
+        remote.signer_origin_site_id = Some("site:origin".to_owned());
+        remote.validate_shape().unwrap();
+        // No grant digest is refused with its code and cure, with or without
+        // a site.
+        for site in [None, Some("site:origin".to_owned())] {
+            let mut missing = body();
+            missing.signer_grant_digest = None;
+            missing.signer_origin_site_id = site;
+            let error = missing.validate_shape().unwrap_err().to_string();
+            assert!(error.starts_with(GRANT_MISSING), "{error}");
+            assert!(error.contains("sign the request again"), "{error}");
+        }
+        // A digest that is not a digest is refused.
+        let mut bad = body();
+        bad.signer_grant_digest = Some("not-a-digest".to_owned());
+        assert!(bad.validate_shape().is_err());
     }
 
     #[test]

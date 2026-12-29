@@ -1415,6 +1415,18 @@ struct PreflightCommandHelp {
     #[serde(default)]
     #[serde(rename = "examples")]
     _examples: Vec<String>,
+    #[serde(default)]
+    #[serde(rename = "options")]
+    _options: Vec<PreflightCommandHelpOption>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreflightCommandHelpOption {
+    #[serde(rename = "flag")]
+    _flag: String,
+    #[serde(rename = "summary")]
+    _summary: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1505,14 +1517,37 @@ enum PreflightFlagKeyNormalization {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PreflightCommandResolve {
+    Node,
+    Package,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PreflightNodeAvailability {
+    Node,
+    Any,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum PreflightCommandDispatch {
     Group,
     LocalHandler {
         handler: String,
         #[serde(default)]
-        #[serde(rename = "bootstrap")]
-        _bootstrap: bool,
+        #[serde(rename = "resolve")]
+        _resolve: Option<PreflightCommandResolve>,
+        #[serde(default)]
+        #[serde(rename = "availability")]
+        _availability: Option<PreflightNodeAvailability>,
+        #[serde(default)]
+        #[serde(rename = "settings")]
+        _settings: Option<serde_json::Value>,
+        #[serde(default)]
+        #[serde(rename = "no_node_tokens")]
+        _no_node_tokens: Vec<Vec<String>>,
     },
     DirectExecuteItemRef {
         item_ref_arg: String,
@@ -2484,6 +2519,27 @@ description: "fixed parser handler for preflight tests"
         assert!(report.is_clean());
     }
 
+    #[test]
+    fn preflight_refuses_a_bundle_with_no_kinds_that_carries_node_roles() {
+        let layout = BundleLayout::new("kindless-roles");
+        layout.write_signed_manifest(
+            "name: kindless-roles\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+        );
+        let roles = layout.ai_dir.join("node/roles");
+        fs::create_dir_all(&roles).unwrap();
+        fs::write(roles.join("front.yaml"), "name: front\n").unwrap();
+
+        let error = preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .expect_err("a bundle that declares no kinds cannot carry node roles");
+        let text = error.to_string();
+        assert!(text.contains("undeclared item namespace `node`"), "{text}");
+    }
+
     fn retired_publisher_layout(name: &str) -> (BundleLayout, String) {
         let layout = BundleLayout::new(name);
         layout.write_signed_manifest(&format!(
@@ -2757,9 +2813,10 @@ description: "fixed parser handler for preflight tests"
     }
 
     #[test]
-    fn validate_route_accepts_a_route_signed_public() {
-        // A public route is checked against the node's public_routes policy at
-        // install admission; generic preflight must read the field, not refuse it.
+    fn validate_route_refuses_the_retired_public_marker() {
+        // Every keyless route is held to the node's public_routes limits, so
+        // the `public: true` marker that once chose which were is gone: a
+        // route that still carries it is refused as an unknown field.
         let public_route = serde_json::json!({
             "id": "public/front",
             "path": "/",
@@ -2774,7 +2831,7 @@ description: "fixed parser handler for preflight tests"
             },
             "public": true
         });
-        validate_node_route_record(&public_route).expect("a public route passes preflight");
+        assert!(validate_node_route_record(&public_route).is_err());
     }
 
     #[test]
@@ -2992,7 +3049,7 @@ dispatch:
         let layout = BundleLayout::new("test-bundle");
         layout.sign_and_write(
             "node/roles/full.yaml",
-            "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n",
+            "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
         );
         let failures = collect_node_config_failures(
             &layout.ai_dir,
@@ -3326,6 +3383,54 @@ optional: {}
             Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
         )
         .expect("an item that declares its acts loads");
+    }
+
+    /// Admit the shipped codex item with its `decline` block replaced.
+    fn admit_with_decline(decline: serde_json::Value) -> Result<(), String> {
+        let (contract, mut item) = worker_execution_contract_and_item();
+        item["config"]["thread_acts"]["decline"] = decline;
+        let layout = BundleLayout::new("test-bundle");
+        add_real_preflight_fixture(&layout, IDENTITY_COMPOSER, &contract, item);
+        preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_decline_that_takes_a_reason_must_state_its_limit() {
+        for reason in ["next_prompt", "in_reply"] {
+            let err = admit_with_decline(serde_json::json!({"reason": reason}))
+                .expect_err("an item that takes a reason and states no limit is refused");
+            assert!(err.contains("missing_required_field"), "{reason}: {err}");
+            assert!(err.contains("max_chars"), "{reason}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_decline_that_takes_no_reason_may_not_carry_a_limit() {
+        let err = admit_with_decline(serde_json::json!({"reason": "none", "max_chars": 100}))
+            .expect_err("a limit on an item that takes no reason is refused");
+        assert!(err.contains("forbidden_field"), "{err}");
+        assert!(err.contains("max_chars"), "{err}");
+        admit_with_decline(serde_json::json!({"reason": "none"}))
+            .expect("an item that takes no reason and states no limit loads");
+    }
+
+    #[test]
+    fn a_decline_limit_is_admitted_from_one_character_up_and_refused_below() {
+        admit_with_decline(serde_json::json!({"reason": "next_prompt", "max_chars": 200}))
+            .expect("a stated limit loads");
+        for bad in [0, -1] {
+            let err =
+                admit_with_decline(serde_json::json!({"reason": "next_prompt", "max_chars": bad}))
+                    .expect_err("a limit outside its range is refused");
+            assert!(err.contains("out_of_range"), "{bad}: {err}");
+        }
     }
 
     #[test]

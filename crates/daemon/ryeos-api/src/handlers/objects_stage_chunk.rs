@@ -183,7 +183,14 @@ fn stage_chunk_blocking(
     let recovery = authority.require_recovery()?;
     // Ownership is the authenticated operator: a stage minted for another
     // principal is refused by the reopen itself.
-    let mut stage = recovery.open_durable_cas_upload_admitted(&guard, &req.staging_id, owner)?;
+    // A stage is held under the creating key as the creating call spelled it,
+    // with or without the `fp:` prefix; either names the caller's own key.
+    let bare = owner.strip_prefix("fp:").unwrap_or(owner);
+    let holder = match recovery.durable_cas_upload_owner(&req.staging_id)? {
+        Some(recorded) if recorded == bare => bare,
+        _ => owner,
+    };
+    let mut stage = recovery.open_durable_cas_upload_admitted(&guard, &req.staging_id, holder)?;
     if let Some(target) = stage.admitted_target_hash() {
         return Err(anyhow::Error::new(
             ryeos_app::handler_error::HandlerError::Conflict(format!(
