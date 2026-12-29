@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T03:08:20Z:0c86e233aa6dc9d8492aef8870015c336506bb08cc4b744921964bbf8fa6a10b:ed25519.mfx74laZTVlnT9Mh8DfLD1BkSqDG7VjsioPKSM2pil5AwYVhjkaW8K9FJFaPhqPagLrZPtglUudV2V4PMO1dBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T17:34:43Z:00c97d9b062ca56c445fbd94b63eac4a452234addb58a298cf6fdd84c61a377a:ed25519.ShgPeBLxZHkLdZg4oWfy9Sap1JakoKMgKBN9GmQW1FEZRo3euWeeARXpgp7WsAkhMZRwSJgWV/ZF4Kp2I+79Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-source
@@ -369,7 +369,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 12
+      version: 13
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -397,6 +397,9 @@ policies:
           backend: null
           proc_filesystem: empty
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: refuse
         local:
           # A host the operator runs where the daemon is spawned directly,
           # without an administrator-owned host association. Jobs run in the
@@ -416,6 +419,9 @@ policies:
             implementation: linux-lillux
           proc_filesystem: pid_namespace
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: record_and_run
         local_unconfined:
           # The explicit opt-out from the sandbox: a host the operator runs
           # where jobs execute as the daemon user with no isolation backend.
@@ -433,6 +439,9 @@ policies:
           backend: null
           proc_filesystem: empty
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: record_and_run
       # Inits trusted to exit when their only child exits. When the node's
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves

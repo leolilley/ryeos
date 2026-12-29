@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:59Z:c0e4ebafe3a94f1f543a5458d17425a3bc395f45cc2ec74fe59ed87a05ece741:ed25519.KoRBN1b9G9ORcYVuET4DaTzsKTTTCTiGkNN/hQKR0fS2FwLaviioWTaVq7fWAMYL2xcMNVQpKmQ5FPfZIR7/Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T17:03:11Z:ae4ccb74d108a2af8b5895c3528a2276ccafaec9d7bff2a6efc19d5242e58a0c:ed25519.xEQ9fyzp6GiKMh9C9V2o+UHFge3brOQ0XSLWuItossVlCnecdkH7SA/iemZP/QRJEK8ogmPmlVcIh0WW/vF9CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, isolation, security, host-access, node-policy, operator]
@@ -187,7 +187,7 @@ Every refusal is a launch-policy error (HTTP 403) with a stable code:
 
 ## Existing nodes
 
-The `host_access` section, the lane field and isolation policy version 12 are
+The `host_access` section, the lane field and isolation policy version 13 are
 a policy schema cut. With the node stopped:
 
 ```bash

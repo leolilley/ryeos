@@ -970,7 +970,18 @@ pub struct AdmittedPersistentSessionCapsule {
     pub process_environment: BTreeMap<String, SessionProcessEnvironmentValue>,
     pub runtime_ref: String,
     pub executor_ref: String,
+    /// The workload profile the launched worker item declared, sealed at
+    /// admission so a handoff reads the item the session was launched with
+    /// and never a later installed one. Present for every worker item (the
+    /// worker kind requires the key); null only when the launched item is not
+    /// a worker.
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub workload_profile_id: Option<String>,
 }
+
+/// The kind name of the item a worker session is launched from.
+const WORKER_ITEM_KIND: &str = "worker";
+const MAX_WORKLOAD_PROFILE_ID_BYTES: usize = 256;
 
 fn restore_persistent_product_selections(
     exact_program: &Value,
@@ -1053,6 +1064,21 @@ impl AdmittedPersistentSessionCapsule {
             anyhow::bail!("persistent-session retained program exceeds its byte bound");
         }
         self.authority().validate()?;
+        let launched_a_worker = self
+            .exact_program
+            .pointer("/resolution_output/item_kind")
+            .and_then(Value::as_str)
+            == Some(WORKER_ITEM_KIND);
+        match &self.workload_profile_id {
+            Some(id) => anyhow::ensure!(
+                !id.is_empty() && id.len() <= MAX_WORKLOAD_PROFILE_ID_BYTES,
+                "persistent_session_workload_profile_invalid: the sealed workload profile id is empty or unbounded"
+            ),
+            None => anyhow::ensure!(
+                !launched_a_worker,
+                "persistent_session_workload_profile_missing: a worker session's capsule carries no workload profile id"
+            ),
+        }
         if let Some(proof) = &self.retained_external_runtime_qualification {
             if self.external_candidate.is_none() {
                 anyhow::bail!("external runtime proof has no external candidate");

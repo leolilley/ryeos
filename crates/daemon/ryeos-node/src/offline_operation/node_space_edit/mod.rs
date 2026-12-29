@@ -234,15 +234,22 @@ pub(crate) fn settle_edits(
             kind: ROLE_CHANGE_KIND.to_owned(),
             actor,
             subject: None,
-            act: serde_json::json!({
-                "role": edit.role,
-                "edit": {
-                    "signer": edit.line.fingerprint,
-                    "signed_at": edit.line.time,
-                    "head": edit.line.head,
-                    "content": edit.line.content,
-                },
-            }),
+            act: {
+                let mut act = serde_json::json!({
+                    "role": edit.role,
+                    "edit": {
+                        "signer": edit.line.fingerprint,
+                        "signed_at": edit.line.time,
+                        "head": edit.line.head,
+                        "content": edit.line.content,
+                    },
+                });
+                if edit.line.seal {
+                    act[ryeos_node_runtime::act_applier::SEAL_FIELD] =
+                        serde_json::Value::Bool(true);
+                }
+                act
+            },
             writes: vec![FileWrite::put(
                 edit.relative.clone(),
                 signed.into_bytes(),
@@ -291,12 +298,15 @@ pub struct SignedEdit {
 /// node at `app_root`, against the head its authority log stands at. A
 /// signature line already on the file (the node's, or an earlier edit's) is
 /// replaced; the rest of the file is what is signed. The node judges the
-/// edit at its next start.
+/// edit at its next start. With `seal`, the line asks to seal the node: the
+/// edit is taken though it leaves no live grant able to change roles, where
+/// the node's `authority_change` policy allows that.
 pub fn sign_edit_file(
     app_root: &Path,
     file: &Path,
     key: &lillux::crypto::Ed25519SigningKey,
     signed_at: &str,
+    seal: bool,
 ) -> Result<SignedEdit> {
     let roles = std::fs::canonicalize(app_root.join(NODE_ROLES_DIR)).with_context(|| {
         format!(
@@ -348,9 +358,12 @@ pub fn sign_edit_file(
     let head = log.head().map(line::head_token).context(
         "the node's authority log has no head yet, so there is nothing to sign an edit against",
     )?;
-    refuse_last_holder(app_root, &name, &body)?;
-    lillux::atomic_write(&target, line::sign(&body, key, &head, signed_at).as_bytes())
-        .map_err(|error| anyhow!("write {}: {error}", target.display()))?;
+    refuse_last_holder(app_root, &name, &body, seal)?;
+    lillux::atomic_write(
+        &target,
+        line::sign_with(&body, key, &head, signed_at, seal).as_bytes(),
+    )
+    .map_err(|error| anyhow!("write {}: {error}", target.display()))?;
     Ok(SignedEdit {
         file: target,
         head,
@@ -362,8 +375,13 @@ pub fn sign_edit_file(
 /// that would leave no live grant able to issue grants or change roles: the
 /// node applies the edit through the same check at its next start, and a
 /// refusal there stops the start. A node whose key file is absent here is
-/// judged only at that start.
-fn refuse_last_holder(app_root: &Path, name: &std::ffi::OsStr, body: &str) -> Result<()> {
+/// judged only at that start. `seal` is judged as the start will judge it.
+fn refuse_last_holder(
+    app_root: &Path,
+    name: &std::ffi::OsStr,
+    body: &str,
+    seal: bool,
+) -> Result<()> {
     let key_path =
         ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path();
     if !key_path.exists() {
@@ -381,7 +399,9 @@ fn refuse_last_holder(app_root: &Path, name: &std::ffi::OsStr, body: &str) -> Re
         &node,
         lillux::time::unix_secs_now(),
         &[&write],
+        seal,
     )
+    .map(|_| ())
     .map_err(|refusal| anyhow!("{refusal}"))
 }
 

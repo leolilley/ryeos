@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-18T19:01:37Z:2c0e379d61c71f69da3c42d25947bd8af6881bcae2cffeecbc3f185a40f09b70:ed25519.RgSMATr7uMEChl68ekKg52XfGuRvszjYcYGn3LZzZWdFMLJFD4z+EMml+9Cp5bEHNzApWiUiJjcqp0V0DCPpAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:4d7e0190c12417329ae2e2ed3543bf9da3708682fd2c7e01936d6c29373aeac5:ed25519.q2wj7t7OBhbeaIaUzv/KRSR3BjWiIioM8PKPkWciH/lGfQQWD5/LEF2vBtFISpJ9lWgiUWmK0ZRxcls8qJx1DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.0"
+workload_profile: "worker:codex/portable"
 executor_id: "@subprocess"
 description: "Trusted disposable Codex App Server profile for credential enrollment on explicitly opted-in hosted nodes."
 execution_protocol: protocol:ryeos/core/trusted_structured_session

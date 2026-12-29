@@ -919,6 +919,19 @@ impl OpenRegularFileObservation {
         }
     }
 
+    /// Whether only root can change this file's bytes: root owns it and
+    /// neither its group nor others may write it. The platform metadata
+    /// interpretation stays here.
+    pub fn is_changeable_only_by_root(&self) -> Result<bool> {
+        #[cfg(not(unix))]
+        anyhow::bail!("regular-file owner inspection is unavailable on this platform");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            Ok(self.metadata.uid() == 0 && self.metadata.mode() & 0o022 == 0)
+        }
+    }
+
     /// Preserve the incumbent regular file's permission bits when publishing
     /// an authored replacement. The platform representation remains private.
     pub fn permission_mode(&self) -> Result<u32> {

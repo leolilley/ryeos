@@ -1590,6 +1590,15 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
                 }),
                 CommandCaptureStep::Seal => None,
             },
+            // A program the node launched before has other bytes and the host
+            // class refuses a changed program.
+            refusal @ EngineError::ProgramChanged { .. } => {
+                Some(DispatchError::LaunchPolicyForbidden {
+                    code: "isolation_program_changed".to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                })
+            }
             _ => None,
         })
 }
@@ -1719,6 +1728,10 @@ fn runner_cause(error: &anyhow::Error) -> &'static str {
                 EngineError::IsolationPolicyRefused { .. }
                 | EngineError::IsolationPolicyValueAboveMaximum { .. } => Some("isolation_refused"),
                 EngineError::CommandNotCaptured { step, .. } => Some(step.code()),
+                EngineError::ProgramChanged { .. } => Some("isolation_program_changed"),
+                EngineError::ProgramRecordUnavailable { .. } => {
+                    Some("isolation_program_record_unavailable")
+                }
                 _ => None,
             }
         })

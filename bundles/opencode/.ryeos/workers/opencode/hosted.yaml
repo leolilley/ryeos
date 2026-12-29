@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-21T18:59:23Z:0a0cee6b809e69110eacce0c320de3d8376541920140468b3ddf046ce213a3ca:ed25519.bmax2dKKqx/TF6xUcpWM2fphse1jTW3hk8wAUbGD9+0Fb2vtnWgV7pp6iGdBpRb64PHanLqeKnDbDip72pwCAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:d16955a38616900ec2d8614cd6934a579b28412df9fdcb77a7edfc7bb48e7fae:ed25519.EPhEA4kCYWTCS2Yf7GaN9u2wmKHF/xLeumMmaAhOvioPN/tNf5pNeXZlmyiBxmYAdwBXNmi6JlNucNg8kkBKBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "opencode"
 version: "0.1.0"
+workload_profile: "worker:opencode/portable"
 executor_id: "@subprocess"
 description: opencode server profile for one RyeOS session-bound worker execution.
 execution_protocol: protocol:ryeos/core/structured_session
