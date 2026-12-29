@@ -94,8 +94,8 @@ fn errors(node: &common::DaemonHarness) -> String {
 /// Require that the forwarded run ran `revision` and read the retained product.
 fn require_ran(remote: &Value, revision: u32, what: &str) -> Result<()> {
     let result = remote
-        .pointer("/result/stdout")
-        .or_else(|| remote.pointer("/result"))
+        .pointer("/result/result/stdout")
+        .or_else(|| remote.pointer("/result/result"))
         .cloned()
         .unwrap_or(Value::Null);
     ensure!(
