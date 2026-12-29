@@ -491,3 +491,28 @@ fn last_holder_service_items_that_do_not_read_answer_typed_unavailable() {
     assert_eq!(code, HOLDERS_UNAVAILABLE_CODE);
     assert!(detail.contains("service items"), "{detail}");
 }
+
+#[test]
+fn last_holder_a_role_edit_is_judged_though_the_role_on_disk_is_already_the_edit() {
+    // At sign time and at the start the edited file is what is on disk, so
+    // the role read before the act shows the edit (here it gives nothing),
+    // or does not read at all; its holder still counts as one before.
+    let node = node();
+    node.plant(Grant::direct(1, &[ISSUE]));
+    let admin = node.plant(Grant::under_role(2, "admin"));
+    let edit = || {
+        node.act(vec![FileWrite::put(
+            PathBuf::from(crate::authority_log::node_roles::NODE_ROLES_DIR).join("admin.yaml"),
+            format!("capabilities: []\n{ROLE_TAIL}").into_bytes(),
+            Some("0".repeat(64)),
+        )])
+    };
+    assert_eq!(
+        node.emptied_by(&[edit()], &[("admin", role(&[]))]),
+        vec![(Power::ChangeRoles, vec![admin.clone()])]
+    );
+    assert_eq!(
+        node.outcomes_of(&[edit()], &[("admin", None)]),
+        vec![(Power::ChangeRoles, Outcome::Emptied(vec![admin]))]
+    );
+}

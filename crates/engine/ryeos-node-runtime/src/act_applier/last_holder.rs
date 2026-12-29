@@ -316,6 +316,32 @@ impl Holdings {
         standing
     }
 
+    /// The names of the roles the acts write.
+    fn written_role_names(&self) -> BTreeSet<String> {
+        self.written_roles
+            .keys()
+            .filter_map(|file| Path::new(file).file_stem())
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// The live grants that name any of `roles`.
+    fn naming(&self, roles: &BTreeSet<String>, now: u64) -> Vec<String> {
+        if roles.is_empty() {
+            return Vec::new();
+        }
+        self.grants
+            .iter()
+            .filter_map(|(name, grant)| {
+                let grant = grant.as_ref()?;
+                (!self.revoked.contains(&grant.source_file_hash)
+                    && live(grant, now)
+                    && grant.content.roles.iter().any(|role| roles.contains(role)))
+                .then(|| name.clone())
+            })
+            .collect()
+    }
+
     /// Role `name` as the acts leave it: a node-space role file they write
     /// is read from its bytes (one that does not parse holds nothing), any
     /// other from the node.
@@ -373,7 +399,17 @@ fn outcomes(
     Power::ALL
         .into_iter()
         .filter_map(|power| {
-            let had = before.holders(power, capabilities, now, read_role);
+            let mut had = before.holders(power, capabilities, now, read_role);
+            // A role the acts write is read before them as it is on disk, and
+            // that is the edit itself (or a file the log does not record):
+            // what it gave is not known. A live grant naming it is counted as
+            // a holder before, so an edit cannot take a power from the last
+            // grants that held it through the edited role unseen.
+            for name in before.naming(&after.written_role_names(), now) {
+                if !had.holders.contains(&name) {
+                    had.holders.push(name);
+                }
+            }
             if had.holders.is_empty() {
                 return None;
             }

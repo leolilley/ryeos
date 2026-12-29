@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-28T22:18:12Z:89a9831a5e7563e358dac23a8a0c6b72cb8a67c5ec0b604e631d25a1cbe7f7c9:ed25519.the/NvLAl85FMsRphzZVXwtWj49uDKJ3qaSYdQnDXOew/N0Pip9/oRKTaKaTNX9n1D+kUx52J2/PlZEomV9iDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T01:02:43Z:1052bc14ed66ae19729ad789f25b4f996902f3aa4ff6661cfce6cb3ebad04c5d:ed25519.IYMJ92dn59GfVKS2HNwVGiAe/CaNMBdR5BENRVrAx3oF+8m5DZ16FzCTzf67j79QUMWNzUlppDI8j1hBTQZJDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -19,9 +19,13 @@
 #   3. after a stopped policy apply setting node_may_be_sealed: true, the
 #      sealing end is admitted, and the authority log's grant_end entry
 #      records seal: true and sealed: [issue_grants];
-#   4. on the stopped node, `holder` signs an edit of role `member` that drops
-#      role-change: `ryeos node sign-edit` refuses it at once with
-#      authority_last_holder and leaves the file as it was;
+#   4. on the stopped node, the operator (whose grant now has an end, so it
+#      no longer counts as a holder, though it may still act) signs an edit
+#      of role `member` that drops role-change, the holder's last way to
+#      change roles: `ryeos node sign-edit` refuses it at once with
+#      authority_last_holder and leaves the file as it was. A holder cannot
+#      sign that edit itself: the start judges the signer by the role as
+#      edited;
 #   5. the same edit signed with `--seal` is taken at the next start, and the
 #      log's role_change entry records seal: true and sealed: [change_roles].
 #
@@ -193,12 +197,12 @@ else
 fi
 sealed_entry grant_end '["issue_grants"]' "3."
 
-# 4. The holder's edit that leaves nobody able to change roles.
+# 4. The edit that leaves nobody able to change roles.
 stop_node || { note "FAIL the node did not stop"; exit 1; }
 member_role "ryeos.execute.service.node/status"
 rm -f "$(member_role_marker)"
 file_before="$(digest_of "$role_file")"
-if op node sign-edit "$role_file" --app-root "$app_root" --key "$work/holder.pem" --json \
+if op node sign-edit "$role_file" --app-root "$app_root" --json \
     >"$work/sign-plain.json" 2>"$work/sign-plain.err"; then
     fail_check "4. sign-edit signed the edit that empties change_roles: $(tr -d '\n' <"$work/sign-plain.json" | cut -c1-300)"
 else
@@ -213,7 +217,7 @@ fi
     || fail_check "4. the refused sign-edit changed the role file"
 
 # 5. The same edit asking to seal.
-if op node sign-edit "$role_file" --app-root "$app_root" --key "$work/holder.pem" --seal --json \
+if op node sign-edit "$role_file" --app-root "$app_root" --seal --json \
     >"$work/sign-seal.json" 2>"$work/sign-seal.err"; then
     pass "5. sign-edit --seal signs it: $(tr -d '\n' <"$work/sign-seal.json" | cut -c1-300)"
 else
