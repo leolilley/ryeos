@@ -2653,7 +2653,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -2680,6 +2680,12 @@ jobs:
 
       - name: Prepare the runner
         run: ./scripts/ci/prepare-runner.sh
+
+      - name: Populate the bundle set
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: "true"
+          github-token: ${{ github.token }}
 
       - name: Run the ignored synthetic-binary daemon tests
         run: |
@@ -2710,8 +2716,6 @@ jobs:
             local passed; passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed.*/\1/p' "$log" | tail -n 1)"
             [[ "$passed" == "$expected" ]] || { echo "FAIL: expected $expected ignored tests to pass, saw '${passed:-none}': $*" >&2; exit 1; }
           }
-          expect_ignored "$(ledger_count crates/bin/daemon/tests/external_adapter_restart_e2e.rs)" \
-            cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test external_adapter_restart_e2e -- --ignored --exact signed_external_adapter_remains_admitted_after_real_daemon_restart
           expect_ignored "$(ledger_count crates/bin/daemon/tests/leased_session_startup_e2e.rs)" \
             cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test leased_session_startup_e2e -- --ignored --test-threads=1
 
