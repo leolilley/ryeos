@@ -306,8 +306,9 @@ pub fn shape_result(
 /// no refusal: one stable code and a fixed sentence. The failure's own text can
 /// carry a path, probe output or a key, so it goes to the operator and the log
 /// only, and nothing is read out of it, not even a leading `code:`. A service
-/// that wants its caller to see a code declares a `CallerRefusal`.
-pub fn redacted_failure(_error_text: &str) -> (String, &'static str) {
+/// that wants its caller to see a code declares a `CallerRefusal`. It takes
+/// no text so a reader of the failure's words cannot come back unseen.
+pub fn redacted_failure() -> (String, &'static str) {
     (
         "service_failed".to_owned(),
         "the service could not complete the request",
@@ -726,14 +727,9 @@ mod tests {
 
     #[test]
     fn a_failure_reaches_a_non_operator_as_one_code_and_a_fixed_sentence() {
-        for text in [
-            "records_unverified_requires_capability: needs /home/operator/key",
-            "open /var/lib/node/state.db: permission denied",
-            "",
-        ] {
-            let (code, message) = redacted_failure(text);
-            assert_eq!(code, "service_failed", "{text}");
-            assert!(!message.contains("/home"));
-        }
+        // The function takes no text, so no failure's own words can name a code.
+        let (code, message) = redacted_failure();
+        assert_eq!(code, "service_failed");
+        assert!(!message.contains('/'));
     }
 }
