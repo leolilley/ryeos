@@ -70,7 +70,11 @@ fn token_file(state_path: &std::path::Path) -> std::path::PathBuf {
 
 /// A token the operator minted, as `ryeos admission-token` writes it: the
 /// node signs the file, and the minting identity is the operator's.
-fn plant_token(state_path: &std::path::Path, operator: &Ed25519SigningKey) -> anyhow::Result<()> {
+fn plant_token(
+    state_path: &std::path::Path,
+    operator: &Ed25519SigningKey,
+    names_key: bool,
+) -> anyhow::Result<()> {
     let identity = ryeos_node_runtime::identity::NodeIdentity::load(
         &state_path.join(".ryeos/node/identity/private_key.pem"),
     )?;
@@ -85,8 +89,17 @@ fn plant_token(state_path: &std::path::Path, operator: &Ed25519SigningKey) -> an
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
+    // A token a request minted records the key; the node's own names none.
+    let minted_key = if names_key {
+        format!(
+            "minted_key = \"fp:{}\"\n",
+            lillux::signature::compute_fingerprint(&operator.public_key())
+        )
+    } else {
+        String::new()
+    };
     let doc = format!(
-        "version = 5\nminted_by = \"{minter}\"\nclass = \"remote_node\"\nrole = \"full\"\ntoken_hash = \"{}\"\nscopes = [{}]\nissued_at_unix = {now}\nttl_secs = 600\nexpires_at_unix = {}\n",
+        "version = 5\nminted_by = \"{minter}\"\n{minted_key}class = \"remote_node\"\nrole = \"full\"\ntoken_hash = \"{}\"\nscopes = [{}]\nissued_at_unix = {now}\nttl_secs = 600\nexpires_at_unix = {}\n",
         lillux::cas::sha256_hex(TOKEN.as_bytes()),
         SCOPES
             .iter()
@@ -174,6 +187,7 @@ async fn claim_on_a_running_node(minted_by_node: bool) {
             } else {
                 &fixture.user
             },
+            !minted_by_node,
         )
     })
     .await
