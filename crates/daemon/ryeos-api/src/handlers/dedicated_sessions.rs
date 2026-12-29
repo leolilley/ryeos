@@ -19,6 +19,7 @@ use ryeos_app::dedicated_session_service::{
     verify_candidate_publication_reservation, verify_candidate_publication_result,
     verify_candidate_publication_superseded,
 };
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::persistent_session::ExclusiveRetirementOutcome;
 use ryeos_app::state::AppState;
 use ryeos_app::worker_handoff::WORKER_SESSION_HANDOFF_PEER_CALL_TIMEOUT;
@@ -340,7 +341,7 @@ fn owner_base_head_key(
     let name = ryeos_state::project_identity::ProjectDeclaration::declared_name_in_tree(&cas, &tree)
         .map_err(internal)?
         .ok_or_else(|| {
-            HandlerError::BadRequest(format!(
+            typed_refusal("project_manifest_missing", 400, format!(
                 "project_manifest_missing: base {base_snapshot_hash} has no {}; a project's name is the `name:` of its manifest",
                 ryeos_state::project_identity::PROJECT_DECLARATION_PATH
             ))
@@ -392,9 +393,13 @@ fn require_sealed_identity_matches(
     if ryeos_state::project_identity::ProjectHeadKey::for_project(sealed) == *head {
         return Ok(());
     }
-    Err(HandlerError::Conflict(format!(
-        "candidate_project_identity_mismatch: the generation sealed project {sealed}, which is not the owner's head this candidate targets"
-    )))
+    Err(typed_refusal(
+        "candidate_project_identity_mismatch",
+        409,
+        format!(
+            "candidate_project_identity_mismatch: the generation sealed project {sealed}, which is not the owner's head this candidate targets"
+        ),
+    ))
 }
 
 /// Whether a hosted session's pinned terminal publication is consistent with
@@ -3879,6 +3884,7 @@ async fn handoff(
         binding.remote_project_path.clone(),
         route_digest.clone(),
         req.target_credential_profile_id.clone(),
+        super::worker_placements::handoff_workload_profile_id(&state, &source_capsule)?,
         preflight_evidence
             .follow_delivery_reservation_attestation_hash
             .clone(),
@@ -13094,10 +13100,12 @@ mod tests {
         .unwrap();
         for mismatch in [sealed(&owner, "renamed"), sealed(&other, "demo")] {
             match super::require_sealed_identity_matches(&mismatch, &head) {
-                Err(super::HandlerError::Conflict(message)) => assert!(
-                    message.starts_with("candidate_project_identity_mismatch:"),
-                    "{message}"
-                ),
+                Err(super::HandlerError::Structured { code, status, .. }) => {
+                    assert_eq!(
+                        (code.as_str(), status),
+                        ("candidate_project_identity_mismatch", 409)
+                    );
+                }
                 other => panic!("a sealed mismatch must refuse by code: {other:?}"),
             }
         }
@@ -13778,6 +13786,7 @@ mod tests {
             "/target/project".to_owned(),
             hash(7_001),
             "credential:target".to_owned(),
+            "worker:handoff-fixture/portable".to_owned(),
             None,
         )
         .unwrap()

@@ -123,6 +123,11 @@ pub const GUEST_RUNTIME_SLOT_RELATIONSHIP: &str = "guest_runtime_to_slot_tool";
 pub const GUEST_RUNTIME_SLOT_CONSUMER: &str = "tool:test/product-slot-reader";
 pub const GUEST_RUNTIME_SLOT_ID: &str = "slot";
 
+/// A third relationship, naming a project-authored tool as the consumer, so
+/// a project revision of the tool can be bound through the same product.
+pub const GUEST_RUNTIME_PROJECT_SLOT_RELATIONSHIP: &str = "guest_runtime_to_project_slot_tool";
+pub const GUEST_RUNTIME_PROJECT_SLOT_CONSUMER: &str = "tool:test/project-slot-reader";
+
 /// The guest-runtime recipe with a second relationship, naming the
 /// product-slot tool as consumer of the same product under the same policy.
 pub fn guest_runtime_recipe_source_with_slot_consumer(
@@ -177,15 +182,24 @@ product_relationships:
         required_claims:
 {claims}{slot_relationship}"#,
         slot_relationship = if with_slot_consumer {
-            format!(
-                r#"    - name: {GUEST_RUNTIME_SLOT_RELATIONSHIP}
+            [
+                (GUEST_RUNTIME_SLOT_RELATIONSHIP, GUEST_RUNTIME_SLOT_CONSUMER),
+                (
+                    GUEST_RUNTIME_PROJECT_SLOT_RELATIONSHIP,
+                    GUEST_RUNTIME_PROJECT_SLOT_CONSUMER,
+                ),
+            ]
+            .into_iter()
+            .map(|(name, consumer)| {
+                format!(
+                    r#"    - name: {name}
       producer:
         canonical_ref: graph:fixtures/build_guest_runtime
         recipe_binding: product_recipe
         product_name: {GUEST_RUNTIME_PRODUCT}
         parameters: {{}}
       consumer:
-        canonical_ref: {GUEST_RUNTIME_SLOT_CONSUMER}
+        canonical_ref: {consumer}
         declaration_id: {GUEST_RUNTIME_SLOT_ID}
       required_product:
         shape: tree
@@ -199,10 +213,12 @@ product_relationships:
         policy_ref: {GUEST_RUNTIME_POLICY_REF}
         required_claims:
 {claims}"#,
-                storage = product.storage,
-                maximum_file_bytes = product.maximum_file_bytes,
-                maximum_total_bytes = product.maximum_total_bytes,
-            )
+                    storage = product.storage,
+                    maximum_file_bytes = product.maximum_file_bytes,
+                    maximum_total_bytes = product.maximum_total_bytes,
+                )
+            })
+            .collect::<String>()
         } else {
             String::new()
         },

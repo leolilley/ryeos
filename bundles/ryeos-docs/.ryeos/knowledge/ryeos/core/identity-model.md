@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-27T12:19:06Z:fbcd855678364d1f1b14821511af17bb4a8225b850c60a88d64ac63acf21fdbb:ed25519.txrTAWL9IguAA7a5HgMW19rXExGykFZ1EArMOnbK6GsIxlkidABa24GnRi95SjbJGD3JRikyO+Vu98noyY/3AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-29T03:55:08Z:a529cc02191ed8d743e8ae174ca6edd582286dbfe46e9062e04c94d26424c091:ed25519.NLh9ebAzLMIHJW7cg3XJ0ZclCYRJyfa9WDVDKPukGaJxGvNezyTXnF8CORba5W/Wir6eazRTNGtN5UQKWU3OBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -249,9 +249,9 @@ grant admits less than it says and never more.
 |---|---|---|
 | `authorize-key` (online) | the authenticated caller | hash of the caller's signed request |
 | `authorize-client` through the daemon | the configured local operator | hash of the operator's signed request |
-| `ryeos-core-tools authorize-client` on the volume | the configured operator | absent: no signed request exists |
 | `admission/claim` | the admitted key | hash of the admitted key's signed claim |
 | `renew-key` | the renewing caller | hash of the renewing request |
+| `ryeos authorize-client --custody file` on a stopped node | the configured operator | hash of the operator's signed request |
 | `ryeos init` and daemon start repair | the configured operator | absent: init is not a signed request |
 | `node reset authorization` | the signer of the offline request | the offline request digest |
 

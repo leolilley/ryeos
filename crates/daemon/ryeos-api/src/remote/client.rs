@@ -11,6 +11,7 @@ use base64::Engine;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::request_body;
 use crate::objects_read_scope::ReadRoot;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -621,19 +622,6 @@ impl RemoteClient {
         })
     }
 
-    /// Add the owner a bound project recorded (`expected_owner`) to a request
-    /// body. The remote compares it with its own resolver and refuses
-    /// `remote_owner_changed`; it is never used as the owner.
-    fn with_expected_owner(
-        mut body: Value,
-        expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
-    ) -> Value {
-        if let Some(owner) = expected_owner {
-            body["expected_owner"] = Value::String(owner.to_string());
-        }
-        body
-    }
-
     /// POST /objects/has (authenticated).
     ///
     /// Object and blob digests stay typed throughout the protocol. A digest in
@@ -712,7 +700,7 @@ impl RemoteClient {
             .iter()
             .map(|obj| serde_json::json!({ "value": obj }))
             .collect();
-        let body = Self::with_expected_owner(
+        let body = request_body::with_expected_owner(
             serde_json::json!({
                 "staging_id": staging_id,
                 "project": project,
@@ -836,7 +824,7 @@ impl RemoteClient {
         chunk: &BlobChunkUpload,
         expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
     ) -> Result<ObjectsPutResponse> {
-        let body = Self::with_expected_owner(
+        let body = request_body::with_expected_owner(
             serde_json::json!({
                 "staging_id": staging_id,
                 "project": project,
@@ -1587,27 +1575,24 @@ impl RemoteClient {
             .signed_post("/project/owner", &serde_json::json!({}))
             .await
             .map_err(|error| {
-                anyhow::anyhow!(
-                    "remote_owner_unreported: the remote did not report the project owner it \
-                     resolves for this node ({error:#}). Upgrade the remote to a build with \
-                     /project/owner and grant this principal \
-                     ryeos.execute.service.project/owner"
-                )
+                owner_unreported(format!(
+                    "the remote did not report the project owner it resolves for this node \
+                     ({error:#}). Upgrade the remote to a build with /project/owner and grant \
+                     this principal ryeos.execute.service.project/owner"
+                ))
             })?;
         if response.get("schema").and_then(Value::as_u64) != Some(1) {
-            anyhow::bail!(
-                "remote_owner_unreported: the remote's /project/owner response has no schema 1"
-            );
+            return Err(owner_unreported(
+                "the remote's /project/owner response has no schema 1".to_owned(),
+            ));
         }
         let owner = response
             .get("owner")
             .and_then(Value::as_str)
-            .ok_or_else(|| {
-                anyhow::anyhow!("remote_owner_unreported: the remote reported no owner")
-            })?;
+            .ok_or_else(|| owner_unreported("the remote reported no owner".to_owned()))?;
         owner
             .parse()
-            .map_err(|error| anyhow::anyhow!("remote_owner_unreported: {error:#}"))
+            .map_err(|error| owner_unreported(format!("{error:#}")))
     }
 
     /// POST /push-head (authenticated).
@@ -1619,7 +1604,7 @@ impl RemoteClient {
         expected_previous_hash: Option<&str>,
         expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
     ) -> Result<Value> {
-        let mut body = Self::with_expected_owner(
+        let body = request_body::forwarded(
             serde_json::json!({
                 "project": project,
                 "snapshot_hash": snapshot_hash,
@@ -1627,10 +1612,8 @@ impl RemoteClient {
                 "expected_previous_hash": expected_previous_hash,
             }),
             expected_owner,
+            self.required_forwarding_origin_site_id.as_deref(),
         );
-        if let Some(origin_site_id) = self.required_forwarding_origin_site_id.as_deref() {
-            body["required_origin_site_id"] = Value::String(origin_site_id.to_owned());
-        }
         self.signed_post("/push-head", &body).await
     }
 
@@ -1643,7 +1626,7 @@ impl RemoteClient {
         expected_deployed_hash: Option<&str>,
         expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
     ) -> Result<Value> {
-        let body = Self::with_expected_owner(
+        let body = request_body::with_expected_owner(
             serde_json::json!({
                 "project_path": project_path,
                 "project_name": project_name,
@@ -1694,7 +1677,7 @@ impl RemoteClient {
         ryeos_state::external_content::products::composition::validate_product_selection_inputs(
             product_selections,
         )?;
-        let mut body = Self::with_expected_owner(
+        let mut body = request_body::forwarded(
             serde_json::json!({
                 "item_ref": item_ref,
                 "ref_bindings": ref_bindings,
@@ -1704,10 +1687,8 @@ impl RemoteClient {
                 "execution_policy": execution_policy,
             }),
             expected_owner,
+            self.required_forwarding_origin_site_id.as_deref(),
         );
-        if let Some(origin_site_id) = self.required_forwarding_origin_site_id.as_deref() {
-            body["required_origin_site_id"] = Value::String(origin_site_id.to_owned());
-        }
         match (&execution_policy.response, launch_id) {
             (ryeos_app::execution_policy::ExecutionResponse::Accepted, Some(launch_id)) => {
                 body["launch_id"] = Value::String(launch_id.to_owned());
@@ -1846,7 +1827,7 @@ impl RemoteClient {
         execution_policy: &ryeos_app::execution_policy::ExecutionPolicy,
         expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
     ) -> Result<RemoteExecuteResponse> {
-        let mut body = Self::with_expected_owner(
+        let mut body = request_body::forwarded(
             serde_json::json!({
                 "item_ref": item_ref,
                 "ref_bindings": ref_bindings,
@@ -1858,6 +1839,7 @@ impl RemoteClient {
                 "attest_result": true,
             }),
             expected_owner,
+            self.required_forwarding_origin_site_id.as_deref(),
         );
         // Forward the `call` block only when it carries intent.
         if let Some(call) = call.filter(|c| !c.is_empty()) {
@@ -4669,6 +4651,14 @@ impl RawObjectUpload {
     }
 }
 
+/// A remote that does not report its project owner, as the refusal the caller
+/// is told of; the detail goes to the operator and the log.
+fn owner_unreported(detail: String) -> anyhow::Error {
+    ryeos_engine::caller_refusal::REMOTE_OWNER_UNREPORTED
+        .into_error()
+        .context(format!("remote_owner_unreported: {detail}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4957,6 +4947,52 @@ mod tests {
             "unexpected": 1,
         });
         assert!(serde_json::from_value::<QualificationTestimonyAcceptResponse>(extra).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_extended_execute_call_carries_the_origin_a_forwarding_client_has() {
+        use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
+
+        async fn echo(axum::Json(body): axum::Json<Value>) -> axum::Json<Value> {
+            axum::Json(body)
+        }
+        let app = axum::Router::new().route("/execute", axum::routing::post(echo));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let identity =
+            Arc::new(NodeIdentity::create(&directory.path().join("operator.pem")).unwrap());
+        let forwarding =
+            Arc::new(NodeIdentity::create(&directory.path().join("node.pem")).unwrap());
+        let policy = ExecutionPolicy::projectless(ExecutionResponse::Wait);
+        let mut sent = Vec::new();
+        for origin in [Some("site:source"), None] {
+            let mut client =
+                RemoteClient::new(&format!("http://{address}"), "fp:peer", identity.clone());
+            if let Some(site) = origin {
+                client.required_forwarding_origin_site_id = Some(site.to_owned());
+                client.forwarding_identity = Some(forwarding.clone());
+            }
+            let answer = client
+                .execute_with_options(
+                    "tool:fixture/verify",
+                    &BTreeMap::new(),
+                    None,
+                    &serde_json::json!({}),
+                    None,
+                    &policy,
+                    None,
+                )
+                .await
+                .unwrap();
+            sent.push(answer.body);
+        }
+        assert_eq!(sent[0]["required_origin_site_id"], "site:source");
+        assert!(sent[1].get("required_origin_site_id").is_none());
+        server.abort();
     }
 
     #[tokio::test]

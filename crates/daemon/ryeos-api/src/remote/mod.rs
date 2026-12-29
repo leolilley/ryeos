@@ -19,6 +19,7 @@ pub mod public_key_answer;
 pub mod pull;
 pub mod push;
 pub mod qualification_testimony_push;
+mod request_body;
 pub mod result_attestation;
 #[cfg(feature = "test-support")]
 pub mod test_publication;

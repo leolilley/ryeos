@@ -108,7 +108,7 @@ RUN groupadd --gid 10000 ryeos && \
 RUN install -d -m 0700 /root/.ssh && \
     usermod -p "$(openssl rand -base64 48 | openssl passwd -6 -stdin)" root
 
-# Daemon + ops CLI + core tools (authorize-client, sign, identity, etc.).
+# Daemon + ops CLI + core tools (sign, identity, etc.).
 COPY --from=builder /build/target/release/ryeosd             /usr/local/bin/ryeosd
 COPY --from=builder /build/target/release/ryeos              /usr/local/bin/ryeos
 COPY --from=builder /build/target/release/ryeos-core-tools   /usr/local/bin/ryeos-core-tools

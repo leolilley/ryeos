@@ -302,23 +302,17 @@ pub fn shape_result(
     }
 }
 
-/// What a non-operator caller is told about a failed service: a stable code
-/// and a fixed sentence. The failure's own text can carry a path, probe output
-/// or a key, so it goes to the operator and the log only.
-pub fn redacted_failure(error_text: &str) -> (String, &'static str) {
-    const FIXED: &str = "the service could not complete the request";
-    let code = error_text
-        .split_once(':')
-        .map(|(prefix, _)| prefix.trim())
-        .filter(|prefix| {
-            !prefix.is_empty()
-                && prefix.len() <= 64
-                && prefix
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-        })
-        .unwrap_or("service_failed");
-    (code.to_owned(), FIXED)
+/// What a non-operator caller is told about a failed service that declared
+/// no refusal: one stable code and a fixed sentence. The failure's own text can
+/// carry a path, probe output or a key, so it goes to the operator and the log
+/// only, and nothing is read out of it, not even a leading `code:`. A service
+/// that wants its caller to see a code declares a `CallerRefusal`. It takes
+/// no text so a reader of the failure's words cannot come back unseen.
+pub fn redacted_failure() -> (String, &'static str) {
+    (
+        "service_failed".to_owned(),
+        "the service could not complete the request",
+    )
 }
 
 /// Whether two pointers can name the same value: one is a prefix of the other,
@@ -732,14 +726,10 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_reaches_a_non_operator_as_a_code_and_a_fixed_sentence() {
-        let (code, message) =
-            redacted_failure("records_unverified_requires_capability: needs /home/operator/key");
-        assert_eq!(code, "records_unverified_requires_capability");
-        assert!(!message.contains("/home"));
-        let (code, _) = redacted_failure("open /var/lib/node/state.db: permission denied");
+    fn a_failure_reaches_a_non_operator_as_one_code_and_a_fixed_sentence() {
+        // The function takes no text, so no failure's own words can name a code.
+        let (code, message) = redacted_failure();
         assert_eq!(code, "service_failed");
-        let (code, _) = redacted_failure("");
-        assert_eq!(code, "service_failed");
+        assert!(!message.contains('/'));
     }
 }

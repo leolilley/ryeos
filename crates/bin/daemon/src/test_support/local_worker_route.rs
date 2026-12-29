@@ -136,6 +136,7 @@ fn plant_route(bundle_root: &Path, fixture: &FastFixture, route: &Route) -> Resu
     let worker_body = format!(
         r#"category: "local-worker-route-fixture"
 version: "1.0.0"
+workload_profile: "worker:local-inference/persistent"
 executor_id: "@subprocess"
 description: "A contract fixture worker that answers every request with one fixed text."
 execution_protocol: protocol:ryeos/core/persistent_session

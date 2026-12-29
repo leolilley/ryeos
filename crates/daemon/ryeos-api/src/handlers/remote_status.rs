@@ -113,7 +113,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         "ryeos.execute.service.threads/get",
     ];
     let authorize_command = format!(
-        "ryeos-core-tools authorize-client --app-root <remote-app-root> --public-key '{}' --scopes '{}' --label local-operator-{}",
+        "RYEOS_APP_ROOT=<remote-app-root> ryeos authorize-client --public-key '{}' --scopes '{}' --label local-operator-{}",
         local_public_key_b64,
         bootstrap_scopes.join(","),
         local_fingerprint.chars().take(12).collect::<String>(),
