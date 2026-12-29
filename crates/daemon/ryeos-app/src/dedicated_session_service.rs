@@ -1752,16 +1752,28 @@ fn bounded_session_deadline(
     }
 }
 
+/// A passed deadline as the refusal the caller is told of; which deadline
+/// passed goes to the operator and the log.
+fn budget_exhausted(detail: &str) -> anyhow::Error {
+    ryeos_engine::caller_refusal::BUDGET_EXHAUSTED
+        .into_error()
+        .context(format!("budget_exhausted: {detail}"))
+}
+
 fn validate_hosted_contact_deadlines(
     session_deadline: Option<i64>,
     aggregate_deadline: Option<i64>,
     now_ms: i64,
 ) -> Result<()> {
     if session_deadline.is_some_and(|deadline| now_ms >= deadline) {
-        bail!("budget_exhausted: bounded worker absolute lifetime expired before contact");
+        return Err(budget_exhausted(
+            "bounded worker absolute lifetime expired before contact",
+        ));
     }
     if aggregate_deadline.is_some_and(|deadline| now_ms >= deadline) {
-        bail!("budget_exhausted: aggregate execution absolute deadline expired before contact");
+        return Err(budget_exhausted(
+            "aggregate execution absolute deadline expired before contact",
+        ));
     }
     Ok(())
 }
