@@ -387,11 +387,18 @@ fn run_node_runner(
     let mut child = command
         .spawn()
         .with_context(|| format!("spawn node runner {node_path}"))?;
-    child
+    // A runner that exits before it has read the whole request closes the
+    // pipe; its own result is what the caller should see, not the broken pipe.
+    match child
         .stdin
         .as_mut()
         .ok_or_else(|| anyhow!("node runner stdin unavailable"))?
-        .write_all(request_json.as_bytes())?;
+        .write_all(request_json.as_bytes())
+    {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(error) => return Err(error.into()),
+    }
     drop(child.stdin.take());
     let stdout = child
         .stdout
@@ -630,7 +637,7 @@ mod tests {
         let node = dir.join("node");
         fs::write(
             &node,
-            "#!/bin/sh\necho '{\"success\":true,\"output\":\"ok\"}'\n",
+            "#!/bin/sh\ncat >/dev/null\necho '{\"success\":true,\"output\":\"ok\"}'\n",
         )
         .unwrap();
         fs::set_permissions(&node, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -668,6 +675,36 @@ mod tests {
                 .to_string()
                 .contains("program_pin_missing")
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_node_that_exits_without_reading_its_request_still_shows_its_own_result() {
+        let dir = env::temp_dir().join(format!("ryeos-browser-early-exit-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let node = dir.join("node");
+        fs::write(
+            &node,
+            "#!/bin/sh\necho '{\"success\":false,\"output\":\"refused early\"}'\nexit 0\n",
+        )
+        .unwrap();
+        fs::set_permissions(&node, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let pin = lillux::Sha256Digest::of(&fs::read(&node).unwrap()).to_string();
+        let runner = dir.join("runner.mjs");
+        // Larger than a pipe buffer, so the write is still pending when the
+        // child has already exited.
+        let request = "x".repeat(4 * 1024 * 1024);
+        let ran = run_node_runner(
+            node.to_str().unwrap(),
+            Some(&pin),
+            &runner,
+            &request,
+            5000,
+            &Default::default(),
+        )
+        .unwrap();
+        assert!(!ran.success);
+        assert_eq!(ran.output, "refused early");
         let _ = fs::remove_dir_all(&dir);
     }
 }
