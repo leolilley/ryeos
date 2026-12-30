@@ -105,7 +105,7 @@ pub fn read_own_bundle_registrations(
                 &section,
                 &own_root,
                 owner,
-                &node_fingerprint,
+                node_fingerprint,
                 trust_store,
             )
             .map_err(|error| refuse(format!("{error:#}")))?,
