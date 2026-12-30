@@ -3277,7 +3277,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                     // Verifying a bundle's items parses them through handlers
                     // that launch under isolation, so these rows need the
                     // inspected backend, which probes this shell. Where the
-                    // probe is refused the rows say so as `na` and not as a
+                    // probe is refused the rows say so as a warning and not as a
                     // verification that never ran; the `capabilities` row
                     // carries the node's own answer.
                     let launching = ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(
@@ -3288,15 +3288,13 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                         let launching = match &launching {
                             Ok(runtime) => runtime,
                             Err(reason) => {
-                                checks.push(check(
-                                    &format!("bundle:{}", record.name),
-                                    NA,
-                                    serde_json::json!({
-                                        "path": record.path,
-                                        "verified": false,
-                                        "reason": reason,
-                                        "note": "the bundle's items were not parsed: this shell cannot probe the isolation backend that launches the parsers",
-                                    }),
+                                let refusal =
+                                    lillux::userns_probe::probe_unprivileged_user_namespace().err();
+                                checks.push(bundle_row_without_backend(
+                                    &record.name,
+                                    &record.path,
+                                    reason,
+                                    refusal.as_ref(),
                                 ));
                                 continue;
                             }
@@ -4021,6 +4019,35 @@ fn durable_identity_check(
             serde_json::json!({ "error": format!("{error:#}") }),
         ),
     }
+}
+
+/// The row for a bundle whose items could not be parsed because the inspected
+/// isolation backend did not load. When this shell's own user namespace probe
+/// is refused, the check applies but could not run from here: a warning that
+/// says so. Any other load error is a failure.
+fn bundle_row_without_backend(
+    name: &str,
+    path: &std::path::Path,
+    reason: &str,
+    refusal: Option<&lillux::userns_probe::UsernsRefusal>,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, WARN};
+    let mut detail = serde_json::json!({
+        "path": path,
+        "verified": false,
+        "reason": reason,
+    });
+    let status = match refusal {
+        Some(refusal) => {
+            detail["note"] = serde_json::json!(
+                "the bundle's items were not parsed: this shell's user namespace probe is refused, so the isolation backend that launches the parsers cannot be inspected from here; the `capabilities` row carries the node's own answer"
+            );
+            detail["probe_refusal"] = serde_json::json!(refusal.to_string());
+            WARN
+        }
+        None => FAIL,
+    };
+    check(&format!("bundle:{name}"), status, detail)
 }
 
 /// The node's wall-clock trust against the clock requirement its signed
@@ -9732,5 +9759,22 @@ mod tests {
         }
         let error = run_node_policy_apply_command(&apply_argv, 256 * 1024, &console).unwrap_err();
         assert!(!is_upgrade_in_progress(&error), "{error:#}");
+    }
+
+    #[test]
+    fn a_bundle_row_warns_only_when_the_namespace_probe_is_refused() {
+        use ryeos_core_tools::actions::doctor::{FAIL, WARN};
+        let path = std::path::Path::new("/bundle");
+        let refusal = lillux::userns_probe::UsernsRefusal {
+            stage: "setgroups",
+            errno: 1,
+            apparmor_restricted: true,
+        };
+        let warned = bundle_row_without_backend("core", path, "load refused", Some(&refusal));
+        assert_eq!(warned.status, WARN);
+        assert_eq!(warned.detail["verified"], serde_json::json!(false));
+        let failed = bundle_row_without_backend("core", path, "manifest signature bad", None);
+        assert_eq!(failed.status, FAIL);
+        assert_eq!(failed.name, "bundle:core");
     }
 }
