@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T19:39:10Z:759bf35e66df9bd2d65fa5d8d4e7d2db9175d7c9b4adcbe984c3f596e09980f3:ed25519.Q9N99VfSXdT1y9VxEycV+X1Y9h2aOGQl248Il5lMprBQCub4cuCUnV+zEuY/cP1meIXDeTFOfKU+OTX/K22YBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T19:41:12Z:4f7d7f1720ac224929fba3719f23f6883086e9968b4e45b0cd273cbb635c9fc5:ed25519.iGVG9CffQHfFMQDDEFbeZWtGyHDttMw3HcdH56ebv7tZQ81UWQs6jRLGPwXb3vXs4E+VSDFlBsEaehbauGLjDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -9,9 +9,11 @@
 # the proof installs on that node alone; nothing under bundles/ or crates/ names
 # it. Every step uses the shipped CLI.
 #
-#   0. The worker bundle is sealed with a throwaway publisher key
-#      (`ryeos bundle seal`), pinned on the stopped node (`ryeos trust pin`) and
-#      installed (`ryeos bundle install`). The node's signed isolation policy
+#   0. The worker bundle is signed with a publisher key the proof creates in
+#      its own work directory (`ryeos bundle resign` for the items and the
+#      binary's manifest, the signing helper for manifest.yaml), pinned on the
+#      stopped node alone (`ryeos trust pin`) and installed (`ryeos bundle
+#      install`). The node's signed isolation policy
 #      admits trusted process-group sessions and its maintenance policy waits a
 #      few hundred milliseconds for a parked session, both signed by the node.
 #   1. A credential profile goes through the ordinary ceremony: `credential-profile
@@ -329,16 +331,38 @@ with open(os.path.join(ai, "manifest.yaml"), "w") as out:
 PY
 note "bundle source written: $(find "$src" -type f | wc -l) files, outside bundles/ and crates/"
 
-# Probe: the node's own publish pipeline signs the bundle and writes its manifest
-# (the route a node owner takes for a bundle of their own), with no key held here.
-on_ok bundle publish "$src"
-note "published source tree:"
+# The publisher key the proof creates, in its own work directory and nowhere
+# else: no repo or dev key that ships. Its fingerprint is the sha256 of the raw
+# public key, as `ryeos trust` and the signing helper compute it.
+key="$work/publisher.pem"
+(umask 077 && openssl genpkey -algorithm ed25519 -out "$key") || die "openssl made no key"
+chmod 0600 "$key"
+fingerprint="$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | sha256sum | cut -d' ' -f1)"
+public_b64="$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64 -w0)"
+[[ "$fingerprint" =~ ^[0-9a-f]{64}$ ]] || die "the publisher fingerprint is '$fingerprint'"
+note "publisher key made in the proof's work directory; fingerprint $fingerprint"
+printf 'public_key = "ed25519:%s"\nfingerprint = "%s"\nowner = "live-session-proof"\n' "$public_b64" "$fingerprint" >"$work/PUBLISHER_TRUST.toml"
+
+# The core bundle in this checkout is dev-signed: its publisher is the one the
+# checkout's own trust document names.
+core_publisher="$(sed -n 's/^fingerprint *= *"\([0-9a-f]\{64\}\)".*/\1/p' "$repo/bundles/.ryeos/PUBLISHER_TRUST.toml" | head -n 1)"
+[[ -n "$core_publisher" ]] || die "no publisher fingerprint in bundles/.ryeos/PUBLISHER_TRUST.toml"
+# The items and the binary's manifest are signed by the shipped `bundle resign`
+# under that key; the bundle's manifest.yaml by the signing helper under the
+# same key (RYEOS_DEV_KEY names the key; it is the proof's own).
+on_ok bundle resign --source "$src" --signing-key "$key" --fingerprint "$fingerprint" \
+    --registry-root "$repo/bundles/core" --registry-publisher "fp:$core_publisher"
+(cd "$repo" && RYEOS_DEV_KEY="$key" .ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh "$src/.ryeos/manifest.yaml") \
+    >"$work/sign.out" 2>"$work/sign.err" || die "signing manifest.yaml failed: $(tail -c 800 "$work/sign.err")"
+note "signed manifest.yaml: $(head -c 120 "$src/.ryeos/manifest.yaml" | head -n 1)"
+note "signed source tree:"
 (cd "$src" && find . -type f | sort | tee -a "$transcript")
 
-# The node is stopped for the install and the signed policy edits.
+# The node is stopped for the trust pin, the install and the signed policy edits.
 # `stop` and `start` are command items of the installed package, which the binary
 # finds beside its own directory: the installed copy runs them.
 ryeos="${NODE_PROOF_RYEOS_BIN:-$ryeos}" on_ok stop
+on_ok trust pin --from "$work/PUBLISHER_TRUST.toml" --role publisher
 on_ok bundle install "$bundle" "$src"
 
 node_pem="$root/.ryeos/node/identity/private_key.pem"
