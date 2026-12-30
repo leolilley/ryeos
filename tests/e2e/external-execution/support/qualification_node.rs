@@ -396,7 +396,9 @@ fn install_bundle_engine(
         },
         content_tier: ContentTierLimits {
             max_entries: 16,
-            max_file_bytes: 512 * 1024 * 1024,
+            // The production content tier (32 MiB), the bound the fixtures capture with, so a large runtime is the
+            // same large-store object here as on the node under test and both sides digest the same environment.
+            max_file_bytes: 32 * 1024 * 1024,
             max_total_bytes: 1024 * 1024 * 1024,
             max_manifest_bytes: 1024 * 1024,
         },
