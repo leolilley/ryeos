@@ -9567,6 +9567,7 @@ mod tests {
                 revoked_at: "2026-12-01T00:00:00Z".to_owned(),
                 revoked_by: operator.clone(),
                 reason: "signer revoked in the trust registry".to_owned(),
+                public_key: None,
             })),
         };
         // Revoked and no current grant: no admitted operator remains.

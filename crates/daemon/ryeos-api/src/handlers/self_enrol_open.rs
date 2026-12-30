@@ -9,7 +9,8 @@
 //! [`OPEN_LIMIT_EXCEEDED`](super::self_enrol::OPEN_LIMIT_EXCEEDED) and writes
 //! nothing. The count is read from the log, not kept in memory, so a restart
 //! keeps it. The grant expires after the role's lifetime and never renews; a
-//! revoked one leaves the key with no grant, refused like any grantless key.
+//! revoked one leaves the key with no grant: its holder is refused
+//! `grant_revoked`, and anyone else as a key with no grant is.
 
 use std::sync::Mutex;
 

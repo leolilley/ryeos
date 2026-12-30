@@ -118,6 +118,7 @@ fn a_tombstoned_grant_is_refused() {
         &stored.source_file_hash,
         "fp:operator",
         "test",
+        None,
         &state.identity,
     )
     .unwrap();
@@ -556,6 +557,7 @@ fn every_capability_a_launch_needs_is_judged_by_the_live_grant() {
         &stored.source_file_hash,
         "fp:operator",
         "test",
+        None,
         &state.identity,
     )
     .unwrap();

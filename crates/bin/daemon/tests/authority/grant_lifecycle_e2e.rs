@@ -556,11 +556,14 @@ async fn revoked_key_cannot_call_and_restored_file_stays_dead() {
 
     // The key can no longer authenticate, and putting the file back changes
     // nothing: the tombstone names the exact bytes.
-    let (status, _) = call(&harness, &fixture, &grantee, "/renew-key", probe.clone()).await;
+    // Its holder is told why, by code.
+    let (status, json) = call(&harness, &fixture, &grantee, "/renew-key", probe.clone()).await;
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    assert_eq!(json["error_code"], "grant_revoked", "{json}");
     std::fs::write(&grant_file, &saved).unwrap();
-    let (status, _) = call(&harness, &fixture, &grantee, "/renew-key", probe.clone()).await;
+    let (status, json) = call(&harness, &fixture, &grantee, "/renew-key", probe.clone()).await;
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    assert_eq!(json["error_code"], "grant_revoked", "{json}");
     std::fs::remove_file(&grant_file).unwrap();
 
     // Authorizing the key afresh is a new generation, which is allowed.

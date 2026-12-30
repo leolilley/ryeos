@@ -3,23 +3,11 @@
 //! that an activated-content qualification made on one node is usable, as a
 //! remote testimony, on another node that activated the same signed release
 //! and on no node whose activated content differs.
-#![recursion_limit = "256"]
+
+use crate::*;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-
-#[path = "../../support/candidate_authoring.rs"]
-mod candidate_authoring;
-#[path = "../../support/candidate_requirement.rs"]
-mod candidate_requirement;
-#[path = "../../support/qualification_fixture_node.rs"]
-mod qualification_fixture_node;
-#[path = "../../support/qualification_node.rs"]
-mod qualification_node;
-#[path = "../../support/runtime_qualification.rs"]
-mod runtime_qualification;
-#[path = "../../support/runtime_qualification_fixture.rs"]
-mod runtime_qualification_fixture;
 
 use qualification_fixture_node::{
     RuntimeBinaries, admit_remote_operator, install_large_runtime_content, install_runtime_files,

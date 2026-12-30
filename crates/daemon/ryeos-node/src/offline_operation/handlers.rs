@@ -3142,11 +3142,13 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
     for withdrawal in &planned {
         let mut writes = Vec::new();
         if let Some(tombstone) = &withdrawal.tombstone {
-            writes.push(ryeos_node_runtime::act_applier::FileWrite::put(
-                relative(&tombstone.path)?,
-                tombstone.signed.clone(),
-                None,
-            ));
+            for (path, signed, replaces) in tombstone.puts() {
+                writes.push(ryeos_node_runtime::act_applier::FileWrite::put(
+                    relative(&path)?,
+                    signed,
+                    replaces,
+                ));
+            }
         }
         if let Some((path, digest)) = &withdrawal.grant_file {
             writes.push(ryeos_node_runtime::act_applier::FileWrite::remove(

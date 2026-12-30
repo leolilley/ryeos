@@ -117,6 +117,7 @@ pub fn revoke_authorized_key(
         &grant.source_file_hash,
         revoked_by,
         reason,
+        Some(&grant.public_key),
         node_identity,
     )?;
     let name = format!("{fingerprint}.toml");
@@ -145,6 +146,9 @@ pub struct PlannedRevocation {
     pub grant_digest: Option<String>,
     /// The revoked key this grant is cascaded from; `None` for the target.
     pub cascaded_from: Option<String>,
+    /// The key the grant on disk now authorizes, recorded in its tombstone;
+    /// `None` when the grant is already gone.
+    pub public_key: Option<lillux::crypto::PublicKey>,
 }
 
 /// The grants revoking `fingerprint` withdraws: the target first, then, unless
@@ -158,18 +162,15 @@ pub fn plan_revocation_cascade(
     node_identity: &NodeIdentity,
 ) -> Result<Vec<PlannedRevocation>> {
     let inspected = inspect_authorized_keys(auth_dir, node_identity)?;
-    let digest_of = |fingerprint: &str| {
-        inspected.iter().find_map(|entry| match &entry.state {
-            GrantFileState::Current(grant) if grant.fingerprint == fingerprint => {
-                Some(grant.source_file_hash.clone())
-            }
-            _ => None,
-        })
-    };
+    let target = inspected.iter().find_map(|entry| match &entry.state {
+        GrantFileState::Current(grant) if grant.fingerprint == fingerprint => Some(grant),
+        _ => None,
+    });
     let mut planned = vec![PlannedRevocation {
         fingerprint: fingerprint.to_owned(),
-        grant_digest: digest_of(fingerprint),
+        grant_digest: target.map(|grant| grant.source_file_hash.clone()),
         cascaded_from: None,
+        public_key: target.map(|grant| grant.public_key.clone()),
     }];
     if keep_delegates {
         return Ok(planned);
@@ -192,6 +193,7 @@ pub fn plan_revocation_cascade(
                 fingerprint: grant.fingerprint.clone(),
                 grant_digest: Some(grant.source_file_hash.clone()),
                 cascaded_from: Some(granter.clone()),
+                public_key: Some(grant.public_key.clone()),
             });
             frontier.push(grant.fingerprint.clone());
         }
@@ -325,6 +327,7 @@ pub fn plan_revocation_withdrawals(
                     &grant_digest,
                     revoked_by,
                     &reason,
+                    step.public_key.as_ref(),
                     node_identity,
                 )?;
                 let recorded = planned.tombstone.clone();

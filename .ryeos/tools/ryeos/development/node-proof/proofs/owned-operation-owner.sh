@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-28T16:30:19Z:ceb6c59b444cc9c408dfd49dc4d8d3b82edc17fbf9d54d447ace9dc23f612ee1:ed25519.zovY6Q51Zoerkh6hluAwf6zIZOzAzYAzkWd/ra1eJ7lX8Z2mYJ+DSWWR5NgRU4QRh3qhHEzHNyceMAWCkuKaCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T17:38:57Z:852f05c3fc948bc070cb00f34c4e8fdf0e105d7a124dad7e4fcda4735ab6f818:ed25519.BbMhCSg2yuY/Nwt9aD+YZoo8WTdk+X4cz2B+0ApHTUoETC+CqT567hE3rZry2QUzENtCF7N/FmoWwX+20EkPAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -28,12 +28,15 @@
 #   (ii)  the outsider is refused missing_required_capability.
 #   (iii) the operator revokes the holder's grant on the running node
 #         (`ryeos revoke-key`), with no restart; the holder's next call is
-#         refused with a typed 4xx that is not operator_key_required, and the
-#         transcript names its code, which shows the live grant is read. (A
-#         role file is taken only at a start once it is logged, so a role
-#         edit cannot narrow a running node's grant.)
+#         refused at authentication, 401 grant_revoked, which shows the live
+#         grant is read. (A role file is taken only at a start once it is
+#         logged, so a role edit cannot narrow a running node's grant.)
 #   (iv)  the operator's call is answered without operator_key_required; a
 #         5xx is named as a gap.
+# Then, once: a key the node never admitted is refused with the plain
+# code-less 401 `{"error":"unauthorized"}`, and a member whose grant the
+# operator ends on the running node is refused 401 grant_ended at its next
+# call after the end.
 # operator_key_required appears in no answer.
 #
 # Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
@@ -212,12 +215,10 @@ for service in \
     note "the holder's grant is revoked on the running node, no restart: ${revoked:0:240}"
     got="$(call "$holder" "$service" "$(input_for "$service" "$holder")")"
     code="$(code_of "$got")"
-    if [[ "${got%% *}" == 4* && -n "$code" && "$code" != operator_key_required ]]; then
-        pass "(iii) $service: the revoked holder is refused with code $code at the next call, with no restart: ${got:0:240}"
-    elif [[ "${got%% *}" == 401 && -z "$code" ]]; then
-        gap "(iii) $service: the revoked holder is refused at authentication (401) with no restart, but the refusal carries no typed code: ${got:0:240}"
+    if [[ "${got%% *}" == 401 && "$code" == grant_revoked ]]; then
+        pass "(iii) $service: the revoked holder is refused 401 grant_revoked at the next call, with no restart: ${got:0:240}"
     else
-        fail_check "(iii) $service: the revoked holder got '${got:0:400}', want a typed 4xx that is not operator_key_required"
+        fail_check "(iii) $service: the revoked holder got '${got:0:400}', want 401 grant_revoked"
     fi
 
     # (iv) the operator.
@@ -234,6 +235,33 @@ for service in \
         pass "(iv) $service: the operator's answer code '${code:-none}' (the holder's was '${holder_code:-none}')"
     fi
 done
+
+# A key the node never admitted is told nothing beyond the plain refusal.
+make_key stranger
+got="$(call stranger threads/get '{"thread_id":"T-proof-no-such-thread"}')"
+code="$(code_of "$got")"
+if [[ "${got%% *}" == 401 && -z "$code" && "${got#* }" == '{"error":"unauthorized"}'* ]]; then
+    pass "a key the node never admitted gets the plain 401: ${got:0:240}"
+else
+    fail_check "a key the node never admitted got '${got:0:400}', want 401 {\"error\":\"unauthorized\"}"
+fi
+
+# A member whose grant the operator ends on the running node is refused
+# grant_ended at its next call after the end (the member role gives no
+# notice, no data period and no leaver role).
+make_key ender
+admit_member ender "ryeos.execute.service.threads/get"
+ends_at="$(date -u -d '+5 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+ended="$(call operator identity/end-grant "$(python3 -I -c 'import json,sys; print(json.dumps({"fingerprint": sys.argv[1], "ends_at": sys.argv[2]}))' "$(fingerprint_of ender)" "$ends_at")")"
+note "the member's grant ends at $ends_at on the running node: ${ended:0:240}"
+sleep 7
+got="$(call ender threads/get '{"thread_id":"T-proof-no-such-thread"}')"
+code="$(code_of "$got")"
+if [[ "${got%% *}" == 401 && "$code" == grant_ended ]]; then
+    pass "the ended member is refused 401 grant_ended after its end, with no restart: ${got:0:240}"
+else
+    fail_check "the ended member got '${got:0:400}', want 401 grant_ended"
+fi
 
 if grep -q operator_key_required "$work/answers"; then
     fail_check "operator_key_required appears in an answer"

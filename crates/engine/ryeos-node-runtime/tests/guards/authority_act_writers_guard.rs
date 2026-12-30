@@ -288,6 +288,42 @@ fn only_the_named_files_name_the_node_role_directory() {
     assert_eq!(found, named, "a new file names the node role directory");
 }
 
+/// The revocation ledger's key index points each key at its newest
+/// tombstone, so authentication can tell a revoked key's holder why it is
+/// refused. Its entries are written with their tombstone, by the tombstone's
+/// writers, in the same act. Every product file naming the index is listed
+/// with what it does there.
+const KEY_INDEX_NEEDLES: &[&str] = &["KEY_INDEX_DIR", "key_index_dir(", "PlannedKeyIndex"];
+
+const KEY_INDEX_MENTIONS: &[(&str, &str)] = &[(
+    "crates/engine/ryeos-node-runtime/src/grant_revocation.rs",
+    "defines the index; write_tombstone writes an entry with its tombstone and plan_tombstone \
+     plans it into the same act",
+)];
+
+#[test]
+fn only_the_tombstone_writers_name_the_revocation_key_index() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut found: Vec<String> = files
+        .iter()
+        .filter(|path| {
+            let text = product_text(path);
+            KEY_INDEX_NEEDLES.iter().any(|needle| text.contains(needle))
+        })
+        .map(|path| {
+            path.strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    found.sort();
+    let named: Vec<&str> = KEY_INDEX_MENTIONS.iter().map(|(file, _)| *file).collect();
+    assert_eq!(found, named, "a new file names the revocation key index");
+}
+
 /// A grant with no identity built from a role the caller chooses is a test
 /// fixture's tool: product code holds a keyless grant only through
 /// `no_key_grant`, which reads the role the live policy names. No product
