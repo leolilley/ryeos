@@ -34,6 +34,10 @@ async fn post_claim(api: &ApiState, body: &impl serde::Serialize) -> (StatusCode
             .method(Method::POST)
             .uri("/admission/claim")
             .header("content-type", "application/json")
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                40_000,
+            ))))
             .body(Body::from(serde_json::to_vec(body).unwrap()))
             .unwrap(),
     )

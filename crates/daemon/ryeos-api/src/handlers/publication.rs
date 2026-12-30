@@ -69,11 +69,18 @@ fn refresh_report(state: &AppState) -> Value {
         Ok(policy) => (policy.daily_bytes, policy.retired_report_days),
         Err(_) => return json!({ "refreshed": false }),
     };
+    let Ok(public_routes) = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>()
+    else {
+        return json!({ "refreshed": false });
+    };
     match ryeos_node::capability_report::refresh_publications(
         &state.config.app_root,
         state.identity.signing_key(),
         daily,
         retired_days,
+        public_routes,
     ) {
         Ok(refreshed) => json!({ "refreshed": refreshed }),
         Err(error) => {

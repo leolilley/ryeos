@@ -20,7 +20,7 @@ use lillux::process_control::{
 use ryeos_engine::isolation::add_pid_namespace_containment;
 use serde::{Deserialize, Serialize};
 
-pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v13";
+pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v14";
 /// Provider-delivered environment values available for authorized delivery.
 pub const SECRETS_PROVIDER_ENV: &str = "secrets:provider_env";
 /// Provider id of the environment the hosting provider delivers to the node
@@ -210,6 +210,22 @@ pub struct RetiredPublicationFacts {
     pub reason: String,
 }
 
+/// The node's limits on keyless routes, as its loaded policy states them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeylessLimitFacts {
+    /// Requests on keyless routes the node works on at once, across them.
+    pub keyless_in_flight_max: u32,
+    /// The most requests one source address may make in a burst.
+    pub per_address_capacity: u32,
+    /// Milliseconds to add one request back to an address's allowance.
+    pub per_address_refill_millis: u64,
+    /// How many source addresses are remembered at once.
+    pub per_address_tracked_max: u32,
+    /// The ids of the keyless routes the node serves.
+    pub keyless_routes: Vec<String>,
+}
+
 /// The bundle set a node last applied, named by its selection hash.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -252,7 +268,12 @@ pub struct PublicationsReport {
     /// Set when the publication store could not be read.
     pub store_error: Option<String>,
     pub cap_note: String,
+    /// Whether keyless routes are limited per source address.
     pub per_address_limits: bool,
+    /// The limits and the keyless routes they apply to, read from the node's
+    /// loaded `public_routes` policy; `None` when the report was not given
+    /// that policy.
+    pub address_limits: Option<KeylessLimitFacts>,
     pub copies_note: String,
     pub retirement_note: String,
     pub node_key_rotation_note: String,
@@ -308,11 +329,35 @@ impl PublicationsReport {
             store_error: None,
             cap_note: "there are no per-address limits yet: a stranger can exhaust both the daily byte cap (every read is then refused until the window rolls) and the in-flight request slots (a request beyond them is answered publication_busy); the caps protect the node's bill, not its availability".to_owned(),
             per_address_limits: false,
+            address_limits: None,
             copies_note: ryeos_engine::trust::PUBLICATION_STATEMENT.to_owned(),
             retirement_note: ryeos_engine::trust::PUBLICATION_RETIREMENT_NOTE.to_owned(),
             node_key_rotation_note: ryeos_engine::trust::PUBLICATION_KEY_ROTATION_NOTE.to_owned(),
             operator_key_rotation_note: "a publication is served only while the operator key that signed it is active; after an operator key rotation, sign publications again".to_owned(),
         }
+    }
+
+    /// This report with the per-address limits of `policy`: the facts, and a
+    /// cap note that says what they protect and what they do not.
+    pub fn with_address_limits(
+        mut self,
+        policy: &ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
+    ) -> Self {
+        self.per_address_limits = true;
+        self.address_limits = Some(KeylessLimitFacts {
+            keyless_in_flight_max: policy.keyless_in_flight_max,
+            per_address_capacity: policy.per_address_capacity,
+            per_address_refill_millis: policy.per_address_refill_millis,
+            per_address_tracked_max: policy.per_address_tracked_max,
+            keyless_routes: policy.routes.keys().cloned().collect(),
+        });
+        self.cap_note = format!(
+            "each keyless route is limited per source address to a burst of {} requests with one added back every {} ms, and to {} requests in flight across the node; a stranger can still exhaust the daily byte cap (every read is then refused until the window rolls) from many addresses, and the caps protect the node's bill, not its availability",
+            policy.per_address_capacity,
+            policy.per_address_refill_millis,
+            policy.keyless_in_flight_max,
+        );
+        self
     }
 
     /// No publications, under `daily_byte_cap`.
@@ -399,6 +444,7 @@ pub fn refresh_publications(
     signing_key: &lillux::crypto::Ed25519SigningKey,
     daily_byte_cap: u64,
     retired_report_days: u32,
+    public_routes: &ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
 ) -> Result<bool> {
     let Some(signed) = SignedNodeCapabilityReport::read_verified(app_root)? else {
         return Ok(false);
@@ -409,7 +455,8 @@ pub fn refresh_publications(
         daily_byte_cap,
         retired_report_days,
         lillux::time::unix_secs_now(),
-    );
+    )
+    .with_address_limits(public_routes);
     let mut report = signed.report;
     report.publications = publications;
     report.sign(signing_key)?.write(app_root)?;
@@ -1466,7 +1513,7 @@ mod tests {
                 .retirement_note
                 .contains("the identity that retired the publication")
         );
-        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v13"));
+        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v14"));
     }
 
     #[test]
