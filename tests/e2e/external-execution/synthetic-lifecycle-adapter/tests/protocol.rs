@@ -436,8 +436,11 @@ fn install_live_engine(
         },
         content_tier: ContentTierLimits {
             max_entries: 16,
+            // The production content tier (32 MiB): the fixtures capture their runtime trees with this same bound,
+            // so a larger file is a large-store object on both sides and the import commits to the manifest the
+            // test installed.
             max_file_bytes: if large_runtime {
-                512 * 1024 * 1024
+                32 * 1024 * 1024
             } else {
                 64 * 1024 * 1024
             },
