@@ -90,8 +90,18 @@ async fn snapshot_value(h: &DaemonHarness, hash: &str) -> Result<Value> {
 
 /// The head the node reports for the next push: what `objects/put` observes.
 async fn observed_head(h: &DaemonHarness) -> Result<Option<String>> {
-    let session = project_push::post_ok(
+    observed_head_as(h, None).await
+}
+
+/// The same, for the project `key` pushes to: a head belongs to the principal
+/// that pushed it.
+async fn observed_head_as(
+    h: &DaemonHarness,
+    key: Option<&Ed25519SigningKey>,
+) -> Result<Option<String>> {
+    let session = project_push::post_ok_as(
         h,
+        key,
         "/objects/put",
         json!({
             "staging_id": null,
@@ -439,7 +449,7 @@ async fn a_non_operator_is_answered_a_stale_head_with_its_declared_code_and_fixe
         "the project path reached the caller: {text}"
     );
     assert_eq!(
-        observed_head(&h).await?.as_deref(),
+        observed_head_as(&h, Some(&key)).await?.as_deref(),
         Some(mover.snapshot_hash.as_str())
     );
     Ok(())
