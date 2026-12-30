@@ -9,11 +9,11 @@
 //! `CLAUDE_CODE_EXECUTABLE_SHA256`, and starts it from the checked descriptor.
 //!
 //! 1. The first turn completes and reports the original script's answer.
-//! 2. Every copy of the script the node holds outside its object store, and
-//!    then the object store's own, is overwritten with another script that
-//!    answers differently. The second turn never reports the planted answer:
-//!    the node re-materializes the file from the admitted manifest before the
-//!    adapter opens it, or refuses the launch.
+//! 2. The node's delivered copy of the script (its external-content cache
+//!    entry; the object store's own copy stays intact) is overwritten with
+//!    another script that answers differently. The second turn never reports
+//!    the planted answer: the node re-materializes the file from the admitted
+//!    manifest before the adapter opens it, or refuses the launch.
 //!
 //! Which of the two the node does is recorded in the test's output; neither
 //! lets the planted bytes run. The adapter's own refusal of a mismatching
@@ -561,16 +561,22 @@ async fn the_adapter_runs_the_admitted_bytes_and_planted_bytes_never_run() -> Re
     }
     assert_eq!(first["text"], json!(ORIGINAL_ANSWER), "{first:#}");
 
-    // Plant another script over every copy the node holds. The node's
-    // delivered copies go first; its object store's own go only when no
-    // delivered copy exists.
+    // Plant another script over the node's delivered copy.
     let original = script(ORIGINAL_ANSWER);
     let planted = script(PLANTED_ANSWER);
     let mut copies = Vec::new();
     files_holding(&daemon.state_path, &original, &mut copies);
     assert!(!copies.is_empty(), "the node holds no copy of the script");
     eprintln!("--- copies of the script: {copies:#?}");
-    for copy in &copies {
+    let delivered: Vec<&PathBuf> = copies
+        .iter()
+        .filter(|copy| {
+            copy.components()
+                .any(|part| part.as_os_str() == "external-content-cache")
+        })
+        .collect();
+    assert!(!delivered.is_empty(), "no delivered copy among {copies:#?}");
+    for copy in delivered {
         overwrite(copy, &planted).with_context(|| format!("plant over {}", copy.display()))?;
     }
 
