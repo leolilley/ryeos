@@ -1,0 +1,366 @@
+#!/usr/bin/env bash
+# ryeos:signed:2026-12-30T15:12:32Z:298559c6f5791db3c72eb28d652902b62d89f7ef3a788ff40b9091aae4fb1781:ed25519.+7k/BB7DOs7nos7jweNLStR8WBIe+umz7DT8cuba3JPo7TnmofpZoq7uMlczuvB/5fpd7dsUh4vMiBy5kWviDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Externally invoked CI proof in the development bundle; proofs/ is excluded
+# from Tool resolution, so this is signed source, not an admitted Tool. It
+# grants no RyeOS authority.
+#
+# X-25 acceptance 7: online garbage collection parks a live persistent session
+# and names it. A real-binary node runs one live session on a test-only worker
+# the proof installs on that node alone; nothing under bundles/ or crates/ names
+# it. Every step uses the shipped CLI.
+#
+#   0. The worker bundle is sealed with a throwaway publisher key
+#      (`ryeos bundle seal`), pinned on the stopped node (`ryeos trust pin`) and
+#      installed (`ryeos bundle install`). The node's signed isolation policy
+#      admits trusted process-group sessions and its maintenance policy waits a
+#      few hundred milliseconds for a parked session, both signed by the node.
+#   1. A credential profile goes through the ordinary ceremony: `credential-profile
+#      create`, a login on the worker's own login route (a fixed fake account),
+#      `credential-profile confirm`.
+#   2. A persistent session starts on that profile and one turn is held.
+#   3. `ryeos maintenance gc` while the turn is held is refused with the
+#      session-not-parked code. After the turn is released, the parked list of
+#      the next `maintenance gc` names the session and a turn after GC answers.
+#   4. The red twin: the same GC with a session that cannot be parked shows the
+#      parked-list check can fail.
+#
+# Reads NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS, NODE_PROOF_BIN_DIR (with
+# ryeos-live-session-worker, built beside the node) and NODE_PROOF_LOGS. Writes
+# its transcript to $NODE_PROOF_LOGS/live-session-gc.txt.
+
+set -euo pipefail
+export LC_ALL=C
+
+ryeos="${NODE_PROOF_RYEOS:?NODE_PROOF_RYEOS is not set}"
+logs="${NODE_PROOF_LOGS:?NODE_PROOF_LOGS is not set}"
+root="${NODE_PROOF_1_APP_ROOT:?NODE_PROOF_1_APP_ROOT is not set}"
+bin_dir="${NODE_PROOF_BIN_DIR:?NODE_PROOF_BIN_DIR is not set}"
+worker_bin="$bin_dir/ryeos-live-session-worker"
+[[ -x "$ryeos" ]] || { printf 'no ryeos binary at %s\n' "$ryeos" >&2; exit 2; }
+[[ -x "$worker_bin" ]] || { printf 'no stand-in worker at %s\n' "$worker_bin" >&2; exit 2; }
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
+transcript="$logs/live-session-gc.txt"
+: >"$transcript"
+
+note() { printf '%s\n' "$*" | tee -a "$transcript"; }
+failed=0
+pass() { note "PASS $*"; }
+fail_check() { note "FAIL $*"; failed=1; }
+die() { note "FAIL setup: $*"; exit 1; }
+
+work="$(mktemp -d)"
+chmod 0755 "$work"
+trap 'rc=$?; rm -rf "$work"; ((rc == 0)) || printf "FAIL the proof stopped with exit %s\n" "$rc" | tee -a "$transcript" >&2' EXIT
+# shellcheck source=../lib/node-sign.sh
+. "$here/../lib/node-sign.sh"
+
+rc=0
+on() { # ARGS...: the CLI as the node's operator; the output is kept in $work/out and $work/err
+    rc=0
+    RYEOS_APP_ROOT="$root" timeout 300 "$ryeos" "$@" >"$work/out" 2>"$work/err" </dev/null || rc=$?
+}
+on_ok() {
+    on "$@"
+    note "\$ ryeos $*"
+    head -c 1500 "$work/out" | tee -a "$transcript"
+    ((rc == 0)) || die "ryeos $* exited $rc: $(tail -c 1500 "$work/err")"
+}
+wait_ready() {
+    local deadline=$((SECONDS + 240)) state
+    while :; do
+        state="$(timeout 30 "$ryeos" node status --json --app-root "$root" 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    doc = json.loads(sys.stdin.read())
+except Exception:
+    sys.exit(0)
+if isinstance(doc, dict) and len(doc) == 1:
+    variant, body = next(iter(doc.items()))
+    if variant == "Running" and isinstance(body, dict) and body.get("ready_at"):
+        print("ready")
+' || true)"
+        [[ "$state" == ready ]] && return 0
+        ((SECONDS < deadline)) || die "the node did not become ready in 240s"
+        sleep 2
+    done
+}
+
+note "live session gc: online GC parks a live persistent session and names it"
+note "commit: $(git -C "$repo" rev-parse HEAD); run: ${GITHUB_RUN_ID:-local}/${GITHUB_RUN_ATTEMPT:-1}"
+note "sha256 $(sha256sum -- "$worker_bin" | awk '{print $1}') $(basename "$worker_bin")"
+
+bundle=live-session-fixture
+src="$work/src/$bundle"
+gates="$work/gates"
+mkdir -p "$src/.ryeos" "$gates"
+chmod 0777 "$gates"
+
+# ---------------------------------------------------------------------------
+# 0. The test-only worker bundle, written under the proof's work directory.
+# ---------------------------------------------------------------------------
+triple="$(rustc -vV | sed -n 's/^host: //p')"
+[[ -n "$triple" ]] || die "no host triple from rustc -vV"
+install -d "$src/.ryeos/bin/$triple"
+install -m 0755 "$worker_bin" "$src/.ryeos/bin/$triple/live-session-worker"
+python3 -I - "$src" "$gates" <<'PY'
+import hashlib, json, os, sys
+
+src, gates = sys.argv[1], sys.argv[2]
+bundle = "live-session-fixture"
+ai = os.path.join(src, ".ryeos")
+source_root = os.path.join(ai, "workers", bundle, "lib", "portable")
+os.makedirs(source_root + "/schema", exist_ok=True)
+
+
+def route(rid, effect, request, retention, binding=None, ceremony=None, observations=None, audience=None):
+    value = {
+        "id": rid,
+        "method": "fixture/" + rid.replace(".", "/"),
+        "effect_class": effect,
+        "request_schema": request,
+        "response_schema": "schema/response.json",
+        "fixed_params": {},
+        "workspace_fields": [],
+        "forbidden_non_null_fields": [],
+        "response_predicates": [],
+        "observations": observations or [],
+        "result_retention": retention,
+        "ceremony": ceremony,
+        "session_binding": binding,
+    }
+    if audience:
+        value["audience"] = audience
+    return value
+
+
+def literal(v):
+    return {"op": "literal", "value": v}
+
+
+required = {"action": "require", "request_field": "session_id", "response_pointer": None}
+login_start = route(
+    "credential.login.start", "credential_write", "schema/request.json", "ephemeral",
+    ceremony="start",
+    observations=[{
+        "when": [{"pointer": "/response/result/type", "equals": "fixtureLogin"}],
+        "value": {"op": "object", "fields": {
+            "kind": literal("credential_enrollment_started"),
+            "login_id": {"op": "pointer", "pointer": "/response/result/loginId"},
+            "ttl_seconds": literal(900),
+        }},
+    }],
+)
+login_cancel = route("credential.login.cancel", "credential_write", "schema/request.json", "ephemeral")
+account_read = route(
+    "credential.account.read", "credential_read", "schema/request.json", "ephemeral",
+    ceremony="clear",
+    observations=[{
+        "when": [{"pointer": "/response/result/account/type", "equals": "fixture"}],
+        "value": {"op": "object", "fields": {
+            "kind": literal("credential_enrollment_observed"),
+            "account": {"op": "object", "fields": {
+                "type": literal("fixture"),
+                "email": {"op": "pointer", "pointer": "/response/result/account/email", "optional": True, "max_string_bytes": 4096},
+            }},
+        }},
+    }],
+)
+start = route("session.start", "session_mutation", "schema/request.json", "durable",
+              {"action": "bind_new", "request_field": None, "response_pointer": "/result/session_id"})
+inspect = route("session.inspect", "pure_read", "schema/session-request.json", "ephemeral", required, audience="runtime")
+resume = route("session.resume", "session_mutation", "schema/session-request.json", "ephemeral",
+               {"action": "bind_expected", "request_field": "session_id", "response_pointer": "/result/session_id"},
+               audience="runtime")
+turn = route("session.turn", "session_mutation", "schema/session-request.json", "ephemeral", required)
+
+profile = {
+    "schema_version": 1,
+    "transport": "stdio_jsonrpc",
+    "http_sse": None,
+    "configuration_authority": "immutable_argv",
+    "workload_realization_id": bundle,
+    "workload_executable": "fixture-worker",
+    "workload_args": [],
+    "workload_home_env": "RYEOS_WORKLOAD_HOME",
+    "required_process_environment": [],
+    "workload_client": None,
+    "baseline_config": "baseline.conf",
+    "baseline_destination": "fixture.conf",
+    "auxiliary_configs": [],
+    "runtime_configs": [],
+    "configuration_absence": {"absolute_paths": [], "startup_ancestor_paths": [], "route_ancestor_paths": []},
+    "external_candidate": None,
+    "portable_state": {
+        "schema": 1,
+        "restore_contract": "ryeos.worker_session.restore.v1",
+        "max_depth": 8, "max_entries": 8, "max_file_bytes": 65536, "max_total_bytes": 65536,
+        "selectors": [
+            {"pattern": "fixture.conf", "class": "forbidden_or_unknown", "max_matches": 1},
+            {"pattern": "sessions/**", "class": "forbidden_or_unknown", "max_matches": 8},
+            {"pattern": "sessions/{session_id}.json", "class": "portable_session_state", "max_matches": 1},
+        ],
+    },
+    "credential_subject": {"schema": 1, "contract": "live-session-fixture.account.v1", "json_pointers": ["/email", "/type"]},
+    "initialization": [{"method": "initialize", "effect_class": "pure_read", "params": {},
+                        "response_schema": "schema/init.json", "notification": None}],
+    "recovery": {"resume_route": "session.resume", "inspect_route": "session.inspect", "route_sets": ["session"]},
+    "route_sets": {
+        "enrollment": ["credential.account.read", "credential.login.cancel", "credential.login.start"],
+        "session": ["session.inspect", "session.resume", "session.start", "session.turn"],
+    },
+    "routes": [login_start, login_cancel, account_read, start, inspect, resume, turn],
+    "notifications": [], "ignored_notifications": [], "server_requests": [],
+}
+files = {
+    "baseline.conf": b"fixture=true\n",
+    "profile.json": json.dumps(profile, indent=1).encode(),
+    "schema/init.json": b'{"type":"object"}',
+    "schema/request.json": b'{"type":"object","additionalProperties":false}',
+    "schema/session-request.json": b'{"type":"object","required":["session_id"],"properties":{"session_id":{"type":"string"}},"additionalProperties":false}',
+    "schema/response.json": b'{"type":"object"}',
+}
+for path, data in files.items():
+    with open(os.path.join(source_root, path), "wb") as out:
+        out.write(data)
+manifest = {
+    "schema": 1,
+    "kind": "ryeos.source_closure_manifest",
+    "roots": [{"id": "source"}],
+    "entries": [
+        {"root": "source", "path": p, "blob_hash": hashlib.sha256(d).hexdigest(), "size": len(d), "mode": "read_only"}
+        for p, d in sorted(files.items())
+    ],
+    "totals": {"file_count": len(files), "total_bytes": sum(len(d) for d in files.values())},
+}
+digest = hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+protocol = "protocol:ryeos/core/trusted_structured_session"
+worker = f'''category: "{bundle}"
+version: "1.0.0"
+workload_profile: "worker:local-inference/persistent"
+executor_id: "@subprocess"
+description: "A persistent session that holds a turn until the proof releases it."
+execution_protocol: {protocol}
+recording_depths:
+  - {{ protocol: "{protocol}", depth: structured }}
+external_product_slots: []
+supported_target:
+  os: linux
+  arch: x86_64
+source:
+  root: "lib/portable"
+  entry: "profile.json"
+  digest: "{digest}"
+external_content: []
+config:
+  command: "bin:{bundle}/live-session-worker"
+  args: ["${{source.entry}}", "{gates}"]
+  env:
+    PATH: ""
+    LANG: "C"
+    LC_ALL: "C"
+  timeout_secs: 0
+'''
+os.makedirs(os.path.join(ai, "workers", bundle), exist_ok=True)
+with open(os.path.join(ai, "workers", bundle, "session.yaml"), "w") as out:
+    out.write(worker)
+
+
+def execution(route_set, acts, effects, pinned):
+    acts_text = "\n".join(f"    {k}: {v}" for k, v in acts.items())
+    effects_text = ", ".join(effects)
+    return f'''version: "1.0.0"
+category: {bundle}
+description: A test-only worker execution for the garbage-collection proof.
+config:
+  worker_ref: worker:{bundle}/session
+  environment_binding: null
+  required_credential_state: {"unauthenticated" if route_set == "enrollment" else "active"}
+  route_set: {route_set}
+  route_acts:
+{acts_text}
+  allowed_effect_classes: [{effects_text}]
+  credential_home_env: RYEOS_WORKLOAD_HOME
+  workspace_env: RYEOS_WORKSPACE
+  require_pinned_cow: {pinned}
+  required_terminal_publication: {"any" if route_set == "enrollment" else "retain_result"}
+  max_lifetime_seconds: 3600
+  recover_upstream_session: false
+  mode:
+    kind: session
+  candidate_disposition: owner_decision
+  workload_client_delegation_caps: []
+  thread_acts:
+    interrupt:
+      mode: none
+    followup:
+      mode: none
+    decline:
+      reason: none
+limits:
+  duration_seconds: 3660
+  spend_usd: "1"
+requires:
+  capabilities:
+    declared:
+      - ryeos.runtime.dedicated_session.start
+      - ryeos.runtime.dedicated_session.command
+      - ryeos.runtime.dedicated_session.terminate
+'''
+
+
+os.makedirs(os.path.join(ai, "worker-executions", bundle), exist_ok=True)
+with open(os.path.join(ai, "worker-executions", bundle, "login.yaml"), "w") as out:
+    out.write(execution(
+        "enrollment",
+        {"credential.account.read": "none", "credential.login.cancel": "none", "credential.login.start": "none"},
+        ["credential_read", "credential_write", "pure_read"], "false"))
+with open(os.path.join(ai, "worker-executions", bundle, "session.yaml"), "w") as out:
+    out.write(execution(
+        "session",
+        {"session.inspect": "none", "session.resume": "none", "session.start": "none", "session.turn": "followup"},
+        ["pure_read", "session_mutation"], "false"))
+with open(os.path.join(ai, "manifest.yaml"), "w") as out:
+    out.write(f"name: {bundle}\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\n")
+PY
+note "bundle source written: $(find "$src" -type f | wc -l) files, outside bundles/ and crates/"
+
+# An init profile to seal beside the bundle: the node's own, copied unchanged.
+profile_src="$(find "$repo/bundles/.ryeos/node/init/profiles" -name 'core.yaml' | head -n 1)"
+[[ -n "$profile_src" ]] || die "no shipped init profile to seal beside the bundle"
+cp "$profile_src" "$work/profile.yaml"
+
+on_ok bundle seal --source "$src" --profile "$work/profile.yaml" --trust-out "$work/PUBLISHER_TRUST.toml"
+[[ -s "$work/PUBLISHER_TRUST.toml" ]] || die "the seal wrote no trust document"
+note "publisher trust document: $(grep -c fingerprint "$work/PUBLISHER_TRUST.toml") fingerprint line(s); the key is destroyed by the command"
+
+# The node is stopped for the trust pin, the install and the signed policy edits.
+on_ok stop
+on_ok trust pin --from "$work/PUBLISHER_TRUST.toml" --role publisher
+on_ok bundle install "$bundle" "$src"
+
+node_pem="$root/.ryeos/node/identity/private_key.pem"
+policies="$root/.ryeos/node/policies"
+edit_policy() { # FILE SED-EXPR: strip the signature line, edit, sign as the node
+    local file="$policies/$1"
+    sed '1{/^# ryeos:signed/d}' "$file" >"$work/policy.body"
+    sed -i -E "$2" "$work/policy.body"
+    cmp -s "$work/policy.body" <(sed '1{/^# ryeos:signed/d}' "$file") && die "the $1 edit changed nothing"
+    node_sign_body "$node_pem" "$work" "$file" "$work/policy.body"
+}
+edit_policy isolation.yaml 's/(trusted_process_group_sessions:) false/\1 true/'
+edit_policy maintenance.yaml 's/(gc_park_wait_millis:) [0-9]+/\1 300/; s/(gc_park_retries:) [0-9]+/\1 2/'
+note "isolation policy admits trusted process-group sessions; maintenance policy parks within 300 ms x 2"
+
+on_ok start
+wait_ready
+note "node ready"
+
+# ---------------------------------------------------------------------------
+# 1. The credential ceremony.
+# ---------------------------------------------------------------------------
+profile_id=live-session-profile
+on_ok credential-profile create "$profile_id" --activation '{"kind":"ceremony"}'
+on_ok execute "worker_execution:$bundle/login" --no-project --async --credential-profile-id "$profile_id"
+note "STOP: the proof is a first draft; the steps after the login are not written yet"
+exit 1
