@@ -145,6 +145,11 @@ workspace = true
 name = "capacity_rollover_e2e"
 path = "tests/capacity_rollover_e2e.rs"
 
+# process-scope suite: the adapter runs the admitted program bytes; run by name under sudo with --test-threads 1 and an exact pass count.
+[[test]]
+name = "claude_code_member_pin_e2e"
+path = "tests/claude_code_member_pin_e2e.rs"
+
 # process-scope suite: run by name under sudo with --test-threads 1 and an exact pass count.
 [[test]]
 name = "claude_code_worker_follow_e2e"
