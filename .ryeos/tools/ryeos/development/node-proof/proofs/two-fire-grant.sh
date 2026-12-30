@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T16:46:10Z:068eafbdb4e2647dc380ae0d9e930ccdd3b35dd22b160dc7610f19ebdfe14559:ed25519.lBsw0jNVD3BNWXRPlFPufbs7whcgmcC9h+iqPW0q+ooiXa5vDVOtACtp+QaOfF+zTSDr8y/EkIrZ1Aj0K51TDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T17:49:20Z:c5f628ca73f6169bf7d3959bb2c5f5e568738231a54097397f5e0128a996672b:ed25519.2ZfYRFP9mfRV0eUwAFEfI0M0BNwjo4UAwxLjkuINEPDjRi6sYpA/eN5P+0IT6ukNGWapFTbb6e+xXqm2rTh/DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -51,8 +51,14 @@ note "maker granted: $(tr -d '\n' <"$work/maker.grant.json" | cut -c1-300)"
 fingerprint="$(openssl pkey -in "$work/maker.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | sha256sum | cut -c1-64)"
 note "maker: fp:$fingerprint"
 
-mkdir -p "$node_work/proof-project"
-spec="$(python3 -I - "$node_work/proof-project" <<'PY'
+# The node doctor tool reads a small source tree: the same probe fixture the
+# daemon e2e uses, so a fire has something to run on.
+project="$node_work/proof-project"
+probe="$project/.ryeos/fixtures/authority-probe/.ryeos"
+mkdir -p "$probe"
+printf 'name: two-fire-grant-project\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.source.yaml"
+printf 'name: authority-probe\nversion: "0.1.0"\n' >"$probe/manifest.source.yaml"
+spec="$(python3 -I - "$project" "$app_root/.ryeos/bundles/core" <<'PY'
 import json, sys
 print(json.dumps({
     "schedule_id": "two-fire-grant",
@@ -61,7 +67,7 @@ print(json.dumps({
     "ref_bindings": {},
     "schedule_type": "interval",
     "expression": "5",
-    "params": {},
+    "params": {"source": ".ryeos/fixtures/authority-probe", "registry_roots": [sys.argv[2]]},
     "timezone": "UTC",
     "misfire_policy": "skip",
     "overlap_policy": "skip",
@@ -108,6 +114,8 @@ read -r count dispatched refused <<<"${summary:-0 0 0}"
     || {
         fail_check "no dispatched fire within 120 s (summary: ${summary:-none})"
         note "fires: $(as_key operator scheduler/show_fires '{"schedule_id":"two-fire-grant"}' | cut -c1-1800)"
+        thread="$(as_key operator scheduler/show_fires '{"schedule_id":"two-fire-grant"}' | python3 -I -c 'import json,sys; _,_,b=sys.stdin.read().partition(" "); f=json.loads(b)["fires"]; print(f[0]["thread_id"] if f else "")' || true)"
+        [[ -z "$thread" ]] || note "thread: $(as_key operator threads/get "{\"thread_id\":\"$thread\"}" | cut -c1-1500)"
         note "explain: $(as_key operator scheduler/explain '{"schedule_id":"two-fire-grant"}' | cut -c1-1200)"
         exit 1
     }
