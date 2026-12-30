@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T19:41:12Z:4f7d7f1720ac224929fba3719f23f6883086e9968b4e45b0cd273cbb635c9fc5:ed25519.iGVG9CffQHfFMQDDEFbeZWtGyHDttMw3HcdH56ebv7tZQ81UWQs6jRLGPwXb3vXs4E+VSDFlBsEaehbauGLjDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T19:44:13Z:5c2dfcaee304cb879a68d8f2c26190d52aab4e9443f59b8c47001add66a5010c:ed25519.yJDNkMVPIr+JLXruaMYXc/kwlIqC3lMVYnOOug9eR/UuuS/LwuqmaCLYfLCit6ijOqK38XYQgovxIizB7KcTAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -374,7 +374,33 @@ edit_policy() { # FILE SED-EXPR: strip the signature line, edit, sign as the nod
     cmp -s "$work/policy.body" <(sed '1{/^# ryeos:signed/d}' "$file") && die "the $1 edit changed nothing"
     node_sign_body "$node_pem" "$work" "$file" "$work/policy.body"
 }
-edit_policy isolation.yaml 's/(trusted_process_group_sessions:) false/\1 true/'
+# Only the host class this node runs under (local_unconfined: isolation
+# disabled, no sandbox) opts in; the other classes stay as they were.
+edit_policy_py() { # FILE: strip the signature line, run the python edit on stdin's script, sign as the node
+    local file="$policies/$1"
+    sed '1{/^# ryeos:signed/d}' "$file" >"$work/policy.body"
+    cp "$work/policy.body" "$work/policy.before"
+    python3 -I - "$work/policy.body" <<'PY'
+import re, sys
+path = sys.argv[1]
+lines = open(path).read().split("\n")
+inside = False
+done = False
+for i, line in enumerate(lines):
+    if re.match(r"^\s*local_unconfined:\s*$", line):
+        inside = True
+    elif inside and re.match(r"^\s*trusted_process_group_sessions:\s*false\s*$", line):
+        lines[i] = line.replace("false", "true")
+        done = True
+        break
+if not done:
+    sys.exit("no trusted_process_group_sessions: false under local_unconfined")
+open(path, "w").write("\n".join(lines))
+PY
+    cmp -s "$work/policy.body" "$work/policy.before" && die "the $1 edit changed nothing"
+    node_sign_body "$node_pem" "$work" "$file" "$work/policy.body"
+}
+edit_policy_py isolation.yaml
 edit_policy maintenance.yaml 's/(gc_park_wait_millis:) [0-9]+/\1 300/; s/(gc_park_retries:) [0-9]+/\1 2/'
 note "isolation policy admits trusted process-group sessions; maintenance policy parks within 300 ms x 2"
 
@@ -383,10 +409,151 @@ wait_ready
 note "node ready"
 
 # ---------------------------------------------------------------------------
-# 1. The credential ceremony.
+# A helper that reads one field out of the JSON a command printed, by key, at
+# any depth; the first match wins.
+# ---------------------------------------------------------------------------
+jfield() { # KEY...: the first of these keys found in $work/out, printed as a string
+    python3 -I - "$work/out" "$@" <<'PY'
+import json, sys
+path, keys = sys.argv[1], sys.argv[2:]
+text = open(path).read()
+start = text.find("{")
+try:
+    doc, _ = json.JSONDecoder().raw_decode(text[start:])
+except Exception:
+    sys.exit(0)
+def find(value, key):
+    if isinstance(value, dict):
+        if key in value and value[key] not in (None, ""):
+            return value[key]
+        for child in value.values():
+            found = find(child, key)
+            if found not in (None, ""):
+                return found
+    elif isinstance(value, list):
+        for child in value:
+            found = find(child, key)
+            if found not in (None, ""):
+                return found
+    return None
+for key in keys:
+    found = find(doc, key)
+    if found is not None:
+        print(found if isinstance(found, str) else json.dumps(found))
+        break
+PY
+}
+# command CHAIN KEY ROUTE [INPUT]: one idempotent worker-session command, retried
+# while the worker is still coming up.
+session_command() {
+    local chain="$1" key="$2" route="$3" input="${4:-{\}}" attempt
+    for attempt in $(seq 1 60); do
+        on worker session command "$chain" "$key" "$route" --input "$input" --json
+        ((rc == 0)) && return 0
+        sleep 2
+    done
+    return 1
+}
+session_id=live-session-stub-session
+project="$work/project"
+mkdir -p "$project/.ryeos"
+printf 'live session proof\n' >"$project/fixture.txt"
+
+# A GC pass's parked list must name the session; this is the check, kept as one
+# function so the red twin below runs the very same one.
+parked_names_session() { # FILE: true only when result.parked_sessions lists the session
+    python3 -I - "$1" "$session_id" "$chain" <<'PY'
+import json, sys
+path, wanted = sys.argv[1], sys.argv[2:]
+text = open(path).read()
+try:
+    doc, _ = json.JSONDecoder().raw_decode(text[text.find("{"):])
+except Exception:
+    sys.exit(1)
+parked = (doc.get("result", doc) or {}).get("parked_sessions")
+if not isinstance(parked, list):
+    sys.exit(1)
+sys.exit(0 if any(any(w and w in json.dumps(p) for w in wanted) for p in parked) else 1)
+PY
+}
+
+# ---------------------------------------------------------------------------
+# 4 (first, so the check is shown red before it is shown green). The red twin:
+# with no live session, a GC pass answers an empty parked list, and the same
+# check says so, so it can fail.
+# ---------------------------------------------------------------------------
+chain=none
+on_ok maintenance gc --json
+if parked_names_session "$work/out"; then
+    fail_check "4. red twin: the parked-list check passed with no live session, so it cannot fail"
+else
+    pass "4. red twin: with no live session the parked-list check fails (parked list empty), as it must"
+fi
+
+# ---------------------------------------------------------------------------
+# 1. The credential ceremony: create, login on the worker's own login route,
+# confirm. The account is a fixed fake one.
 # ---------------------------------------------------------------------------
 profile_id=live-session-profile
 on_ok credential-profile create "$profile_id" --activation '{"kind":"ceremony"}'
-on_ok execute "worker_execution:$bundle/login" --no-project --async --credential-profile-id "$profile_id"
-note "STOP: the proof is a first draft; the steps after the login are not written yet"
-exit 1
+on_ok --project "$project" execute "worker_execution:$bundle/login" --async --credential-profile-id "$profile_id" --json
+login_chain="$(jfield thread_id chain_root_id)"
+[[ -n "$login_chain" ]] || die "the login launch named no thread: $(head -c 800 "$work/out")"
+note "login session thread: $login_chain"
+session_command "$login_chain" login-start credential.login.start || die "the login route never answered: $(tail -c 1000 "$work/err") $(head -c 600 "$work/out")"
+note "login start: $(head -c 400 "$work/out")"
+session_command "$login_chain" login-account credential.account.read || die "the account read never answered: $(tail -c 1000 "$work/err")"
+note "account read: $(head -c 400 "$work/out")"
+on_ok credential-profile get "$profile_id" --json
+epoch="$(jfield login_epoch)"
+digest="$(jfield sanitized_account_digest)"
+[[ -n "$epoch" && -n "$digest" ]] || die "the profile shows no login epoch or account digest to confirm"
+on_ok credential-profile confirm "$profile_id" "$epoch" "$digest"
+on_ok credential-profile get "$profile_id" --json
+[[ "$(jfield state)" == active ]] && pass "1. the credential profile is active after create, login and confirm" \
+    || fail_check "1. the credential profile is not active: $(head -c 400 "$work/out")"
+
+# ---------------------------------------------------------------------------
+# 2. The persistent session, with one turn held.
+# ---------------------------------------------------------------------------
+on_ok --project "$project" execute "worker_execution:$bundle/session" --async --credential-profile-id "$profile_id" --json
+chain="$(jfield thread_id chain_root_id)"
+[[ -n "$chain" ]] || die "the session launch named no thread: $(head -c 800 "$work/out")"
+note "session thread: $chain"
+session_command "$chain" start session.start || die "the session never accepted its start command: $(tail -c 1000 "$work/err")"
+pass "2. the live session is up on the test-only worker (session.start answered)"
+turn_input="{\"session_id\":\"$session_id\"}"
+(
+    RYEOS_APP_ROOT="$root" timeout 280 "$ryeos" worker session command "$chain" turn-1 session.turn --input "$turn_input" --json \
+        >"$work/turn1.out" 2>"$work/turn1.err" </dev/null
+    echo $? >"$work/turn1.rc"
+) &
+turn1_pid=$!
+for _ in $(seq 1 120); do [[ -e "$gates/turn-1.started" ]] && break; sleep 1; done
+[[ -e "$gates/turn-1.started" ]] || { : >"$gates/turn-1.release"; die "turn 1 never reached the worker"; }
+pass "2. turn 1 is held in the worker (turn-1.started)"
+
+# ---------------------------------------------------------------------------
+# 3. GC while the turn is held is refused, typed, naming the session; after the
+# release, GC parks the session and names it; a turn after GC completes.
+# ---------------------------------------------------------------------------
+on maintenance gc --json
+((rc != 0)) || fail_check "3. GC ran over a turn in flight: $(head -c 400 "$work/out")"
+refusal="$(cat "$work/out" "$work/err")"
+note "gc over a held turn (exit $rc): $(printf '%s' "$refusal" | head -c 600)"
+grep -q 'gc_session_not_parked' <<<"$refusal" && pass "3. GC over a held turn is refused with gc_session_not_parked" \
+    || fail_check "3. the refusal is not typed gc_session_not_parked"
+: >"$gates/turn-1.release"
+wait "$turn1_pid" || true
+[[ "$(cat "$work/turn1.rc" 2>/dev/null)" == 0 ]] && pass "3. the held turn completed once released" \
+    || fail_check "3. the held turn did not complete: $(tail -c 500 "$work/turn1.err")"
+on_ok maintenance gc --json
+parked_names_session "$work/out" && pass "3. the parked list of the next GC names the live session" \
+    || fail_check "3. the parked list does not name the session: $(head -c 600 "$work/out")"
+: >"$gates/turn-2.release"
+session_command "$chain" turn-2 session.turn "$turn_input" && pass "3. a turn after GC completes" \
+    || fail_check "3. a turn after GC did not complete: $(tail -c 500 "$work/err")"
+: >"$gates/turn-3.release"
+
+((failed == 0)) || { note "FAIL live session gc"; exit 1; }
+note "PASS live session gc: GC parked and named the live session, refused over a held turn, and a turn after it completed"
