@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T23:27:21Z:1e39ca724bc02de61c4e7584ca1874e658f199f5eee64b4c50c53a7d1c59a6fe:ed25519.FOvE9D6m4xFuEDdzdHjBCrXy/9VWX0OK8BYuK3DAsna+u2ud0RMnyz/Ylb1ftQKkgnefsFth8JF8wydCBnOVDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T23:28:40Z:d9a6d22127105655af9e8a273dbcdabe8ef452257880c4ab0db54d36bd651895:ed25519.F+L6uEH60+Z/VvXGpCk/rc9xRkyFfmQjRtSxBtAfXdzYrxABAxI/jHseRuW9mvDmD40hsutUa2hY/MiuxkHQBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -535,6 +535,25 @@ thread_state() { # THREAD: the thread's detail as the node reports it
     head -c 6000 "$work/out" | tee -a "$transcript"
     tail -c 800 "$work/err" | tee -a "$transcript"
 }
+# The service finds a route's permission through the session's placement, so a
+# command is sent only once the login thread is running; a thread that ended
+# first is the failure, named with its detail.
+thread_status() { # THREAD: its status word, or nothing
+    on execute service:threads/get --no-project --no-stream --input "{\"thread_id\":\"$1\"}"
+    python3 -I -c 'import json,sys
+try:
+    doc = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(0)
+print((doc.get("thread", doc) or {}).get("status", ""))' "$work/out"
+}
+for attempt in $(seq 1 60); do
+    status="$(thread_status "$login_chain")"
+    [[ "$status" == running ]] && break
+    case "$status" in completed|failed|cancelled|killed|timed_out) thread_state "$login_chain"; die "the login thread ended '$status' before its route was used";; esac
+    sleep 2
+done
+note "login thread $login_chain status: ${status:-unknown}"
 session_command "$login_chain" login-start credential.login.start || { refused="$(tail -c 1000 "$work/err") $(head -c 600 "$work/out")"; thread_state "$login_chain"; die "the login route never answered: $refused"; }
 note "login start: $(head -c 400 "$work/out")"
 session_command "$login_chain" login-account credential.account.read || die "the account read never answered: $(tail -c 1000 "$work/err")"
