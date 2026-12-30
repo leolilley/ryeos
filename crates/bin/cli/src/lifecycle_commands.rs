@@ -169,7 +169,7 @@ fn run_node_host_retire_command(argv: &[String], console: &crate::tty::Console) 
     let daemon = installed_daemon()?;
     lillux::run_as_administrator(&daemon, &arguments)
         .with_context(|| format!("run administrator host retire through {}", daemon.display()))?;
-    Ok(())
+    crate::host_profile_admin::settle_profiles()
 }
 
 #[derive(Parser, Debug)]

@@ -323,7 +323,8 @@ pub(super) fn run_node_host_setup_command(
                 )?;
                 lillux::run_as_administrator(&daemon, &arguments).with_context(|| {
                     format!("run administrator host setup through {}", daemon.display())
-                })
+                })?;
+                crate::host_profile_admin::install_profiles(&config.app_root)
             },
         )?;
     console.text(&format!(
