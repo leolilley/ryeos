@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T21:24:14Z:39afcc1515ef5adbac8605f068358e7e6a94fc322bbdf60fa793884f4c4bb724:ed25519.FPksBexNqIbwyVTKWSKV7gnRW3jnt+6FYHqpbNJ9b+oXgpOidpaKFUwiN/KpJlMi7X2mm84stpofgkSTS2EPAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T21:28:20Z:5fc567fee4ff3aa5c33e84e0468e05cef8337415cf8cd4eaf18310f25c2a3cb0:ed25519.ggJJdc3WFAI4CFHAYZGafpZVJOx2n11hHo4oKWY5mLIxMQSwEn+w59ELsAOP27uGuYXNVZYiWQyRoytvuxK4AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -23,8 +23,9 @@
 #   3. `ryeos maintenance gc` while the turn is held is refused with the
 #      session-not-parked code. After the turn is released, the parked list of
 #      the next `maintenance gc` names the session and a turn after GC answers.
-#   4. The red twin: the same GC with a session that cannot be parked shows the
-#      parked-list check can fail.
+#   4. The red twin runs first: the same parked-list check on a GC pass with no
+#      live session (empty parked list) fails, so the check can fail; this also
+#      shows the empty-parked-list case of acceptance 4.
 #
 # Reads NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS, NODE_PROOF_BIN_DIR (with
 # ryeos-live-session-worker, built beside the node) and NODE_PROOF_LOGS. Writes
@@ -369,6 +370,8 @@ edit_policy() { # FILE SED-EXPR: strip the signature line, edit, sign as the nod
     sed '1{/^# ryeos:signed/d}' "$file" >"$work/policy.body"
     sed -i -E "$2" "$work/policy.body"
     cmp -s "$work/policy.body" <(sed '1{/^# ryeos:signed/d}' "$file") && die "the $1 edit changed nothing"
+    note "$1 before and after (diff of the body):"
+    diff <(sed '1{/^# ryeos:signed/d}' "$file") "$work/policy.body" | tee -a "$transcript" || true
     cp "$work/policy.body" "$file"
     on_ok node sign-edit "$file"
 }
@@ -396,6 +399,8 @@ if not done:
 open(path, "w").write("\n".join(lines))
 PY
     cmp -s "$work/policy.body" "$work/policy.before" && die "the $1 edit changed nothing"
+    note "$1 before and after (diff of the body, so the transcript shows exactly what the edit opened):"
+    diff "$work/policy.before" "$work/policy.body" | tee -a "$transcript" || true
     cp "$work/policy.body" "$file"
     on_ok node sign-edit "$file"
 }
@@ -547,6 +552,11 @@ refusal="$(cat "$work/out" "$work/err")"
 note "gc over a held turn (exit $rc): $(printf '%s' "$refusal" | head -c 600)"
 grep -q 'gc_session_not_parked' <<<"$refusal" && pass "3. GC over a held turn is refused with gc_session_not_parked" \
     || fail_check "3. the refusal is not typed gc_session_not_parked"
+if grep -q -e "$session_id" -e "$chain" <<<"$refusal"; then
+    pass "3. the refusal names the session ($session_id or its thread $chain)"
+else
+    fail_check "3. the refusal does not name the session"
+fi
 : >"$gates/turn-1.release"
 wait "$turn1_pid" || true
 [[ "$(cat "$work/turn1.rc" 2>/dev/null)" == 0 ]] && pass "3. the held turn completed once released" \
