@@ -3270,6 +3270,37 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_handler_routes_tool_may_call_only_the_directives_its_route_declared() {
+        let auth = test_auth();
+        let handler = "route-handler:mail:mail.track";
+        // The route's scopes: its own tool, live write, and one declared directive.
+        let declared = vec![
+            "ryeos.execute.tool.mail/hook".to_owned(),
+            "ryeos.write.project.live".to_owned(),
+            "ryeos.execute.directive.mail/triage".to_owned(),
+        ];
+        let undeclared = &declared[..2];
+
+        let caps = ryeos_app::route_handler_principal::tool_dispatch_caps(handler, &declared);
+        enforce_test_callback_caps("directive:mail/triage", &caps, &auth)
+            .expect("the declared directive passes the callback check");
+        match enforce_test_callback_caps("directive:mail/other", &caps, &auth) {
+            Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
+                assert_eq!(required, "ryeos.execute.directive.mail/other");
+            }
+            other => panic!("expected missing_cap, got {other:?}"),
+        }
+
+        let caps = ryeos_app::route_handler_principal::tool_dispatch_caps(handler, undeclared);
+        match enforce_test_callback_caps("directive:mail/triage", &caps, &auth) {
+            Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
+                assert_eq!(required, "ryeos.execute.directive.mail/triage");
+            }
+            other => panic!("expected missing_cap, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn a_binding_of_a_kind_with_no_execute_projection_is_left_to_the_runtime_ceiling() {
         // A worker execution's `environment` binding names a config; the
         // follow does not judge it by execute authority, even for a parent

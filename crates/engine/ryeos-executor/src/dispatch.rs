@@ -3915,6 +3915,10 @@ fn admit_tool_launch(
         launch_params,
         project_mint,
     )?);
+    caps.extend(ryeos_app::route_handler_principal::tool_dispatch_caps(
+        &ctx.principal_fingerprint,
+        &ctx.caller_scopes,
+    ));
     admit_tool_node_requirements(node, resolved_item, item_ref)?;
     Ok(caps)
 }

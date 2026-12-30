@@ -51,6 +51,22 @@ impl RouteHandlerPrincipal {
     }
 }
 
+/// The directive-execute scopes a handler route's tool may use through its
+/// callback channel: the ones among `scopes` when `principal` is a handler
+/// route's, none for any other caller. The principal id is built only by the
+/// route compiler, and its scopes are the ones the signed route declared.
+pub fn tool_dispatch_caps(principal: &str, scopes: &[String]) -> Vec<String> {
+    if !principal.starts_with(ROUTE_HANDLER_PRINCIPAL_PREFIX) {
+        return Vec::new();
+    }
+    let prefix = ryeos_runtime::authorizer::canonical_cap("directive", "", "execute");
+    scopes
+        .iter()
+        .filter(|scope| scope.starts_with(&prefix))
+        .cloned()
+        .collect()
+}
+
 /// The handler routes that may receive the node's own secrets, keyed by
 /// (bundle id, route id).
 #[derive(Debug, Default)]
@@ -110,6 +126,19 @@ mod tests {
 
     fn route(bundle: &str, id: &str) -> RouteHandlerPrincipal {
         RouteHandlerPrincipal::for_installed_route(bundle, id)
+    }
+
+    #[test]
+    fn only_a_handler_routes_directive_scopes_reach_its_tool() {
+        let scopes = vec![
+            "ryeos.execute.tool.mail/hook".to_string(),
+            "ryeos.execute.directive.mail/triage".to_string(),
+        ];
+        assert_eq!(
+            tool_dispatch_caps("route-handler:mail:track", &scopes),
+            vec!["ryeos.execute.directive.mail/triage".to_string()]
+        );
+        assert!(tool_dispatch_caps("pid:v1:abc", &scopes).is_empty());
     }
 
     #[test]

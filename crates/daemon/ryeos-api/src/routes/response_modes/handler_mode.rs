@@ -98,6 +98,10 @@ struct HandlerAuthorityConfig {
     /// declared `required_secrets` can be delivered from it.
     #[serde(default)]
     operator_vault: bool,
+    /// Exact `directive:` refs the handler's tool may ask the daemon to run
+    /// through its callback channel.
+    #[serde(default)]
+    dispatch: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -300,10 +304,14 @@ impl ResponseMode for HandlerMode {
         // signed route declares `authority.operator_vault`; each request then
         // also requires the route bundle's signed manifest to allow it.
         let declares_operator_vault = config.authority.operator_vault;
-        let execution_scopes = handler_execution_scopes(
+        let mut execution_scopes = handler_execution_scopes(
             handler_execute_scope(source_ref, &raw.id)?,
             declares_operator_vault,
         );
+        execution_scopes.extend(super::handler_dispatch::dispatch_scopes(
+            &config.authority.dispatch,
+            &raw.id,
+        )?);
 
         Ok(Arc::new(CompiledHandlerMode {
             source_ref: source_ref.to_string(),
@@ -1222,6 +1230,33 @@ mod tests {
                 panic!("handler mode must not use caller authority")
             }
         }
+    }
+
+    #[test]
+    fn a_route_declaring_directives_gives_its_principal_exactly_their_execute_scopes() {
+        let scopes_of = |source_config: Value| {
+            let compiled = HandlerMode
+                .compile(&raw_handler_route(source_config))
+                .unwrap();
+            compiled
+                .as_any()
+                .downcast_ref::<CompiledHandlerMode>()
+                .unwrap()
+                .execution_scopes
+                .clone()
+        };
+        let none = scopes_of(json!({"authority": {}}));
+        assert!(none.iter().all(|scope| !scope.contains("directive")));
+        let declared = scopes_of(json!({"authority": {"dispatch": ["directive:mail/triage"]}}));
+        assert!(declared.contains(&"ryeos.execute.directive.mail/triage".to_string()));
+        assert_eq!(declared.len(), none.len() + 1);
+        assert!(
+            HandlerMode
+                .compile(&raw_handler_route(
+                    json!({"authority": {"dispatch": ["directive:mail/*"]}})
+                ))
+                .is_err()
+        );
     }
 
     #[test]
