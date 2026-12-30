@@ -64,3 +64,27 @@ fn an_opened_program_is_held_only_when_its_bytes_carry_the_pin() {
         "program_digest_mismatch"
     );
 }
+
+#[test]
+fn an_inherited_descriptor_path_is_hashed_from_its_own_descriptor() {
+    use std::os::fd::AsRawFd as _;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("tool"), b"original").unwrap();
+    let held = std::fs::File::open(dir.path().join("tool")).unwrap();
+    let path = std::path::PathBuf::from(format!("/proc/self/fd/{}", held.as_raw_fd()));
+    // The node's file is replaced by name afterwards; the descriptor still
+    // names the inode it handed over.
+    std::fs::remove_file(dir.path().join("tool")).unwrap();
+    std::fs::write(dir.path().join("tool"), b"swapped").unwrap();
+
+    let pin = digest_of(b"original");
+    let authority = open_checked_program(&path, Some(&pin)).unwrap();
+    assert!(authority.path().starts_with("/proc/self/fd/"));
+
+    let refusal = open_checked_program(&path, Some(&digest_of(b"swapped"))).unwrap_err();
+    assert_eq!(refusal.code(), "program_digest_mismatch");
+    assert_eq!(
+        open_checked_program(&path, None).unwrap_err().code(),
+        "program_pin_missing"
+    );
+}
