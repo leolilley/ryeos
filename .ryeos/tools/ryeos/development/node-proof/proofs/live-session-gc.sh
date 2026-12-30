@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T21:28:20Z:5fc567fee4ff3aa5c33e84e0468e05cef8337415cf8cd4eaf18310f25c2a3cb0:ed25519.ggJJdc3WFAI4CFHAYZGafpZVJOx2n11hHo4oKWY5mLIxMQSwEn+w59ELsAOP27uGuYXNVZYiWQyRoytvuxK4AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T22:33:37Z:d44fcfaeae7a748807e21d1c1ba69f1ca0e250dec35da8da25bfe0818dde6f53:ed25519.Rwind1ES54zjzgE/s7494BBUFUs5Q076MK/oiHL7Gjgokx1tot9g4piEHuTTG8v3Gr3tCu14kFV9Q0Z+7NkSBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -176,7 +176,7 @@ resume = route("session.resume", "session_mutation", "schema/session-request.jso
 turn = route("session.turn", "session_mutation", "schema/session-request.json", "ephemeral", required)
 
 profile = {
-    "schema_version": 1,
+    "schema_version": 13,
     "transport": "stdio_jsonrpc",
     "http_sse": None,
     "configuration_authority": "immutable_argv",
