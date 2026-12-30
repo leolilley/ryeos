@@ -183,6 +183,7 @@ pub(super) fn host_provision_arguments(
     app_root: &Path,
     account: &lillux::ControllerAccount,
     node_resources: &lillux::NodeHostResources,
+    service_path: &[PathBuf],
     bundle_publisher: Option<&ryeos_node::supervision::BundlePublisherDeclaration>,
 ) -> Result<Vec<std::ffi::OsString>> {
     let mut arguments: Vec<std::ffi::OsString> = vec![
@@ -193,6 +194,8 @@ pub(super) fn host_provision_arguments(
         serde_json::to_string(account)?.into(),
         "--node-resources-json".into(),
         node_resources.to_json().map_err(anyhow::Error::msg)?.into(),
+        "--service-path-json".into(),
+        ryeos_node::service_path::render_json(service_path)?.into(),
     ];
     if let Some(declaration) = bundle_publisher {
         arguments.push("--bundle-publisher-json".into());
@@ -287,6 +290,16 @@ pub(super) fn run_node_host_setup_command(
         None => crate::client_key::load_operator_signing_key(&existing.app_root)?,
     };
     let daemon = installed_daemon()?;
+    let captured = capture_service_path();
+    if !captured.notes.is_empty() {
+        console.text(&render_service_path_notes(&captured.notes))?;
+    }
+    let service_path: Vec<PathBuf> = captured
+        .path
+        .split(':')
+        .filter(|entry| !entry.is_empty())
+        .map(PathBuf::from)
+        .collect();
     // The numbers are recorded first: a request the node refuses provisions
     // nothing.
     let (queued, ()) =
@@ -305,11 +318,13 @@ pub(super) fn run_node_host_setup_command(
                     &config.app_root,
                     &account,
                     &node_resources,
+                    &service_path,
                     bundle_publisher.as_ref(),
                 )?;
                 lillux::run_as_administrator(&daemon, &arguments).with_context(|| {
                     format!("run administrator host setup through {}", daemon.display())
-                })
+                })?;
+                crate::host_profile_admin::install_profiles(&config.app_root)
             },
         )?;
     console.text(&format!(
@@ -321,6 +336,54 @@ pub(super) fn run_node_host_setup_command(
 }
 
 /// The daemon installed beside this CLI: host maintenance runs exactly it.
+/// The installing shell's PATH with version-manager shims resolved to the real
+/// tools, read from this process's own environment. Nothing is executed.
+fn capture_service_path() -> lillux::shim_path::CapturedPath {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|v| v.is_absolute())
+    };
+    let environment = lillux::shim_path::ShimEnvironment {
+        home: var("HOME").unwrap_or_default(),
+        asdf_data_dir: var("ASDF_DATA_DIR"),
+        asdf_default_tool_versions_filename: std::env::var("ASDF_DEFAULT_TOOL_VERSIONS_FILENAME")
+            .ok(),
+        mise_data_dir: var("MISE_DATA_DIR"),
+        mise_config_dir: var("MISE_CONFIG_DIR"),
+        proto_home: var("PROTO_HOME"),
+    };
+    let path = std::env::var("PATH").unwrap_or_default();
+    lillux::shim_path::capture_path(&path, &environment)
+}
+
+/// What the capture left out or could not resolve, one line each.
+pub(super) fn render_service_path_notes(notes: &[lillux::shim_path::PathNote]) -> String {
+    use lillux::shim_path::PathNote;
+    let mut text = String::from("service PATH capture:");
+    for note in notes {
+        match note {
+            PathNote::Dropped { entry, reason } => {
+                text.push_str(&format!("\n  dropped {entry:?}: {reason}"));
+            }
+            PathNote::MissingDirectory(directory) => {
+                text.push_str(&format!(
+                    "\n  kept {} (not a directory now)",
+                    directory.display()
+                ));
+            }
+            PathNote::UnresolvedShim {
+                manager,
+                shim,
+                reason,
+            } => {
+                text.push_str(&format!("\n  left out {manager} shim {shim}: {reason}"));
+            }
+        }
+    }
+    text
+}
+
 pub(super) fn installed_daemon() -> Result<PathBuf> {
     Ok(std::env::current_exe()
         .context("locate installed ryeos CLI")?

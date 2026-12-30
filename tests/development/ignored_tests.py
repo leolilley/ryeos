@@ -56,7 +56,7 @@ def job_blocks(text):
     return blocks
 
 
-def asserted_counts(text):
+def asserted_counts(text, table=None):
     """The ignored-test count each counting CI job asserts, read from the workflow itself (never from the table)."""
     jobs = job_blocks(text)
     counts = {}
@@ -72,6 +72,17 @@ def asserted_counts(text):
     long_e2e = [int(n) for n in re.findall(r"test result: ok\\\. (\d+) passed", jobs.get("long-e2e", ""))]
     if long_e2e:
         counts["long-e2e"] = sum(long_e2e)
+    sockets = [int(n) for n in re.findall(r"^\s*expect_ignored\s+(\d+)\s", jobs.get("socket-authority-ignored", ""), re.M)]
+    if sockets:
+        counts["socket-authority-ignored"] = sum(sockets)
+    # A job that reads its counts from the table: each `ledger_count <file>` it calls asserts the table's own sum of
+    # that file's rows for the job, so the job must call it for every file the table gives it (a file left out sums short).
+    for name, block in jobs.items():
+        files = re.findall(r'expect_ignored\s+"\$\(ledger_count\s+(\S+?)\)"', block)
+        if files and table is not None:
+            counts[name] = sum(
+                n for (f, _), (n, _, d) in table.items() if f in files and d.startswith(f"job:{name}:")
+            )
     return counts
 
 
@@ -144,7 +155,7 @@ def check(workflow_text=None):
                 problems.append(f"{key[0]}: a needs: row has an empty reason")
         elif not (disp.startswith("job:") and disp.count(":") == 2 and disp.rsplit(":", 1)[1].isdigit()):
             problems.append(f"{key[0]}: disposition {disp!r} is not job:<name>:<count> or needs:<input>")
-    asserted = asserted_counts(workflow_text if workflow_text is not None else (TOP / WORKFLOW).read_text())
+    asserted = asserted_counts(workflow_text if workflow_text is not None else (TOP / WORKFLOW).read_text(), table)
     problems += check_job_counts(table, asserted)
     problems += check_ui_jobs_agree(asserted)
     return problems

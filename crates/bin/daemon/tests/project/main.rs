@@ -20,6 +20,7 @@ mod remote_pair;
 mod admitted_interpreter_e2e;
 mod execute_launch_e2e;
 mod external_content_bind_selected;
+mod external_content_forwarded_binding;
 mod external_content_project_binding;
 mod objects_read_scope_e2e;
 mod project_apply_published_e2e;

@@ -67,6 +67,9 @@ impl ExecutableNotPinnedReason {
 /// caller can match without parsing a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandCaptureStep {
+    /// The command is not an absolute path, such as a bare program name that
+    /// only a `PATH` lookup would find.
+    NotAbsolute,
     /// The command path does not resolve to an existing file.
     Resolve,
     /// The resolved file could not be opened, inspected or read within the
@@ -84,6 +87,7 @@ impl CommandCaptureStep {
     /// The stable code for this failure.
     pub fn code(self) -> &'static str {
         match self {
+            Self::NotAbsolute => "command_path_not_absolute",
             Self::Resolve => "command_capture_resolve_failed",
             Self::Read => "command_capture_read_failed",
             Self::NotExecutable => "command_capture_not_executable",
@@ -541,6 +545,23 @@ pub enum EngineError {
         step: CommandCaptureStep,
         detail: String,
     },
+
+    /// A program the node has launched before has other bytes now, and the
+    /// host class's `on_program_change` is `refuse`. Nothing ran.
+    #[error(
+        "isolation_program_changed: program {path} has digest {found_digest}, the record holds \
+         {recorded_digest}; the host class refuses a changed program"
+    )]
+    ProgramChanged {
+        path: String,
+        recorded_digest: String,
+        found_digest: String,
+    },
+
+    /// The record of launched programs could not be read or written, so the
+    /// launch is stopped; an unreadable record is never read as an empty one.
+    #[error("isolation_program_record_unavailable: {detail}")]
+    ProgramRecordUnavailable { detail: String },
 
     /// A mount placeholder was refused, with its closed reason and
     /// project-relative path: an overlay placeholder decoded strictly from the

@@ -42,6 +42,14 @@ class CheckTest(unittest.TestCase):
         text = PAIR.format(pair="p", features_set="core").replace("COPY --from=p", "COPY --from=composition-publication")
         self.assertEqual(self.run_check(text), [])
 
+    def test_a_released_daemon_has_the_features_of_the_stage_that_built_it(self):
+        text = PAIR.format(pair="p", features_set="hosted-workflow").replace(
+            "COPY --from=p /build/target/x/ryeosd", "COPY --from=rel /released/bin/ryeosd")
+        text = text.replace("FROM debian AS ryeos-image", "FROM debian AS rel\nARG RELEASED_DAEMON_STAGE=p\nFROM debian AS ryeos-image")
+        self.assertEqual(self.run_check(text), [])
+        text = text.replace("RELEASED_DAEMON_STAGE=p", "RELEASED_DAEMON_STAGE=unknown")
+        self.assertIn("cannot determine", self.run_check(text)[0])
+
     def test_repository_dockerfile_and_ownership_agree(self):
         problems, checked = check.check(ROOT, (ROOT / "Dockerfile.release").read_text(), check.tracked_service_dirs(ROOT))
         self.assertEqual(problems + check.ownership_agrees(ROOT), [])

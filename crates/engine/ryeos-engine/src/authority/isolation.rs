@@ -25,7 +25,8 @@ use ryeos_isolation_protocol::{
 };
 use unverified_command::{
     UnverifiedCommandClass, UnverifiedCommandPlace, classify_unverified_command,
-    resolve_unverified_command, seal_unverified_command_for_disabled,
+    inspect_system_command, not_captured, require_absolute_command, resolve_unverified_command,
+    seal_unverified_command_for_disabled,
 };
 
 /// Modes a realization-member command may have on disk: a content tree's
@@ -38,6 +39,7 @@ mod generation_scope;
 mod inspection;
 mod network_inputs;
 mod policy;
+mod program_record;
 mod provenance;
 mod sandbox_mount;
 mod unverified_command;
@@ -73,10 +75,12 @@ pub use policy::{
     IsolationEnvironmentPolicy, IsolationFilesystemPolicy, IsolationHostClass, IsolationHostDirect,
     IsolationLimitsPolicy, IsolationLiveProjectPolicy, IsolationMode, IsolationNetworkMode,
     IsolationNetworkPolicy, IsolationNetworkRuntimeFile, IsolationPolicy, IsolationPolicyDocument,
-    IsolationProcessScopePolicy, IsolationSharedFilesystemPolicy, MAX_HOST_CLASSES,
-    MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR, floor_requires_outright,
-    member_tool_enforcement_gap, nested_sandbox_from, valid_host_class_name,
+    IsolationProcessScopePolicy, IsolationProgramChange, IsolationSharedFilesystemPolicy,
+    MAX_HOST_CLASSES, MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR,
+    floor_requires_outright, member_tool_enforcement_gap, nested_sandbox_from,
+    valid_host_class_name,
 };
+pub use program_record::{ProgramRecord, ProgramRecordState, ProgramRecordUnavailable};
 use provenance::redacted_plan_digest;
 pub use provenance::{
     AppliedIsolationLaunch, AppliedIsolationLaunchAwaitingAttachment,
@@ -423,6 +427,11 @@ pub struct IsolationRuntime {
     /// which this one launch runs on the host. The node's shared runtime
     /// never carries it.
     host_direct: Option<Arc<IsolationHostDirectGrant>>,
+    /// The daemon's record of the programs it has launched (see
+    /// [`ProgramRecord`]). Present on every runtime a node launches under;
+    /// the explicit policy-free authoring boundary has none and checks
+    /// nothing.
+    program_record: Arc<std::sync::OnceLock<Arc<dyn ProgramRecord>>>,
 }
 
 /// Kind-neutral evidence for one daemon-owned workspace lifecycle transition.
@@ -1073,6 +1082,30 @@ fn open_backend_relative_directory(
             })?;
     }
     Ok(current)
+}
+
+/// Why a scope could not be allocated.
+#[derive(Debug)]
+pub enum ScopeAllocationRefusal {
+    /// The delegation holds as many scopes as its descendant budget allows;
+    /// one ending frees a slot, so a caller may wait.
+    NoCapacity(EngineError),
+    /// Any other refusal; waiting would not change it.
+    Other(EngineError),
+}
+
+impl ScopeAllocationRefusal {
+    pub fn into_error(self) -> EngineError {
+        match self {
+            Self::NoCapacity(error) | Self::Other(error) => error,
+        }
+    }
+}
+
+impl From<EngineError> for ScopeAllocationRefusal {
+    fn from(error: EngineError) -> Self {
+        Self::Other(error)
+    }
 }
 
 impl IsolationRuntime {
@@ -2138,19 +2171,39 @@ impl IsolationRuntime {
         &self,
         allocation: &lillux::ProcessScopeAllocation,
     ) -> Result<lillux::ProcessScope, EngineError> {
+        self.allocate_process_scope_classified(allocation)
+            .map_err(ScopeAllocationRefusal::into_error)
+    }
+
+    /// `allocate_process_scope`, with the one refusal a caller may wait out
+    /// (the delegation holds no more scopes) told apart from the rest.
+    pub fn allocate_process_scope_classified(
+        &self,
+        allocation: &lillux::ProcessScopeAllocation,
+    ) -> Result<lillux::ProcessScope, ScopeAllocationRefusal> {
         self.ensure_registered_generation_current()?;
         let timeout = self.process_scope_control_timeout()?;
         let provider = self
             .process_scope_provider
             .as_ref()
             .ok_or_else(|| refused("node process-scope qualification is unavailable".to_owned()))?;
-        let scope = provider.allocate(allocation).map_err(refused)?;
+        let scope = provider
+            .allocate_classified(allocation)
+            .map_err(|error| match error {
+                lillux::ProcessScopeAllocateError::NoCapacity(message) => {
+                    ScopeAllocationRefusal::NoCapacity(refused(message))
+                }
+                lillux::ProcessScopeAllocateError::Refused(message) => {
+                    ScopeAllocationRefusal::Other(refused(message))
+                }
+            })?;
         if let Err(error) = self.ensure_registered_generation_current() {
             let retirement = provider.retire(scope.recovery(), timeout);
             return Err(refused(format!(
                 "process-scope reservation lost its generation: {error}; retirement: {retirement:?}; recovery: {:?}",
                 scope.recovery()
-            )));
+            ))
+            .into());
         }
         Ok(scope)
     }
@@ -2339,6 +2392,72 @@ impl IsolationRuntime {
         self.state == IsolationRuntimeState::Enforced
     }
 
+    /// Attach the daemon's record of launched programs, over which every
+    /// launch of a program with no admitted content identity is checked. The
+    /// record is shared by every copy of this runtime, and the first one
+    /// attached stays: a second attach is refused.
+    pub fn attach_program_record(&self, record: Arc<dyn ProgramRecord>) -> Result<(), EngineError> {
+        self.program_record
+            .set(record)
+            .map_err(|_| refused("a program record is already attached to this runtime".to_owned()))
+    }
+
+    /// This runtime with `record` attached, for a runtime built in one
+    /// expression.
+    #[must_use]
+    pub fn with_program_record(self, record: Arc<dyn ProgramRecord>) -> Self {
+        let _ = self.program_record.set(record);
+        self
+    }
+
+    /// Check the bytes of a program about to run, hashed to `digest`,
+    /// against the record, as the host class's `on_program_change` says.
+    /// A runtime with no record (the authoring boundary) checks nothing.
+    fn check_program_record(&self, program: &Path, digest: &str) -> Result<(), EngineError> {
+        match self.program_record.get() {
+            Some(record) => program_record::check_program(
+                record.as_ref(),
+                self.inspection.on_program_change,
+                program,
+                digest,
+            ),
+            None => Ok(()),
+        }
+    }
+
+    /// A command classified onto the system runtime surface, settled for
+    /// the record of launched programs, by one function for both isolation
+    /// modes. A file only root can change is hashed from the descriptor it
+    /// was opened on and checked against the record, then runs from its
+    /// resolved path. A file anyone else can change is treated as any other
+    /// command with no admitted identity: captured, and only the copy runs.
+    fn settle_system_command(
+        &self,
+        class: UnverifiedCommandClass,
+        canonical: &Path,
+    ) -> Result<UnverifiedCommandClass, EngineError> {
+        if class != UnverifiedCommandClass::SystemSurface {
+            return Ok(class);
+        }
+        match inspect_system_command(
+            canonical,
+            self.inspection.limits.verified_artifact_file_bytes,
+        )? {
+            unverified_command::SystemCommand::Fixed { digest } => {
+                self.check_program_record(canonical, &digest)?;
+                Ok(UnverifiedCommandClass::SystemSurface)
+            }
+            unverified_command::SystemCommand::TooLarge => {
+                tracing::warn!(
+                    command = %canonical.display(),
+                    "system command is larger than the per-file ceiling; it runs from its resolved path and is not recorded"
+                );
+                Ok(UnverifiedCommandClass::SystemSurface)
+            }
+            unverified_command::SystemCommand::Changeable => Ok(UnverifiedCommandClass::Captured),
+        }
+    }
+
     /// The per-launch view under which one operator-granted host-authority
     /// launch runs on the host.
     ///
@@ -2422,12 +2541,7 @@ impl IsolationRuntime {
         project_root: Option<&Path>,
         live_access: Option<&IsolationLiveAccessAuthority>,
     ) -> Result<IsolationVerifiedCode, EngineError> {
-        if !command.is_absolute() {
-            return Err(refused(format!(
-                "captured command path must be absolute: {}",
-                command.display()
-            )));
-        }
+        require_absolute_command(command)?;
         if command.components().enumerate().any(|(index, component)| {
             !matches!(
                 (index, component),
@@ -2504,7 +2618,8 @@ impl IsolationRuntime {
                             canonical_command.display()
                         ))
                     })?;
-                read_descriptor_relative_regular_file_limited(root, relative, max_file_bytes)?
+                read_descriptor_relative_regular_file_limited(root, relative, max_file_bytes)
+                    .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?
             } else {
                 if origin == CommandOrigin::NotAdmitted {
                     return Err(interpreter_not_admitted(command, &canonical_command));
@@ -2513,7 +2628,8 @@ impl IsolationRuntime {
                     "captured command",
                     &canonical_command,
                     max_file_bytes,
-                )?
+                )
+                .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?
             };
             root.ensure_path_binding().map_err(|error| {
                 refused(format!(
@@ -2525,7 +2641,8 @@ impl IsolationRuntime {
             if origin == CommandOrigin::NotAdmitted {
                 return Err(interpreter_not_admitted(command, &canonical_command));
             }
-            read_regular_file_bytes_limited("captured command", &canonical_command, max_file_bytes)?
+            read_regular_file_bytes_limited("captured command", &canonical_command, max_file_bytes)
+                .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?
         };
 
         if !metadata.is_executable().map_err(|error| {
@@ -3367,12 +3484,13 @@ impl IsolationRuntime {
             // resolves first, and either runs from its resolved system-surface
             // file or from a sealed copy of the bytes it named.
             let unverified_command = match verified_command_authority {
-                None if Path::new(&request.cmd).is_absolute() => {
+                None => {
                     let lexical = PathBuf::from(&request.cmd);
+                    require_absolute_command(&lexical)?;
                     let canonical = resolve_unverified_command(&lexical)?;
                     Some((lexical, canonical))
                 }
-                _ => None,
+                Some(_) => None,
             };
             let mut unverified_command_sealed = false;
             if !context.verified_code.is_empty() || context.verified_command.is_some() {
@@ -3380,12 +3498,7 @@ impl IsolationRuntime {
                     .map(|authority| {
                         let admitted = authority.identity();
                         let lexical_command = PathBuf::from(&request.cmd);
-                        if !lexical_command.is_absolute() {
-                            return Err(refused(format!(
-                                "command path must be absolute: {}",
-                                lexical_command.display()
-                            )));
-                        }
+                        require_absolute_command(&lexical_command)?;
                         match authority {
                             IsolationCommandAuthorityRef::Revalidate(_) => {
                                 let canonical_command =
@@ -3527,6 +3640,7 @@ impl IsolationRuntime {
                         .map(|canonical_project| (context.project_path, canonical_project)),
                     bundle_roots: context.bundle_roots,
                 });
+                let class = self.settle_system_command(class, &canonical)?;
                 let command = match class {
                     UnverifiedCommandClass::SystemSurface => canonical
                         .to_str()
@@ -3537,45 +3651,20 @@ impl IsolationRuntime {
                             ))
                         })?
                         .to_owned(),
-                    UnverifiedCommandClass::NodeOrBundle | UnverifiedCommandClass::Captured => {
-                        match seal_unverified_command_for_disabled(
+                    UnverifiedCommandClass::NodeOrBundle => {
+                        return Err(unverified_node_code(&canonical));
+                    }
+                    UnverifiedCommandClass::Captured => {
+                        let (handle, digest) = seal_unverified_command_for_disabled(
                             &lexical,
                             &canonical,
                             self.inspection.limits.verified_artifact_file_bytes,
-                        ) {
-                            Ok(handle) => {
-                                let command = handle.path().to_string_lossy().into_owned();
-                                request.inherited_fds.push(handle);
-                                command_delivery = Some(IsolationCommandDelivery::SealedCopy);
-                                command
-                            }
-                            // A file that cannot be read, or is larger than the
-                            // per-file ceiling, still runs as it does today, but
-                            // from the file its path resolved to, never by the
-                            // requested spelling.
-                            Err(EngineError::CommandNotCaptured {
-                                step: CommandCaptureStep::Read,
-                                detail,
-                            }) => {
-                                tracing::warn!(
-                                    command = %lexical.display(),
-                                    resolved = %canonical.display(),
-                                    step = CommandCaptureStep::Read.code(),
-                                    reason = %detail,
-                                    "command could not be captured; running its resolved file"
-                                );
-                                canonical
-                                    .to_str()
-                                    .ok_or_else(|| {
-                                        refused(format!(
-                                            "command {} resolves to a path that is not valid UTF-8",
-                                            lexical.display()
-                                        ))
-                                    })?
-                                    .to_owned()
-                            }
-                            Err(error) => return Err(error),
-                        }
+                        )?;
+                        self.check_program_record(&canonical, &digest)?;
+                        let command = handle.path().to_string_lossy().into_owned();
+                        request.inherited_fds.push(handle);
+                        command_delivery = Some(IsolationCommandDelivery::SealedCopy);
+                        command
                     }
                 };
                 if command != request.cmd {
@@ -4303,12 +4392,7 @@ impl IsolationRuntime {
         push_verified_code_handoff(&mut envs, verified_code_handoff)?;
 
         let lexical_command = PathBuf::from(&cmd);
-        if !lexical_command.is_absolute() {
-            return Err(refused(format!(
-                "command path must be absolute: {}",
-                lexical_command.display()
-            )));
-        }
+        require_absolute_command(&lexical_command)?;
         let (canonical_command, command_argv0) = match verified_command_authority {
             Some(IsolationCommandAuthorityRef::DescriptorBound(command)) => {
                 if lexical_command != command.identity().source_path {
@@ -4389,6 +4473,7 @@ impl IsolationRuntime {
                     .then_some((project_destination.as_path(), canonical_project.as_path())),
                 bundle_roots: context.bundle_roots,
             });
+            let class = self.settle_system_command(class, &canonical_command)?;
             if class == UnverifiedCommandClass::SystemSurface {
                 canonical_command.clone()
             } else {
@@ -6028,6 +6113,7 @@ impl IsolationRuntime {
                 enclosure_inits: policy.enclosure_inits,
                 host_lifetime_bound: policy.host_lifetime_bound,
                 host_direct: policy.host_direct,
+                on_program_change: policy.on_program_change,
                 process_scope_capabilities,
                 process_scope_resource_limits,
                 job_memory_ceiling,
@@ -6069,6 +6155,7 @@ impl IsolationRuntime {
             generation_bundle_roots: None,
             generation_registered_bundle_roots: None,
             host_direct: None,
+            program_record: Arc::default(),
         })
     }
 
@@ -6605,6 +6692,7 @@ impl IsolationRuntime {
             )));
         }
         let content_hash = lillux::cas::sha256_hex(&content);
+        self.check_program_record(command, &content_hash)?;
         self.prepare_code_bytes(command, Some(command), &content_hash, &content, namespace)
     }
 
@@ -8549,15 +8637,21 @@ fn refuse_unverified_node_code(
     canonical_command: &Path,
 ) -> Result<(), EngineError> {
     if is_node_or_bundle_code {
-        return Err(not_pinned(
-            ExecutableNotPinnedReason::NoVerifiedIdentity,
-            format!(
-                "node or bundle executable {} lacks a verified content identity",
-                canonical_command.display()
-            ),
-        ));
+        return Err(unverified_node_code(canonical_command));
     }
     Ok(())
+}
+
+/// The refusal of node or bundle code that carries no admitted content
+/// identity.
+fn unverified_node_code(canonical_command: &Path) -> EngineError {
+    not_pinned(
+        ExecutableNotPinnedReason::NoVerifiedIdentity,
+        format!(
+            "node or bundle executable {} lacks a verified content identity",
+            canonical_command.display()
+        ),
+    )
 }
 
 /// Open-file limit the target runs under: the caller's request, narrowed by

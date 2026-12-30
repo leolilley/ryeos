@@ -2142,9 +2142,10 @@ fn require_current_runtime_content_qualification(
             &selected.owner_principal,
         )?;
     }
-    let operator = crate::operator_authority::admitted_operator_authority_for_principal(
+    let operator = crate::owned_operation::owner_authority(
         state,
         &selected.owner_principal,
+        crate::owned_operation::OwnedOperation::ContentQualification,
     )?;
     let context = operator.handler_context();
     let current = match selected.remote_testimony.as_ref() {
@@ -10556,73 +10557,16 @@ pub mod test_support {
         base_snapshot_hash: &str,
         admitted_capsule_hash: &str,
     ) -> Result<crate::launch_metadata::RuntimeLaunchMetadata> {
-        let project_authority = ryeos_state::objects::ExecutionProjectAuthority::pinned(
-            "project:external-placement-test".to_owned(),
-            Some(project_root.to_path_buf()),
-            base_snapshot_hash.to_owned(),
-            ryeos_state::objects::PinnedProjectRealization::Cow {
-                terminal_publication: ryeos_state::objects::PinnedTerminalPublication::RetainResult,
-            },
-            ryeos_state::objects::EnvironmentAuthority::None,
-            Vec::new(),
-        )?
-        .with_child_policy(ryeos_state::objects::ChildProjectAuthorityPolicy::Inherit)?;
-        let mut launch_metadata = crate::state_store::external_fixture_launch_metadata(
-            project_authority,
+        crate::state_store::realized_external_fixture_launch_metadata(
+            state,
+            project_root,
+            base_snapshot_hash,
             serde_json::json!({
                 "binding_records": {},
                 "required_secrets": [],
                 "admitted_sessions": {"external_candidate": admitted_capsule_hash},
             }),
-            serde_json::json!({}),
-        );
-        let provisional = launch_metadata
-            .admitted_launch_capsule()?
-            .context("composed external fixture has no provisional launch capsule")?;
-        let authority = provisional.launch_authority();
-        let execution_identity = crate::execution_identity_probe::boot_node_execution_identity(
-            &state.state_store,
-            &state.identity,
-            &crate::build_info::get(),
-        )?;
-        let effective_definition_digest = provisional
-            .exact_program
-            .get("effective_definition_digest")
-            .and_then(serde_json::Value::as_str)
-            .context("composed external fixture exact program has no definition digest")?
-            .to_owned();
-        let ryeos_state::objects::AdmittedLaunchArtifactIdentity::ManagedRuntime {
-            runtime_ref,
-            runtime_content_hash,
-            ..
-        } = &provisional.artifact_identity
-        else {
-            anyhow::bail!("composed external fixture requires a managed runtime launch identity");
-        };
-        let realization = ryeos_state::objects::AdmittedExecutionRealization {
-            schema: ryeos_state::objects::EXECUTION_REALIZATION_SCHEMA_VERSION,
-            kind: ryeos_state::objects::ADMITTED_EXECUTION_REALIZATION_KIND.to_owned(),
-            substrate_identity_hash: execution_identity.identity_hash.clone(),
-            substrate_attestation_hash: execution_identity.attestation_hash.clone(),
-            launch_authority_digest: authority.digest()?,
-            effective_definition_digest,
-            artifact_identity_digest: authority.artifact_identity_digest()?,
-            execution_closure_digest: authority.execution_closure_digest()?,
-            contract_ref: runtime_ref.clone(),
-            contract_digest: runtime_content_hash.clone(),
-            components: Vec::new(),
-            properties: BTreeMap::new(),
-        };
-        let state_authority = state.state_store.pinned_state_authority()?;
-        let guard = state_authority.acquire_shared_guard()?;
-        let realization_hash = state_authority
-            .cas_store()?
-            .store_object(&realization.to_value()?)?;
-        state_authority.ensure_guard(&guard)?;
-        drop(guard);
-        drop(state_authority);
-        launch_metadata.execution_realization_hash = Some(realization_hash);
-        Ok(launch_metadata)
+        )
     }
 
     /// What a composed session reservation retains for its next owner.

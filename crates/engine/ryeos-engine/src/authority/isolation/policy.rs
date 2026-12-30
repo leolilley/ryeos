@@ -1,7 +1,7 @@
 use ryeos_isolation_protocol::{FixedParentViewLimits, IsolationBackendSelection};
 use serde::{Deserialize, Serialize};
 
-pub const ISOLATION_POLICY_VERSION: u32 = 12;
+pub const ISOLATION_POLICY_VERSION: u32 = 13;
 /// Host class of the policy-free authoring and test boundary.
 pub const AUTHORING_HOST_CLASS: &str = "authoring";
 /// Required outright, together with the nested proc ceiling, this host
@@ -56,6 +56,8 @@ pub struct IsolationHostClass {
     pub proc_filesystem: ryeos_isolation_protocol::IsolationProcFilesystem,
     /// See [`IsolationPolicy::host_direct`].
     pub host_direct: IsolationHostDirect,
+    /// See [`IsolationPolicy::on_program_change`].
+    pub on_program_change: IsolationProgramChange,
     /// See [`IsolationPolicy::host_lifetime_bound`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_lifetime_bound: Option<lillux::process_control::HostLifetimeBound>,
@@ -139,6 +141,7 @@ impl IsolationPolicyDocument {
             backend,
             proc_filesystem,
             host_direct,
+            on_program_change,
             host_lifetime_bound,
         } = class;
         let IsolationSharedFilesystemPolicy {
@@ -157,6 +160,7 @@ impl IsolationPolicyDocument {
             host_lifetime_bound,
             trusted_process_group_sessions,
             host_direct,
+            on_program_change,
             filesystem: IsolationFilesystemPolicy {
                 proc_filesystem,
                 live_project,
@@ -182,6 +186,7 @@ impl IsolationPolicyDocument {
             host_lifetime_bound,
             trusted_process_group_sessions,
             host_direct,
+            on_program_change,
             filesystem,
             network,
             environment,
@@ -205,6 +210,7 @@ impl IsolationPolicyDocument {
                     backend,
                     proc_filesystem,
                     host_direct,
+                    on_program_change,
                     host_lifetime_bound,
                 },
             )]
@@ -261,6 +267,11 @@ pub struct IsolationPolicy {
     /// `host_access` grants then name the exact items. `unavailable` refuses
     /// every host-authority launch and every grant on this node.
     pub host_direct: IsolationHostDirect,
+    /// What a launch does when a program's bytes differ from the digest
+    /// recorded for its path at an earlier launch. Required on every class,
+    /// disabled classes included: the check sits in the one launch decision
+    /// both modes share.
+    pub on_program_change: IsolationProgramChange,
     pub filesystem: IsolationFilesystemPolicy,
     pub network: IsolationNetworkPolicy,
     pub environment: IsolationEnvironmentPolicy,
@@ -308,6 +319,7 @@ impl IsolationPolicy {
             host_lifetime_bound: None,
             trusted_process_group_sessions: false,
             host_direct: IsolationHostDirect::Unavailable,
+            on_program_change: IsolationProgramChange::RecordAndRun,
             filesystem: IsolationFilesystemPolicy {
                 proc_filesystem: ryeos_isolation_protocol::IsolationProcFilesystem::Empty,
                 // Values for this explicit non-enforcing authoring fixture
@@ -486,6 +498,28 @@ impl IsolationHostDirect {
         match self {
             Self::Unavailable => "unavailable",
             Self::OperatorGranted => "operator_granted",
+        }
+    }
+}
+
+/// What a launch does when the bytes of a program it is about to run differ
+/// from the digest recorded for that path at an earlier launch. Required on
+/// every class; nothing defaults it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum IsolationProgramChange {
+    /// The launch is refused (`isolation_program_changed`, naming the path
+    /// and both digests) and nothing runs.
+    Refuse,
+    /// The changed digest supersedes the recorded one and the program runs.
+    RecordAndRun,
+}
+
+impl IsolationProgramChange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Refuse => "refuse",
+            Self::RecordAndRun => "record_and_run",
         }
     }
 }
@@ -719,6 +753,29 @@ mod tests {
         .unwrap();
         flat["requires_capabilities"] = serde_json::json!([]);
         assert!(serde_json::from_value::<IsolationPolicyDocument>(flat).is_err());
+    }
+
+    #[test]
+    fn a_host_class_must_say_what_a_changed_program_does() {
+        let mut value = serde_json::to_value(IsolationPolicyDocument::from_selected_policy(
+            IsolationPolicy::disabled_for_authoring(),
+        ))
+        .unwrap();
+        let class = &mut value["host_classes"][AUTHORING_HOST_CLASS];
+        assert_eq!(class["on_program_change"], "record_and_run");
+        class.as_object_mut().unwrap().remove("on_program_change");
+        let error = serde_json::from_value::<IsolationPolicyDocument>(value.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("on_program_change"), "{error}");
+        value["host_classes"][AUTHORING_HOST_CLASS]["on_program_change"] = "ignore".into();
+        assert!(serde_json::from_value::<IsolationPolicyDocument>(value.clone()).is_err());
+        value["host_classes"][AUTHORING_HOST_CLASS]["on_program_change"] = "refuse".into();
+        let document = serde_json::from_value::<IsolationPolicyDocument>(value).unwrap();
+        assert_eq!(
+            document.into_selected_policy().unwrap().on_program_change,
+            IsolationProgramChange::Refuse
+        );
     }
 
     #[test]

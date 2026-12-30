@@ -1,6 +1,6 @@
-# ryeos:signed:2026-12-18T16:24:39Z:c450621369120bbb316493552b95533bc1f123914524598f5e63d02a56110e01:ed25519.qj0wpoTgl/RdM2e4NIqh96NT3kkToMZ9huKiQXcQXTgpjFHwfYlD2iaQht52ZEw4dAZkoX+R8dtZcfV7slCiBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:2ce9e3a5d0b2b864718a65ae0052883b9b198addaabc24ceea5200d9cb01577f:ed25519.ZBZJ0EV4mJnavkUjU1d8WJ6NWyaJzl6RKZ5r1M9wYs4uZhn4UqYJNAX52b6FPs/EZKW9wFbMFlHAX01Yh1aaCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/worker"
-version: "1.7.0"
+version: "1.8.0"
 location:
   directory: workers
   excluded_directories: [lib]
@@ -95,6 +95,18 @@ composed_value_contract:
     external_product_slots: {type: single, prim: sequence}
     source: {type: single, prim: mapping}
     supported_target: {type: single, prim: mapping}
+    # The workload a worker runs, from the admitted list: the one place the
+    # ids are written. A worker item without one, or with another, is refused
+    # at load; the handoff job operation and the fault profile read the same
+    # ids.
+    workload_profile:
+      type: single
+      prim: string
+      enum:
+        - "worker:claude-code/portable"
+        - "worker:codex/portable"
+        - "worker:opencode/portable"
+        - "worker:local-inference/persistent"
   optional:
     description: {type: single, prim: string}
     session_resources: {type: single, prim: mapping}
@@ -124,6 +136,7 @@ runtime:
     - external_product_slots
     - source
     - supported_target
+    - workload_profile
     - session_resources
     - filesystem_authority
     - resource_authority

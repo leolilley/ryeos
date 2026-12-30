@@ -116,12 +116,21 @@ pub enum FieldRule {
         sibling: String,
         values: Vec<String>,
     },
+    /// The field must be present when the named sibling string field holds
+    /// one of `values`.
+    RequiredWhen {
+        field: String,
+        sibling: String,
+        values: Vec<String>,
+    },
 }
 
 impl FieldRule {
     fn field(&self) -> &str {
         match self {
-            Self::IntegerRange { field, .. } | Self::ForbiddenWhen { field, .. } => field,
+            Self::IntegerRange { field, .. }
+            | Self::ForbiddenWhen { field, .. }
+            | Self::RequiredWhen { field, .. } => field,
         }
     }
 }
@@ -201,15 +210,24 @@ impl<'de> Deserialize<'de> for ValueShape {
                     field,
                     sibling,
                     values,
+                }
+                | FieldRule::RequiredWhen {
+                    field,
+                    sibling,
+                    values,
                 } => {
+                    let name = match rule {
+                        FieldRule::ForbiddenWhen { .. } => "forbidden_when",
+                        _ => "required_when",
+                    };
                     if values.is_empty() {
                         return Err(serde::de::Error::custom(format!(
-                            "forbidden_when on `{field}`: `values` must not be empty"
+                            "{name} on `{field}`: `values` must not be empty"
                         )));
                     }
                     if !declared(sibling) {
                         return Err(serde::de::Error::custom(format!(
-                            "forbidden_when on `{field}`: sibling `{sibling}` is not declared"
+                            "{name} on `{field}`: sibling `{sibling}` is not declared"
                         )));
                     }
                 }
@@ -894,6 +912,26 @@ fn validate_value(
                                     values.join(", ")
                                 ),
                                 found: format!("field present with `{sibling}` = {held:?}"),
+                            });
+                        }
+                    }
+                    FieldRule::RequiredWhen {
+                        field,
+                        sibling,
+                        values,
+                    } => {
+                        let Some(held) = obj.get(sibling).and_then(Value::as_str) else {
+                            continue;
+                        };
+                        if obj.get(field).is_none() && values.iter().any(|value| value == held) {
+                            report.errors.push(InstanceViolation {
+                                path: build_path(path, field),
+                                code: InstanceViolationCode::MissingRequiredField,
+                                expected: format!(
+                                    "field present when `{sibling}` is one of [{}]",
+                                    values.join(", ")
+                                ),
+                                found: format!("field missing with `{sibling}` = {held:?}"),
                             });
                         }
                     }

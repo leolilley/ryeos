@@ -3000,7 +3000,7 @@ pub(crate) mod tests {
                 project_authority: Some(authority),
                 seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
             },
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             &"22".repeat(32),
         )
         .unwrap();
@@ -3034,7 +3034,7 @@ pub(crate) mod tests {
                     project_authority: attachment.project_authority.clone(),
                     seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
                 },
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                 &"22".repeat(32)
             )
             .is_err()
@@ -3066,7 +3066,7 @@ pub(crate) mod tests {
                 project_authority: None,
                 seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
             },
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             &"22".repeat(32),
         )
         .unwrap();
@@ -3087,7 +3087,7 @@ pub(crate) mod tests {
                     project_authority: None,
                     seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
                 },
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                 &"22".repeat(32)
             )
             .is_err()
@@ -3142,7 +3142,7 @@ pub(crate) mod tests {
             }] },
         };
         let proof = admission::SavedSurfaceAdmission::reusable(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57".into(),
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7".into(),
             identity.clone(),
             None,
             vec![None],
@@ -3511,7 +3511,7 @@ pub(crate) mod tests {
                 },
             };
             let proof = admission::SavedSurfaceAdmission::reusable(
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57".into(),
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7".into(),
                 identity,
                 None,
                 vec![None, None],
@@ -3967,7 +3967,7 @@ pub(crate) mod tests {
             },
         };
         let proof = admission::SavedSurfaceAdmission::projectless_fixture(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             identity.clone(),
         );
         let request = uuid::Uuid::new_v4().to_string();
@@ -4066,7 +4066,7 @@ pub(crate) mod tests {
             .unwrap()
             .thread = "T-next".into();
         let later = admission::SavedSurfaceAdmission::projectless_fixture(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             later,
         );
         let before = store.get_session(&id).unwrap();
@@ -4162,7 +4162,7 @@ pub(crate) mod tests {
                 view_sets: Default::default(),
                 contract_revision: crate::UI_BINDING_CONTRACT_REVISION.to_string(),
                 principal: crate::binding_principal::Principal::Named(
-                    "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+                    "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
                         .to_string(),
                 ),
                 signer_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -5609,7 +5609,7 @@ pub(crate) mod tests {
         assert_eq!(listed[0].session_id, session_id);
         assert_eq!(
             listed[0].principal_id,
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
         );
         assert_eq!(listed[0].granted_caps, vec!["ui.read"]);
         let rendered = serde_json::to_string(&listed).unwrap();
@@ -5800,7 +5800,7 @@ pub(crate) mod tests {
             .expect("publish");
         assert_eq!(published.binding_generation, 2);
         assert!(store.has_retained_attachment_for_project(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             "project-a"
         ));
     }
@@ -5822,7 +5822,7 @@ pub(crate) mod tests {
         let (session_id, token) = mint(&store, context);
 
         assert!(store.has_retained_attachment_for_project(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             "project-pending"
         ));
         store.consume_launch_token(&token).expect("activate");
@@ -5837,7 +5837,7 @@ pub(crate) mod tests {
             .expect("revoke active attachment");
         assert!(
             !store.has_retained_attachment_for_project(
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                 "project-pending"
             ),
             "activated replay token must not retain independently revocable project authority"

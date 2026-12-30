@@ -169,7 +169,7 @@ fn run_node_host_retire_command(argv: &[String], console: &crate::tty::Console) 
     let daemon = installed_daemon()?;
     lillux::run_as_administrator(&daemon, &arguments)
         .with_context(|| format!("run administrator host retire through {}", daemon.display()))?;
-    Ok(())
+    crate::host_profile_admin::settle_profiles()
 }
 
 #[derive(Parser, Debug)]
@@ -3184,6 +3184,12 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     } else {
         crate::doctor_host_id_map_tools::not_checked("the node is not initialized")
     });
+    // The PATH the node's host service was set up with.
+    checks.push(if initialized {
+        crate::doctor_host_service_path::check(&config.app_root)
+    } else {
+        crate::doctor_host_service_path::not_checked("the node is not initialized")
+    });
 
     // The shipped idle-outbound allowed set, read from the installed core
     // bundle. It is printed, never measured here.
@@ -4089,7 +4095,7 @@ fn schedule_authority_check(
                 "note": "`superseded` schedules pin a grant generation that no longer holds (revoked, lapsed or replaced): each refuses its next fire and pauses itself. `expiring` schedules pin a grant that lapses soon. `paused_by_authority` schedules were paused because their authority was withdrawn.",
                 "fix": {
                     "superseded or paused": "as each schedule's owner: ryeos scheduler reauthorize --schedule-id <schedule_id>, then ryeos scheduler resume --schedule-id <schedule_id>. A revoked grant is not revived by authorizing the key again: re-register the schedule",
-                    "expiring or lapsed": "as the grant's granter or the node operator: ryeos renew-key --fingerprint <grant-fingerprint>; renewal re-seals every schedule the renewed grant still covers",
+                    "expiring or lapsed": "as the grant's granter, or a holder of ryeos.key.renew: ryeos renew-key --fingerprint <grant-fingerprint>; renewal re-seals every schedule the renewed grant still covers",
                 },
             }),
         ),
@@ -5802,6 +5808,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
     });
     rows.push(crate::doctor_record_keys::key_links_retired(app_root));
     rows.push(crate::doctor_hook_layer::hook_layer_renamed(app_root));
+    rows.extend(crate::doctor_programs::isolation_program_rows(app_root));
     rows.push(crate::doctor_record_keys::principal_keys_without_grant(
         app_root,
     ));
@@ -6763,9 +6770,7 @@ fn node_policy_failure_detail(
 }
 
 fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
-    use ryeos_node_runtime::node_policy::generation::{
-        NodePolicySectionsMissing, POLICY_GENERATION_RESET_COMMAND,
-    };
+    use ryeos_node_runtime::node_policy::generation::NodePolicySectionsMissing;
     if let Some(detail) = stale_section_schema_detail(error) {
         return detail;
     }
@@ -6773,14 +6778,9 @@ fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
         .chain()
         .find_map(|cause| cause.downcast_ref::<NodePolicySectionsMissing>())
     {
-        Some(missing) => serde_json::json!({
-            "code": "node_policy_section_missing",
-            "sections": missing.sections,
-            "error": format!("{error:#}"),
-            "fix": format!(
-                "stop the daemon, then run: {POLICY_GENERATION_RESET_COMMAND}"
-            ),
-        }),
+        Some(missing) => {
+            ryeos_node::shipped_profile_judgement::sections_missing_detail(missing, error)
+        }
         None => serde_json::json!({
             "error": format!("{error:#}"),
             "fix": "publish a complete valid `.ryeos/node/policies/` generation; then run `ryeos node doctor` again",
@@ -6913,9 +6913,15 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
             capacity,
             capacity_error,
             service_window,
+            capacity_waiting,
             ..
         } => {
             let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "RUNNING");
+            for (key, value) in
+                ryeos_node::status::capacity_waiting_status_rows(capacity_waiting.as_ref())
+            {
+                banner.rows.push(crate::tty::Row::key_value(key, value));
+            }
             for (key, value) in ryeos_node::status::capacity_status_rows(
                 capacity.as_ref(),
                 capacity_error.as_deref(),
@@ -8196,17 +8202,24 @@ mod tests {
             controller_oom_score_adj: -500,
         };
         let plain =
-            host_provision_arguments(Path::new("/node"), &account, &resources, None).unwrap();
-        assert_eq!(plain.len(), 7);
+            host_provision_arguments(Path::new("/node"), &account, &resources, &[], None).unwrap();
+        assert_eq!(plain.len(), 9);
         assert_eq!(plain[5], "--node-resources-json");
+        assert_eq!(plain[7], "--service-path-json");
+        assert_eq!(plain[8], "[]");
 
-        let declared =
-            host_provision_arguments(Path::new("/node"), &account, &resources, Some(&declaration))
-                .unwrap();
-        assert_eq!(declared.len(), 9);
-        assert_eq!(declared[..7], plain[..]);
-        assert_eq!(declared[7], "--bundle-publisher-json");
-        let json = declared[8].to_str().unwrap();
+        let declared = host_provision_arguments(
+            Path::new("/node"),
+            &account,
+            &resources,
+            &[],
+            Some(&declaration),
+        )
+        .unwrap();
+        assert_eq!(declared.len(), 11);
+        assert_eq!(declared[..9], plain[..]);
+        assert_eq!(declared[9], "--bundle-publisher-json");
+        let json = declared[10].to_str().unwrap();
         assert!(!json.contains(' '), "{json}");
         assert_eq!(
             json,
@@ -9263,6 +9276,7 @@ mod tests {
             Path::new("/home/leo/ryeos-rm/probe/app"),
             &account,
             &resources,
+            &[PathBuf::from("/opt/node/bin")],
             None,
         )
         .unwrap();
@@ -9277,7 +9291,9 @@ mod tests {
                 "--node-resources-json",
             ]
         );
-        assert_eq!(argv.len(), 7);
+        assert_eq!(argv.len(), 9);
+        assert_eq!(argv[7], "--service-path-json");
+        assert_eq!(argv[8], "[\"/opt/node/bin\"]");
         for token in [argv[4], argv[6]] {
             assert!(
                 !token.is_empty() && !token.contains(char::is_whitespace),

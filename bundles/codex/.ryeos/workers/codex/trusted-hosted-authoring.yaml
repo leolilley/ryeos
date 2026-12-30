@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-18T19:01:37Z:aec3841d08ee1e6029804a2f9f36496fbb2ead2f10f02c20da0d0e0fcd2583b4:ed25519.pvXhZqsOgn2wNnlbWB8dlvNp+fibMPBpNrftzT1+/QvpLtWR9q+fVz85cA5nCzZ/tW+h6JVKPEY3jlh+k/oeCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:8082a9649693bfc2da7c2b6be9a264c3fe0e86c5728dd157d81572daef5bc8fd:ed25519.Ttc7GcW3Rwn1U44gmMo6tZEkD1Xi0/Y5B751Z9yCb/uuOJML6Ra0vMc9h7prBjwHMMEsHyTWAhLJs+u+yP2cAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.0"
+workload_profile: "worker:codex/portable"
 executor_id: "@subprocess"
 description: "Trusted disposable Codex authoring profile for explicitly opted-in hosted nodes."
 execution_protocol: protocol:ryeos/core/trusted_structured_session

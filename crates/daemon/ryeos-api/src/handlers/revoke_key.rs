@@ -1,7 +1,7 @@
 //! `revoke-key` — withdraw an authorized-key grant and leave evidence.
 //!
-//! Only the principal that granted a key, or the node's configured operator,
-//! may revoke it; the configured operator's own grant is revoked offline only.
+//! Only the principal that granted a key, or a holder of `ryeos.key.revoke`
+//! at scope any, may revoke it; the configured operator's own grant is revoked offline only.
 //! Revocation writes a node-signed tombstone naming the grant's digest before
 //! it removes the grant file, so a restored copy of the file stays refused.
 //! A new grant for the same key has a new digest and is allowed.
@@ -43,6 +43,11 @@ pub struct Request {
     /// Revoke only the named grant, not the grants it granted.
     #[serde(default)]
     pub keep_delegates: bool,
+    /// Seal the node: admit the revoke though it leaves no live grant able
+    /// to issue grants, or none able to change roles, where the node's
+    /// `authority_change` policy allows it.
+    #[serde(default)]
+    pub seal: bool,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -132,17 +137,20 @@ pub async fn handle(
     }
 
     let auth_dir = state.config.authorized_keys_dir.clone();
-    let revoker_is_operator =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx).is_ok();
+    let revoker_holds_capability = super::grant_terms::caller_holds_at_scope_any(
+        &state,
+        &ctx,
+        super::grant_terms::REVOKE_KEY_CAPABILITY,
+    )?;
     let refuse_stranger = || {
-        super::grant_terms::revocation_refusal(&AuthorizedKeyRevokeError::NotGranterOrOperator {
+        super::grant_terms::revocation_refusal(&AuthorizedKeyRevokeError::NotGranterOrHolder {
             fingerprint: fingerprint.clone(),
         })
     };
-    if !revoker_is_operator {
+    if !revoker_holds_capability {
         // The grant is read without judging expiry: revoking a lapsed grant
         // is allowed. A grant that is already tombstoned or gone can only be
-        // finished by the operator.
+        // finished by a holder of the revoke capability.
         let existing = match ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
             &fingerprint,
             &auth_dir,
@@ -193,6 +201,7 @@ pub async fn handle(
             revoked_by: bare(&ctx.fingerprint),
             keep_delegates: req.keep_delegates,
             protected: &protected,
+            seal: req.seal,
         },
         |_| {},
     )?;
@@ -339,6 +348,7 @@ mod tests {
             reason: "key compromised".to_owned(),
             leave_running: false,
             keep_delegates: false,
+            seal: false,
         }
     }
 

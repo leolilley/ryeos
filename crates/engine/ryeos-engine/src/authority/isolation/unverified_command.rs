@@ -80,8 +80,85 @@ pub(super) fn classify_unverified_command(
     }
 }
 
-fn not_captured(step: CommandCaptureStep, detail: String) -> EngineError {
+/// What a command on the system runtime surface is, for the record of
+/// launched programs.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SystemCommand {
+    /// Only root can change the file. Its bytes hash to `digest` and it runs
+    /// from its resolved path.
+    Fixed { digest: String },
+    /// Someone other than root can change the file. It is read and run as
+    /// any other command with no admitted identity: its opened bytes are
+    /// captured and only that copy runs.
+    Changeable,
+    /// Root owns it but it is larger than the per-file ceiling, so its bytes
+    /// are not read: it runs from its resolved path, as it did before the
+    /// record, and is not recorded.
+    TooLarge,
+}
+
+/// Read a command on the system runtime surface from one opened descriptor:
+/// who may change it, and its digest. Both isolation modes ask the same
+/// question here.
+pub(super) fn inspect_system_command(
+    canonical: &Path,
+    max_bytes: u64,
+) -> Result<SystemCommand, EngineError> {
+    let file = lillux::open_pinned_regular_file_no_follow(canonical)
+        .and_then(|file| file.try_clone_descriptor())
+        .map_err(|error| {
+            not_captured(
+                CommandCaptureStep::Read,
+                format!("command {} cannot be opened: {error}", canonical.display()),
+            )
+        })?;
+    let observation = lillux::observe_open_regular_file(&file).map_err(|error| {
+        not_captured(
+            CommandCaptureStep::Read,
+            format!(
+                "command {} cannot be inspected: {error}",
+                canonical.display()
+            ),
+        )
+    })?;
+    let root_only = observation.is_changeable_only_by_root().map_err(|error| {
+        not_captured(
+            CommandCaptureStep::Read,
+            format!(
+                "command {} owner cannot be inspected: {error}",
+                canonical.display()
+            ),
+        )
+    })?;
+    if !root_only {
+        return Ok(SystemCommand::Changeable);
+    }
+    if observation.size() > max_bytes {
+        return Ok(SystemCommand::TooLarge);
+    }
+    let (content, _) =
+        super::read_regular_file_handle_limited("command", canonical, file, max_bytes)
+            .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?;
+    Ok(SystemCommand::Fixed {
+        digest: lillux::sha256_hex(&content),
+    })
+}
+
+pub(super) fn not_captured(step: CommandCaptureStep, detail: String) -> EngineError {
     EngineError::CommandNotCaptured { step, detail }
+}
+
+/// Refuse a command that is not an absolute path. A bare name would be found
+/// through `PATH` at spawn with nothing checked; both isolation modes refuse
+/// it here, with one code.
+pub(super) fn require_absolute_command(lexical: &Path) -> Result<(), EngineError> {
+    if lexical.is_absolute() {
+        return Ok(());
+    }
+    Err(not_captured(
+        CommandCaptureStep::NotAbsolute,
+        format!("command path must be absolute: {}", lexical.display()),
+    ))
 }
 
 /// Resolve an absolute command path to the file it names.
@@ -104,7 +181,7 @@ pub(super) fn seal_unverified_command_for_disabled(
     lexical: &Path,
     canonical: &Path,
     max_bytes: u64,
-) -> Result<lillux::InheritedDescriptorAuthority, EngineError> {
+) -> Result<(lillux::InheritedDescriptorAuthority, String), EngineError> {
     let (content, metadata) =
         super::read_regular_file_bytes_limited("command", canonical, max_bytes)
             .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?;
@@ -135,12 +212,14 @@ pub(super) fn seal_unverified_command_for_disabled(
             ),
         ));
     }
-    lillux::sealed_executable_memfd(c"ryeos-captured-command", &content).map_err(|error| {
-        not_captured(
-            CommandCaptureStep::Seal,
-            format!("seal command {}: {error}", canonical.display()),
-        )
-    })
+    let handle =
+        lillux::sealed_executable_memfd(c"ryeos-captured-command", &content).map_err(|error| {
+            not_captured(
+                CommandCaptureStep::Seal,
+                format!("seal command {}: {error}", canonical.display()),
+            )
+        })?;
+    Ok((handle, lillux::cas::sha256_hex(&content)))
 }
 
 #[cfg(test)]

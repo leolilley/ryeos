@@ -6,6 +6,7 @@
 //! `Cargo.toml`.
 
 mod crypto_library_types_guard;
+mod daemon_image_profile_guard;
 mod dumpable_writes_guard;
 mod hash_sites_guard;
 mod key_role_writers_guard;

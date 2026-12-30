@@ -49,6 +49,8 @@ mod direct_execution;
 mod dispatch_child_lineage_tests;
 #[cfg(test)]
 mod dispatch_child_settle_tests;
+#[cfg(test)]
+mod engine_error_context_tests;
 mod fenced_retirement;
 pub mod managed_runtime_identity;
 mod sealed_request;
@@ -4118,6 +4120,24 @@ impl ThreadLifecycleService {
     fn close_live_input(&self, thread_id: &str) {
         if let Some(queue) = self.live_input.read().unwrap().as_ref() {
             queue.close(thread_id);
+        }
+        // Whatever was queued and not judged has lost its staging: each such
+        // act gets its one outcome now. A failure here is repeated by the
+        // sweep at the next start, so it never fails the finalization.
+        match self.state_store.get_thread(thread_id) {
+            Ok(Some(thread)) => {
+                if let Err(error) = crate::queued_acts::close_unjudged(
+                    &self.state_store,
+                    &thread.chain_root_id,
+                    thread_id,
+                ) {
+                    tracing::warn!(thread_id, %error, "could not close the queued acts of a finished thread");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(thread_id, %error, "could not read a finished thread to close its queued acts");
+            }
         }
     }
 
@@ -9389,8 +9409,8 @@ pub fn project_execution_posture(
         .map_err(|error| anyhow!("compile execution posture: {error}"))
 }
 
-/// Wrap an engine error under `label`. The interpreter refusals stay typed in
-/// the error chain so dispatch reports their own codes; every other error
+/// Wrap an engine error under `label`. The interpreter and launch-command
+/// refusals stay typed in the error chain so dispatch reports their own codes; every other error
 /// keeps its rendered message.
 pub(crate) fn engine_error_in_context(
     label: &str,
@@ -9398,8 +9418,13 @@ pub(crate) fn engine_error_in_context(
 ) -> anyhow::Error {
     use ryeos_engine::error::EngineError;
     match error {
+        // A typed launch refusal keeps its type under the label, so a run
+        // that met it while planning answers with its code, not as an
+        // unclassified failure.
         error @ (EngineError::InterpreterNotAdmitted { .. }
-        | EngineError::RuntimeBinaryNotFound { .. }) => {
+        | EngineError::RuntimeBinaryNotFound { .. }
+        | EngineError::CommandNotCaptured { .. }
+        | EngineError::ExecutableNotPinned { .. }) => {
             anyhow::Error::new(error).context(label.to_owned())
         }
         other => anyhow!("{label}: {other}"),
@@ -10752,6 +10777,7 @@ mod tests {
             interrupt: interrupt.to_string(),
             followup: followup.to_string(),
             decline: decline.to_string(),
+            decline_max_chars: None,
         }
     }
 

@@ -81,7 +81,9 @@ impl EnrolmentJudge for NodeJudge<'_> {
             role: admitted.role().role().to_owned(),
             enrollable: admitted.role().capabilities().to_vec(),
             holdings,
-            lifetime_secs: admitted.policy().grant_lifetime_secs,
+            lifetime_secs: super::self_enrol::role_enrolment_terms(state, admitted.role().role())
+                .map_err(|error| EnrolmentRefusal::Unavailable(format!("{error}")))?
+                .0,
             owner_grant: OwnerGrant {
                 key: bound_by.to_owned(),
                 digest: lillux::cas::sha256_hex(&bytes),

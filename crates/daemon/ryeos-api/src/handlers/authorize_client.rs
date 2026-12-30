@@ -23,8 +23,6 @@ pub async fn handle(
     context: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &context)
-        .context("grant reconciliation requires the configured local operator")?;
     let lifetime_secs = request.lifetime_secs;
     let stated_custody = request.custody;
     let mut params = request.into_params(state.config.app_root.clone())?;
@@ -48,15 +46,19 @@ pub async fn handle(
     if let Some(custody) = custody {
         issued = issued.with_receiver_custody(custody);
     }
-    let policy = super::grant_terms::authorization_policy(&state)?;
-    let terms = ryeos_core_tools::actions::authorize::authorize_client_terms(
-        &params,
+    let limit = super::grant_terms::caller_issue_limit(
+        &state,
+        &context.fingerprint,
+        "ryeos.execute.service.identity/authorize-client",
+        &ryeos_node_runtime::grant_body::GrantScope::Any,
+    )?;
+    super::grant_terms::require_issue_room(&state, &context, &limit)?;
+    let terms = super::grant_terms::issuance_terms(
+        &limit,
         lifetime_secs,
-        &policy,
         super::grant_terms::caller_authorized_by(&context),
         issued,
-    )
-    .map_err(|error| anyhow::Error::from(super::grant_terms::lifetime_refusal(error)))?;
+    )?;
     // Standalone dispatch owns the stopped node's lock: borrow that authority,
     // not a boolean mode flag or a second flock acquisition. It writes the
     // grant itself, as a stopped-node act.

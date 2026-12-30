@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:21Z:03bd516e808406141f292a96a8fe8c6b1664385e6e8a77b116c9610d678c0efe:ed25519.hLYjAuLbwfm2Ct5Ou3IReoaLTot61B1fytpaFaqvkgC9p/8hwythnH9C8MIkWLRxWjIDcMSB/WTd1SHJ1bnGAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:17:48Z:902bd730c6474dd14159ff8a8ea054461e8d37e9deb98a46a3e3f4db56206ea1:ed25519.SDpt6quqvOTnq0pz5BmvnHjJBWvy8ZbfpU8kthNJiDkwPbhhOZi/MHC9xVLsO0bZCPJbvk8hE2G8vOVXyC0oAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -167,6 +167,14 @@ def guard_binaries(root: Path, data: dict) -> tuple[list[tuple[str, str]], list[
     named = {e["name"]: e["runs_in"] for e in data.get("guard_exclusions") or []}
     suffix = data["guard_exclude_suffix"]
     tests = [t for t in sorted(root.glob("crates/**/tests/*.rs")) if fnmatch.fnmatch(t.name, data["guard_glob"])]
+    # A guard family: tests/<dir>/main.rs whose directory name matches the
+    # glob is one binary named after the directory, holding its guards as
+    # modules. The family's main.rs stands for it.
+    tests += [
+        t
+        for t in sorted(root.glob("crates/**/tests/*/main.rs"))
+        if fnmatch.fnmatch(t.parent.name + ".rs", data["guard_glob"])
+    ]
     for extra in data.get("guard_extras") or []:
         path = root / extra
         if not path.is_file():
@@ -175,15 +183,18 @@ def guard_binaries(root: Path, data: dict) -> tuple[list[tuple[str, str]], list[
             tests.append(path)
     found, excluded = [], []
     for test in tests:
-        if test.stem in named:
-            excluded.append(f"excluded guard {test.stem}: runs in {named[test.stem]}")
+        family = test.name == "main.rs"
+        binary = test.parent.name if family else test.stem
+        tests_dir = test.parent.parent if family else test.parent
+        if binary in named:
+            excluded.append(f"excluded guard {binary}: runs in {named[binary]}")
             continue
-        if test.stem.endswith(suffix):
-            excluded.append(f"excluded guard {test.stem}: runs in {data['guard_exclude_suffix_runs_in']}")
+        if binary.endswith(suffix):
+            excluded.append(f"excluded guard {binary}: runs in {data['guard_exclude_suffix_runs_in']}")
             continue
-        package = package_name(test.parent.parent / "Cargo.toml")
+        package = package_name(tests_dir.parent / "Cargo.toml")
         if package:
-            found.append((package, test.stem))
+            found.append((package, binary))
     return found, excluded
 
 

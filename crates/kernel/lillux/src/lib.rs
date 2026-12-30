@@ -53,6 +53,7 @@ pub mod sandbox;
 mod seal_retry;
 pub mod sealed_secret_descriptor;
 pub mod secure_fs;
+pub mod shim_path;
 pub mod signature;
 pub mod stderr_tail;
 pub mod subordinate_process;
@@ -65,6 +66,8 @@ pub mod tree_entry;
 pub mod tty;
 pub mod userns_probe;
 pub mod vault;
+#[cfg(target_os = "linux")]
+pub mod workload_profile;
 
 pub use character_device::{
     CharacterDeviceAccess, CharacterDeviceAuthority, CharacterDeviceIdentity, CharacterDeviceSet,
@@ -131,8 +134,9 @@ pub use host_service::{
     HostServicePolicy, HostServiceProbe, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
     MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources, NodeHostResourcesRefusal,
     discover_host_service, exec_install_transaction, host_log_root_admission, host_service_manager,
-    host_service_manager_for, list_host_services, provision_host_service, retire_host_service,
-    run_as_administrator, validate_install_transaction,
+    host_service_manager_for, install_host_service_profile, list_host_services,
+    provision_host_service, retire_host_service, run_as_administrator,
+    settle_host_service_profiles, validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{
@@ -145,13 +149,15 @@ pub use locks::{
     ExclusiveLockWitness, SharedFileLock, with_exclusive_file_lock,
 };
 pub use process_control::{
-    ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
+    CapacityAttempt, CapacityGate, CapacityGateError, CapacityRefusal, CapacityWait,
+    CapacityWaiter, ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
     OciPreparationPhase, OciPreparationProgress, ProcessHostLifetime, ProcessScope,
-    ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
-    ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
+    ProcessScopeAllocateError, ProcessScopeAllocation, ProcessScopeCapability,
+    ProcessScopeConfiguration, ProcessScopeLaunchError, ProcessScopeMemoryPolicy,
+    ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
     ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome, ScopeMemoryVerdict,
-    StrandedLeafFacts, require_administrator,
+    StrandedLeafFacts, require_administrator, subscribe_leaf_freed,
 };
 pub use process_control::{
     ExactProcessIdentity, ExactProcessRoot, GroupBasis, GroupPresence, ProcessEndError,

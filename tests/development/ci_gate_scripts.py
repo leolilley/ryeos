@@ -367,22 +367,34 @@ class E2ESelection(unittest.TestCase):
         )
         self.assertEqual([g["isolation"] for g in groups], ["process_scope"])
 
-    def test_a_file_outside_every_package_a_daemon_test_includes_selects_that_test_in_this_tree(self):
-        # A merge gate dispatched on a branch whose only change was a file under
-        # tests/e2e/external-execution/support/ selected 0 daemon test binaries:
-        # those files are `#[path]` modules of daemon tests, belong to no package,
-        # and no map entry named them. Every `#[path]` module of a daemon test
-        # (top-level files and the family directories alike) that no package owns
-        # must select the test that includes it.
-        import re
+    @staticmethod
+    def unowned_path_module_faults(only_family: str | None = None) -> tuple[int, list[str]]:
+        """Every `#[path]` module of a daemon test that no package owns, and the
+        faults where a change to it does not select a test that uses it.
 
+        A test file's own `#[path]` module must select that test. A family's
+        main.rs declares support modules at its crate root; each must select every
+        module of the family that uses it, by `crate::<module>` (alone or in a
+        `crate::{...}` list) or by `use crate::*`, because the shards run only the
+        selected modules. With only_family, only that family's main.rs is read."""
         top = str(TOP)
-        names = set(classify_mod.e2e_layout(TOP))
-        seen = 0
+        layout = classify_mod.e2e_layout(TOP)
+        names = set(layout)
+        families = set(layout.values())
+        seen, faults = 0, []
         for test in sorted((TOP / "crates/bin/daemon/tests").rglob("*.rs")):
-            if test.stem not in names:
+            family_main = test.name == "main.rs" and test.parent.name in families
+            if only_family is not None and not (family_main and test.parent.name == only_family):
                 continue
-            for target in re.findall(r'^\s*#\[path = "([^"]+)"\]', test.read_text(), re.M):
+            if not family_main and test.stem not in names:
+                continue
+            text = test.read_text()
+            modules = {
+                name: (test.parent / f"{name}.rs").read_text()
+                for name, family in layout.items()
+                if family_main and family == test.parent.name
+            }
+            for target, module in re.findall(r'^\s*#\[path = "([^"]+)"\]\s*(?:#\[[^\n]*\]\s*)*mod (\w+);', text, re.M):
                 included = (test.parent / target).resolve()
                 if not included.is_file():
                     continue
@@ -390,9 +402,52 @@ class E2ESelection(unittest.TestCase):
                 if classify_mod.owning_package(TOP, rel) is not None:
                     continue
                 seen += 1
+                if family_main:
+                    uses = re.compile(r"\bcrate::(?:" + module + r"\b|\*|\{[^}]*\b" + module + r"\b)")
+                    users = {name for name, source in modules.items() if uses.search(source)}
+                    if not users:
+                        faults.append(f"{rel} is declared in {test.relative_to(TOP)} but no module of the family uses it")
+                        continue
+                else:
+                    users = {test.stem}
                 selected, _, _ = classify_mod.select_e2e_tests(top, [rel])
-                self.assertIn(test.stem, selected, f"{rel} is included by {test.name} but selects it not")
+                missing = sorted(users - set(selected))
+                if missing:
+                    faults.append(f"{rel} is used by {missing} ({test.relative_to(TOP)}) but a change to it selects them not")
+        return seen, faults
+
+    def test_a_file_outside_every_package_a_daemon_test_includes_selects_that_test_in_this_tree(self):
+        # A merge gate dispatched on a branch whose only change was a file under
+        # tests/e2e/external-execution/support/ selected 0 daemon test binaries:
+        # those files are `#[path]` modules of daemon tests, belong to no package,
+        # and no map entry named them. Every `#[path]` module of a daemon test
+        # (top-level files, and the support modules a family's main.rs declares)
+        # that no package owns must select each test that uses it.
+        seen, faults = self.unowned_path_module_faults()
+        self.assertEqual(faults, [])
         self.assertGreater(seen, 25)
+
+    def test_a_family_support_module_missing_from_a_users_entry_is_a_fault(self):
+        # Planted: the restart test's coverage entry loses its signed_bundle path.
+        # The leased test still names it, so a change to it selects the family, but
+        # the shards would not run the restart test: that must be a fault.
+        real = classify_mod.load_e2e_coverage
+        dropped = "tests/e2e/external-execution/support/signed_bundle.rs"
+
+        def without_path(top):
+            coverage = real(top)
+            entry = coverage["external_adapter_restart_e2e"]
+            self.assertIn(dropped, entry["paths"])
+            entry["paths"] = [p for p in entry["paths"] if p != dropped]
+            return coverage
+
+        from unittest import mock
+
+        with mock.patch.object(classify_mod, "load_e2e_coverage", without_path):
+            _, faults = self.unowned_path_module_faults(only_family="external_adapter")
+        self.assertEqual(len(faults), 1, faults)
+        self.assertIn(dropped, faults[0])
+        self.assertIn("external_adapter_restart_e2e", faults[0])
 
     def test_a_package_owned_file_selects_what_it_did_before_the_unowned_rule_in_this_tree(self):
         # Only a file no Cargo package owns may start reading the map's `paths`;
@@ -459,6 +514,40 @@ class E2ESelection(unittest.TestCase):
         ):
             selected = classify_mod.select_full_ci_suites(str(TOP), [path])
             self.assertTrue(selected["process_scope"][0], path)
+
+    def test_the_shipped_map_selects_process_scope_for_the_guest_wire_probe_and_the_owner_start_it_runs(self):
+        # The native job builds and runs the guest wire verifier's probe against the owner, launcher and supervisor
+        # products and the engine's owner start: a change to any of them selects it (a plain gate once skipped it).
+        for path in (
+            "crates/tools/guest-wire-verifier/src/guest/mod.rs",
+            "crates/tools/guest-wire-verifier/src/guest/owner.rs",
+            "crates/tools/guest-wire-verifier/tests/native.rs",
+            "crates/tools/external-guest-occurrence-owner/src/main.rs",
+            "crates/tools/external-candidate-launcher/src/main.rs",
+            "crates/tools/external-candidate-supervisor/src/lib.rs",
+            "crates/engine/ryeos-external-execution/src/guest_owner_start.rs",
+        ):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertTrue(selected["process_scope"][0], path)
+        for path in (
+            "crates/tools/web-tools/src/lib.rs",
+            "crates/engine/ryeos-engine/src/lib.rs",
+        ):
+            self.assertFalse(classify_mod.select_full_ci_suites(str(TOP), [path])["process_scope"][0], path)
+
+    def test_the_shipped_map_selects_process_scope_for_the_launch_failure_slot_the_root_test_runs(self):
+        # The native job's root group runs the dropped-account test of the launch-failure slot: a change to the
+        # slot, its tests or the launcher that uses it selects the job (a plain gate once skipped it).
+        for path in (
+            "crates/daemon/ryeos-node/src/launch_failure_slot.rs",
+            "crates/daemon/ryeos-node/src/launch_failure_slot_tests.rs",
+            "crates/daemon/ryeos-node/src/supervision.rs",
+        ):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertTrue(selected["process_scope"][0], path)
+        self.assertFalse(
+            classify_mod.select_full_ci_suites(str(TOP), ["crates/daemon/ryeos-node/src/status.rs"])["process_scope"][0]
+        )
 
     def test_the_shipped_map_selects_process_scope_for_a_file_naming_a_test_isolation_constructor(self):
         # The guest relay loopback test is no longer a listed path: it names
@@ -948,7 +1037,7 @@ class WorkflowWiring(unittest.TestCase):
         self.assertIn("init: ${{ steps.classify.outputs.init || 'ERROR' }}", text)
         self.assertIn("init-profiles=init", text)
 
-    def run_merge_gate_script(self, results: dict[str, str], word: str) -> subprocess.CompletedProcess:
+    def run_merge_gate_script(self, results: dict[str, str], word: str, socket_word: str = "true") -> subprocess.CompletedProcess:
         import yaml
 
         jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
@@ -956,7 +1045,7 @@ class WorkflowWiring(unittest.TestCase):
         needs = {job: {"result": "success"} for job in jobs["merge-gate"]["needs"]}
         for job, result in results.items():
             needs[job] = {"result": result}
-        outputs = {"browser_policy": "true", "ui_assets": "true", "dockerfile_apt": "true", "init": word}
+        outputs = {"browser_policy": "true", "ui_assets": "true", "dockerfile_apt": "true", "socket_authority": socket_word, "init": word}
         env = {**os.environ, "NEEDS": json.dumps(needs), "CLASSIFY_OUTPUTS": json.dumps(outputs), **{k: v for k, v in step["env"].items() if k in ("ALWAYS", "CLASSIFIED")}}
         return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
 
@@ -971,6 +1060,24 @@ class WorkflowWiring(unittest.TestCase):
             self.assertIn("init-profiles", done.stdout + done.stderr)
         self.assertEqual(self.run_merge_gate_script({"init-profiles": "skipped"}, "false").returncode, 0)
         self.assertEqual(self.run_merge_gate_script({"init-profiles": "success"}, "true").returncode, 0)
+
+    def test_the_merge_gate_fails_a_selected_socket_authority_job_that_did_not_succeed_and_accepts_its_skip_only_on_false(self):
+        job = "socket-authority-ignored"
+        self.assertIn(job, self.ci_jobs()["merge-gate"]["needs"])
+        for result in ("failure", "cancelled"):
+            done = self.run_merge_gate_script({job: result}, "true", "true")
+            self.assertNotEqual(done.returncode, 0, result)
+        for word in ("true", "ERROR"):
+            done = self.run_merge_gate_script({job: "skipped"}, "true", word)
+            self.assertNotEqual(done.returncode, 0, word)
+            self.assertIn(job, done.stdout + done.stderr)
+        self.assertEqual(self.run_merge_gate_script({job: "skipped"}, "true", "false").returncode, 0)
+        self.assertEqual(self.run_merge_gate_script({job: "success"}, "true", "true").returncode, 0)
+
+    def ci_jobs(self):
+        import yaml
+
+        return yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
 
     def test_a_gate_runs_the_full_process_scope_matrix_only_when_classify_selects_it(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
@@ -1063,7 +1170,7 @@ class WorkflowWiring(unittest.TestCase):
 
         jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
         job = jobs["process-scope-e2e"]
-        self.assertIn("[1, 2, 3, 4, 5, 6, 7]", job["strategy"]["matrix"]["shard"])
+        self.assertIn("[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]", job["strategy"]["matrix"]["shard"])
         steps = {step.get("name"): step for step in job["steps"]}
         matrix = steps["Handoff acceptance matrix cases of this shard (real isolation)"]
         self.assertIn("matrix.shard != 1 && matrix.shard != 7", matrix["if"])
@@ -1089,7 +1196,7 @@ class WorkflowWiring(unittest.TestCase):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
         self.assertIn("crash: ${{ steps.classify.outputs.crash || 'ERROR' }}", text)
-        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt)=", text)
+        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt|socket_authority)=", text)
         self.assertIn("e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}", text)
         self.assertIn("e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}", text)
 
@@ -2489,6 +2596,9 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/daemon-e2e-test-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, e2e-shard-plan.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
@@ -3146,8 +3256,8 @@ class ProductionSpawns(unittest.TestCase):
             "replaces this process with the digest-checked runtime from its held descriptor through Lillux's inheritance and process replacement, no fork",
         ("crates/host-adapters/modal-guest-launcher/src/main.rs", 'let mut child = std::process::Command::new(format!("/proc/self/fd/{descriptor}"))'):
             "the guest launcher runs its sealed owner as a child with inherited output; the crate takes no fork-sensitive lock",
-        ("crates/tools/browser-tools/src/browser.rs", "let mut command = Command::new(node_path);"):
-            "the node runner: the action's session flock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (std OpenOptions)",
+        ("crates/tools/browser-tools/src/browser.rs", "let mut command = Command::new(held.path());"):
+            "the node runner, started from the descriptor of the file whose digest was just checked: the action's session flock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (std OpenOptions)",
         ("crates/tools/session-exec/src/main.rs", "let error = std::process::Command::new(&target).args(arguments).exec();"):
             "exec in place, no fork",
     }

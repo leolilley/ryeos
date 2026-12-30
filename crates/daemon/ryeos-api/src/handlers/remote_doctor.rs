@@ -357,7 +357,7 @@ fn authorize_command(local_public_key: &str, local_fingerprint: &str) -> String 
         "ryeos.execute.service.threads/get",
     ];
     format!(
-        "ryeos-core-tools authorize-client --app-root <remote-app-root> --public-key '{}' --scopes '{}' --label local-operator-{}",
+        "RYEOS_APP_ROOT=<remote-app-root> ryeos authorize-client --public-key '{}' --scopes '{}' --label local-operator-{}",
         local_public_key,
         scopes.join(","),
         local_fingerprint.chars().take(12).collect::<String>(),

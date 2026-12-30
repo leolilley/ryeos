@@ -399,6 +399,7 @@ fn sign_edit_replaces_the_stale_node_line_and_the_next_start_takes_the_edit() {
         &role_path(&fx, "editors"),
         &fx.operator,
         SIGNED_AT,
+        false,
     )
     .unwrap();
     assert_eq!(signed.head, head(&fx));
@@ -422,6 +423,7 @@ fn sign_edit_refuses_a_file_outside_the_node_role_directory() {
             &outside,
             &fx.operator,
             SIGNED_AT,
+            false,
         )
         .is_err()
     );
@@ -469,6 +471,7 @@ fn a_restored_role_is_not_blessed_by_a_maintenance_checkpoint() {
     {
         let lock = StateLock::acquire(&default_lock_path(fx.path())).unwrap();
         let report = ryeos_node_runtime::act_applier::Applier {
+            authorized_keys_dir: None,
             app_root: fx.path(),
             held: &lock,
             node_key: fx.node.signing_key(),

@@ -81,6 +81,7 @@ fn open_role_on(state: &mut AppState) {
 
 fn log_entries(state: &AppState) -> Vec<Entry> {
     ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: Some(&state.config.authorized_keys_dir),
         app_root: &state.config.app_root,
         held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),
