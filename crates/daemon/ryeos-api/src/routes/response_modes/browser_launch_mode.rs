@@ -138,8 +138,7 @@ impl CompiledResponseMode for CompiledBrowserLaunchMode {
         };
 
         // The activation's recorded run belongs to the identity whose key
-        // minted the token: the token is read, not spent, and a token no one
-        // holds is refused before anything is recorded.
+        // minted the token: the token is read, not spent.
         let mut principal = ctx.principal;
         if let Some(reader) = ctx
             .state
@@ -150,9 +149,12 @@ impl CompiledResponseMode for CompiledBrowserLaunchMode {
                 .get("token")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            principal.id = reader.minter_of(token).ok_or_else(|| {
-                RouteDispatchError::Forbidden("invalid or already-used launch token".to_owned())
-            })?;
+            // A token no one holds keeps the caller as it came: the service
+            // gate then asks a keyless caller to authenticate (401) or
+            // refuses the token, and a caller with no identity starts no run.
+            if let Some(minter) = reader.minter_of(token) {
+                principal.id = minter;
+            }
         }
 
         let inv_ctx = RouteInvocationContext {
