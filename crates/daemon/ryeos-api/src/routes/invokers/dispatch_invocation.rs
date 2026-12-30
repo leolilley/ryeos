@@ -596,6 +596,27 @@ impl CompiledDispatchInvoker {
             root_admission,
             root_dispatch_evidence,
         } = prepared;
+        // A handler route runs under its fixed route principal, which is not a
+        // key, so the run's owner is the route's verified caller: the identity
+        // its authentication proved, and none for an anonymous or webhook
+        // caller (the run is then refused typed, with nothing stored).
+        let run_owner = match &self.authority {
+            DispatchAuthority::FixedPrincipal { .. } => verified_caller_owner(&ctx),
+            DispatchAuthority::CallerPrincipal => None,
+        };
+        // A route principal that is not a key and has no verified caller to own
+        // the run starts nothing: refused typed here, before anything is stored.
+        if matches!(self.authority, DispatchAuthority::FixedPrincipal { .. })
+            && run_owner.is_none()
+            && matches!(
+                ctx.state.engine.trust_store.owner_for(&principal_id),
+                Err(ryeos_engine::trust::OwnerRefusal::NotAFingerprint(_))
+            )
+        {
+            return Err(RouteDispatchError::no_identity_refusal());
+        }
+        let root_admission =
+            root_admission.map(|admission| admission.with_run_owner(run_owner.clone()));
 
         let dispatch_req = ryeos_executor::dispatch::DispatchRequest {
             launch_mode: "wait",
@@ -605,6 +626,7 @@ impl CompiledDispatchInvoker {
             ref_bindings: config.ref_bindings,
             product_selections: config.product_selections,
             acting_principal: principal_id.as_str(),
+            run_owner: run_owner.clone(),
             project_path: &effective_path,
             provenance,
             lifecycle_authority,
@@ -660,7 +682,7 @@ impl CompiledDispatchInvoker {
                 .await
             }
         }
-        .map_err(|e| RouteDispatchError::Internal(format!("dispatch failed: {e}")))?;
+        .map_err(|e| RouteDispatchError::from_dispatch_failure(&e))?;
 
         Ok(RouteInvocationResult::Json {
             value: result,
@@ -724,6 +746,23 @@ fn unprepared_refusal(
 /// the detailed reason goes to the daemon log.
 pub(crate) const FIXED_PRINCIPAL_REFUSAL: &str =
     "handler route refused: the route's tool could not be admitted";
+
+/// The identity a handler route's verified caller acts for, or none when the
+/// caller is anonymous, a webhook, or not a key. Never read from the request.
+fn verified_caller_owner(
+    ctx: &RouteInvocationContext,
+) -> Option<ryeos_state::principal_id::PrincipalId> {
+    let principal = ctx
+        .principal
+        .as_ref()
+        .filter(|principal| principal.verified)?;
+    ctx.state
+        .engine
+        .trust_store
+        .owner_for(&principal.id)
+        .ok()
+        .map(|owner| owner.principal)
+}
 
 fn fixed_principal_refusal() -> RouteDispatchError {
     RouteDispatchError::Forbidden(FIXED_PRINCIPAL_REFUSAL.to_owned())

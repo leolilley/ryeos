@@ -137,6 +137,26 @@ impl CompiledResponseMode for CompiledBrowserLaunchMode {
             serde_json::Value::Object(serde_json::Map::new())
         };
 
+        // The activation's recorded run belongs to the identity whose key
+        // minted the token: the token is read, not spent.
+        let mut principal = ctx.principal;
+        if let Some(reader) = ctx
+            .state
+            .extensions
+            .get::<ryeos_app::launch_token_minter::LaunchTokenMinterReader>()
+        {
+            let token = input
+                .get("token")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            // A token no one holds keeps the caller as it came: the service
+            // gate then asks a keyless caller to authenticate (401) or
+            // refuses the token, and a caller with no identity starts no run.
+            if let Some(minter) = reader.minter_of(token) {
+                principal.id = minter;
+            }
+        }
+
         let inv_ctx = RouteInvocationContext {
             route_id: compiled.id.clone().into(),
             method: ctx.request_parts.method,
@@ -145,7 +165,7 @@ impl CompiledResponseMode for CompiledBrowserLaunchMode {
             headers: ctx.request_parts.headers,
             body_raw: ctx.body_raw,
             input,
-            principal: Some(ctx.principal),
+            principal: Some(principal),
             workspace_lifeline: None,
             launch_timings: None,
             state: ctx.state,

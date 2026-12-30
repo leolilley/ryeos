@@ -2235,6 +2235,7 @@ async fn execute_prepared_item_ref(
         ref_bindings: Default::default(),
         product_selections: Vec::new(),
         acting_principal: exec_ctx.principal_fingerprint.as_str(),
+        run_owner: None,
         project_path: &project_root,
         provenance,
         lifecycle_authority: resolved_authority.lifecycle,

@@ -169,6 +169,7 @@ pub(super) fn prepare_managed_launch(
                     request.usage_subject.clone(),
                     request.usage_subject_asserted_by.clone(),
                 )
+                .map(|admission| admission.with_run_owner(request.run_owner.clone()))
                 .map_err(DispatchError::Internal)
             }
         })
@@ -195,6 +196,7 @@ pub(super) fn prepare_managed_launch(
             requested_by: Some(request.acting_principal.to_string()),
             usage_subject: request.usage_subject.clone(),
             usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
+            run_owner: request.run_owner.clone(),
             parameters: request.params.clone(),
             root_raw_content_digest: resolved_item.raw_content_digest.clone(),
             ref_bindings: request.ref_bindings.clone(),

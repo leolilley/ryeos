@@ -2651,7 +2651,7 @@ fn continuation_snapshot_binds_project_root_and_pin() {
 }
 
 #[test]
-fn a_thread_record_with_an_owner_stamps_its_birth_event_and_one_without_stamps_nothing() {
+fn a_thread_record_with_an_owner_stamps_its_birth_event_and_a_fixture_one_gets_the_test_owner() {
     let store = test_store();
     let owner: ryeos_state::principal_id::PrincipalId = format!("pid:v1:{}", "a".repeat(64))
         .parse()
@@ -2680,7 +2680,11 @@ fn a_thread_record_with_an_owner_stamps_its_birth_event_and_one_without_stamps_n
     );
     assert_eq!(
         ryeos_state::owner_stamp::read(&birth("T-plain-birth")),
-        Ok(None)
+        Ok(Some(
+            format!("pid:v1:{}", "c".repeat(64))
+                .parse()
+                .expect("a principal id")
+        ))
     );
 }
 

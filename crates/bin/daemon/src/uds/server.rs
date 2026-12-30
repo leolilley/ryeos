@@ -3064,6 +3064,7 @@ mod tests {
             }
         });
         ThreadCreateParams {
+            run_owner: Some(ryeos_app::state_store::fixture_owner()),
             thread_id: thread_id.to_string(),
             chain_root_id: chain_root_id.to_string(),
             kind: "system_task".to_string(),
@@ -3091,6 +3092,7 @@ mod tests {
         let sealed =
             ryeos_app::thread_lifecycle::SealedRootExecutionRequest::storage_test_fixture();
         ThreadCreateParams {
+            run_owner: Some(ryeos_app::state_store::fixture_owner()),
             thread_id: thread_id.to_string(),
             chain_root_id: thread_id.to_string(),
             kind: "graph_run".to_string(),
@@ -4719,7 +4721,7 @@ mod tests {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy,
-            owner: None,
+            owner: Some(ryeos_app::state_store::fixture_owner()),
         }
     }
 
@@ -6044,7 +6046,7 @@ mod tests {
                 usage_subject: params.usage_subject,
                 usage_subject_asserted_by: params.usage_subject_asserted_by,
                 captured_history_policy: params.captured_history_policy,
-                owner: None,
+                owner: Some(ryeos_app::state_store::fixture_owner()),
             })
             .unwrap();
         arm_waiting_follow(&state, "wk-nomarker", "T-C");
@@ -9057,7 +9059,7 @@ mod tests {
                     usage_subject: None,
                     usage_subject_asserted_by: None,
                     captured_history_policy: None,
-                    owner: None,
+                    owner: Some(ryeos_app::state_store::fixture_owner()),
                 },
                 "T-pred",
                 "T-pred",

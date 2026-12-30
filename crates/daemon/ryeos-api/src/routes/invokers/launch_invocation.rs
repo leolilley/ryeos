@@ -215,6 +215,15 @@ impl CompiledRouteInvocation for CompiledLaunchInvocation {
                 "threaded dispatch preflight returned no root admission".to_string(),
             )
         })?;
+        // A route principal that is not a key (a webhook, a keyless route)
+        // acts for no identity, so no run starts for it: refused typed here,
+        // after the capability checks and before anything is stored.
+        if matches!(
+            ctx.state.engine.trust_store.owner_for(&principal_id),
+            Err(ryeos_engine::trust::OwnerRefusal::NotAFingerprint(_))
+        ) {
+            return Err(RouteDispatchError::no_identity_refusal());
+        }
         let launch_options = crate::routes::launch::DispatchLaunchOptions::admitted(
             root_admission,
             preflight.root_dispatch_evidence,
