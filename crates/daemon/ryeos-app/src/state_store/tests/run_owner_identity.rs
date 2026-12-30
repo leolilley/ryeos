@@ -34,6 +34,10 @@
 //!
 //! Acceptance 3 (receipts only): `launch_authority_tests::run_owner_identity_the_node_key_acts_with_no_authority_of_its_own`.
 //!
+//! Acceptance 4 (the node proof, a two-fire schedule with a grant change
+//! between fires): `crates/bin/daemon/tests/scheduler_authority_e2e.rs`
+//! `a_grant_change_between_two_fires_stops_the_second` (a real daemon).
+//!
 //! Acceptance 3 (a), a node-owned maintenance fire goes through the one check:
 //! `launch_authority_tests::run_owner_identity_a_node_owned_maintenance_fire_goes_through_the_one_check`
 //! (the node key's grant admits the fire and refuses a capability outside it;

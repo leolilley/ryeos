@@ -409,6 +409,73 @@ async fn revoked_grant_pauses_schedule_with_typed_outcome() {
     );
 }
 
+/// `run_owner_identity` acceptance 4, the node proof: a schedule fires under
+/// its owner's grant, the grant changes between two fires, and the second
+/// fire is judged by the grant as it then stands. The first fire is admitted
+/// and recorded as dispatched; the second is refused with the typed outcome
+/// and the schedule pauses, so no later boundary fires.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_change_between_two_fires_stops_the_second() {
+    let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start Core+Scheduling daemon");
+    let owner = SecondPrincipal::new();
+    owner.grant(&h, OWNER_SCOPES).await;
+    let project = doctor_project(&h);
+    h.register_checkout_for_key(&owner.key, &project, "authority-schedule-project")
+        .expect("register the owner's checkout");
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/register",
+            doctor_registration(&h, "two-fires", &project),
+        )
+        .await;
+    result(status, &body, "owner registers the schedule");
+
+    // The first fire runs under the grant as issued.
+    await_dispatched_fire(&h, &owner, "two-fires").await;
+
+    // The grant is withdrawn between fires: the next boundary is refused.
+    owner.revoke(&h);
+    journal_records(&h, "two-fires", "authority_revoked").await;
+    owner.grant(&h, OWNER_SCOPES).await;
+    let explained = explain_as(&h, &owner, "two-fires", |e| e["enabled"] == false).await;
+    assert_eq!(
+        explained["paused_reason"], "authority_revoked",
+        "{explained:#}"
+    );
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/show_fires",
+            json!({"schedule_id": "two-fires"}),
+        )
+        .await;
+    let fires = result(status, &body, "owner reads fire history");
+    let fires = fires["fires"].as_array().expect("fire list");
+    assert!(
+        fires
+            .iter()
+            .any(|fire| matches!(fire["status"].as_str(), Some("dispatched" | "completed"))),
+        "the first fire was admitted: {fires:#?}"
+    );
+    let refused: Vec<_> = fires
+        .iter()
+        .filter(|fire| fire["outcome"] == "authority_revoked")
+        .collect();
+    assert_eq!(
+        refused.len(),
+        1,
+        "one refused fire, then paused: {fires:#?}"
+    );
+    assert_eq!(refused[0]["status"], "failed", "{fires:#?}");
+    assert!(
+        refused[0]["admitted_capsule_hash"].is_null(),
+        "the refused fire admitted nothing: {fires:#?}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn rewritten_grant_then_reauthorize_restores_fires() {
     let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
