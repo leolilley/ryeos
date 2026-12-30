@@ -275,7 +275,7 @@ pub fn resolve_project_context(
         }
     };
 
-    let ctx = match source {
+    let mut ctx = match source {
         ProjectSource::LiveFs => {
             if !original_path.is_dir() {
                 return Err(ProjectSourceError::Other(format!(
@@ -367,6 +367,18 @@ pub fn resolve_project_context(
             })?
         }
     };
+
+    // The person's own bundles join this launch's engine and no one else's.
+    // A run resumed from its pinned snapshot keeps the engine it started with
+    // and never passes through here.
+    let base_identity = ctx.snapshot_hash.clone().unwrap_or_default();
+    ctx.request_engine = ryeos_app::own_bundle_engine::engine_for_person(
+        state,
+        &ctx.request_engine,
+        &base_identity,
+        principal_id,
+    )
+    .map_err(|error| ProjectSourceError::Other(format!("{}: {error}", error.code())))?;
 
     tracing::info!(
         source = ?ctx.source,
