@@ -913,12 +913,40 @@ pub fn import_managed_activation_component(
     if response.manifest_hash != component.expected_manifest_hash
         || response.manifest_kind != component.expected_manifest_kind
     {
+        let entries =
+            ryeos_state::objects::load_if_large_content_manifest(&cas, &response.manifest_hash)
+                .ok()
+                .flatten()
+                .map(|manifest| {
+                    manifest
+                        .entries
+                        .iter()
+                        .map(|entry| {
+                            format!(
+                                "{}|{:?}|{:?}|{:?}|{}|{:?}",
+                                entry.path,
+                                entry.kind,
+                                entry.mode,
+                                entry.size,
+                                entry
+                                    .file_sha256
+                                    .as_deref()
+                                    .or(entry.blob_hash.as_deref())
+                                    .unwrap_or("-"),
+                                entry.target
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+                .unwrap_or_else(|| "imported manifest unreadable".to_owned());
         bail!(
-            "managed external-content component differs from its signed manifest commitment: expected {} {}, imported {} {}",
+            "managed external-content component differs from its signed manifest commitment: expected {} {}, imported {} {} entries [{}]",
             component.expected_manifest_kind,
             component.expected_manifest_hash,
             response.manifest_kind,
-            response.manifest_hash
+            response.manifest_hash,
+            entries
         );
     }
     source_root.ensure_path_binding()?;

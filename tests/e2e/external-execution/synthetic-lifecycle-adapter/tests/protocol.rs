@@ -869,6 +869,21 @@ fn install_external_large_runtime_content(
     .unwrap();
     let mut sink = Sink { cas, large };
     let manifest = ryeos_state::capture_large_tree(runtime, &policy, &mut sink).unwrap();
+    for entry in &manifest.entries {
+        eprintln!(
+            "expected manifest entry: {}|{:?}|{:?}|{:?}|{}|{:?}",
+            entry.path,
+            entry.kind,
+            entry.mode,
+            entry.size,
+            entry
+                .file_sha256
+                .as_deref()
+                .or(entry.blob_hash.as_deref())
+                .unwrap_or("-"),
+            entry.target
+        );
+    }
     let manifest_hash = sink
         .cas
         .store_object(&manifest.to_value().unwrap())
