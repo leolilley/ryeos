@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T22:37:01Z:413dec86240a33267d53f250ba063919e86dfea2d7fceac8dc05bdb44f8ea932:ed25519.y+diD+sK1EopnG5QsI3cU1uWnubtamwgoXUFQDg5KbPKow88+qLFGiOrLxjWw0vnFfemMbhW1asl9O0ilsE9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T22:42:52Z:53e1ffe760e715bfd3ee9469d195c6e29cb288526c23b321eb49008a44ac00cf:ed25519.mh4Rb2vIelz164FmHez8Vo2a4P3Dexq7Q2X0C3JHGToUGWlWku22ntqlQUEeIDgCMeroL9GlB9sqBR29q19XDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -104,23 +104,29 @@ triple="$(rustc -vV | sed -n 's/^host: //p')"
 [[ -n "$triple" ]] || die "no host triple from rustc -vV"
 install -d "$src/.ryeos/bin/$triple"
 install -m 0755 "$worker_bin" "$src/.ryeos/bin/$triple/live-session-worker"
-python3 -I - "$src" "$gates" <<'PY'
+python3 -I - "$src" "$gates" "$repo" <<'PY'
 import hashlib, json, os, sys
 
-src, gates = sys.argv[1], sys.argv[2]
+src, gates, repo = sys.argv[1], sys.argv[2], sys.argv[3]
+# The schema version the node admits is read from the shipped codex profile, the
+# file whose routes and notifications the engine compiles at every build.
+shipped_path = os.path.join(repo, "bundles/codex/.ryeos/workers/codex/lib/hosted/structured-session.profile.json")
+with open(shipped_path) as shipped_file:
+    shipped = json.load(shipped_file)
+profile_version = shipped["schema_version"]
 bundle = "live-session-fixture"
 ai = os.path.join(src, ".ryeos")
 source_root = os.path.join(ai, "workers", bundle, "lib", "portable")
 os.makedirs(source_root + "/schema", exist_ok=True)
 
 
-def route(rid, effect, request, retention, binding=None, ceremony=None, observations=None, audience=None):
+def route(rid, effect, request, retention, binding=None, ceremony=None, observations=None, audience=None, response="schema/response.json"):
     value = {
         "id": rid,
         "method": "fixture/" + rid.replace(".", "/"),
         "effect_class": effect,
         "request_schema": request,
-        "response_schema": "schema/response.json",
+        "response_schema": response,
         "fixed_params": {},
         "workspace_fields": [],
         "forbidden_non_null_fields": [],
@@ -128,8 +134,9 @@ def route(rid, effect, request, retention, binding=None, ceremony=None, observat
         "observations": observations or [],
         "result_retention": retention,
         "ceremony": ceremony,
-        "session_binding": binding,
     }
+    if binding:
+        value["session_binding"] = binding
     if audience:
         value["audience"] = audience
     return value
@@ -142,7 +149,7 @@ def literal(v):
 required = {"action": "require", "request_field": "session_id", "response_pointer": None}
 login_start = route(
     "credential.login.start", "credential_write", "schema/request.json", "ephemeral",
-    ceremony="start",
+    ceremony="start", response="schema/login-response.json",
     observations=[{
         "when": [{"pointer": "/response/result/type", "equals": "fixtureLogin"}],
         "value": {"op": "object", "fields": {
@@ -152,10 +159,20 @@ login_start = route(
         }},
     }],
 )
-login_cancel = route("credential.login.cancel", "credential_write", "schema/request.json", "ephemeral")
+login_cancel = route(
+    "credential.login.cancel", "credential_write", "schema/request.json", "ephemeral",
+    ceremony="clear", response="schema/login-response.json",
+    observations=[{
+        "when": [],
+        "value": {"op": "object", "fields": {
+            "kind": literal("credential_enrollment_cancelled"),
+            "login_id": {"op": "pointer", "pointer": "/params/loginId"},
+        }},
+    }],
+)
 account_read = route(
     "credential.account.read", "credential_read", "schema/request.json", "ephemeral",
-    ceremony="clear",
+    ceremony="clear", response="schema/login-response.json",
     observations=[{
         "when": [{"pointer": "/response/result/account/type", "equals": "fixture"}],
         "value": {"op": "object", "fields": {
@@ -176,7 +193,7 @@ resume = route("session.resume", "session_mutation", "schema/session-request.jso
 turn = route("session.turn", "session_mutation", "schema/session-request.json", "ephemeral", required)
 
 profile = {
-    "schema_version": 13,
+    "schema_version": profile_version,
     "transport": "stdio_jsonrpc",
     "http_sse": None,
     "configuration_authority": "immutable_argv",
@@ -219,7 +236,8 @@ files = {
     "schema/init.json": b'{"type":"object"}',
     "schema/request.json": b'{"type":"object","additionalProperties":false}',
     "schema/session-request.json": b'{"type":"object","required":["session_id"],"properties":{"session_id":{"type":"string"}},"additionalProperties":false}',
-    "schema/response.json": b'{"type":"object"}',
+    "schema/response.json": b'{"type":"object","required":["session_id"],"properties":{"session_id":{"type":"string"}},"additionalProperties":false}',
+    "schema/login-response.json": b'{"type":"object"}',
 }
 for path, data in files.items():
     with open(os.path.join(source_root, path), "wb") as out:
@@ -320,7 +338,7 @@ with open(os.path.join(ai, "worker-executions", bundle, "session.yaml"), "w") as
     out.write(execution(
         "session",
         {"session.inspect": "none", "session.resume": "none", "session.start": "none", "session.turn": "followup"},
-        ["pure_read", "session_mutation"], "false"))
+        ["pure_read", "session_mutation"], "true"))
 with open(os.path.join(ai, "manifest.source.yaml"), "w") as out:
     out.write(f'name: {bundle}\nversion: "1.0.0"\ndescription: "A test-only worker for the garbage-collection node proof"\nrequires_kinds:\n  - worker\n  - worker_execution\nuses_kinds: []\n')
 # The generated manifest the node's install reads, as a hand-written bundle
