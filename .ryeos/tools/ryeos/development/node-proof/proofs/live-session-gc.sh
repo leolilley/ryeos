@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T20:31:18Z:52055bec0a990d2f8d94796610057c53acba2694863cf09a9e0670bb45919874:ed25519.rxMBOaSrjRcHy5YCO+h4uGFK5yNSxQPl6SxVFaDg5sU3UPoivGXXvZSnQ6/9vXIvf2yFYTZCLbR8Lg07JT8pBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T21:24:14Z:39afcc1515ef5adbac8605f068358e7e6a94fc322bbdf60fa793884f4c4bb724:ed25519.FPksBexNqIbwyVTKWSKV7gnRW3jnt+6FYHqpbNJ9b+oXgpOidpaKFUwiN/KpJlMi7X2mm84stpofgkSTS2EPAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -400,11 +400,16 @@ PY
     on_ok node sign-edit "$file"
 }
 edit_policy_py isolation.yaml
-edit_policy maintenance.yaml 's/(gc_park_wait_millis:) [0-9]+/\1 300/; s/(gc_park_retries:) [0-9]+/\1 2/'
-note "isolation policy admits trusted process-group sessions; maintenance policy parks within 300 ms x 2"
-
+# A policy-apply request is judged at the next start and a second edit is refused
+# until the first is logged, so each edit takes its own start: isolation first.
 ryeos="${NODE_PROOF_RYEOS_BIN:-$ryeos}" on_ok start
 wait_ready
+note "isolation policy applied: the node admits trusted process-group sessions on its host class"
+ryeos="${NODE_PROOF_RYEOS_BIN:-$ryeos}" on_ok stop
+edit_policy maintenance.yaml 's/(gc_park_wait_millis:) [0-9]+/\1 300/; s/(gc_park_retries:) [0-9]+/\1 2/'
+ryeos="${NODE_PROOF_RYEOS_BIN:-$ryeos}" on_ok start
+wait_ready
+note "maintenance policy applied: GC parks within 300 ms x 2"
 note "node ready"
 
 # ---------------------------------------------------------------------------
