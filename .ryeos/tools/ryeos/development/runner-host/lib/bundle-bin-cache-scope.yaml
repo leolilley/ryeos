@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-29T20:13:15Z:908fc87746d935b95b168ea90379980a321b66297aa5d9e1eb448ae7affa78ae:ed25519.jYkaU7odd9P8/j6XFOWZgOs5vnk0ZjNfajnyY0u6cJFl172OcN0610zxoCXs5/9Vt/pPaECIhohya+ax88hOBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T09:05:57Z:1d4dace6ad486ac68cb3c56f4168a1f6edf69ae259b794cc23e0909ca7698635:ed25519.cqQrSkqOvaeVZfTHppQS3Ki84K8l755VuQrhsK7O/bCMSDsgiytVraUsU5KcYRPJGV9B+8X6EQl9sEUPfxlRDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Who may reach the bundle payload binary cache, read by bundle-bin-cache.py
 # check-scope. Anything not listed is refused, and release-side workflows are
 # refused whatever this file says.
@@ -22,6 +22,7 @@ callers:
     - e2e-shard
     - long-e2e
     - pinned-binary-ignored
+    - pinned-codex-ignored
     - process-scope-e2e
   remote-cargo.yml:
     - cargo

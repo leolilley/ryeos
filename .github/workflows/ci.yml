@@ -2733,10 +2733,10 @@ jobs:
   # with pinned_codex_probe.
   pinned-codex-ignored:
     name: Ignored tests that run the pinned Codex executable
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.pinned_codex_probe) }}
     env:
       E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
@@ -2777,8 +2777,9 @@ jobs:
       - name: Populate the bundle set
         uses: ./.github/actions/restore-bundle-state
         with:
-          bundles-changed: "true"
+          bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Fetch the pinned Codex package the activation item names
         run: |
@@ -2816,8 +2817,8 @@ jobs:
             local passed; passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed.*/\1/p' "$log" | tail -n 1)"
             [[ "$passed" == "$expected" ]] || { echo "FAIL: expected $expected ignored tests to pass, saw '${passed:-none}': $*" >&2; exit 1; }
           }
-          expect_ignored "$(ledger_count tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/protocol.rs)" \
-            cargo test -p ryeos-synthetic-external-lifecycle-adapter --locked --test protocol -- --ignored --exact pinned_codex_handshake_uses_authenticated_remote_tls_environment
+          expect_ignored "$(ledger_count tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/adapter/protocol.rs)" \
+            cargo test -p ryeos-synthetic-external-lifecycle-adapter --locked --test adapter -- --ignored --exact protocol::pinned_codex_handshake_uses_authenticated_remote_tls_environment
 
   # The 21 capacity rollovers are `#[ignore]` and return early unless
   # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request
