@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T16:00:53Z:6004137132ad1bca397927ff3940b35e2a0028b96f8eda0fdc32032b1dfe7a81:ed25519.CDNOk+62s39/J/FsQAABR2ihofyreISMRy2Sy/dPHw3WriGYb8iIWkLFh3MyA7WtHgOw3BQDMthYeiIhxlIzBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T16:50:39Z:ab3b8a19c698f830aa713226c203c21f1fd6ebf40bfdd314e26725e373a2f0bf:ed25519./W993zC/K7hT+Vo7s3Vuyn/KTsW4Y6qvjD36sk783A/IDL27Jyly96LrsKrIqmfV0jnLGgfzH9o2IcwZNUjyBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -330,8 +330,12 @@ profile_src="$(find "$repo/bundles/.ryeos/node/init/profiles" -name 'core.yaml' 
 [[ -n "$profile_src" ]] || die "no shipped init profile to seal beside the bundle"
 cp "$profile_src" "$work/profile.yaml"
 
+# The core bundle in this checkout is dev-signed: its publisher is the one the
+# checkout's own trust document names.
+core_publisher="$(sed -n 's/^fingerprint *= *"\([0-9a-f]\{64\}\)".*/\1/p' "$repo/bundles/.ryeos/PUBLISHER_TRUST.toml" | head -n 1)"
+[[ -n "$core_publisher" ]] || die "no publisher fingerprint in bundles/.ryeos/PUBLISHER_TRUST.toml"
 on_ok bundle seal --source "$src" --profile "$work/profile.yaml" --trust-out "$work/PUBLISHER_TRUST.toml" \
-    --registry-root "$repo/bundles/core"
+    --registry-root "$repo/bundles/core" --registry-publisher "fp:$core_publisher"
 [[ -s "$work/PUBLISHER_TRUST.toml" ]] || die "the seal wrote no trust document"
 note "publisher trust document: $(grep -c fingerprint "$work/PUBLISHER_TRUST.toml") fingerprint line(s); the key is destroyed by the command"
 
