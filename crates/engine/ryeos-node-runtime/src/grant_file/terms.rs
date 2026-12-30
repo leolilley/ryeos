@@ -183,6 +183,17 @@ pub enum AuthorizedKeyError {
         revoked_by: String,
         reason: String,
     },
+    /// [`Self::Revoked`] as its holder is told it, once the request's
+    /// signature proved the caller holds the revoked key: who revoked the
+    /// grant and why are the revoker's, and stay in the node's log.
+    #[error(
+        "authorized-key grant {fingerprint} was revoked at {revoked_at} and stays refused. To \
+         act on this node again, ask an issuer for a fresh grant"
+    )]
+    RevokedToHolder {
+        fingerprint: String,
+        revoked_at: String,
+    },
     #[error(
         "authorized-key grant {fingerprint} uses schema_version {seen} but this node admits only \
          {admitted}; re-issue it: remove the grant file and authorize the key again with \
@@ -256,7 +267,7 @@ impl AuthorizedKeyError {
         match self {
             Self::Expired { .. } => "grant_expired",
             Self::Ended { .. } => "grant_ended",
-            Self::Revoked { .. } => "grant_revoked",
+            Self::Revoked { .. } | Self::RevokedToHolder { .. } => "grant_revoked",
             Self::StaleSchema { .. } => "grant_schema_stale",
             Self::StaleClass { .. } => "grant_class_stale",
             Self::StaleConstraints { .. } => "grant_constraints_retired",

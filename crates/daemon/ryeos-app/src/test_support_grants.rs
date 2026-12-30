@@ -126,6 +126,7 @@ pub fn revoke_grant(state: &AppState, fingerprint: &str) {
         &grant.source_file_hash,
         "fp:operator",
         "test",
+        Some(&grant.public_key),
         &state.identity,
     )
     .unwrap();

@@ -101,10 +101,11 @@ pub(super) fn withdraw_all(
                 WithdrawalWrite {
                     subject: super::grant_terms::identity_of(state, &receipt.fingerprint).ok(),
                     act,
-                    tombstone: withdrawal
+                    ledger: withdrawal
                         .tombstone
                         .as_ref()
-                        .map(|tombstone| (tombstone.path.clone(), tombstone.signed.clone())),
+                        .map(ryeos_node_runtime::grant_revocation::PlannedTombstone::puts)
+                        .unwrap_or_default(),
                     grant_file: withdrawal.grant_file.clone(),
                 }
             })
