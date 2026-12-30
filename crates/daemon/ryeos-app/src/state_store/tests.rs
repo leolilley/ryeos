@@ -11,6 +11,7 @@ mod launch_tests;
 mod lineage_tests;
 mod owner_inherit_tests;
 mod owner_refusal_tests;
+mod run_owner_identity;
 mod service_owner_tests;
 mod turn_metrics_tests;
 mod workspace_handoff_tests;

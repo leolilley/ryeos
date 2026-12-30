@@ -9592,6 +9592,84 @@ mod tests {
         assert!(root_owner_in(&trust, None).unwrap().is_none());
     }
 
+    /// The read-back of the typed 503 above: the refusal comes before any
+    /// write, so a node that cannot resolve owners holds no thread for the
+    /// refused root.
+    #[test]
+    fn run_owner_identity_a_root_refused_for_a_failed_owner_lookup_leaves_no_thread_behind() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, state) = crate::state::test_support::build(root.path()).unwrap();
+        // The state's own engine resolves owners; this one has no node
+        // registry, so no owner can be resolved.
+        let engine = Arc::new(
+            ryeos_engine::engine::Engine::new(
+                ryeos_engine::kind_registry::KindRegistry::empty(),
+                ryeos_engine::parsers::ParserDispatcher::new(
+                    ryeos_engine::parsers::ParserRegistry::empty(),
+                    Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
+                ),
+                Vec::new(),
+            )
+            .with_trust_store(ryeos_engine::trust::TrustStore::empty()),
+        );
+        let service = ThreadLifecycleService::new_for_test_with_site_id(
+            state.state_store.clone(),
+            engine,
+            Arc::new(crate::kind_profiles::KindProfileRegistry::build(None)),
+            state.events.clone(),
+            state.event_streams.clone(),
+            "site:test",
+        )
+        .unwrap();
+        let params = ThreadCreateParams {
+            run_owner: None,
+            thread_id: "T-no-owner-lookup".to_owned(),
+            chain_root_id: "T-no-owner-lookup".to_owned(),
+            kind: "system_task".to_owned(),
+            item_ref: "service:example".to_owned(),
+            executor_ref: "native:service".to_owned(),
+            launch_mode: "wait".to_owned(),
+            current_site_id: "site:test".to_owned(),
+            origin_site_id: "site:test".to_owned(),
+            upstream_thread_id: None,
+            requested_by: Some(KEY.to_owned()),
+            project_root: None,
+            project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            base_project_snapshot_hash: None,
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: None,
+        };
+        let refused = service
+            .persist_thread(&params)
+            .expect_err("the root is refused");
+        match crate::handler_error::extract_handler_error(&refused).as_ref() {
+            Some(crate::handler_error::HandlerError::Structured { status, code, .. }) => {
+                assert_eq!(
+                    (*status, code.as_str()),
+                    (503, "owner_resolution_unavailable")
+                );
+            }
+            other => panic!("expected the typed 503, got {other:?}: {refused:#}"),
+        }
+        assert!(
+            state
+                .state_store
+                .get_thread("T-no-owner-lookup")
+                .unwrap()
+                .is_none(),
+            "nothing was saved for the refused root"
+        );
+        assert!(
+            state.state_store.list_threads(10).unwrap().is_empty(),
+            "the store holds no thread at all"
+        );
+        // The service holds the store; it goes before the store does.
+        drop(service);
+        drop(state);
+        drop(store);
+    }
+
     /// A detached child is its own chain root, created through the root
     /// admission with its parent's acting key as `requested_by`
     /// (`spawn_detached_child.rs`). Its owner is therefore the same function

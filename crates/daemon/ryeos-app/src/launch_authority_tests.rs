@@ -690,3 +690,27 @@ fn a_route_invokers_extra_capabilities_are_judged_against_its_sealed_list() {
         "capability_missing"
     );
 }
+
+/// `run_owner_identity` acceptance 3: the node's own key is a key like any
+/// other at a launch. Its signature on a record is a receipt, not authority:
+/// with no grant of its own it launches nothing, and a grant it signed for
+/// another key does not make it a holder.
+#[test]
+fn run_owner_identity_the_node_key_acts_with_no_authority_of_its_own() {
+    let (_root, _store, state) = state();
+    let node = state.identity.fingerprint().to_owned();
+    assert_eq!(
+        code(admit_launch(&state, &inputs(&node, &[CAPABILITY], None))),
+        "launch_grant_missing",
+        "the node key holds no grant, so a run acting as it is refused"
+    );
+    // The node signs every grant it writes; holding the signature of a grant
+    // is not holding the grant.
+    let holder = grant(&state, 41, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    assert!(admit_launch(&state, &inputs(&holder, &[CAPABILITY], None)).is_ok());
+    assert_eq!(
+        code(admit_launch(&state, &inputs(&node, &[CAPABILITY], None))),
+        "launch_grant_missing",
+        "signing a grant does not make the node key a holder"
+    );
+}
