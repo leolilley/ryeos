@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T15:43:48Z:e0879037b8766f63580451223940c630bc470f36c4d8cfc8c2416fe517d9d3a9:ed25519.qRQNvNVKi1jiUIAOw3Ryj3bAgjbO5cjTR7QfaGhs/ZdZUphrgJJl5VIR4cDNgXzwqOy4qYrh6DJ6f6RNn2WTDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T16:46:10Z:068eafbdb4e2647dc380ae0d9e930ccdd3b35dd22b160dc7610f19ebdfe14559:ed25519.lBsw0jNVD3BNWXRPlFPufbs7whcgmcC9h+iqPW0q+ooiXa5vDVOtACtp+QaOfF+zTSDr8y/EkIrZ1Aj0K51TDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -105,7 +105,12 @@ while ((SECONDS < deadline)); do
 done
 read -r count dispatched refused <<<"${summary:-0 0 0}"
 ((dispatched >= 1)) && pass "a fire was dispatched under the grant as issued ($count fires)" \
-    || { fail_check "no dispatched fire within 120 s (summary: ${summary:-none})"; exit 1; }
+    || {
+        fail_check "no dispatched fire within 120 s (summary: ${summary:-none})"
+        note "fires: $(as_key operator scheduler/show_fires '{"schedule_id":"two-fire-grant"}' | cut -c1-1800)"
+        note "explain: $(as_key operator scheduler/explain '{"schedule_id":"two-fire-grant"}' | cut -c1-1200)"
+        exit 1
+    }
 
 revoked="$(as_key operator identity/revoke-key "$(python3 -I -c 'import json,sys; print(json.dumps({"fingerprint": sys.argv[1], "reason": "two-fire-grant proof"}))' "$fingerprint")")"
 note "grant revoked on the running node, no restart: ${revoked:0:300}"
