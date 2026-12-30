@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T22:42:52Z:53e1ffe760e715bfd3ee9469d195c6e29cb288526c23b321eb49008a44ac00cf:ed25519.mh4Rb2vIelz164FmHez8Vo2a4P3Dexq7Q2X0C3JHGToUGWlWku22ntqlQUEeIDgCMeroL9GlB9sqBR29q19XDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T23:27:21Z:1e39ca724bc02de61c4e7584ca1874e658f199f5eee64b4c50c53a7d1c59a6fe:ed25519.FOvE9D6m4xFuEDdzdHjBCrXy/9VWX0OK8BYuK3DAsna+u2ud0RMnyz/Ylb1ftQKkgnefsFth8JF8wydCBnOVDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -527,7 +527,15 @@ on_ok execute "worker_execution:$bundle/login" --project "$project" --async --no
 login_chain="$(jfield thread_id chain_root_id)"
 [[ -n "$login_chain" ]] || die "the login launch named no thread: $(head -c 800 "$work/out")"
 note "login session thread: $login_chain"
-session_command "$login_chain" login-start credential.login.start || die "the login route never answered: $(tail -c 1000 "$work/err") $(head -c 600 "$work/out")"
+# What the login thread is, written to the transcript when its route does not
+# answer, so one run shows why: its status, result and events.
+thread_state() { # THREAD: the thread's detail as the node reports it
+    note "thread $1 as the node reports it:"
+    on execute service:threads/get --no-project --no-stream --input "{\"thread_id\":\"$1\",\"include\":[\"inspect\"],\"event_limit\":40}"
+    head -c 6000 "$work/out" | tee -a "$transcript"
+    tail -c 800 "$work/err" | tee -a "$transcript"
+}
+session_command "$login_chain" login-start credential.login.start || { refused="$(tail -c 1000 "$work/err") $(head -c 600 "$work/out")"; thread_state "$login_chain"; die "the login route never answered: $refused"; }
 note "login start: $(head -c 400 "$work/out")"
 session_command "$login_chain" login-account credential.account.read || die "the account read never answered: $(tail -c 1000 "$work/err")"
 note "account read: $(head -c 400 "$work/out")"
