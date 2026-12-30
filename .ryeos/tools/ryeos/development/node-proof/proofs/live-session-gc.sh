@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T17:51:53Z:a8bb89d221fa3e9a18efbbdfa5b4aba8ae6e183de3efbe814ea16def705e92b0:ed25519.kcU9+RJW9qJLR0a0tBMaDJDdbfKM8kp6cucKYyx01QSDx0Vfm5DU5IaGyF1o/CHDxlhhT3AgvcMFo48jnlcRCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T18:35:10Z:04d889c94df2abc0da5b0f792a634f41c5629acfc3bc26932026ef07a66a5916:ed25519.KjVDxd1TzCluILjffbz5+VQ+5uzHwIVhyyaR7et4jim35k1vblEosNtKGDByxIQLF/BmWXaLAvMi8jgTRI3yDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -338,6 +338,9 @@ on_ok bundle seal --source "$src" --profile "$work/profile.yaml" --trust-out "$w
     --registry-root "$repo/bundles/core" --registry-publisher "fp:$core_publisher"
 [[ -s "$work/PUBLISHER_TRUST.toml" ]] || die "the seal wrote no trust document"
 note "publisher trust document: $(grep -c fingerprint "$work/PUBLISHER_TRUST.toml") fingerprint line(s); the key is destroyed by the command"
+
+note "sealed source tree:"
+(cd "$src" && find . -type f | sort | tee -a "$transcript")
 
 # The node is stopped for the trust pin, the install and the signed policy edits.
 # `stop` and `start` are command items of the installed package, which the binary
