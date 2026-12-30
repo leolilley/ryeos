@@ -190,8 +190,8 @@ fn a_revocation_is_accepted_at_once_under_a_role_that_requires_notice() {
     .expect("a revocation is never refused for notice");
     assert_eq!(revoked.len(), 1);
     match send(&state, &key, &fp, "nonce-after-revoke") {
-        Err(RequestAuthError::Refused(message)) => assert_eq!(message, "unknown principal"),
-        other => panic!("expected the key refused as an unknown principal, got {other:?}"),
+        Err(RequestAuthError::Grant(error)) => assert_eq!(error.code(), "grant_revoked"),
+        other => panic!("expected the key refused as revoked, got {other:?}"),
     }
 }
 
