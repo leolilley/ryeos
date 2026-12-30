@@ -4575,6 +4575,13 @@ async fn run_production_tls_candidate(
 
     if let Some((codex, expected)) = &codex {
         std::fs::create_dir(runtime.path().join("bin")).unwrap();
+        // Every directory of a runtime tree is owner-private, as the root is, so the tree commits to the same
+        // manifest as the archive its activation extracts (the flat synthetic runtimes have no subdirectory).
+        lillux::PinnedDirectory::open(&runtime.path().join("bin"))
+            .unwrap()
+            .unwrap()
+            .tighten_owner_private_directory()
+            .unwrap();
         std::fs::copy(codex, runtime.path().join("bin/codex")).unwrap();
         assert_eq!(
             &lillux::sha256_hex(&std::fs::read(runtime.path().join("bin/codex")).unwrap()),
