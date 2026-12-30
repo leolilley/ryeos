@@ -794,6 +794,7 @@ fn spawn_dispatch_launch_inner(
             ref_bindings,
             product_selections,
             acting_principal: principal_id.as_str(),
+            run_owner: None,
             project_path: project_path_buf.as_path(),
             provenance,
             lifecycle_authority,

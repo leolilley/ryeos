@@ -93,6 +93,38 @@ fn a_key_the_record_retires_or_revokes_has_no_owner_after_the_repin() {
     }
 }
 
+/// A browser launch is owned by the key that minted its token. When that key
+/// is revoked or retired before the token is redeemed, the launch is refused
+/// with the typed 403 `owner_key_not_active` and no run is stored, never owned
+/// by a key that no longer acts: the launch path takes the minter's key to
+/// `owner_for`, and the root's owner lookup answers its refusal with
+/// `owner_refusal_answer`.
+#[test]
+fn a_launch_minted_by_a_revoked_or_retired_key_is_refused_typed() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let minter = lillux::crypto::Ed25519SigningKey::from_seed(&[74u8; 32]);
+    repin_operator_record(&mut state, &minter, &[]);
+    assert!(state.engine.trust_store.owner_for(&key_id(&minter)).is_ok());
+    for later in [PrincipalEventKind::RetireKey, PrincipalEventKind::RevokeKey] {
+        repin_operator_record(&mut state, &minter, &[later]);
+        let refusal = state
+            .engine
+            .trust_store
+            .owner_for(&key_id(&minter))
+            .unwrap_err();
+        match ryeos_app::handler_context::owner_refusal_answer(&refusal) {
+            ryeos_app::handler_error::HandlerError::Structured { status, code, .. } => {
+                assert_eq!(
+                    (status, code.as_str()),
+                    (403, "owner_key_not_active"),
+                    "{later:?}"
+                );
+            }
+            other => panic!("typed 403 for {later:?}, got {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn a_key_the_record_revokes_stands_behind_no_unvouched_statement() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();

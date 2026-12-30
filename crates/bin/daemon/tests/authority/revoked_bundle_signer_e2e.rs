@@ -44,7 +44,7 @@ const ROUTE: &str = r#"id: revoked-signer-demo/hello
 path: /revoked-signer-demo/hello
 methods:
   - GET
-auth: none
+auth: ryeos_signed
 limits:
   body_bytes_max: 0
   timeout_ms: 30000
@@ -224,9 +224,19 @@ async fn resolve_tool(h: &DaemonHarness) -> (u16, Value) {
 }
 
 /// The status of an anonymous request to the bundle's route.
+/// A GET to the bundle's route, signed by the operator: the run its handler
+/// starts is owned by that identity, and a route that names no identity
+/// starts none.
 async fn route_status(h: &DaemonHarness) -> u16 {
-    reqwest::Client::new()
-        .get(format!("http://{}{ROUTE_PATH}", h.bind))
+    let key = h.user_key.clone().expect("fast fixture operator key");
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new().get(format!("http://{}{ROUTE_PATH}", h.bind));
+    for (name, value) in
+        common::build_signed_headers_for_bytes(&key, node_key, "GET", ROUTE_PATH, b"")
+    {
+        request = request.header(name, value);
+    }
+    request
         .send()
         .await
         .expect("get the bundle route")

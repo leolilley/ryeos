@@ -296,6 +296,7 @@ async fn run_entry(
         ref_bindings: decl.ref_bindings.clone(),
         product_selections: Vec::new(),
         acting_principal: ctx.fingerprint.as_str(),
+        run_owner: None,
         project_path: source,
         provenance,
         lifecycle_authority: resolved_authority.lifecycle,

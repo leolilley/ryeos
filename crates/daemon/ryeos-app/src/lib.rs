@@ -80,6 +80,7 @@ pub mod kind_profiles;
 pub mod launch_authority;
 pub mod launch_metadata;
 pub mod launch_stage_timings;
+pub mod launch_token_minter;
 #[cfg(any(test, feature = "test-support"))]
 pub mod leased_session_rig;
 pub mod live_act;

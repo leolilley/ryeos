@@ -76,29 +76,39 @@ fn thread(thread_id: &str, chain_root_id: &str, owner: &str) -> NewThreadRecord 
 
 /// A chain rooted at `root_owner` with a descendant requested by `B`.
 fn seed_chain_for(state: &AppState, root: &str, root_owner: &str) {
-    state
-        .state_store
-        .create_thread_for_test(&thread(root, root, root_owner))
-        .unwrap();
-    state
-        .state_store
-        .create_thread_for_test(&thread(&format!("{root}-other"), root, B))
-        .unwrap();
+    ryeos_app::state_store::with_legacy_mixed_owner_chains(|| {
+        state
+            .state_store
+            .create_thread_for_test(&thread(root, root, root_owner))
+            .unwrap();
+    });
+    ryeos_app::state_store::with_legacy_mixed_owner_chains(|| {
+        state
+            .state_store
+            .create_thread_for_test(&thread(&format!("{root}-other"), root, B))
+            .unwrap();
+    });
 }
 
 fn seed(state: &AppState) {
-    state
-        .state_store
-        .create_thread_for_test(&thread("T-root", "T-root", A))
-        .unwrap();
-    state
-        .state_store
-        .create_thread_for_test(&thread("T-mine", "T-root", A))
-        .unwrap();
-    state
-        .state_store
-        .create_thread_for_test(&thread("T-theirs", "T-root", B))
-        .unwrap();
+    ryeos_app::state_store::with_legacy_mixed_owner_chains(|| {
+        state
+            .state_store
+            .create_thread_for_test(&thread("T-root", "T-root", A))
+            .unwrap();
+    });
+    ryeos_app::state_store::with_legacy_mixed_owner_chains(|| {
+        state
+            .state_store
+            .create_thread_for_test(&thread("T-mine", "T-root", A))
+            .unwrap();
+    });
+    ryeos_app::state_store::with_legacy_mixed_owner_chains(|| {
+        state
+            .state_store
+            .create_thread_for_test(&thread("T-theirs", "T-root", B))
+            .unwrap();
+    });
 }
 
 /// Record `input_tokens` of cumulative usage for `thread_id` the way a runtime

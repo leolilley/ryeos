@@ -13550,8 +13550,11 @@ mod member_recovery_tests {
         )
         .unwrap();
         record.requested_by = Some(format!("fp:{fingerprint}"));
-        assert!(record.owner.is_none());
-        state.state_store.create_thread_for_test(&record).unwrap();
+        // A chain born before stamping: its root names no owner.
+        record.owner = None;
+        ryeos_app::state_store::with_legacy_unstamped_roots(|| {
+            state.state_store.create_thread_for_test(&record).unwrap()
+        });
         let error = super::super::launch::admit_launch_gate(
             &state,
             &ryeos_app::launch_authority::LaunchInputs::for_launch(
