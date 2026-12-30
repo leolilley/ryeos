@@ -502,13 +502,62 @@ async fn the_adapter_runs_the_admitted_bytes_and_planted_bytes_never_run() -> Re
         status.is_success(),
         "activation failed: {status} {activated:#}"
     );
-    eprintln!("--- activation ---\n{activated:#}");
+    let activation_id = activated
+        .pointer("/result/activation_id")
+        .and_then(Value::as_str)
+        .context("activation named no id")?
+        .to_owned();
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let (status, view) = daemon
+            .post_execute(
+                "service:external-content/activation",
+                project_path,
+                json!({ "activation_id": activation_id }),
+            )
+            .await?;
+        anyhow::ensure!(
+            status.is_success(),
+            "activation read failed: {status} {view:#}"
+        );
+        if view
+            .pointer("/result/receipt")
+            .is_some_and(|receipt| !receipt.is_null())
+        {
+            eprintln!("--- activation ---\n{view:#}");
+            break;
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "the activation did not finish: {view:#}"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 
     plant_turn_graph(project.path(), &fixture.publisher, "first")?;
     let Some(first) = run_turn(&mut daemon, project.path(), "first").await? else {
         return Ok(());
     };
-    assert_eq!(first["route"], json!("completed"), "{first:#}");
+    if first["route"] != json!("completed") {
+        let child = first
+            .pointer("/outcome_dump/child_thread_id")
+            .and_then(Value::as_str)
+            .context("the failed turn named no child")?;
+        let record = daemon
+            .post_execute(
+                "service:threads/get",
+                project_path,
+                json!({ "thread_id": child }),
+            )
+            .await?;
+        let log = daemon.stderr_so_far();
+        let relevant = log
+            .lines()
+            .filter(|line| line.contains("WARN") || line.contains("ERROR"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        panic!("the first turn failed: {first:#}\n{record:#?}\n--- daemon log ---\n{relevant}");
+    }
     assert_eq!(first["text"], json!(ORIGINAL_ANSWER), "{first:#}");
 
     // Plant another script over every copy the node holds. The node's
