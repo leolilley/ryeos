@@ -76,12 +76,16 @@ impl std::error::Error for NeedHash {}
 struct HeldReads {
     objects: BTreeMap<String, Value>,
     blobs: BTreeMap<String, Vec<u8>>,
+    /// Hashes the remote answered `missing` for. The remote was reached and
+    /// has no such record, so the verification sees it absent.
+    absent: std::collections::BTreeSet<String>,
 }
 
 impl PublicationObjectReader for HeldReads {
     fn get_object(&self, hash: &str) -> anyhow::Result<Option<Value>> {
         match self.objects.get(hash) {
             Some(value) => Ok(Some(value.clone())),
+            None if self.absent.contains(hash) => Ok(None),
             None => Err(anyhow::Error::new(NeedHash {
                 hash: hash.to_owned(),
                 blob: false,
@@ -94,6 +98,7 @@ impl PublicationBlobReader for HeldReads {
     fn get_blob(&self, hash: &str) -> anyhow::Result<Option<Vec<u8>>> {
         match self.blobs.get(hash) {
             Some(bytes) => Ok(Some(bytes.clone())),
+            None if self.absent.contains(hash) => Ok(None),
             None => Err(anyhow::Error::new(NeedHash {
                 hash: hash.to_owned(),
                 blob: true,
@@ -161,9 +166,10 @@ pub async fn read_release_profiles(
     parse_profiles(files, trust).map_err(ProfilesReadError::Unverified)
 }
 
-/// One `objects/get` for the hash a step lacks. A transport failure is the
-/// error; an answer that does not carry the hash is a refusal of the remote,
-/// not a transport failure, and the verification then reports it absent.
+/// One `objects/get` for the hash a step lacks. A request that fails is a
+/// transport error. A remote that answers but does not hold the hash
+/// (`missing`) is recorded as absent, and the verification then refuses the
+/// release as unverified: the remote was reached, so this is not a retry.
 async fn fetch_one(
     client: &RemoteClient,
     root: &ReadRoot,
@@ -180,15 +186,23 @@ async fn fetch_one(
         .await
         .map_err(|error| anyhow::Error::new(PublicationTransportError(format!("{error:#}"))))?;
     if need.blob {
-        let bytes = response
-            .find_blob(&need.hash)
-            .with_context(|| format!("the remote did not return blob {}", need.hash))?;
-        held.blobs.insert(need.hash.clone(), bytes);
+        match response.find_blob(&need.hash) {
+            Some(bytes) => {
+                held.blobs.insert(need.hash.clone(), bytes);
+            }
+            None => {
+                held.absent.insert(need.hash.clone());
+            }
+        }
     } else {
-        let value = response
-            .find_object(&need.hash)
-            .with_context(|| format!("the remote did not return object {}", need.hash))?;
-        held.objects.insert(need.hash.clone(), value);
+        match response.find_object(&need.hash) {
+            Some(value) => {
+                held.objects.insert(need.hash.clone(), value);
+            }
+            None => {
+                held.absent.insert(need.hash.clone());
+            }
+        }
     }
     Ok(())
 }

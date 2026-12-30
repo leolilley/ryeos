@@ -26,8 +26,9 @@ use std::collections::BTreeMap;
 /// Where the member keeps the signed profile files.
 const PROFILES_DIRECTORY: &str = "profiles/";
 
-/// Largest profile file a member may carry; a shipped profile is a few KiB.
-const PROFILE_FILE_MAX_BYTES: u64 = 1 << 20;
+/// The most bytes a profile file may hold: the bound init reads a profile
+/// under, so a release's profile is read under the same one.
+const PROFILE_FILE_MAX_BYTES: u64 = ryeos_node_runtime::node_document::MAX_ITEM_BYTES;
 
 /// Why the member could not be read. The three are different answers to a
 /// caller: a remote that could not be reached is retried, a release that

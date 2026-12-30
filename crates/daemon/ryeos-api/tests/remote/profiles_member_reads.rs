@@ -84,6 +84,8 @@ struct Remote {
     /// Every path the remote was asked for, and every hash `objects/get`
     /// was asked for.
     paths: Mutex<Vec<String>>,
+    /// Hashes the remote answers `missing` for, as a remote without them would.
+    hidden: Mutex<BTreeSet<String>>,
     asked: Mutex<BTreeSet<String>>,
 }
 
@@ -93,9 +95,13 @@ async fn objects_get(State(remote): State<Arc<Remote>>, Json(body): Json<Value>)
     for hash in body["object_hashes"].as_array().unwrap() {
         let hash = hash.as_str().unwrap();
         remote.asked.lock().unwrap().insert(hash.to_owned());
+        if remote.hidden.lock().unwrap().contains(hash) {
+            entries.push(json!({"hash": hash, "kind": "missing_object"}));
+            continue;
+        }
         match remote.cas.get_object(hash).unwrap() {
             Some(value) => entries.push(json!({"hash": hash, "kind": "object", "value": value})),
-            None => entries.push(json!({"hash": hash, "kind": "missing"})),
+            None => entries.push(json!({"hash": hash, "kind": "missing_object"})),
         }
     }
     for hash in body["blob_hashes"].as_array().unwrap() {
@@ -107,7 +113,7 @@ async fn objects_get(State(remote): State<Arc<Remote>>, Json(body): Json<Value>)
                 "kind": "blob",
                 "data": base64::engine::general_purpose::STANDARD.encode(bytes)
             })),
-            None => entries.push(json!({"hash": hash, "kind": "missing"})),
+            None => entries.push(json!({"hash": hash, "kind": "missing_blob"})),
         }
     }
     Json(json!({ "entries": entries }))
@@ -155,6 +161,7 @@ async fn fixture() -> Fixture {
     let remote = Arc::new(Remote {
         cas,
         paths: Mutex::new(Vec::new()),
+        hidden: Mutex::new(BTreeSet::new()),
         asked: Mutex::new(BTreeSet::new()),
     });
     let app = Router::new()
@@ -273,5 +280,24 @@ async fn an_unreachable_remote_is_a_transport_error() {
             assert!(!format!("{error:#}").is_empty());
         }
         other => panic!("expected a transport error, not a refusal: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_remote_that_lacks_a_record_refuses_the_release_and_is_not_a_transport_error() {
+    let fixture = fixture().await;
+    let member = fixture
+        .published
+        .generation_hashes
+        .iter()
+        .find(|(name, _)| name == "node-profiles")
+        .map(|(_, hash)| hash.clone())
+        .unwrap();
+    fixture.remote.hidden.lock().unwrap().insert(member);
+    match read(&fixture, &fixture.url).await {
+        Err(ProfilesReadError::Unverified(error)) => {
+            assert!(format!("{error:#}").contains("absent"), "{error:#}")
+        }
+        other => panic!("expected the release refused as unverified: {other:?}"),
     }
 }
