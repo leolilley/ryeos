@@ -34,6 +34,13 @@
 //!
 //! Acceptance 3 (receipts only): `launch_authority_tests::run_owner_identity_the_node_key_acts_with_no_authority_of_its_own`.
 //!
+//! Acceptance 3 (a), a node-owned maintenance fire goes through the one check:
+//! `launch_authority_tests::run_owner_identity_a_node_owned_maintenance_fire_goes_through_the_one_check`
+//! (the node key's grant admits the fire and refuses a capability outside it;
+//! the stamp is the node's own principal), with the shipped role's content in
+//! `shipped_roles::the_shipped_node_own_role_holds_only_the_node_acts_on_itself`
+//! and the daemon's admission in `cleanup_e2e::the_node_own_gc_entry_admits_the_node_key`.
+//!
 //! Acceptance 3, a node-owned run takes the node's identity and no grant:
 //! `scheduled_execution_authority::tests::node_owned_schedule_pins_no_grant` and
 //! `crates/bin/daemon/tests/node_misc/scheduler_owner_identity_e2e.rs`
