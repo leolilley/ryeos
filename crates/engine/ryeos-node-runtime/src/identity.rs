@@ -212,10 +212,19 @@ impl NodeIdentity {
     /// document already there has, so signing a node's identity again (a
     /// repeated first run) never drops the name its owner chose. A missing
     /// or unreadable document carries no name.
+    ///
+    /// A document already there that verifies against this identity's own key
+    /// is the one to keep: it is left as it is, so a repeated first run (and a
+    /// bare one that only lists what it would do) writes nothing.
     pub fn write_public_identity_keeping_name(&self, path: &Path) -> Result<()> {
-        let name = Self::load_public_identity(path)
-            .ok()
-            .and_then(|doc| doc.node_name);
+        let current = Self::load_public_identity(path).ok();
+        if current.as_ref().is_some_and(|doc| {
+            doc.verified_fingerprint()
+                .is_ok_and(|fp| fp == self.fingerprint)
+        }) {
+            return Ok(());
+        }
+        let name = current.and_then(|doc| doc.node_name);
         self.write_named_public_identity_at(path, &lillux::time::iso8601_now(), name.as_deref())
     }
 
@@ -1721,6 +1730,7 @@ mod tests {
             &digest,
             &granter_fingerprint(),
             "half done",
+            None,
             &fx.node,
         )
         .unwrap();

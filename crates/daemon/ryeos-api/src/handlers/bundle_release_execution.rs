@@ -647,6 +647,7 @@ pub(crate) async fn execute_pinned_graph(
         ref_bindings: Default::default(),
         product_selections,
         acting_principal: &acting_principal,
+        run_owner: None,
         project_path: &effective_path,
         provenance: resolved.provenance,
         lifecycle_authority: resolved.lifecycle_authority,

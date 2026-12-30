@@ -118,6 +118,7 @@ fn a_tombstoned_grant_is_refused() {
         &stored.source_file_hash,
         "fp:operator",
         "test",
+        None,
         &state.identity,
     )
     .unwrap();
@@ -556,6 +557,7 @@ fn every_capability_a_launch_needs_is_judged_by_the_live_grant() {
         &stored.source_file_hash,
         "fp:operator",
         "test",
+        None,
         &state.identity,
     )
     .unwrap();
@@ -687,4 +689,86 @@ fn a_route_invokers_extra_capabilities_are_judged_against_its_sealed_list() {
         )),
         "capability_missing"
     );
+}
+
+/// `run_owner_identity` acceptance 3: the node's own key is a key like any
+/// other at a launch. Its signature on a record is a receipt, not authority:
+/// with no grant of its own it launches nothing, and a grant it signed for
+/// another key does not make it a holder.
+#[test]
+fn run_owner_identity_the_node_key_acts_with_no_authority_of_its_own() {
+    let (_root, _store, state) = state();
+    let node = state.identity.fingerprint().to_owned();
+    assert_eq!(
+        code(admit_launch(&state, &inputs(&node, &[CAPABILITY], None))),
+        "launch_grant_missing",
+        "the node key holds no grant, so a run acting as it is refused"
+    );
+    // The node signs every grant it writes; holding the signature of a grant
+    // is not holding the grant.
+    let holder = grant(&state, 41, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    assert!(admit_launch(&state, &inputs(&holder, &[CAPABILITY], None)).is_ok());
+    assert_eq!(
+        code(admit_launch(&state, &inputs(&node, &[CAPABILITY], None))),
+        "launch_grant_missing",
+        "signing a grant does not make the node key a holder"
+    );
+}
+
+/// `run_owner_identity` acceptance 3 (a) (a node-owned maintenance fire): the
+/// node's own key is judged by the one check on its live grant. A grant of
+/// the node-own role's one capability admits the maintenance fire, a
+/// capability outside it is refused, and the run's stamp is the node's own
+/// principal.
+#[test]
+fn run_owner_identity_a_node_owned_maintenance_fire_goes_through_the_one_check() {
+    const GC: &str = "ryeos.execute.service.maintenance/gc";
+    let (_root, _store, state) = state();
+    let node = state.identity.fingerprint().to_owned();
+    // The node-own role's grant, written for the node's own key.
+    use base64::Engine as _;
+    std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &node,
+        &base64::engine::general_purpose::STANDARD
+            .encode(state.identity.verifying_key().raw_bytes()),
+        &direct(&[GC]),
+        "2026-01-01T00:00:00Z",
+        &GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .unwrap();
+    assert!(
+        admit_launch(&state, &inputs(&node, &[GC], None)).is_ok(),
+        "the node-own grant admits its own maintenance fire"
+    );
+    assert_eq!(
+        code(admit_launch(&state, &inputs(&node, &[CAPABILITY], None))),
+        "capability_missing",
+        "a capability outside the node-own grant is refused"
+    );
+    let owner = state
+        .engine
+        .trust_store
+        .owner_for(&format!("fp:{node}"))
+        .expect("the node key has an owner");
+    // The resolver answers the node's own principal for the node key, the
+    // same on either spelling of it, and not another identity's.
+    let by_principal = state
+        .engine
+        .trust_store
+        .owner_for(&state.identity.principal_id())
+        .expect("the node principal has an owner");
+    assert_eq!(
+        owner.principal, by_principal.principal,
+        "the stamp of a node-owned run reads back as the node's own principal"
+    );
+    let holder = grant(&state, 43, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let other = state
+        .engine
+        .trust_store
+        .owner_for(&format!("fp:{holder}"))
+        .expect("another key has an owner");
+    assert_ne!(owner.principal, other.principal);
 }

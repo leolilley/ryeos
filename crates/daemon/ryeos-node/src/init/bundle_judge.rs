@@ -47,6 +47,26 @@ pub(super) fn first_phase_bundles(
     first
 }
 
+/// The first phase of a repair: `first` and every bundle the node already
+/// has registered that the plan also names, each with its dependency closure.
+/// The grant's roles are read through every registration at once, so one stale
+/// registration (one that still names an old root) leaves them all unreadable
+/// until it is reinstalled; leaving it to the later phase would leave the
+/// installer holding nothing when the first phase is admitted.
+pub(super) fn with_registered_bundles(
+    mut first: BTreeSet<String>,
+    plan: &ryeos_bundle::plan::BundlePlan,
+    registered: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    for (name, planned) in &plan.bundles {
+        if registered.contains(&name.to_string()) {
+            first.insert(name.to_string());
+            first.extend(planned.dependency_closure.iter().map(|d| d.to_string()));
+        }
+    }
+    first
+}
+
 /// Whether the node's authority log holds an entry yet.
 pub(super) fn log_has_head(
     app_root: &Path,
@@ -62,6 +82,7 @@ fn applier<'a>(
     node_key: &'a Ed25519SigningKey,
 ) -> Applier<'a> {
     Applier {
+        authorized_keys_dir: None,
         app_root,
         held: state_lock,
         node_key,

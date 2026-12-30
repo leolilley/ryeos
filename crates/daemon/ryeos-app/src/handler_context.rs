@@ -1064,6 +1064,7 @@ impl HandlerContext {
     /// Prove that this transport-authenticated context is the exact authority
     /// represented by a sealed execution principal and site pair. Scope order
     /// is not authority; duplicate or reordered grants compare canonically.
+    #[track_caller]
     pub fn validate_execution_authority(
         &self,
         principal: &str,
@@ -1081,7 +1082,23 @@ impl HandlerContext {
         actual_scopes.sort();
         actual_scopes.dedup();
         if actual_scopes != expected_scopes {
-            anyhow::bail!("handler scopes differ from sealed execution scopes");
+            let only = |from: &[String], other: &[String]| {
+                let held: Vec<&String> =
+                    from.iter().filter(|scope| !other.contains(scope)).collect();
+                format!(
+                    "{} entries, first {:?}",
+                    held.len(),
+                    held.iter().take(6).collect::<Vec<_>>()
+                )
+            };
+            anyhow::bail!(
+                "handler scopes differ from sealed execution scopes (checked at {}; handler holds {} and the sealed set {}; only in the sealed set: {}; only in the handler: {})",
+                std::panic::Location::caller(),
+                actual_scopes.len(),
+                expected_scopes.len(),
+                only(&expected_scopes, &actual_scopes),
+                only(&actual_scopes, &expected_scopes),
+            );
         }
         if !self.verified && self.carries_verified_authority() {
             anyhow::bail!("unverified handler context carries authenticated execution authority");
@@ -1116,6 +1133,7 @@ impl HandlerContext {
 
     /// Narrow only the capability vector while preserving the exact
     /// authenticated principal class and origin established at ingress.
+    #[track_caller]
     pub fn narrowed_for_execution(
         &self,
         scopes: Vec<String>,
@@ -1479,7 +1497,7 @@ pub mod budget_test_support {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: Some(sealed.captured_history_policy().clone()),
-            owner: None,
+            owner: Some(crate::state_store::fixture_owner()),
         };
         state
             .state_store
@@ -1952,6 +1970,32 @@ mod tests {
             narrowed.recorded_service_root_id(),
             None,
             "the service's own root never crosses, its origin does"
+        );
+    }
+
+    #[test]
+    fn a_scope_mismatch_names_the_entries_that_differ() {
+        let context = HandlerContext::new("fp:caller".into(), vec!["*".into(), "a".into()], true);
+        let refusal = context
+            .validate_execution_authority(
+                "fp:caller",
+                &["a".into(), "b".into()],
+                "site:a",
+                "site:a",
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("handler holds 2 and the sealed set 2"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("only in the sealed set: 1 entries, first [\"b\"]"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("only in the handler: 1 entries, first [\"*\"]"),
+            "{refusal}"
         );
     }
 

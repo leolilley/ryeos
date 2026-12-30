@@ -1,0 +1,7 @@
+# ryeos:signed:2026-12-28T06:45:30Z:d1ec980abf3137da8b0a74be34d13b9c6bbe22efdd629cce913b9bd0fd380fe6:ed25519.hp6nx2GwkaIlB1QqaNvTvZbNp5vRQWAnj3npTSziKM8R4vf5AuU/sSoxRGPisnGqHSx58yT0jv1AoBD8xyJaCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: node-profiles
+version: 0.1.0
+description: "The node init profiles this release ships, as data: a node reads them to judge a new release before it fetches its bundles"
+provides_kinds: []
+requires_kinds: []
+uses_kinds: []

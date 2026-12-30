@@ -100,6 +100,7 @@ pub use dedicated_sessions::{
     OWNED_THREAD_SCAN_BOUND, OwnedSessionPage, OwnedThreadPage, OwnedThreadScanBound,
 };
 mod process_resources;
+pub mod program_records;
 pub(crate) use process_resources::*;
 mod process_attachment;
 use process_attachment::*;
@@ -109,6 +110,9 @@ use worker_handoff::*;
 pub use workspaces::remove_exact_workspace_root_if_present;
 mod remote_adoption;
 pub use remote_adoption::*;
+pub mod chain_owner;
+#[cfg(any(test, feature = "test-support"))]
+pub use chain_owner::{fixture_owner, with_legacy_mixed_owner_chains, with_legacy_unstamped_roots};
 mod thread_create;
 use thread_create::*;
 mod thread_finalize;

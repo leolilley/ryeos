@@ -683,6 +683,9 @@ impl DaemonSelectedComposition {
                     .get::<ryeos_scheduler_service::SchedulerService>()
             });
             if let Some(service) = service {
+                if let Some(app) = self.app_state_custody.as_ref() {
+                    ryeosd::scheduler_impl::require_no_live_dispatch(app)?;
+                }
                 service.close_after_shutdown_drain()?;
             }
             self.retain_scheduler_terminals_after_close()?;
@@ -3914,6 +3917,7 @@ fn main() -> Result<()> {
         app_root,
         controller_account_json,
         node_resources_json,
+        service_path_json,
         bundle_publisher_json,
     }) = &cli.command
     {
@@ -3929,11 +3933,13 @@ fn main() -> Result<()> {
         );
         let bundle_publisher =
             config::parse_bundle_publisher_declaration(bundle_publisher_json.as_deref())?;
+        let service_path = ryeos_node::service_path::parse_json(service_path_json)?;
         let desired = ryeos_node::supervision::provision_host_service(
             app_root,
             account,
             node_resources,
             bundle_publisher,
+            service_path,
             restart_prevent_exit_statuses(),
         )?;
         println!(
@@ -5494,6 +5500,14 @@ async fn run(
                 &node_policy_snapshot,
                 &config.app_root,
             )?);
+            // Every launch of a program with no admitted content identity is
+            // checked against the node's record of launched programs, which
+            // lives in its runtime store.
+            isolation
+                .attach_program_record(Arc::new(
+                    state_store::program_records::StoreProgramRecord::new(Arc::clone(&state_store)),
+                ))
+                .context("attach the record of launched programs to the isolation runtime")?;
             let app_state = AppState {
                 config: Arc::new(config.clone()),
                 daemon_build: build.clone(),
@@ -5526,6 +5540,14 @@ async fn run(
                     ));
                     ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
                     ext.insert(Arc::new(ryeos_api::value_resolvers::registry()));
+                    {
+                        let launch_ui = ui_state.clone();
+                        ext.insert(Arc::new(
+                            ryeos_app::launch_token_minter::LaunchTokenMinterReader::new(
+                                move |token| launch_ui.browser_sessions.peek_launch_minter(token),
+                            ),
+                        ));
+                    }
                     ext.insert(ui_state);
                     ext.insert(route_diagnostics);
                     ext.insert(prospective_node_config_validator);
@@ -6375,7 +6397,8 @@ async fn run(
                     .extensions
                     .get::<ryeos_scheduler_service::SchedulerService>();
                 let close_result = match &scheduler_service {
-                    Some(service) => service.close_after_shutdown_drain(),
+                    Some(service) => ryeosd::scheduler_impl::require_no_live_dispatch(&state)
+                        .and_then(|()| service.close_after_shutdown_drain()),
                     None if composition.has_scheduler_custody() => Err(anyhow::anyhow!(
                         "selected scheduler database has no retained service close owner"
                     )),
@@ -8443,6 +8466,9 @@ async fn drain_running_threads(state: &AppState, latch: &DrainLatch) -> DrainOut
     );
     let mut mode = latch.mode();
     let mut deferred = DeferredRows::default();
+    // A launch waiting for capacity holds a thread and would start work after
+    // the drain began: wake every one now so each is refused as interrupted.
+    ryeos_app::execution_resources::stop_capacity_waits();
     // Serialize shutdown against every future UDS/internal attachment. An
     // attach that committed first appears below; one that arrives later is
     // rejected and its spawn owner aborts the exact process.
@@ -11663,6 +11689,7 @@ mod node_capability_report_reader_tests {
             capacity: Default::default(),
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            active_bundle_set: None,
             secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         report

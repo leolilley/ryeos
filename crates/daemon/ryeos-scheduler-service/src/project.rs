@@ -2807,4 +2807,64 @@ mod deploy_recovery_tests {
         drop(session);
         fixture.close(&host, node);
     }
+
+    /// A caller without registration authority.
+    struct UnregisteredCaller(GrantedCaller);
+
+    impl ProjectScheduleCaller for UnregisteredCaller {
+        fn require_registration(&self) -> Result<()> {
+            anyhow::bail!("the caller holds no registration authority")
+        }
+
+        fn require_owner(
+            &self,
+            id: &str,
+            owner: &ryeos_state::principal_id::PrincipalId,
+        ) -> Result<()> {
+            self.0.require_owner(id, owner)
+        }
+
+        fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
+            self.0.owner_identity()
+        }
+
+        fn require_capability(&self, capability: &str) -> Result<()> {
+            self.0.require_capability(capability)
+        }
+
+        fn authenticated_execution_authority(
+            &self,
+            owner: String,
+        ) -> Result<ScheduleExecutionAuthority> {
+            self.0.authenticated_execution_authority(owner)
+        }
+
+        fn require_execution_admissible(
+            &self,
+            execution: &ryeos_scheduler_contract::ScheduleExecution,
+        ) -> Result<()> {
+            self.0.require_execution_admissible(execution)
+        }
+    }
+
+    /// `run_owner_identity`: a schedule a project snapshot declares takes its
+    /// authority from the caller that deploys it. A caller with no
+    /// registration authority creates nothing; the declaration cannot grant
+    /// itself the authority.
+    #[tokio::test]
+    async fn run_owner_identity_a_declared_schedule_cannot_give_itself_authority() {
+        let host = TestSchedulerHost::acquire();
+        let fixture = Fixture::new();
+        let node = fixture.open(&host);
+        let mut request = fixture.request(fixture.stage("declared", &[(ALPHA, 60)]), "one");
+        request.caller = Arc::new(UnregisteredCaller(GrantedCaller {
+            identity: Arc::clone(&fixture.identity),
+        }));
+        let mut session = node.service.acquire_project_schedules().await.unwrap();
+        let refusal = format!("{:#}", session.plan(request).expect_err("a refused plan"));
+        assert!(refusal.contains("no registration authority"), "{refusal}");
+        drop(session);
+        assert_eq!(fixture.observe(&node.db)[ALPHA], (None, None));
+        fixture.close(&host, node);
+    }
 }

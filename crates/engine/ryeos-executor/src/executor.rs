@@ -589,21 +589,15 @@ fn disclose_service_result(
                 // code and its status; the rest of the sentence is
                 // withheld. A message with no code is replaced by a fixed
                 // sentence of the same status.
-                Some(HandlerError::Forbidden(message)) => coded_or_fixed(
-                    &message,
-                    403,
-                    HandlerError::Forbidden("the service refused the request".to_owned()),
-                ),
-                Some(HandlerError::BadRequest(message)) => coded_or_fixed(
-                    &message,
-                    400,
-                    HandlerError::BadRequest("the request was not valid".to_owned()),
-                ),
-                Some(HandlerError::Conflict(message)) => coded_or_fixed(
-                    &message,
-                    409,
-                    HandlerError::Conflict("the request conflicts with current state".to_owned()),
-                ),
+                Some(HandlerError::Forbidden(_)) => anyhow::Error::new(HandlerError::Forbidden(
+                    "the service refused the request".to_owned(),
+                )),
+                Some(HandlerError::BadRequest(_)) => anyhow::Error::new(HandlerError::BadRequest(
+                    "the request was not valid".to_owned(),
+                )),
+                Some(HandlerError::Conflict(_)) => anyhow::Error::new(HandlerError::Conflict(
+                    "the request conflicts with current state".to_owned(),
+                )),
                 // A typed refusal keeps its code and status, which are
                 // part of the contract a client branches on. Its body
                 // can carry a path or a key, so only the stable code, the
@@ -616,10 +610,25 @@ fn disclose_service_result(
                         .map_err(withheld)?;
                     anyhow::Error::new(HandlerError::Structured { body, code, status })
                 }
+                // A refusal the service declares reaches the caller with its
+                // own code, class status and fixed text, however many layers
+                // of context wrap it; the wrapping text is withheld.
+                _ if ryeos_engine::caller_refusal::CallerRefusal::in_chain(&error).is_some() => {
+                    let refusal = ryeos_engine::caller_refusal::CallerRefusal::in_chain(&error)
+                        .expect("checked above");
+                    floor
+                        .withhold(serde_json::json!([refusal.code, refusal.message]))
+                        .map_err(withheld)?;
+                    anyhow::Error::new(HandlerError::Structured {
+                        status: refusal.class.status(),
+                        body: serde_json::json!({
+                            "error": {"code": refusal.code, "message": refusal.message}
+                        }),
+                        code: refusal.code.to_owned(),
+                    })
+                }
                 _ => {
-                    let (code, sentence) =
-                        ryeos_node_runtime::disclosure::redacted_failure(&format!("{error:#}"));
-                    // The code is cut from the failure's own text.
+                    let (code, sentence) = ryeos_node_runtime::disclosure::redacted_failure();
                     floor
                         .withhold(Value::String(code.clone()))
                         .map_err(withheld)?;
@@ -637,37 +646,6 @@ fn disclose_service_result(
                 .map_err(withheld)?;
             Err(shown)
         }
-    }
-}
-
-/// A refusal whose message begins with a stable `code:` keeps the code and its
-/// status, with a fixed sentence; any other message becomes the fixed form.
-fn coded_or_fixed(
-    message: &str,
-    status: u16,
-    fixed: ryeos_app::handler_error::HandlerError,
-) -> anyhow::Error {
-    let code = message
-        .split_once(':')
-        .map(|(prefix, _)| prefix.trim())
-        .filter(|prefix| {
-            !prefix.is_empty()
-                && prefix.len() <= 64
-                && prefix
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-        });
-    match code {
-        Some(code) => anyhow::Error::new(ryeos_app::handler_error::HandlerError::Structured {
-            code: code.to_owned(),
-            status,
-            body: serde_json::json!({
-                "code": code,
-                "error": "the service refused the request",
-                "retryable": false,
-            }),
-        }),
-        None => anyhow::Error::new(fixed),
     }
 }
 
@@ -1866,9 +1844,124 @@ mod tests {
     }
 
     #[test]
-    fn a_message_with_a_stable_code_keeps_the_code_and_a_bare_one_the_status() {
+    fn a_code_written_into_a_failure_text_is_not_read_as_a_code() {
         use ryeos_node_runtime::disclosure::DisclosureClass;
-        let refused = |error: ryeos_app::handler_error::HandlerError| {
+        let answer = |error: anyhow::Error| {
+            let shown =
+                disclose_service_result(DisclosureClass::Principal, None, Err(error), &no_floor())
+                    .unwrap_err();
+            match ryeos_app::handler_error::extract_handler_error(&shown) {
+                Some(ryeos_app::handler_error::HandlerError::Structured {
+                    code, status, ..
+                }) => (code, status),
+                other => panic!("expected a structured answer: {other:?}"),
+            }
+        };
+        // Text that looks like a code, from a service that declared nothing.
+        for text in [
+            "remote_owner_unreported: the remote reported no owner",
+            "budget_exhausted: bounded worker absolute lifetime expired before contact",
+        ] {
+            assert_eq!(
+                answer(anyhow::anyhow!(text)),
+                ("service_failed".to_owned(), 500),
+                "{text}"
+            );
+        }
+        // The same conditions, declared, keep their code and class status.
+        for (refusal, status) in [
+            (ryeos_engine::caller_refusal::REMOTE_OWNER_UNREPORTED, 422),
+            (ryeos_engine::caller_refusal::BUDGET_EXHAUSTED, 409),
+        ] {
+            let wrapped = refusal
+                .into_error()
+                .context(format!("{}: detail naming /srv/x", refusal.code));
+            assert_eq!(answer(wrapped), (refusal.code.to_owned(), status));
+        }
+    }
+
+    #[test]
+    fn a_declared_refusal_keeps_its_code_status_and_text_behind_any_context_and_other_failures_stay_fixed()
+     {
+        use ryeos_node_runtime::disclosure::DisclosureClass;
+        let refusal = ryeos_engine::caller_refusal::QUALIFIED_PRODUCT_NOT_RECEIVED;
+        let one = refusal.into_error().context("restore the project");
+        let two = one_more_layer(refusal);
+        for wrapped in [one, two] {
+            let shown = disclose_service_result(
+                DisclosureClass::Principal,
+                None,
+                Err(wrapped),
+                &no_floor(),
+            )
+            .unwrap_err();
+            match ryeos_app::handler_error::extract_handler_error(&shown) {
+                Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+                    assert_eq!((code.as_str(), status), (refusal.code, 409));
+                    assert_eq!(body["error"]["message"], refusal.message);
+                    assert!(!body.to_string().contains("restore the project"), "{body}");
+                }
+                other => panic!("declared refusal lost: {other:?}"),
+            }
+        }
+        let plain = disclose_service_result(
+            DisclosureClass::Principal,
+            None,
+            Err(anyhow::anyhow!(
+                "open /var/lib/node/state.db: permission denied"
+            )),
+            &no_floor(),
+        )
+        .unwrap_err();
+        match ryeos_app::handler_error::extract_handler_error(&plain) {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, body, .. }) => {
+                assert_eq!(code, "service_failed");
+                assert!(!body.to_string().contains("/var/lib"), "{body}");
+            }
+            other => panic!("expected the fixed answer: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_operator_still_gets_a_failure_whole_and_a_public_caller_a_declared_refusal_fixed() {
+        use ryeos_node_runtime::disclosure::DisclosureClass;
+        let refusal = ryeos_engine::caller_refusal::VAULT_STORE_REFUSED;
+        let operator = disclose_service_result(
+            DisclosureClass::Operator,
+            None,
+            Err(refusal.into_error().context("read /var/lib/node/vault")),
+            &no_floor(),
+        )
+        .unwrap_err();
+        assert!(format!("{operator:#}").contains("/var/lib/node/vault"));
+        let public = disclose_service_result(
+            DisclosureClass::Public,
+            None,
+            Err(refusal.into_error().context("read /var/lib/node/vault")),
+            &no_floor(),
+        )
+        .unwrap_err();
+        match ryeos_app::handler_error::extract_handler_error(&public) {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!((code.as_str(), status), (refusal.code, 500));
+                assert!(!body.to_string().contains("/var/lib"), "{body}");
+            }
+            other => panic!("declared refusal lost: {other:?}"),
+        }
+    }
+
+    fn one_more_layer(refusal: ryeos_engine::caller_refusal::CallerRefusal) -> anyhow::Error {
+        refusal
+            .into_error()
+            .context("write the restored head")
+            .context("restore the project")
+    }
+
+    #[test]
+    fn a_code_written_into_a_handler_errors_text_is_not_read_as_a_code() {
+        use ryeos_app::handler_error::HandlerError;
+        use ryeos_node_runtime::disclosure::DisclosureClass;
+        let refused = |error: HandlerError| {
             disclose_service_result(
                 DisclosureClass::Principal,
                 None,
@@ -1877,11 +1970,47 @@ mod tests {
             )
             .unwrap_err()
         };
-        let coded = refused(ryeos_app::handler_error::HandlerError::Forbidden(
-            "records_unverified_requires_capability: ask with the capability /srv/x".to_owned(),
+        // Text that looks like a code, from a handler that declared none.
+        for error in [
+            HandlerError::Forbidden(
+                "records_unverified_requires_capability: ask for /srv/x".to_owned(),
+            ),
+            HandlerError::BadRequest("records_cursor_invalid: bad /srv/x".to_owned()),
+            HandlerError::Conflict("head_moved: head moved on /srv/x".to_owned()),
+        ] {
+            let shown = refused(error.clone());
+            let text = format!("{shown:#}");
+            assert!(
+                !text.contains("/srv/x")
+                    && !text.contains("records_")
+                    && !text.contains("head_moved"),
+                "{text}"
+            );
+            assert!(
+                matches!(
+                    (
+                        &error,
+                        ryeos_app::handler_error::extract_handler_error(&shown)
+                    ),
+                    (HandlerError::Forbidden(_), Some(HandlerError::Forbidden(_)))
+                        | (
+                            HandlerError::BadRequest(_),
+                            Some(HandlerError::BadRequest(_))
+                        )
+                        | (HandlerError::Conflict(_), Some(HandlerError::Conflict(_)))
+                ),
+                "{text}"
+            );
+        }
+        // The same condition declared with a typed refusal keeps its code and
+        // status and drops the free text.
+        let coded = refused(ryeos_app::handler_error::typed_refusal(
+            "records_unverified_requires_capability",
+            403,
+            "records_unverified_requires_capability: ask with the capability /srv/x",
         ));
         match ryeos_app::handler_error::extract_handler_error(&coded) {
-            Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+            Some(HandlerError::Structured { code, status, body }) => {
                 assert_eq!(
                     (code.as_str(), status),
                     ("records_unverified_requires_capability", 403)
@@ -1890,13 +2019,6 @@ mod tests {
             }
             other => panic!("code lost: {other:?}"),
         }
-        let bare = refused(ryeos_app::handler_error::HandlerError::Conflict(
-            "head moved on /srv/x".to_owned(),
-        ));
-        assert!(matches!(
-            ryeos_app::handler_error::extract_handler_error(&bare),
-            Some(ryeos_app::handler_error::HandlerError::Conflict(text)) if !text.contains("/srv/x")
-        ));
     }
 
     #[test]

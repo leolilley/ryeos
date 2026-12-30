@@ -94,6 +94,103 @@ async fn revoked_session_refused_with_code() {
     assert_eq!(body["error_code"], "browser_session_revoked");
 }
 
+fn fixture_bare() -> &'static str {
+    test_state::FIXTURE_KEY.strip_prefix("fp:").unwrap()
+}
+
+async fn refused_as_minter_gone(state: &ryeos_app::state::AppState, session_id: &str, cause: &str) {
+    let RouteDispatchError::Structured {
+        code, status, body, ..
+    } = authenticate(state, session_id)
+        .await
+        .err()
+        .expect("a session whose minting key is gone is refused")
+    else {
+        panic!("a lost minter must carry a structured answer");
+    };
+    assert_eq!(code, "browser_session_minter_revoked");
+    assert_eq!(status, 401);
+    assert_eq!(body["cause"], cause);
+    // The session is dropped, so a later request is the revoked answer.
+    let later = authenticate(state, session_id).await.err().unwrap();
+    assert!(
+        matches!(&later, RouteDispatchError::Structured { code, .. } if code == "browser_session_revoked"),
+        "a refused session is not admitted again"
+    );
+}
+
+#[tokio::test]
+async fn revoking_the_minting_key_ends_its_session() {
+    let (_tmp, _owner, state) = build_test_state();
+    let session_id = activated_session(&state);
+    authenticate(&state, &session_id)
+        .await
+        .expect("a session stands while its minter's grant does");
+
+    ryeos_node_runtime::identity::revoke_authorized_key(
+        &state.config.authorized_keys_dir,
+        fixture_bare(),
+        "lost device",
+        "fp:operator",
+        &state.identity,
+    )
+    .expect("the minting key's grant is revoked");
+
+    refused_as_minter_gone(&state, &session_id, "grant_not_found").await;
+}
+
+#[tokio::test]
+async fn ending_the_minting_keys_grant_ends_its_session() {
+    let (_tmp, _owner, state) = build_test_state();
+    let session_id = activated_session(&state);
+    authenticate(&state, &session_id)
+        .await
+        .expect("a session stands while its minter's grant does");
+
+    ryeos_node_runtime::identity::end_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        fixture_bare(),
+        Some(1_000),
+        &ryeos_node_runtime::identity::AuthorizedBy::principal_request(
+            &format!("fp:{}", "99".repeat(32)),
+            None,
+        ),
+        &state.identity,
+        |_| Ok(()),
+    )
+    .expect("the minting key's grant is ended");
+
+    refused_as_minter_gone(&state, &session_id, "grant_ended").await;
+}
+
+#[tokio::test]
+async fn a_grant_that_cannot_be_read_admits_nothing() {
+    let (_tmp, _owner, state) = build_test_state();
+    let session_id = activated_session(&state);
+    let grant = state
+        .config
+        .authorized_keys_dir
+        .join(format!("{}.toml", fixture_bare()));
+    std::fs::write(&grant, b"not a signed grant").unwrap();
+
+    let error = authenticate(&state, &session_id)
+        .await
+        .err()
+        .expect("an unreadable grant admits nothing");
+    assert!(
+        matches!(&error, RouteDispatchError::ServiceUnavailable { code, .. } if code == "authority_unavailable"),
+        "the answer is a 503, not a refusal of the key: {error:?}"
+    );
+    assert!(
+        get_ui_state(&state)
+            .unwrap()
+            .browser_sessions
+            .get_session(&session_id)
+            .is_some(),
+        "an unreadable grant does not end the session"
+    );
+}
+
 #[tokio::test]
 async fn unknown_session_stays_a_plain_unauthorized() {
     let (_tmp, _owner, state) = build_test_state();

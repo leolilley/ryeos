@@ -44,12 +44,15 @@ pub fn synthetic(name: &str) -> Result<PathBuf> {
 
 /// The three-member guest owner tree the daemon reads the delivery account
 /// from: the owner executable and its profile, nothing else.
-pub fn guest_owner_members() -> Result<Vec<(&'static str, Vec<u8>, u32)>> {
+pub fn guest_owner_members(
+    private_source_max_bytes: u64,
+    private_source_max_inodes: u64,
+) -> Result<Vec<(&'static str, Vec<u8>, u32)>> {
     let profile = ryeos_external_execution_contract::canonical_json(&json!({
         "schema": 2,
         "account": lillux::GuestRuntimeAccount::Unix { uid: 65534, gid: 65534 },
-        "private_source_max_bytes": 32 * 1024 * 1024,
-        "private_source_max_inodes": 1024,
+        "private_source_max_bytes": private_source_max_bytes,
+        "private_source_max_inodes": private_source_max_inodes,
         "owner_timeout_seconds": 600,
     }))?;
     Ok(vec![
@@ -95,6 +98,8 @@ pub struct GuestFlow {
     members: Vec<(&'static str, Vec<u8>, u32)>,
     verifier_hash: String,
     pub guest_hash: String,
+    /// The recipe also names the product-slot tool as a consumer.
+    slot_consumer: bool,
 }
 
 /// What the daemon answered for the qualification: the identities a signed
@@ -112,6 +117,16 @@ pub struct QualifiedGuest {
 
 impl GuestFlow {
     pub fn prepare() -> Result<Self> {
+        Self::prepare_with_private_source(32 * 1024 * 1024, 1024)
+    }
+
+    /// The guest owner's private source holds the package the snapshot is
+    /// staged as; the ordinary fixture's debug-built executables need the
+    /// production profile's ceiling, not the small default.
+    pub fn prepare_with_private_source(
+        private_source_max_bytes: u64,
+        private_source_max_inodes: u64,
+    ) -> Result<Self> {
         let inputs = tempfile::tempdir()?;
         let candidate = synthetic("ryeos-synthetic-external-candidate-runtime")?;
         let provider = synthetic("ryeos-synthetic-external-provider-runtime")?;
@@ -125,7 +140,7 @@ impl GuestFlow {
         let verifier_hash = predicted_manifest_hash(&verifier_tree)?;
 
         // Guest owner tree, staged where the producer retains it.
-        let members = guest_owner_members()?;
+        let members = guest_owner_members(private_source_max_bytes, private_source_max_inodes)?;
         let guest_stage = tempfile::tempdir()?;
         let borrowed = borrow(&members);
         stage_tree(guest_stage.path(), &borrowed)?;
@@ -142,7 +157,21 @@ impl GuestFlow {
             members,
             verifier_hash,
             guest_hash,
+            slot_consumer: false,
         })
+    }
+
+    /// The signed recipe also names the product-slot tool as a consumer of
+    /// the guest product, so a daemon test can select it for that tool.
+    pub fn with_slot_consumer(mut self) -> Self {
+        self.slot_consumer = true;
+        self
+    }
+
+    /// The manifest hash of the staged verifier tree: a small exact tree
+    /// a daemon test can import and bind as a consumer's own content.
+    pub fn verifier_manifest_hash(&self) -> &str {
+        &self.verifier_hash
     }
 
     /// Hand the staged trees to the node account, which reads them in the
@@ -176,7 +205,7 @@ impl GuestFlow {
             None,
         );
         ryeosd::test_support::process_scopes::hand_over(self.bundles.path())?;
-        runtime_qualification::write_guest_runtime_sources_for(
+        runtime_qualification::write_guest_runtime_sources(
             &bundle.root,
             &identity,
             &self.guest_hash,
@@ -184,6 +213,7 @@ impl GuestFlow {
             &GUEST_RUNTIME_REQUIRED_CLAIMS,
             &product(),
             &runtime_qualification::ordinary_launch_shape(),
+            self.slot_consumer,
         );
         ryeosd::test_support::fast_fixture::register_presigned_fixture_bundle(
             state,
@@ -229,11 +259,19 @@ impl GuestFlow {
         .await?;
 
         let borrowed = borrow(&self.members);
-        let recipe = runtime_qualification::guest_runtime_recipe_source(
-            &self.guest_hash,
-            &GUEST_RUNTIME_REQUIRED_CLAIMS,
-            &product(),
-        );
+        let recipe = if self.slot_consumer {
+            runtime_qualification::guest_runtime_recipe_source_with_slot_consumer(
+                &self.guest_hash,
+                &GUEST_RUNTIME_REQUIRED_CLAIMS,
+                &product(),
+            )
+        } else {
+            runtime_qualification::guest_runtime_recipe_source(
+                &self.guest_hash,
+                &GUEST_RUNTIME_REQUIRED_CLAIMS,
+                &product(),
+            )
+        };
         guest_runtime_producer::write_guest_runtime_producer(
             self.project.path(),
             &fixture.publisher,
@@ -300,13 +338,13 @@ impl GuestFlow {
             evidence.product_witness_hash == witness_hash,
             "the qualification names a different product witness than the capture"
         );
-        // The attesting principal is the attestation's own issuer, read from
-        // the store the daemon published it into.
-        let cas = lillux::CasStore::new(harness.state_path.join(".ryeos/state/objects"));
-        let attestation: ryeos_state::objects::Attestation = serde_json::from_value(
-            cas.get_object(&attestation_hash)?
-                .context("published attestation is missing from CAS")?,
-        )?;
+        // The qualification's owner is the operator whose grant the node
+        // rechecks when a run starts (the key that asked for it), not the
+        // node key that signed the attestation.
+        let owner_principal = format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&fixture.user.public_key())
+        );
         let mut required_claims: Vec<String> = GUEST_RUNTIME_REQUIRED_CLAIMS
             .iter()
             .map(|claim| (*claim).to_owned())
@@ -315,12 +353,38 @@ impl GuestFlow {
         Ok(QualifiedGuest {
             guest_runtime_manifest_hash: self.guest_hash.clone(),
             attestation_hash,
-            owner_principal: attestation.issuer,
+            owner_principal,
             policy_ref: runtime_qualification::GUEST_RUNTIME_POLICY_REF.to_owned(),
             required_claims,
             witness_hash,
             evidence,
         })
+    }
+}
+
+impl GuestFlow {
+    /// Qualify the already captured guest product again, under the
+    /// relationship that names the product-slot tool as consumer, through
+    /// the same verifier launch and publication services. Returns the
+    /// attestation hash and its evidence.
+    pub async fn qualify_for_slot_tool(
+        &self,
+        harness: &DaemonHarness,
+        qualified: &QualifiedGuest,
+        relationship: &str,
+    ) -> Result<(
+        String,
+        ryeos_state::external_content::products::qualification::ProductQualificationEvidence,
+    )> {
+        ensure!(
+            self.slot_consumer,
+            "the recipe names no product-slot consumer: build the flow with_slot_consumer"
+        );
+        let witness = serde_json::Value::String(qualified.witness_hash.clone());
+        let launched =
+            public_qualification::launch_verifier(harness, &witness, relationship).await?;
+        public_qualification::publish_qualification(harness, &witness, relationship, &launched)
+            .await
     }
 }
 

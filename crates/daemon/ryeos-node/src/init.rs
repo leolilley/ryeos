@@ -73,8 +73,10 @@ pub mod genesis;
 mod policy_conflict;
 mod policy_profile_identity;
 mod profile_defaults;
+mod registration_repoint;
 mod rollback;
 pub(crate) mod root_judgement;
+mod second_holder_off_volume;
 pub mod update_completion;
 pub mod update_proof;
 
@@ -337,6 +339,11 @@ pub struct InitReport {
     /// grant lacks some. `applied` says whether this run added them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_holder_scope_additions: Option<first_holder_top_up::ScopeAdditions>,
+    /// Registrations of bundles installed after the node was set up that this
+    /// run moved from the superseded control directory to `.ryeos`, or, on a run that
+    /// stops at the first holder's list, would move.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub registrations_re_pointed: Vec<registration_repoint::RegistrationRepoint>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<String>,
 }
@@ -1331,6 +1338,20 @@ fn run_init_under_lock_on_storage(
     // never bound as the node's operator key.
     let (supplied, top_up_signer) =
         split_second_holder_key(&opts.app_root, start, authority, supplied, &user_key_path)?;
+    // On a node whose operator key is held off its volume, a second first
+    // holder's run is its own top-up and nothing else.
+    if let Some(holder_key) = top_up_signer.as_ref()
+        && second_holder_off_volume::operator_key_off_volume(&opts.app_root, &user_key_path)?
+    {
+        let confirm = ceremony
+            .as_ref()
+            .and_then(|ceremony| ceremony.confirm_first_holder_scope_additions.as_deref());
+        // What the report needs is read before the top-up writes.
+        let (node_key, mut report) = second_holder_off_volume::read_report(opts)?;
+        report.first_holder_scope_additions =
+            first_holder_top_up::run(&opts.app_root, state_lock, &node_key, holder_key, confirm)?;
+        return Ok(report);
+    }
     let node_key_path = opts
         .app_root
         .join(ryeos_engine::AI_DIR)
@@ -1872,6 +1893,35 @@ fn run_init_under_lock_on_storage(
     // read is carried into a completion that is judged afresh.
     let previous_offline_limits =
         sealed_limits(read_sealed_completion_judged(&opts.app_root, None, true)?)?;
+    // Registrations of bundles installed after genesis that still name the
+    // superseded control directory, every one checked before anything is written. The
+    // completion's pinned digests are read here, before the removal below
+    // takes the completion.
+    // A run that selects a profile removes every installed bundle outside
+    // its plan below, so there is nothing of those to re-point.
+    let repoints = if selected_node_profile.is_some() {
+        Vec::new()
+    } else {
+        registration_repoint::plan(
+            &opts.app_root,
+            &node_key.public_key(),
+            &node_fp,
+            &plan.install_order,
+            read_sealed_completion_judged(&opts.app_root, None, true)?
+                .map(|sealed| sealed.document.body.registration_digests)
+                .as_ref(),
+        )?
+    };
+    // A run that is not ending on the first holder's top-up list moves the
+    // registrations now: the first holder's roles are read through every
+    // registration, so one that still names the superseded directory would
+    // leave them unreadable for the judging below.
+    if first_holder_scope_additions
+        .as_ref()
+        .is_none_or(|additions| additions.applied)
+    {
+        registration_repoint::apply(&opts.app_root, &node_key, &repoints)?;
+    }
     // A run that ends on the first holder's top-up list changes nothing.
     let list_only_report = |additions: Option<first_holder_top_up::ScopeAdditions>,
                             needed_by_run: Option<String>|
@@ -1909,6 +1959,7 @@ fn run_init_under_lock_on_storage(
                 shown.needed_by_run = needed_by_run;
                 shown
             }),
+            registrations_re_pointed: repoints.clone(),
             next_steps: Vec::new(),
         })
     };
@@ -1990,6 +2041,15 @@ fn run_init_under_lock_on_storage(
                 &plan,
                 &genesis::roles_needed_before_genesis(roles, &profile.policies)?,
             );
+            let first = if log_headed {
+                bundle_judge::with_registered_bundles(
+                    first,
+                    &plan,
+                    &installed_bundle_names(&opts.app_root)?,
+                )
+            } else {
+                first
+            };
             if log_headed {
                 if first.is_empty() {
                     bail!(
@@ -2592,6 +2652,7 @@ fn run_init_under_lock_on_storage(
         capacity_amendment,
         invalidated_bindings,
         first_holder_scope_additions,
+        registrations_re_pointed: repoints,
         next_steps,
     })
 }
@@ -4087,6 +4148,8 @@ pub struct ShippedNodeProfile {
     pub policies: BTreeMap<String, serde_json::Value>,
     /// The exact bundle inventory an initialization from this profile installs.
     pub bundles: Vec<String>,
+    /// The sections the profile's release says a node may do without.
+    pub optional_sections: Vec<String>,
 }
 
 /// Read, verify and narrow the profile `name` of `source_dir` for `app_root`,
@@ -4107,6 +4170,7 @@ pub fn load_shipped_node_profile(
         digest,
         policies: profile.policies().clone(),
         bundles: profile.exact_bundles().to_vec(),
+        optional_sections: profile.optional_sections().to_vec(),
     })
 }
 
@@ -4257,7 +4321,7 @@ use ryeos_bundle::plan::{BundlePlanMode, BundleSource, PlanInput, build_plan};
 
 /// Decode the hardcoded official publisher public key into a `PublicKey`,
 /// guaranteeing the fingerprint matches [`OFFICIAL_PUBLISHER_FP`].
-fn decode_official_publisher_pubkey() -> Result<PublicKey> {
+pub(crate) fn decode_official_publisher_pubkey() -> Result<PublicKey> {
     let vk = PublicKey::from_raw(
         lillux::crypto::KeyAlgorithm::Ed25519,
         &OFFICIAL_PUBLISHER_PUBKEY,
@@ -4424,8 +4488,9 @@ fn load_or_create_key_locked(path: &Path) -> Result<(Ed25519SigningKey, bool)> {
 /// the node's volume nor the one its operator-genesis record names, and holds
 /// a first holder's grant (the top-up's own lookup), is returned as the
 /// signer of that holder's top-up and not as a supplied operator key, so the
-/// rest of the run is the run of an init without a supplied key. A key with
-/// no such grant is refused here, before anything is written.
+/// rest of the run is the run of an init without a supplied key; where the
+/// node's operator key is held off its volume, the run is that top-up alone.
+/// A key with no such grant is refused here, before anything is written.
 fn split_second_holder_key(
     app_root: &Path,
     start: StartKind,
@@ -4525,19 +4590,12 @@ fn refuse_stray_volume_operator_key(app_root: &Path, key_path: &Path) -> Result<
 /// its first run has none there, and the run is refused before it writes
 /// anything.
 fn require_operator_key_a_keyless_init_may_use(app_root: &Path, key_path: &Path) -> Result<()> {
-    refuse_stray_volume_operator_key(app_root, key_path)?;
-    if recorded_operator_fingerprint(app_root)?.is_some() {
-        match fs::symlink_metadata(key_path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!(
-                "operator_key_required: this node's operator key was supplied at its first run \
-                 and is not on its volume; run init with --operator-key <path> --operator-custody \
-                 <file|hardware_store>"
-            ),
-            Err(error) => {
-                return Err(error).with_context(|| format!("inspect key {}", key_path.display()));
-            }
-            Ok(_) => {}
-        }
+    if second_holder_off_volume::operator_key_off_volume(app_root, key_path)? {
+        bail!(
+            "operator_key_required: this node's operator key was supplied at its first run \
+             and is not on its volume; run init with --operator-key <path> --operator-custody \
+             <file|hardware_store>"
+        );
     }
     Ok(())
 }
@@ -6264,6 +6322,11 @@ mod tests {
             &source.join("central-auth"),
         )
         .expect("copy central-auth bundle");
+        copy_dir_recursive(
+            &workspace_root().join("bundles/node-profiles"),
+            &source.join("node-profiles"),
+        )
+        .expect("copy node-profiles bundle");
         copy_source_seed(&source);
 
         let state = tmp.path().join("state");
@@ -6293,7 +6356,10 @@ mod tests {
         };
 
         let report = run_init(&opts).expect("init hosted-node profile");
-        assert_eq!(report.bundles_installed, vec!["core".to_string()]);
+        assert_eq!(
+            report.bundles_installed,
+            vec!["core".to_string(), "node-profiles".to_string()]
+        );
         assert!(state.join(".ryeos/bundles/core/.ryeos").is_dir());
         assert!(state.join(".ryeos/node/bundles/core.yaml").exists());
         for name in ["knowledge", "directive", "graph", "ryeos-docs"] {

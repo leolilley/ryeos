@@ -12,6 +12,21 @@ fn init_tracing(debug: bool) {
 
 #[tokio::main]
 async fn main() {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(outcome) = ryeos_cli::host_profile_admin::run_if_requested(&raw) {
+        let code = match outcome {
+            Ok(()) => 0,
+            Err(error) => {
+                let console = tty::Console::detect(true);
+                let _ = console.error(&tty::Diagnostic::error(
+                    format!("{error:#}"),
+                    "run `ryeos node host setup` again",
+                ));
+                1
+            }
+        };
+        std::process::exit(code);
+    }
     let cli = dispatcher::Cli::parse();
     init_tracing(cli.debug);
     let console = tty::Console::detect(dispatcher::forces_plain_output(&cli.rest));

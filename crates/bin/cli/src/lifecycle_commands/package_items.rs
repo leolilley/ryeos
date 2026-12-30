@@ -412,6 +412,18 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
         check_settings: check_no_settings,
     },
     BootstrapHandler {
+        name: "lifecycle_binaries_record",
+        run: super::meta_items::run_binaries_record_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_binaries_verify",
+        run: super::meta_items::run_binaries_verify_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
         name: "lifecycle_bundle_resign",
         run: super::meta_items::run_bundle_resign_item,
         install_publisher_only: true,

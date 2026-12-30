@@ -67,9 +67,11 @@ impl ProductReadRequest {
 
 impl ProductRequest {
     fn coordinate(&self, owner_principal: &str) -> anyhow::Result<ProductCaptureCoordinate> {
-        ryeos_runtime::validate_runtime_thread_id(&self.chain_root_id)
-            .map_err(anyhow::Error::msg)?;
-        ryeos_runtime::validate_runtime_thread_id(&self.thread_id).map_err(anyhow::Error::msg)?;
+        let invalid = |message: String| -> anyhow::Error {
+            crate::handler_error::typed_refusal("product_coordinate_invalid", 400, message).into()
+        };
+        ryeos_runtime::validate_runtime_thread_id(&self.chain_root_id).map_err(invalid)?;
+        ryeos_runtime::validate_runtime_thread_id(&self.thread_id).map_err(invalid)?;
         let coordinate = ProductCaptureCoordinate {
             owner_principal: owner_principal.to_owned(),
             chain_root_id: self.chain_root_id.clone(),
@@ -77,7 +79,9 @@ impl ProductRequest {
             recipe_binding: self.recipe_binding.clone(),
             product_name: self.product_name.clone(),
         };
-        coordinate.validate()?;
+        coordinate
+            .validate()
+            .map_err(|error| invalid(format!("{error:#}")))?;
         Ok(coordinate)
     }
 }
@@ -234,7 +238,11 @@ pub(super) fn capture_batch_blocking(
     requests: Vec<ProductRequest>,
     guard: &ryeos_state::CasMutationGuard,
 ) -> anyhow::Result<Vec<ProductResponse>> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
+    crate::owned_operation::owner_authority(
+        &state,
+        &context.fingerprint,
+        crate::owned_operation::OwnedOperation::ProductCapture,
+    )?;
     validate_capture_batch_requests(&requests, &context.fingerprint)?;
     let authority = state.state_store.pinned_state_authority()?;
     authority.ensure_guard(guard)?;
@@ -706,6 +714,26 @@ fn verify_workspace_output_recipe(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_coordinate_that_is_not_well_formed_is_a_typed_400() {
+        let request = ProductRequest {
+            chain_root_id: "T-proof-no-such-root".into(),
+            thread_id: "T-proof-no-such-thread".into(),
+            recipe_binding: "not-snake-case".into(),
+            product_name: "runtime".into(),
+        };
+        let error = request
+            .coordinate(&format!("fp:{}", "a".repeat(64)))
+            .expect_err("refused");
+        match crate::handler_error::extract_handler_error(&error).expect("typed") {
+            crate::handler_error::HandlerError::Structured { code, status, .. } => {
+                assert_eq!(code, "product_coordinate_invalid");
+                assert_eq!(status, 400);
+            }
+            other => panic!("expected a typed refusal, got {other:?}"),
+        }
+    }
+
     fn declaration(source: ProductSource) -> ProductDeclaration {
         ProductDeclaration {
             name: "runtime".into(),
@@ -767,6 +795,7 @@ mod tests {
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
                 effective_blob_file_bytes: 32 * 1024 * 1024,
+                effective_manifest_bytes: 1024 * 1024,
             }],
             products: vec![declaration],
             partition_identity: "c".repeat(64),

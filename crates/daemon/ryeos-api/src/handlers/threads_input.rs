@@ -609,6 +609,23 @@ fn admit_fresh_launch(
     })
 }
 
+/// An act that was recorded but never staged gets its one outcome at once.
+fn refuse_unstaged(
+    state: &AppState,
+    detail: &ryeos_app::state_store::ThreadDetail,
+    queued_chain_seq: i64,
+    code: &str,
+) -> Result<(), HandlerError> {
+    ryeos_app::queued_acts::refuse_unstaged(
+        state,
+        &detail.chain_root_id,
+        &detail.thread_id,
+        queued_chain_seq,
+        code,
+    )
+    .map_err(|error| HandlerError::Internal(format!("close the queued act: {error:#}")))
+}
+
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
@@ -817,12 +834,38 @@ pub async fn handle(
             // the runtime next polls), then — for an interrupt — nudge the
             // runtime to cut its current cognition.
             FollowUpDecision::Live => {
-                let pending = match state
-                    .live_input
-                    .enqueue(&detail.thread_id, operator_input.clone())
-                {
+                // The act's durable record comes first: who acted, the act and
+                // the grant it was admitted on. It is judged again when the
+                // runtime reaches the boundary that takes it.
+                let act = if is_interrupt {
+                    ryeos_app::queued_acts::QueuedActKind::Interrupt
+                } else {
+                    ryeos_app::queued_acts::QueuedActKind::Followup
+                };
+                let queued_chain_seq = ryeos_app::queued_acts::record_queued(
+                    &state,
+                    &detail.chain_root_id,
+                    &detail.thread_id,
+                    &ctx.fingerprint,
+                    act,
+                )
+                .map_err(|error| match error.downcast::<HandlerError>() {
+                    // A refusal the record named (an unrecorded grant, an
+                    // unreadable log) is the answer, not a fault.
+                    Ok(refusal) => refusal,
+                    Err(error) => {
+                        HandlerError::Internal(format!("record the queued act: {error:#}"))
+                    }
+                })?;
+                let pending = match state.live_input.enqueue(
+                    &detail.thread_id,
+                    operator_input
+                        .clone()
+                        .with_queued_chain_seq(queued_chain_seq),
+                ) {
                     EnqueueOutcome::Accepted { pending } => pending,
                     EnqueueOutcome::Full { pending } => {
+                        refuse_unstaged(&state, &detail, queued_chain_seq, "act_queue_full")?;
                         return Ok(json!({
                             "thread_id": Value::Null,
                             "delivery": "refused",
@@ -835,6 +878,7 @@ pub async fn handle(
                         }));
                     }
                     EnqueueOutcome::Closed => {
+                        refuse_unstaged(&state, &detail, queued_chain_seq, "act_queue_closed")?;
                         // Finalized between the status read and the enqueue.
                         // The live window closed; resubmitting takes the
                         // settled continuation path.
@@ -850,6 +894,7 @@ pub async fn handle(
                         }));
                     }
                     EnqueueOutcome::TooLarge { bytes, max } => {
+                        refuse_unstaged(&state, &detail, queued_chain_seq, "act_too_large")?;
                         return Err(HandlerError::BadRequest(format!(
                             "operator input is {bytes} serialized bytes; maximum is {max}"
                         )));

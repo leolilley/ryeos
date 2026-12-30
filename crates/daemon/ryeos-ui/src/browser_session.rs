@@ -967,6 +967,21 @@ impl BrowserSessionStore {
             .map(|activation| activation.session_id)
     }
 
+    /// The principal that minted a pending launch token, without spending it.
+    /// `None` for an unknown, spent or expired token.
+    pub fn peek_launch_minter(&self, token: &str) -> Option<String> {
+        let presented = launch_token_hash(token);
+        let tokens = self.launch_tokens.lock().unwrap();
+        let mut found: Option<&LaunchToken> = None;
+        for (stored, launch) in tokens.iter() {
+            if constant_time_eq(stored.as_bytes(), presented.as_bytes()) {
+                found = Some(launch);
+            }
+        }
+        let launch = found?;
+        (launch.expires_at >= Instant::now()).then(|| launch.session.principal_id.clone())
+    }
+
     pub fn activate_launch_token(&self, token: &str) -> Option<LaunchActivation> {
         let presented = launch_token_hash(token);
         let mut tokens = self.launch_tokens.lock().unwrap();
@@ -3000,7 +3015,7 @@ pub(crate) mod tests {
                 project_authority: Some(authority),
                 seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
             },
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             &"22".repeat(32),
         )
         .unwrap();
@@ -3034,7 +3049,7 @@ pub(crate) mod tests {
                     project_authority: attachment.project_authority.clone(),
                     seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
                 },
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                 &"22".repeat(32)
             )
             .is_err()
@@ -3066,7 +3081,7 @@ pub(crate) mod tests {
                 project_authority: None,
                 seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
             },
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             &"22".repeat(32),
         )
         .unwrap();
@@ -3087,7 +3102,7 @@ pub(crate) mod tests {
                     project_authority: None,
                     seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
                 },
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                 &"22".repeat(32)
             )
             .is_err()
@@ -3142,7 +3157,7 @@ pub(crate) mod tests {
             }] },
         };
         let proof = admission::SavedSurfaceAdmission::reusable(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57".into(),
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7".into(),
             identity.clone(),
             None,
             vec![None],
@@ -3511,7 +3526,7 @@ pub(crate) mod tests {
                 },
             };
             let proof = admission::SavedSurfaceAdmission::reusable(
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57".into(),
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7".into(),
                 identity,
                 None,
                 vec![None, None],
@@ -3967,7 +3982,7 @@ pub(crate) mod tests {
             },
         };
         let proof = admission::SavedSurfaceAdmission::projectless_fixture(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             identity.clone(),
         );
         let request = uuid::Uuid::new_v4().to_string();
@@ -4066,7 +4081,7 @@ pub(crate) mod tests {
             .unwrap()
             .thread = "T-next".into();
         let later = admission::SavedSurfaceAdmission::projectless_fixture(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             later,
         );
         let before = store.get_session(&id).unwrap();
@@ -4162,7 +4177,7 @@ pub(crate) mod tests {
                 view_sets: Default::default(),
                 contract_revision: crate::UI_BINDING_CONTRACT_REVISION.to_string(),
                 principal: crate::binding_principal::Principal::Named(
-                    "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+                    "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
                         .to_string(),
                 ),
                 signer_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -5442,6 +5457,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_pending_token_names_its_minter_without_being_spent() {
+        let store = BrowserSessionStore::new();
+        let (_, token) = mint(&store, test_context());
+        let minter = store.peek_launch_minter(&token).expect("a pending token");
+        assert!(!minter.is_empty());
+        assert_eq!(
+            store.peek_launch_minter(&token),
+            Some(minter),
+            "reading the minter must not spend the token"
+        );
+        assert!(store.consume_launch_token(&token).is_some());
+        assert!(
+            store.peek_launch_minter(&token).is_none(),
+            "a spent token names no minter"
+        );
+        assert!(store.peek_launch_minter("never-minted").is_none());
+    }
+
+    #[test]
     fn the_store_keeps_only_a_hash_of_the_token() {
         let store = BrowserSessionStore::new();
         let (_, token) = mint(&store, test_context());
@@ -5609,7 +5643,7 @@ pub(crate) mod tests {
         assert_eq!(listed[0].session_id, session_id);
         assert_eq!(
             listed[0].principal_id,
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
         );
         assert_eq!(listed[0].granted_caps, vec!["ui.read"]);
         let rendered = serde_json::to_string(&listed).unwrap();
@@ -5800,7 +5834,7 @@ pub(crate) mod tests {
             .expect("publish");
         assert_eq!(published.binding_generation, 2);
         assert!(store.has_retained_attachment_for_project(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             "project-a"
         ));
     }
@@ -5822,7 +5856,7 @@ pub(crate) mod tests {
         let (session_id, token) = mint(&store, context);
 
         assert!(store.has_retained_attachment_for_project(
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
             "project-pending"
         ));
         store.consume_launch_token(&token).expect("activate");
@@ -5837,7 +5871,7 @@ pub(crate) mod tests {
             .expect("revoke active attachment");
         assert!(
             !store.has_retained_attachment_for_project(
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57",
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7",
                 "project-pending"
             ),
             "activated replay token must not retain independently revocable project authority"

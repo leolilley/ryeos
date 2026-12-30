@@ -1562,6 +1562,15 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
                     binding: None,
                 })
             }
+            // An executable the node did not verify, refused before any
+            // process was created, keeps its own code.
+            refusal @ EngineError::ExecutableNotPinned { reason, .. } => {
+                Some(DispatchError::LaunchPolicyForbidden {
+                    code: reason.code().to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                })
+            }
             // A command with no admitted identity that did not resolve, or
             // whose file was refused while it was captured. A sealing failure
             // is the node's own and stays a run failure with its cause code.
@@ -1571,7 +1580,8 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
                     message: refusal.to_string(),
                     binding: None,
                 }),
-                CommandCaptureStep::Read
+                CommandCaptureStep::NotAbsolute
+                | CommandCaptureStep::Read
                 | CommandCaptureStep::NotExecutable
                 | CommandCaptureStep::Changed => Some(DispatchError::LaunchPolicyForbidden {
                     code: step.code().to_owned(),
@@ -1580,6 +1590,15 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
                 }),
                 CommandCaptureStep::Seal => None,
             },
+            // A program the node launched before has other bytes and the host
+            // class refuses a changed program.
+            refusal @ EngineError::ProgramChanged { .. } => {
+                Some(DispatchError::LaunchPolicyForbidden {
+                    code: "isolation_program_changed".to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                })
+            }
             _ => None,
         })
 }
@@ -1709,6 +1728,10 @@ fn runner_cause(error: &anyhow::Error) -> &'static str {
                 EngineError::IsolationPolicyRefused { .. }
                 | EngineError::IsolationPolicyValueAboveMaximum { .. } => Some("isolation_refused"),
                 EngineError::CommandNotCaptured { step, .. } => Some(step.code()),
+                EngineError::ProgramChanged { .. } => Some("isolation_program_changed"),
+                EngineError::ProgramRecordUnavailable { .. } => {
+                    Some("isolation_program_record_unavailable")
+                }
                 _ => None,
             }
         })
@@ -2000,6 +2023,7 @@ mod runner_error_tests {
             other => panic!("expected a typed not-found refusal, got {other:?}"),
         }
         for (step, expected) in [
+            (CommandCaptureStep::NotAbsolute, "command_path_not_absolute"),
             (CommandCaptureStep::Read, "command_capture_read_failed"),
             (
                 CommandCaptureStep::NotExecutable,
@@ -2015,6 +2039,17 @@ mod runner_error_tests {
             }
         }
         assert!(typed_interpreter_refusal(&not_captured(CommandCaptureStep::Seal)).is_none());
+        let not_pinned = anyhow::Error::new(EngineError::ExecutableNotPinned {
+            reason: ryeos_engine::error::ExecutableNotPinnedReason::NoVerifiedIdentity,
+            detail: "node or bundle executable /opt/tool".to_owned(),
+        })
+        .context("spawn item");
+        match typed_interpreter_refusal(&not_pinned) {
+            Some(DispatchError::LaunchPolicyForbidden { code, .. }) => {
+                assert_eq!(code, "executable_not_pinned_no_verified_identity");
+            }
+            other => panic!("expected a typed forbidden refusal, got {other:?}"),
+        }
     }
 
     #[test]

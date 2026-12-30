@@ -19,8 +19,10 @@
 //! node, operator, version or principal, and no cookie.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use axum::body::Body;
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -30,10 +32,16 @@ use ryeos_node_runtime::node_policy::sections::public_routes::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use super::public_address_limits::{AddressLimiter, AddressRefusal};
 use crate::published::ByteLedger;
 
 pub const PUBLIC_ROUTE_CONCURRENCY_EXCEEDED: &str = "public_route_concurrency_exceeded";
 pub const PUBLIC_ROUTE_QUOTA_EXHAUSTED: &str = "public_route_quota_exhausted";
+/// The node's keyless in-flight limit is spent.
+pub const PUBLIC_ROUTE_NODE_BUSY: &str = "public_route_node_busy";
+/// A source address has spent its allowance, or the limiter has no room to
+/// remember another.
+pub const PUBLIC_ROUTE_ADDRESS_LIMITED: &str = "public_route_address_limited";
 /// A public route the limiter was asked about but the policy does not name.
 pub const PUBLIC_ROUTE_UNCONFIGURED: &str = "public_route_unconfigured";
 /// A public route's answer whose body length is not exact, so it cannot be
@@ -54,6 +62,18 @@ struct RouteLimit {
 /// Per-route limits for every public route the node serves.
 pub struct PublicRouteLimiter {
     routes: HashMap<String, RouteLimit>,
+    node_permits: Arc<Semaphore>,
+    keyless_in_flight_max: u32,
+    addresses: AddressLimiter,
+    per_address_tracked_max: u32,
+}
+
+/// What a keyless request holds until its response body is sent or dropped:
+/// a node-wide permit and its route's.
+#[derive(Debug)]
+pub struct PublicPermit {
+    _node: OwnedSemaphorePermit,
+    _route: OwnedSemaphorePermit,
 }
 
 /// The ledger file for one public route, in the node's state directory.
@@ -80,9 +100,11 @@ fn code_only(status: StatusCode, code: &'static str) -> Response {
 impl PublicRouteLimiter {
     /// A limiter for a node that serves no public route.
     pub fn empty() -> Self {
-        Self {
-            routes: HashMap::new(),
-        }
+        Self::build(
+            Path::new("/nonexistent"),
+            &PublicRoutesPolicy::as_shipped(),
+            0,
+        )
     }
 
     /// A limiter naming every keyless route of `table` with no byte limit and
@@ -91,6 +113,10 @@ impl PublicRouteLimiter {
     #[cfg(any(test, feature = "test-support"))]
     pub fn naming_every_keyless_route(table: &super::RouteTable) -> Self {
         let mut policy = PublicRoutesPolicy::as_shipped();
+        policy.keyless_in_flight_max = 1024;
+        policy.per_address_capacity = u32::MAX;
+        policy.per_address_refill_millis = 1;
+        policy.per_address_tracked_max = 1024;
         for route in &table.all {
             if route.raw_response.auth == "none" {
                 policy.routes.insert(
@@ -124,26 +150,85 @@ impl PublicRouteLimiter {
                 )
             })
             .collect();
-        Self { routes }
+        Self {
+            routes,
+            node_permits: Arc::new(Semaphore::new(policy.keyless_in_flight_max as usize)),
+            keyless_in_flight_max: policy.keyless_in_flight_max,
+            addresses: AddressLimiter::new(
+                policy.per_address_capacity,
+                policy.per_address_refill_millis,
+                policy.per_address_tracked_max,
+            ),
+            per_address_tracked_max: policy.per_address_tracked_max,
+        }
     }
 
-    /// Take a permit for a request to `route_id`, or the 503 refusal naming
-    /// the route's `concurrent_max` when none is free. A route the policy does not name was never
-    /// compiled, so it is never asked for; if it is, that is a fault, logged
-    /// and answered 500, never "busy".
-    pub fn admit(&self, route_id: &str) -> Result<OwnedSemaphorePermit, Response> {
+    /// Admit a request to `route_id` from `address`, or the refusal. The
+    /// address's bucket is taken first, then a node-wide permit, then the
+    /// route's. A route the policy does not name was never compiled, so it is
+    /// never asked for; if it is, that is a fault, logged and answered 500,
+    /// never "busy".
+    pub fn admit(
+        &self,
+        route_id: &str,
+        address: IpAddr,
+        now: Instant,
+    ) -> Result<PublicPermit, Response> {
         let Some(route) = self.routes.get(route_id) else {
             return Err(unconfigured(route_id));
         };
-        Arc::clone(&route.permits).try_acquire_owned().map_err(|_| {
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                axum::Json(serde_json::json!({
-                    "code": PUBLIC_ROUTE_CONCURRENCY_EXCEEDED,
-                    "concurrent_max": route.limits.concurrent_max,
-                })),
-            )
-                .into_response()
+        if let Err(refusal) = self.addresses.take(address, now) {
+            let mut refused = match refusal {
+                AddressRefusal::Drained { .. } => {
+                    code_only(StatusCode::TOO_MANY_REQUESTS, PUBLIC_ROUTE_ADDRESS_LIMITED)
+                }
+                AddressRefusal::TableFull => (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    axum::Json(serde_json::json!({
+                        "code": PUBLIC_ROUTE_ADDRESS_LIMITED,
+                        "per_address_tracked_max": self.per_address_tracked_max,
+                    })),
+                )
+                    .into_response(),
+            };
+            let wait = match refusal {
+                AddressRefusal::Drained { retry_after } => retry_after.as_millis().div_ceil(1000),
+                AddressRefusal::TableFull => 1,
+            }
+            .max(1);
+            refused.headers_mut().insert(
+                header::RETRY_AFTER,
+                HeaderValue::from_str(&wait.to_string()).expect("a number is a header value"),
+            );
+            return Err(refused);
+        }
+        let node = Arc::clone(&self.node_permits)
+            .try_acquire_owned()
+            .map_err(|_| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({
+                        "code": PUBLIC_ROUTE_NODE_BUSY,
+                        "keyless_in_flight_max": self.keyless_in_flight_max,
+                    })),
+                )
+                    .into_response()
+            })?;
+        let route_permit = Arc::clone(&route.permits)
+            .try_acquire_owned()
+            .map_err(|_| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({
+                        "code": PUBLIC_ROUTE_CONCURRENCY_EXCEEDED,
+                        "concurrent_max": route.limits.concurrent_max,
+                    })),
+                )
+                    .into_response()
+            })?;
+        Ok(PublicPermit {
+            _node: node,
+            _route: route_permit,
         })
     }
 
@@ -154,7 +239,7 @@ impl PublicRouteLimiter {
         route_id: &str,
         method: &Method,
         response: Response,
-        permit: OwnedSemaphorePermit,
+        permit: PublicPermit,
         now_ms: i64,
     ) -> Response {
         let Some(route) = self.routes.get(route_id) else {
@@ -226,6 +311,10 @@ mod tests {
 
     fn policy(daily_bytes: Option<u64>, concurrent_max: u32) -> PublicRoutesPolicy {
         let mut policy = PublicRoutesPolicy::as_shipped();
+        policy.keyless_in_flight_max = 8;
+        policy.per_address_capacity = 1_000;
+        policy.per_address_refill_millis = 1;
+        policy.per_address_tracked_max = 100;
         policy.routes.insert(
             "public/front".into(),
             PublicRouteLimits {
@@ -234,6 +323,10 @@ mod tests {
             },
         );
         policy
+    }
+
+    fn admit(limiter: &PublicRouteLimiter) -> Result<PublicPermit, Response> {
+        limiter.admit("public/front", IpAddr::from([192, 0, 2, 1]), Instant::now())
     }
 
     fn page(bytes: usize) -> Response {
@@ -263,7 +356,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(10), 4), 1_000);
 
-        let permit = limiter.admit("public/front").unwrap();
+        let permit = admit(&limiter).unwrap();
         let sent = limiter.charge("public/front", &Method::GET, page(6), permit, 1_000);
         assert_eq!(sent.status(), StatusCode::OK);
         assert_eq!(sent.headers()[header::CONTENT_LENGTH], "6");
@@ -271,7 +364,7 @@ mod tests {
 
         // 6 of 10 spent: another 6 does not fit, and the refusal carries only
         // its code and a Retry-After.
-        let permit = limiter.admit("public/front").unwrap();
+        let permit = admit(&limiter).unwrap();
         let refused = limiter.charge("public/front", &Method::GET, page(6), permit, 1_001);
         let (status, body, retry) = code_of(refused).await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
@@ -283,7 +376,7 @@ mod tests {
 
         // A restart reads the day back from the ledger file.
         let restarted = PublicRouteLimiter::build(dir.path(), &policy(Some(10), 4), 1_002);
-        let permit = restarted.admit("public/front").unwrap();
+        let permit = admit(&restarted).unwrap();
         let refused = restarted.charge("public/front", &Method::GET, page(6), permit, 1_002);
         assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
     }
@@ -292,10 +385,10 @@ mod tests {
     async fn a_dropped_body_is_not_refunded() {
         let dir = tempfile::tempdir().unwrap();
         let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(10), 4), 1_000);
-        let permit = limiter.admit("public/front").unwrap();
+        let permit = admit(&limiter).unwrap();
         let sent = limiter.charge("public/front", &Method::GET, page(8), permit, 1_000);
         drop(sent);
-        let permit = limiter.admit("public/front").unwrap();
+        let permit = admit(&limiter).unwrap();
         let refused = limiter.charge("public/front", &Method::GET, page(3), permit, 1_001);
         assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
     }
@@ -305,9 +398,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(1), 1), 1_000);
 
-        let permit = limiter.admit("public/front").unwrap();
+        let permit = admit(&limiter).unwrap();
         // The only permit is held while that response is unsent.
-        let (status, body, _) = code_of(limiter.admit("public/front").unwrap_err()).await;
+        let (status, body, _) = code_of(admit(&limiter).unwrap_err()).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             body,
@@ -317,7 +410,7 @@ mod tests {
         assert_eq!(head.status(), StatusCode::OK);
         drop(head);
 
-        let permit = limiter.admit("public/front").expect("the permit came back");
+        let permit = admit(&limiter).expect("the permit came back");
         let not_modified = limiter.charge(
             "public/front",
             &Method::GET,
@@ -329,7 +422,7 @@ mod tests {
         drop(not_modified);
 
         // Neither spent the one-byte day.
-        let permit = limiter.admit("public/front").unwrap();
+        let permit = admit(&limiter).unwrap();
         let sent = limiter.charge("public/front", &Method::GET, page(1), permit, 1_000);
         assert_eq!(sent.status(), StatusCode::OK);
     }
@@ -338,18 +431,18 @@ mod tests {
     async fn the_permit_is_held_until_the_body_is_sent() {
         let dir = tempfile::tempdir().unwrap();
         let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(1_000), 1), 1_000);
-        let permit = limiter.admit("public/front").unwrap();
+        let permit = admit(&limiter).unwrap();
         let sent = limiter.charge("public/front", &Method::GET, page(4), permit, 1_000);
         // The handler has returned, but the body is unsent: still busy.
-        assert!(limiter.admit("public/front").is_err());
+        assert!(admit(&limiter).is_err());
         assert_eq!(drain(sent).await.len(), 4);
-        assert!(limiter.admit("public/front").is_ok());
+        assert!(admit(&limiter).is_ok());
     }
 
     #[tokio::test]
     async fn a_route_the_policy_does_not_name_is_a_logged_fault_not_busy() {
         let limiter = PublicRouteLimiter::empty();
-        let refused = limiter.admit("public/front").unwrap_err();
+        let refused = admit(&limiter).unwrap_err();
         let (status, body, _) = code_of(refused).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(
@@ -360,7 +453,7 @@ mod tests {
         // Charging an unnamed route answers the same.
         let dir = tempfile::tempdir().unwrap();
         let named = PublicRouteLimiter::build(dir.path(), &policy(Some(10), 4), 1_000);
-        let permit = named.admit("public/front").unwrap();
+        let permit = admit(&named).unwrap();
         let (status, body, _) =
             code_of(limiter.charge("public/front", &Method::GET, page(1), permit, 1_000)).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
@@ -374,7 +467,7 @@ mod tests {
     async fn a_body_of_inexact_length_is_refused_as_a_fault_not_charged() {
         let dir = tempfile::tempdir().unwrap();
         let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(1_000), 4), 1_000);
-        let permit = limiter.admit("public/front").unwrap();
+        let permit = admit(&limiter).unwrap();
         let streamed = Response::new(Body::from_stream(tokio_stream::iter(vec![Ok::<
             _,
             std::io::Error,
@@ -396,7 +489,7 @@ mod tests {
         // The ledger's path is a directory, so appending to it fails.
         std::fs::create_dir_all(ledger_path(dir.path(), "public/front")).unwrap();
         let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(1_000), 4), 1_000);
-        let permit = limiter.admit("public/front").unwrap();
+        let permit = admit(&limiter).unwrap();
         let (status, body, _) =
             code_of(limiter.charge("public/front", &Method::GET, page(1), permit, 1_000)).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
@@ -410,8 +503,8 @@ mod tests {
     async fn busy_means_only_that_no_permit_is_free() {
         let dir = tempfile::tempdir().unwrap();
         let limiter = PublicRouteLimiter::build(dir.path(), &policy(Some(1_000), 1), 1_000);
-        let _held = limiter.admit("public/front").unwrap();
-        let (status, body, _) = code_of(limiter.admit("public/front").unwrap_err()).await;
+        let _held = admit(&limiter).unwrap();
+        let (status, body, _) = code_of(admit(&limiter).unwrap_err()).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             body,
@@ -424,7 +517,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let limiter = PublicRouteLimiter::build(dir.path(), &policy(None, 2), 1_000);
         for _ in 0..3 {
-            let permit = limiter.admit("public/front").unwrap();
+            let permit = admit(&limiter).unwrap();
             let stream = tokio_stream::iter([Ok::<_, std::io::Error>(
                 axum::body::Bytes::from_static(b"event"),
             )]);
@@ -440,15 +533,93 @@ mod tests {
     async fn past_concurrent_max_a_request_is_refused_naming_the_limit() {
         let dir = tempfile::tempdir().unwrap();
         let limiter = PublicRouteLimiter::build(dir.path(), &policy(None, 2), 1_000);
-        let first = limiter.admit("public/front").unwrap();
-        let second = limiter.admit("public/front").unwrap();
-        let (status, body, _) = code_of(limiter.admit("public/front").unwrap_err()).await;
+        let first = admit(&limiter).unwrap();
+        let second = admit(&limiter).unwrap();
+        let (status, body, _) = code_of(admit(&limiter).unwrap_err()).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             body,
             serde_json::json!({ "code": PUBLIC_ROUTE_CONCURRENCY_EXCEEDED, "concurrent_max": 2 })
         );
         drop((first, second));
-        assert!(limiter.admit("public/front").is_ok());
+        assert!(admit(&limiter).is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_address_past_its_burst_is_refused_with_a_wait_and_others_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut limited = policy(None, 4);
+        limited.per_address_capacity = 2;
+        limited.per_address_refill_millis = 2_500;
+        let limiter = PublicRouteLimiter::build(dir.path(), &limited, 1_000);
+        let now = Instant::now();
+        let first = IpAddr::from([192, 0, 2, 1]);
+        for _ in 0..2 {
+            limiter.admit("public/front", first, now).unwrap();
+        }
+        let (status, body, retry) =
+            code_of(limiter.admit("public/front", first, now).unwrap_err()).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            body,
+            serde_json::json!({ "code": PUBLIC_ROUTE_ADDRESS_LIMITED })
+        );
+        assert_eq!(retry.as_deref(), Some("3"));
+        limiter
+            .admit("public/front", IpAddr::from([192, 0, 2, 2]), now)
+            .expect("another address is not limited by the first");
+    }
+
+    #[tokio::test]
+    async fn a_full_address_table_refuses_a_new_address_naming_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut limited = policy(None, 4);
+        limited.per_address_capacity = 1;
+        limited.per_address_refill_millis = 60_000;
+        limited.per_address_tracked_max = 1;
+        let limiter = PublicRouteLimiter::build(dir.path(), &limited, 1_000);
+        let now = Instant::now();
+        limiter
+            .admit("public/front", IpAddr::from([192, 0, 2, 1]), now)
+            .unwrap();
+        let refused = limiter
+            .admit("public/front", IpAddr::from([192, 0, 2, 2]), now)
+            .unwrap_err();
+        let (status, body, retry) = code_of(refused).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "code": PUBLIC_ROUTE_ADDRESS_LIMITED,
+                "per_address_tracked_max": 1
+            })
+        );
+        assert!(retry.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_node_wide_limit_refuses_across_routes_naming_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut two = policy(None, 4);
+        two.keyless_in_flight_max = 2;
+        two.routes.insert(
+            "public/media".into(),
+            PublicRouteLimits {
+                daily_bytes: None,
+                concurrent_max: 4,
+            },
+        );
+        let limiter = PublicRouteLimiter::build(dir.path(), &two, 1_000);
+        let address = IpAddr::from([192, 0, 2, 1]);
+        let now = Instant::now();
+        let _a = limiter.admit("public/front", address, now).unwrap();
+        let _b = limiter.admit("public/media", address, now).unwrap();
+        let (status, body, _) =
+            code_of(limiter.admit("public/front", address, now).unwrap_err()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            body,
+            serde_json::json!({ "code": PUBLIC_ROUTE_NODE_BUSY, "keyless_in_flight_max": 2 })
+        );
     }
 }

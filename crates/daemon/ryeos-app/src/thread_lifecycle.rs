@@ -49,6 +49,8 @@ mod direct_execution;
 mod dispatch_child_lineage_tests;
 #[cfg(test)]
 mod dispatch_child_settle_tests;
+#[cfg(test)]
+mod engine_error_context_tests;
 mod fenced_retirement;
 pub mod managed_runtime_identity;
 mod sealed_request;
@@ -193,6 +195,12 @@ pub struct ThreadCreateParams {
     pub usage_subject_asserted_by: Option<String>,
     #[serde(default)]
     pub captured_history_policy: Option<ryeos_state::objects::CapturedThreadHistoryPolicy>,
+    /// A root's owner named outright: a handler route's verified caller, or a
+    /// fixture that has no succession graph to resolve `requested_by` through.
+    /// Never read off the wire; otherwise `None`, and the owner is resolved
+    /// from `requested_by`.
+    #[serde(skip)]
+    pub run_owner: Option<ryeos_state::principal_id::PrincipalId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1040,6 +1048,11 @@ pub struct ResolvedExecutionRequest {
     pub requested_by: Option<String>,
     pub usage_subject: Option<UsageSubject>,
     pub usage_subject_asserted_by: Option<String>,
+    /// The identity that owns the root this request starts, when the route's
+    /// own principal is not a key: a handler route's verified caller. Set only
+    /// by the route invoker from the verified caller, never read from a
+    /// request; the root's owner stamp is the sealed record of it.
+    pub run_owner: Option<ryeos_state::principal_id::PrincipalId>,
     pub parameters: Value,
     pub ref_bindings: BTreeMap<String, String>,
     /// Invocation-time product selectors, keyed by the exact environment
@@ -2397,6 +2410,9 @@ pub struct RootExecutionAdmission {
     thread_profile: String,
     usage_subject: Option<UsageSubject>,
     usage_subject_asserted_by: Option<String>,
+    /// See [`ResolvedExecutionRequest::run_owner`]; never serialized, set once
+    /// by the route invoker after admission.
+    run_owner: Option<ryeos_state::principal_id::PrincipalId>,
     ref_bindings: BTreeMap<String, String>,
     product_selections:
         ryeos_state::external_content::products::composition::ProductSelectionInputs,
@@ -2420,6 +2436,15 @@ pub struct RootExecutionAdmission {
 }
 
 impl RootExecutionAdmission {
+    /// The identity that owns the root this admission starts (a handler
+    /// route's verified caller). Only the route invoker calls this, with the
+    /// caller its authentication verified.
+    #[must_use]
+    pub fn with_run_owner(mut self, owner: Option<ryeos_state::principal_id::PrincipalId>) -> Self {
+        self.run_owner = owner;
+        self
+    }
+
     /// The request's frozen trust view.
     pub fn request_trust(&self) -> &ryeos_engine::trust::TrustStore {
         &self.request_trust
@@ -2886,6 +2911,7 @@ impl RootExecutionAdmission {
             requested_by: Some(plan_principal_identifier(&self.plan_context).to_string()),
             usage_subject: self.usage_subject.clone(),
             usage_subject_asserted_by: self.usage_subject_asserted_by.clone(),
+            run_owner: self.run_owner.clone(),
             parameters,
             ref_bindings: self.ref_bindings.clone(),
             product_selections: self.product_selections.clone(),
@@ -3619,6 +3645,7 @@ impl RecordedServiceAdmission {
         }
         let authority = self.root.project_authority().clone();
         Ok(ThreadCreateParams {
+            run_owner: None,
             chain_root_id,
             thread_id,
             kind: self.root.thread_profile.clone(),
@@ -4119,6 +4146,24 @@ impl ThreadLifecycleService {
         if let Some(queue) = self.live_input.read().unwrap().as_ref() {
             queue.close(thread_id);
         }
+        // Whatever was queued and not judged has lost its staging: each such
+        // act gets its one outcome now. A failure here is repeated by the
+        // sweep at the next start, so it never fails the finalization.
+        match self.state_store.get_thread(thread_id) {
+            Ok(Some(thread)) => {
+                if let Err(error) = crate::queued_acts::close_unjudged(
+                    &self.state_store,
+                    &thread.chain_root_id,
+                    thread_id,
+                ) {
+                    tracing::warn!(thread_id, %error, "could not close the queued acts of a finished thread");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(thread_id, %error, "could not read a finished thread to close its queued acts");
+            }
+        }
     }
 
     /// Publish persisted lifecycle records to live subscribers after the
@@ -4338,7 +4383,10 @@ impl ThreadLifecycleService {
             usage_subject: request.usage_subject.clone(),
             usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
             captured_history_policy: Some(admission.captured_history_policy.clone()),
-            owner: self.root_owner(request.requested_by.as_deref())?,
+            owner: match &request.run_owner {
+                Some(owner) => Some(owner.clone()),
+                None => self.root_owner(request.requested_by.as_deref())?,
+            },
         })
     }
 
@@ -4874,7 +4922,10 @@ impl ThreadLifecycleService {
             // A root carries its owner; every other thread of the chain is
             // owned through its root.
             owner: if params.thread_id == params.chain_root_id {
-                self.root_owner(params.requested_by.as_deref())?
+                match &params.run_owner {
+                    Some(owner) => Some(owner.clone()),
+                    None => self.root_owner(params.requested_by.as_deref())?,
+                }
             } else {
                 None
             },
@@ -5354,7 +5405,7 @@ impl ThreadLifecycleService {
             usage_subject: params.usage_subject.clone(),
             usage_subject_asserted_by: params.usage_subject_asserted_by.clone(),
             captured_history_policy: params.captured_history_policy.clone(),
-            owner: None,
+            owner: params.run_owner.clone(),
         };
         let publication = self
             .state_store
@@ -8046,6 +8097,7 @@ pub fn resolve_root_execution(
                 requested_by: Some(requested_by),
                 usage_subject,
                 usage_subject_asserted_by,
+                run_owner: None,
                 parameters,
                 ref_bindings,
                 product_selections,
@@ -8664,6 +8716,7 @@ fn admit_verified_root_execution_inner(
         thread_profile,
         usage_subject,
         usage_subject_asserted_by,
+        run_owner: None,
         ref_bindings,
         product_selections,
         captured_history_policy: capture_thread_history_policy(&history)?,
@@ -9389,8 +9442,8 @@ pub fn project_execution_posture(
         .map_err(|error| anyhow!("compile execution posture: {error}"))
 }
 
-/// Wrap an engine error under `label`. The interpreter refusals stay typed in
-/// the error chain so dispatch reports their own codes; every other error
+/// Wrap an engine error under `label`. The interpreter and launch-command
+/// refusals stay typed in the error chain so dispatch reports their own codes; every other error
 /// keeps its rendered message.
 pub(crate) fn engine_error_in_context(
     label: &str,
@@ -9398,8 +9451,13 @@ pub(crate) fn engine_error_in_context(
 ) -> anyhow::Error {
     use ryeos_engine::error::EngineError;
     match error {
+        // A typed launch refusal keeps its type under the label, so a run
+        // that met it while planning answers with its code, not as an
+        // unclassified failure.
         error @ (EngineError::InterpreterNotAdmitted { .. }
-        | EngineError::RuntimeBinaryNotFound { .. }) => {
+        | EngineError::RuntimeBinaryNotFound { .. }
+        | EngineError::CommandNotCaptured { .. }
+        | EngineError::ExecutableNotPinned { .. }) => {
             anyhow::Error::new(error).context(label.to_owned())
         }
         other => anyhow!("{label}: {other}"),
@@ -9491,7 +9549,18 @@ fn root_owner_in(
             refusal @ (ryeos_engine::trust::OwnerRefusal::Unavailable
             | ryeos_engine::trust::OwnerRefusal::ChainCorrupt { .. }),
         ) => Err(crate::handler_context::owner_refusal_answer(&refusal).into()),
-        Err(_) => Ok(None),
+        // A principal that is not a key at all (a keyless route's `route:<id>`,
+        // a webhook's `webhook:hmac:<id>`, no id) acts for no identity: the run
+        // is refused typed here and nothing is stored, never saved ownerless.
+        Err(ryeos_engine::trust::OwnerRefusal::NotAFingerprint(_)) => {
+            Err(crate::handler_error::typed_refusal(
+                "route_principal_has_no_identity",
+                403,
+                "the caller acts for no identity on this node, so no run is started for it",
+            )
+            .into())
+        }
+        Err(refusal) => Err(crate::handler_context::owner_refusal_answer(&refusal).into()),
     }
 }
 
@@ -9523,6 +9592,84 @@ mod tests {
         assert!(root_owner_in(&trust, None).unwrap().is_none());
     }
 
+    /// The read-back of the typed 503 above: the refusal comes before any
+    /// write, so a node that cannot resolve owners holds no thread for the
+    /// refused root.
+    #[test]
+    fn run_owner_identity_a_root_refused_for_a_failed_owner_lookup_leaves_no_thread_behind() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, state) = crate::state::test_support::build(root.path()).unwrap();
+        // The state's own engine resolves owners; this one has no node
+        // registry, so no owner can be resolved.
+        let engine = Arc::new(
+            ryeos_engine::engine::Engine::new(
+                ryeos_engine::kind_registry::KindRegistry::empty(),
+                ryeos_engine::parsers::ParserDispatcher::new(
+                    ryeos_engine::parsers::ParserRegistry::empty(),
+                    Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
+                ),
+                Vec::new(),
+            )
+            .with_trust_store(ryeos_engine::trust::TrustStore::empty()),
+        );
+        let service = ThreadLifecycleService::new_for_test_with_site_id(
+            state.state_store.clone(),
+            engine,
+            Arc::new(crate::kind_profiles::KindProfileRegistry::build(None)),
+            state.events.clone(),
+            state.event_streams.clone(),
+            "site:test",
+        )
+        .unwrap();
+        let params = ThreadCreateParams {
+            run_owner: None,
+            thread_id: "T-no-owner-lookup".to_owned(),
+            chain_root_id: "T-no-owner-lookup".to_owned(),
+            kind: "system_task".to_owned(),
+            item_ref: "service:example".to_owned(),
+            executor_ref: "native:service".to_owned(),
+            launch_mode: "wait".to_owned(),
+            current_site_id: "site:test".to_owned(),
+            origin_site_id: "site:test".to_owned(),
+            upstream_thread_id: None,
+            requested_by: Some(KEY.to_owned()),
+            project_root: None,
+            project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            base_project_snapshot_hash: None,
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: None,
+        };
+        let refused = service
+            .persist_thread(&params)
+            .expect_err("the root is refused");
+        match crate::handler_error::extract_handler_error(&refused).as_ref() {
+            Some(crate::handler_error::HandlerError::Structured { status, code, .. }) => {
+                assert_eq!(
+                    (*status, code.as_str()),
+                    (503, "owner_resolution_unavailable")
+                );
+            }
+            other => panic!("expected the typed 503, got {other:?}: {refused:#}"),
+        }
+        assert!(
+            state
+                .state_store
+                .get_thread("T-no-owner-lookup")
+                .unwrap()
+                .is_none(),
+            "nothing was saved for the refused root"
+        );
+        assert!(
+            state.state_store.list_threads(10).unwrap().is_empty(),
+            "the store holds no thread at all"
+        );
+        // The service holds the store; it goes before the store does.
+        drop(service);
+        drop(state);
+        drop(store);
+    }
+
     /// A detached child is its own chain root, created through the root
     /// admission with its parent's acting key as `requested_by`
     /// (`spawn_detached_child.rs`). Its owner is therefore the same function
@@ -9548,6 +9695,21 @@ mod tests {
     use ryeos_engine::resolution::{
         KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor,
     };
+
+    #[test]
+    fn a_principal_that_is_not_a_key_starts_no_run_and_is_refused_typed() {
+        let trust = ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]);
+        for principal in ["route:ui-launch", "webhook:hmac:r1", ""] {
+            let refused = root_owner_in(&trust, Some(principal)).expect_err("refused");
+            match crate::handler_error::extract_handler_error(&refused).as_ref() {
+                Some(crate::handler_error::HandlerError::Structured { status, code, .. }) => {
+                    assert_eq!(*status, 403);
+                    assert_eq!(code, "route_principal_has_no_identity");
+                }
+                other => panic!("typed 403 for {principal:?}, got {other:?}"),
+            }
+        }
+    }
 
     #[test]
     fn a_stated_title_is_trimmed_bounded_and_free_of_control_characters() {
@@ -9607,6 +9769,7 @@ mod tests {
     #[test]
     fn a_recorded_service_thread_record_stamps_the_in_process_handler_driver() {
         let params = ThreadCreateParams {
+            run_owner: None,
             thread_id: "T-service".to_owned(),
             chain_root_id: "T-service".to_owned(),
             kind: "service_run".to_owned(),
@@ -10752,6 +10915,7 @@ mod tests {
             interrupt: interrupt.to_string(),
             followup: followup.to_string(),
             decline: decline.to_string(),
+            decline_max_chars: None,
         }
     }
 

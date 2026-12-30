@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-18T16:24:29Z:8c256edd89052e86113593bd95872f9aea1606c9f4c22e6c81667536fd8c657f:ed25519.bMddidCzuSoZ/S3K6gJP1jzIcqJlrwwwwqMxMXPj7t7KWvngcG4cwBR5F6F7fRprAe00nM80bfwuKjKfvohTBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:1ffcbea519519c2e48d27cfa9fda837739b8c2d74d26b16d7fd21d6ae0448495:ed25519.Ic3oxYPZaWDRNUWkxTeXvupCVTEKveUN11kXrA7o2GGL5XSuRxyGP0A695gdOGFSYO97MOlF+m2QQq8laeZiCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "claude-code"
 version: "0.1.0"
+workload_profile: "worker:claude-code/portable"
 executor_id: "@subprocess"
 description: "Trusted disposable Claude Code adapter profile for nodes that explicitly admit trusted process-group sessions."
 execution_protocol: protocol:ryeos/core/trusted_structured_session

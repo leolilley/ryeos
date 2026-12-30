@@ -2,7 +2,6 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::grant_body::{GrantContent, GrantFieldError, Issuance, IssueKind, PrincipalId};
-use crate::identity::*;
 
 /// Closed create-only publication failure used by online authorization paths.
 /// Callers may expose this as a conflict without parsing an anyhow message;
@@ -131,14 +130,13 @@ impl GrantTerms {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GrantLifetimeError {
     #[error(
-        "a {} grant may live at most {maximum_secs} seconds under this node's authorization \
-         policy; {requested_secs} seconds were requested. Request a shorter lifetime",
-        class.as_str()
+        "a grant issued by a holder of role `{role}` may live at most {maximum_secs} seconds; \
+         {requested_secs} seconds were requested. Request a shorter lifetime"
     )]
-    ExceedsPolicy {
-        class: AuthorizedKeyPrincipalClass,
+    ExceedsRoleLimit {
         requested_secs: u64,
         maximum_secs: u64,
+        role: String,
     },
     #[error("a grant lifetime must be at least one second")]
     Zero,
@@ -148,7 +146,7 @@ impl GrantLifetimeError {
     /// Stable machine-readable code of the refusal.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::ExceedsPolicy { .. } => "grant_lifetime_exceeds_policy",
+            Self::ExceedsRoleLimit { .. } => "grant_lifetime_exceeds_policy",
             Self::Zero => "grant_lifetime_invalid",
         }
     }
@@ -184,6 +182,17 @@ pub enum AuthorizedKeyError {
         revoked_at: String,
         revoked_by: String,
         reason: String,
+    },
+    /// [`Self::Revoked`] as its holder is told it, once the request's
+    /// signature proved the caller holds the revoked key: who revoked the
+    /// grant and why are the revoker's, and stay in the node's log.
+    #[error(
+        "authorized-key grant {fingerprint} was revoked at {revoked_at} and stays refused. To \
+         act on this node again, ask an issuer for a fresh grant"
+    )]
+    RevokedToHolder {
+        fingerprint: String,
+        revoked_at: String,
     },
     #[error(
         "authorized-key grant {fingerprint} uses schema_version {seen} but this node admits only \
@@ -258,7 +267,7 @@ impl AuthorizedKeyError {
         match self {
             Self::Expired { .. } => "grant_expired",
             Self::Ended { .. } => "grant_ended",
-            Self::Revoked { .. } => "grant_revoked",
+            Self::Revoked { .. } | Self::RevokedToHolder { .. } => "grant_revoked",
             Self::StaleSchema { .. } => "grant_schema_stale",
             Self::StaleClass { .. } => "grant_class_stale",
             Self::StaleConstraints { .. } => "grant_constraints_retired",
@@ -301,15 +310,15 @@ pub enum AuthorizedKeyRenewError {
     #[error("no authorized-key grant exists for fingerprint {fingerprint}")]
     NotFound { fingerprint: String },
     #[error(
-        "only the principal that granted {fingerprint} or the node operator may renew it; \
-         the grantee cannot renew its own grant"
+        "only the principal that granted {fingerprint}, or a holder of `ryeos.key.renew` at scope any, \
+         may renew it; the grantee cannot renew its own grant"
     )]
-    NotGranterOrOperator { fingerprint: String },
+    NotGranterOrHolder { fingerprint: String },
     #[error("the configured operator's grant never expires and is not renewed")]
     NeverExpires,
     #[error(
         "the renewing principal no longer holds the scope `{scope}` of grant {fingerprint}; \
-         renew it as the node operator, or re-issue the grant with narrower scopes"
+         renew it as a holder of `ryeos.key.renew` that covers it, or re-issue the grant with narrower scopes"
     )]
     ScopesNoLongerCovered { fingerprint: String, scope: String },
     #[error(
@@ -329,7 +338,7 @@ impl AuthorizedKeyRenewError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound { .. } => "grant_not_found",
-            Self::NotGranterOrOperator { .. } => "grant_renewal_not_permitted",
+            Self::NotGranterOrHolder { .. } => "grant_renewal_not_permitted",
             Self::NeverExpires => "grant_never_expires",
             Self::ScopesNoLongerCovered { .. } => "grant_renewal_scopes_not_covered",
             Self::PastEnd { .. } => "grant_renewal_past_end",

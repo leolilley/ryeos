@@ -75,11 +75,14 @@ async fn signed_stream_route_keeps_the_upgrade_through_the_dispatcher_and_refuse
     // so the server shuts down gracefully and is awaited before the test ends.
     let (shutdown, shutdown_signal) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = shutdown_signal.await;
-            })
-            .await
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            let _ = shutdown_signal.await;
+        })
+        .await
     });
 
     // A complete upgrade request reaches occurrence admission, which needs the

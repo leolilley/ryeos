@@ -2485,6 +2485,7 @@ config:
             let mut worker = json!({
                 "category": "fixture",
                 "version": "1.0.0",
+                "workload_profile": "worker:claude-code/portable",
                 "executor_id": "@subprocess",
                 "execution_protocol": "protocol:ryeos/core/structured_session",
                 "supported_target": {"os": "linux", "arch": "x86_64", "resources": []},

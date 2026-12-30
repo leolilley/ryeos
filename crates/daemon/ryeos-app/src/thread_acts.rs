@@ -91,6 +91,10 @@ pub struct SealedThreadActs {
     pub followup: String,
     /// When a decline's reason reaches the worker: the item's `decline.reason`.
     pub decline: String,
+    /// The longest reason a decline may carry: the item's `decline.max_chars`.
+    /// Present exactly when the item takes a reason; read, never defaulted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decline_max_chars: Option<u32>,
 }
 
 impl SealedThreadActs {
@@ -131,8 +135,20 @@ impl SealedThreadActs {
             interrupt: declared(acts, "interrupt", "mode")?,
             followup: declared(acts, "followup", "mode")?,
             decline: declared(acts, "decline", "reason")?,
+            decline_max_chars: declared_limit(acts)?,
         }))
     }
+}
+
+fn declared_limit(acts: &Value) -> Result<Option<u32>> {
+    let Some(value) = acts.get("decline").and_then(|entry| entry.get("max_chars")) else {
+        return Ok(None);
+    };
+    value
+        .as_u64()
+        .and_then(|number| u32::try_from(number).ok())
+        .map(Some)
+        .context("sealed thread_acts decline.max_chars is not a whole number")
 }
 
 fn declared(acts: &Value, act: &str, field: &str) -> Result<String> {
@@ -145,6 +161,9 @@ fn declared(acts: &Value, act: &str, field: &str) -> Result<String> {
         _ => bail!("sealed thread_acts {act}.{field} is not a non-empty string"),
     }
 }
+
+mod decline;
+pub use decline::*;
 
 #[cfg(test)]
 mod tests;

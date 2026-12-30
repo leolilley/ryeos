@@ -82,6 +82,11 @@ pub struct WorkspaceOutputRoot {
     /// The blob versus chunked switch this launch was sealed with: a file at
     /// or under it is captured as a CAS blob, a larger one as large content.
     pub effective_blob_file_bytes: u64,
+    /// The ordinary manifest figure this launch was sealed with,
+    /// `content_tier.max_manifest_bytes`; the format's ceiling for large
+    /// content. The capture and its delta are judged against it, never
+    /// against the policy in force when the capture runs.
+    pub effective_manifest_bytes: u64,
 }
 
 impl WorkspaceOutputRoot {
@@ -103,6 +108,7 @@ impl WorkspaceOutputRoot {
                 maximum_total_bytes: effective.max_total_bytes,
             },
             effective_blob_file_bytes: node_bounds.max_blob_file_bytes,
+            effective_manifest_bytes: node_bounds.max_manifest_bytes,
         };
         result.validate_against(declaration, node_bounds)?;
         Ok(result)
@@ -122,6 +128,9 @@ impl WorkspaceOutputRoot {
         }
         if self.effective_blob_file_bytes > super::MAX_LARGE_CONTENT_FILE_BYTES {
             bail!("workspace output blob bound exceeds the manifest contract");
+        }
+        if self.effective_manifest_bytes > crate::external_content::MAX_CAPTURE_MANIFEST_BYTES {
+            bail!("workspace output manifest bound exceeds the manifest contract");
         }
         ensure_storage_bounds(self.storage, &self.declared_bounds)?;
         ensure_storage_bounds(self.storage, &self.effective_bounds)
@@ -158,6 +167,7 @@ impl WorkspaceOutputRoot {
                 maximum_total_bytes: effective.max_total_bytes,
             },
             effective_blob_file_bytes: node_bounds.max_blob_file_bytes,
+            effective_manifest_bytes: node_bounds.max_manifest_bytes,
         })
     }
 
@@ -588,6 +598,7 @@ mod tests {
             max_file_bytes: 1024,
             max_total_bytes: 2048,
             max_blob_file_bytes: blob,
+            max_manifest_bytes: crate::MAX_CAPTURE_MANIFEST_BYTES,
         };
         let sealed = WorkspaceOutputRoot::admit(&declaration, &node(512)).unwrap();
         assert_eq!(sealed.effective_blob_file_bytes, 512);
@@ -599,8 +610,42 @@ mod tests {
         let later = WorkspaceOutputRoot::admit(&declaration, &node(256)).unwrap();
         assert_eq!(later.effective_blob_file_bytes, 256);
         // A figure above the format's ceiling is refused.
-        let mut above = sealed;
+        let mut above = sealed.clone();
         above.effective_blob_file_bytes = crate::objects::MAX_LARGE_CONTENT_FILE_BYTES + 1;
+        assert!(above.validate().is_err());
+    }
+
+    #[test]
+    fn a_root_sealed_under_one_manifest_figure_keeps_it_after_policy_changes() {
+        let declaration = WorkspaceOutputRootDeclaration {
+            name: "runtime".into(),
+            path: "products/runtime".into(),
+            storage: ProductStorage::Content,
+            bounds: bounds(2048),
+        };
+        let node = |manifest| crate::external_content::LargeContentCaptureBounds {
+            max_entries: 8,
+            max_depth: 4,
+            max_file_bytes: 1024,
+            max_total_bytes: 2048,
+            max_blob_file_bytes: 1024,
+            max_manifest_bytes: manifest,
+        };
+        let sealed = WorkspaceOutputRoot::admit(&declaration, &node(4096)).unwrap();
+        assert_eq!(sealed.effective_manifest_bytes, 4096);
+        sealed.validate().unwrap();
+        let later = WorkspaceOutputRoot::admit(&declaration, &node(512)).unwrap();
+        assert_eq!(later.effective_manifest_bytes, 512);
+        assert_eq!(sealed.effective_manifest_bytes, 4096);
+        // The field is required: a stored root without it does not read.
+        let mut value = serde_json::to_value(&sealed).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("effective_manifest_bytes");
+        assert!(serde_json::from_value::<WorkspaceOutputRoot>(value).is_err());
+        let mut above = sealed;
+        above.effective_manifest_bytes = crate::MAX_CAPTURE_MANIFEST_BYTES + 1;
         assert!(above.validate().is_err());
     }
 
@@ -649,6 +694,7 @@ mod tests {
                     declared_bounds: bounds(8192),
                     effective_bounds: bounds(4096),
                     effective_blob_file_bytes: 32 * 1024 * 1024,
+                    effective_manifest_bytes: 1024 * 1024,
                 },
                 WorkspaceOutputRoot {
                     name: "runtime".into(),
@@ -657,6 +703,7 @@ mod tests {
                     declared_bounds: bounds(8192),
                     effective_bounds: bounds(4096),
                     effective_blob_file_bytes: 32 * 1024 * 1024,
+                    effective_manifest_bytes: 1024 * 1024,
                 },
             ],
             products: vec![product("runtime_debug", "products/runtime/debug")],

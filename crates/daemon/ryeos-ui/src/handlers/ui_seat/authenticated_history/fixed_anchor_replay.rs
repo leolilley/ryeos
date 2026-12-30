@@ -892,7 +892,7 @@ mod tests {
             origin_site_id: "site:test".into(),
             upstream_thread_id: None,
             requested_by: Some(
-                "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57".into(),
+                "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7".into(),
             ),
             backend_kind: None,
             project_root: None,
@@ -912,7 +912,7 @@ mod tests {
                         ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: Some(ryeos_app::state_store::fixture_owner()),
         }
     }
 

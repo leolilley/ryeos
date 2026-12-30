@@ -1,5 +1,6 @@
 category: fixture
 version: "1.0.0"
+workload_profile: "worker:codex/portable"
 executor_id: "@subprocess"
 description: Offline structured-session adapter for the selected runtime fixture
 execution_protocol: protocol:ryeos/core/structured_session

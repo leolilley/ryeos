@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ControllerAccount, PinnedDirectory};
 
+pub mod apparmor;
 mod installation;
 mod resources;
 mod runit;
@@ -156,6 +157,35 @@ pub fn provision_host_service(
     }
 }
 
+/// Put the user namespace profile for one provisioned service's image in
+/// place, loaded. The host loads and removes profiles from an unconfined
+/// administrator process, never from the daemon image's own administrator
+/// run, which its profile confines once one is loaded. Does nothing where
+/// the kernel's AppArmor does not restrict user namespaces.
+pub fn install_host_service_profile(name: &str, daemon: &std::path::Path) -> Result<()> {
+    if !apparmor::mediates_userns() {
+        return Ok(());
+    }
+    apparmor::install_userns_profile(
+        std::path::Path::new(apparmor::POLICY_DIRECTORY),
+        &apparmor::root_profile_loader(),
+        name,
+        daemon,
+    )
+}
+
+/// Take the profile line of every service that is no longer associated with
+/// the host out of the daemon profiles, removing a profile with its last
+/// line. `associated` names the services the host still has. Runs from an
+/// unconfined administrator process, after the services have been retired.
+pub fn settle_host_service_profiles(associated: &std::collections::BTreeSet<String>) -> Result<()> {
+    apparmor::remove_unassociated_userns_profiles(
+        std::path::Path::new(apparmor::POLICY_DIRECTORY),
+        &apparmor::root_profile_loader(),
+        associated,
+    )
+}
+
 /// The service manager one named association goes through. The records decide
 /// first: an association recorded under one manager stays with it, whatever
 /// the host probes as now; records under both are refused, never chosen
@@ -266,10 +296,11 @@ pub fn retire_host_service(name: &str, expected: &HostServiceLaunch) -> Result<b
             })
         },
     )?;
-    match manager {
-        HostServiceManager::Systemd => systemd::retire(name, expected),
-        HostServiceManager::Runit => runit::retire(name, expected),
-    }
+    let retired = match manager {
+        HostServiceManager::Systemd => systemd::retire(name, expected)?,
+        HostServiceManager::Runit => runit::retire(name, expected)?,
+    };
+    Ok(retired)
 }
 
 pub use installation::{

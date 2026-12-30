@@ -81,6 +81,7 @@ fn open_role_on(state: &mut AppState) {
 
 fn log_entries(state: &AppState) -> Vec<Entry> {
     ryeos_node_runtime::act_applier::Applier {
+        authorized_keys_dir: Some(&state.config.authorized_keys_dir),
         app_root: &state.config.app_root,
         held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),
@@ -213,7 +214,7 @@ async fn the_open_count_is_read_from_the_log_so_a_restart_keeps_it() {
 }
 
 #[tokio::test]
-async fn a_revoked_open_grant_leaves_the_key_refused_like_any_grantless_key() {
+async fn a_revoked_open_grant_is_typed_for_its_holder_and_plain_for_anyone_else() {
     ryeos_engine::skip_without_live_bundles!();
     let node = open_node();
     let stranger = key(127);
@@ -251,16 +252,46 @@ async fn a_revoked_open_grant_leaves_the_key_refused_like_any_grantless_key() {
         &node.state.identity,
     )
     .unwrap();
-    let revoked = match send(&stranger) {
-        Err(crate::auth::RequestAuthError::Refused(reason)) => reason,
-        other => panic!("a revoked open grant is refused plainly, got {other:?}"),
-    };
+    // Its holder is told the grant was revoked, as for any revoked grant.
+    match send(&stranger) {
+        Err(crate::auth::RequestAuthError::Grant(error)) => {
+            assert_eq!(error.code(), "grant_revoked", "{error}")
+        }
+        other => panic!("a revoked open grant's holder is told grant_revoked, got {other:?}"),
+    }
+    // A key that never held a grant is refused plainly, and so is a caller
+    // naming the revoked key without holding it: the two read the same.
     let grantless = match send(&never) {
         Err(crate::auth::RequestAuthError::Refused(reason)) => reason,
         other => panic!("a key with no grant is refused plainly, got {other:?}"),
     };
+    let uri: axum::http::Uri = "/execute".parse().unwrap();
+    let mut headers = axum::http::HeaderMap::new();
+    for (name, value) in crate::test_support::signed_request_headers(
+        &never,
+        &node.state.identity.principal_id(),
+        "POST",
+        "/execute",
+        b"{}",
+    ) {
+        let value = if name == "x-ryeos-key-id" {
+            format!("fp:{}", fingerprint(&stranger))
+        } else {
+            value
+        };
+        headers.insert(
+            axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            value.parse().unwrap(),
+        );
+    }
+    let impostor = match crate::auth::verify_request(&node.state, "POST", &uri, &headers, b"{}") {
+        Err(crate::auth::RequestAuthError::Refused(reason)) => reason,
+        other => panic!(
+            "a caller naming a revoked key it does not hold is refused plainly, got {other:?}"
+        ),
+    };
     assert_eq!(
-        revoked.replace(&fingerprint(&stranger), "<key>"),
+        impostor.replace(&fingerprint(&stranger), "<key>"),
         grantless.replace(&fingerprint(&never), "<key>")
     );
 }

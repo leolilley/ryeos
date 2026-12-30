@@ -36,9 +36,13 @@ fn other_identity() -> PrincipalId {
 }
 
 fn context(key: &str, identity: Option<PrincipalId>) -> HandlerContext {
+    context_holding(key, identity, APPROVALS_CAP)
+}
+
+fn context_holding(key: &str, identity: Option<PrincipalId>, cap: &str) -> HandlerContext {
     HandlerContext::new_with_authority(
         key.to_owned(),
-        vec![APPROVALS_CAP.to_owned()],
+        vec![cap.to_owned()],
         true,
         Some(AuthorizedKeyPrincipalClass::LocalClient),
         None,
@@ -184,6 +188,7 @@ fn handoff(
         "/target/project".to_owned(),
         hash(8),
         "credential:target".to_owned(),
+        "worker:handoff-fixture/portable".to_owned(),
         None,
     )
     .unwrap();
@@ -205,10 +210,15 @@ fn a_handoff_operation_follows_the_stamp_of_its_placement_thread_here() {
             ..root_thread(stamped, &key)
         })
         .unwrap();
-    state
-        .state_store
-        .create_thread_for_test(&root_thread(unstamped, &key))
-        .unwrap();
+    ryeos_app::state_store::with_legacy_unstamped_roots(|| {
+        state
+            .state_store
+            .create_thread_for_test(&ryeos_app::state_store::NewThreadRecord {
+                owner: None,
+                ..root_thread(unstamped, &key)
+            })
+            .unwrap()
+    });
 
     // The source node holds the source placement, the target node the
     // successor; either way the owner is that thread's stamp, through its
@@ -225,4 +235,39 @@ fn a_handoff_operation_follows_the_stamp_of_its_placement_thread_here() {
             None
         );
     }
+}
+
+/// The hand-off entry judges the caller against the session's stamped owner
+/// before it reads anything else: a caller whose key belongs to another
+/// identity is answered as if the session did not exist, so a run is never
+/// handed off by a key of a different owner. The placement's owner key is then
+/// read from the source session's own record, never from the request.
+#[tokio::test]
+async fn a_handoff_by_a_key_of_another_identity_is_refused_as_absent() {
+    let seed = seeded(true);
+    let (state, root) = (Arc::clone(&seed.state), ROOT);
+    let key = operator(&state);
+    let request = json!({
+        "chain_root_id": root,
+        "manifest_ref": format!("cas:{}", "a".repeat(64)),
+        "remote": "target-remote",
+        "target_credential_profile_id": "profile-target",
+        "preflight_id": "preflight-1",
+    });
+    let result = ryeos_api::test_support::call_endpoint(
+        "worker-executions.handoff",
+        request,
+        context_holding(
+            &key,
+            Some(other_identity()),
+            "ryeos.execute.service.worker-executions/handoff",
+        ),
+        Arc::clone(&state),
+    )
+    .await;
+    let shown = format!("{result:?}");
+    assert!(
+        is_not_found(result),
+        "another identity's hand-off is refused as absent: {shown}"
+    );
 }

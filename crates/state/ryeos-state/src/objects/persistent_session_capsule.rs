@@ -51,7 +51,7 @@ pub const PERSISTENT_SESSION_CAPSULE_KIND: &str = "persistent_session_capsule";
 // session start; the value is never retained.
 // v27 freezes the worker kind's signed `max_lifetime_seconds_ceiling` in the
 // lifecycle contract; a v26 capsule has no ceiling and is not reinterpreted.
-pub const PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION: u32 = 27;
+pub const PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION: u32 = 28;
 pub const MAX_PERSISTENT_SESSION_CAPSULE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_EXECUTABLE_SEARCH_PATH_ENTRIES: usize = 32;
 pub const MAX_SESSION_PROCESS_ENVIRONMENT_ENTRIES: usize = 32;
@@ -468,6 +468,12 @@ pub enum SessionProcessEnvironmentValue {
         realization_id: String,
         relative_path: String,
         path_kind: SessionProcessEnvironmentPathKind,
+        /// The sha256 (`sha256:<64 hex>`) of the member file this path names,
+        /// taken by the daemon from the realization's verified manifest when
+        /// the launch is admitted. A file path carries it; a directory path
+        /// carries none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member_sha256: Option<String>,
     },
     RuntimeViewDirectory {
         relative_path: String,
@@ -618,8 +624,25 @@ pub fn validate_session_process_environment(
             SessionProcessEnvironmentValue::RealizationPath {
                 realization_id,
                 relative_path,
-                ..
+                path_kind,
+                member_sha256,
             } => {
+                match (path_kind, member_sha256) {
+                    (SessionProcessEnvironmentPathKind::File, Some(digest)) => {
+                        lillux::Sha256Digest::parse(digest).map_err(|error| {
+                            anyhow::anyhow!(
+                                "session process environment member digest is not a sha256: {error}"
+                            )
+                        })?;
+                    }
+                    (SessionProcessEnvironmentPathKind::File, None) => anyhow::bail!(
+                        "session process environment file path carries no member digest"
+                    ),
+                    (SessionProcessEnvironmentPathKind::Directory, None) => {}
+                    (SessionProcessEnvironmentPathKind::Directory, Some(_)) => anyhow::bail!(
+                        "session process environment directory path carries a member digest"
+                    ),
+                }
                 if realization_id.is_empty()
                     || realization_id.len() > 64
                     || !realization_id.bytes().all(|byte| {
@@ -641,6 +664,28 @@ pub fn validate_session_process_environment(
                         "session process environment delivered secret name is protected or invalid"
                     )
                 })?;
+            }
+        }
+    }
+    // A file path's digest is handed beside it as `<NAME>_SHA256`; no other
+    // entry, and no delivered secret, may take that name.
+    for (name, value) in environment {
+        if matches!(
+            value,
+            SessionProcessEnvironmentValue::RealizationPath {
+                path_kind: SessionProcessEnvironmentPathKind::File,
+                ..
+            }
+        ) {
+            let digest_name = format!("{name}_SHA256");
+            let taken = environment.contains_key(&digest_name)
+                || environment.values().any(|other| {
+                    matches!(other, SessionProcessEnvironmentValue::DeliveredSecret { name } if *name == digest_name)
+                });
+            if taken {
+                anyhow::bail!(
+                    "session process environment names `{digest_name}`, which carries the member digest of `{name}`"
+                );
             }
         }
     }
@@ -970,7 +1015,18 @@ pub struct AdmittedPersistentSessionCapsule {
     pub process_environment: BTreeMap<String, SessionProcessEnvironmentValue>,
     pub runtime_ref: String,
     pub executor_ref: String,
+    /// The workload profile the launched worker item declared, sealed at
+    /// admission so a handoff reads the item the session was launched with
+    /// and never a later installed one. Present for every worker item (the
+    /// worker kind requires the key); null only when the launched item is not
+    /// a worker.
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub workload_profile_id: Option<String>,
 }
+
+/// The kind name of the item a worker session is launched from.
+const WORKER_ITEM_KIND: &str = "worker";
+const MAX_WORKLOAD_PROFILE_ID_BYTES: usize = 256;
 
 fn restore_persistent_product_selections(
     exact_program: &Value,
@@ -1053,6 +1109,21 @@ impl AdmittedPersistentSessionCapsule {
             anyhow::bail!("persistent-session retained program exceeds its byte bound");
         }
         self.authority().validate()?;
+        let launched_a_worker = self
+            .exact_program
+            .pointer("/resolution_output/item_kind")
+            .and_then(Value::as_str)
+            == Some(WORKER_ITEM_KIND);
+        match &self.workload_profile_id {
+            Some(id) => anyhow::ensure!(
+                !id.is_empty() && id.len() <= MAX_WORKLOAD_PROFILE_ID_BYTES,
+                "persistent_session_workload_profile_invalid: the sealed workload profile id is empty or unbounded"
+            ),
+            None => anyhow::ensure!(
+                !launched_a_worker,
+                "persistent_session_workload_profile_missing: a worker session's capsule carries no workload profile id"
+            ),
+        }
         if let Some(proof) = &self.retained_external_runtime_qualification {
             if self.external_candidate.is_none() {
                 anyhow::bail!("external runtime proof has no external candidate");
@@ -1207,6 +1278,7 @@ impl AdmittedPersistentSessionCapsule {
                 realization_id,
                 relative_path,
                 path_kind,
+                ..
             } = value
             else {
                 continue;
@@ -2200,6 +2272,75 @@ mod tests {
     }
 
     #[test]
+    fn a_file_path_needs_its_member_digest_and_a_directory_path_carries_none() {
+        let path = |kind, member_sha256| {
+            BTreeMap::from([(
+                "CLAUDE_CODE_EXECUTABLE".to_owned(),
+                SessionProcessEnvironmentValue::RealizationPath {
+                    realization_id: "claude-code".to_owned(),
+                    relative_path: ".".to_owned(),
+                    path_kind: kind,
+                    member_sha256,
+                },
+            )])
+        };
+        let digest = Some(lillux::Sha256Digest::of(b"claude").to_string());
+        validate_session_process_environment(&path(
+            SessionProcessEnvironmentPathKind::File,
+            digest.clone(),
+        ))
+        .unwrap();
+        assert!(
+            validate_session_process_environment(&path(
+                SessionProcessEnvironmentPathKind::File,
+                None
+            ))
+            .is_err()
+        );
+        assert!(
+            validate_session_process_environment(&path(
+                SessionProcessEnvironmentPathKind::File,
+                Some("not-a-digest".to_owned())
+            ))
+            .is_err()
+        );
+        assert!(
+            validate_session_process_environment(&path(
+                SessionProcessEnvironmentPathKind::Directory,
+                digest
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn no_entry_may_take_the_name_that_carries_a_files_member_digest() {
+        let file = SessionProcessEnvironmentValue::RealizationPath {
+            realization_id: "claude-code".to_owned(),
+            relative_path: ".".to_owned(),
+            path_kind: SessionProcessEnvironmentPathKind::File,
+            member_sha256: Some(lillux::Sha256Digest::of(b"claude").to_string()),
+        };
+        let literal = SessionProcessEnvironmentValue::Literal {
+            value: "x".to_owned(),
+        };
+        let mut environment = BTreeMap::from([("CLAUDE_CODE_EXECUTABLE".to_owned(), file.clone())]);
+        validate_session_process_environment(&environment).unwrap();
+        environment.insert("CLAUDE_CODE_EXECUTABLE_SHA256".to_owned(), literal);
+        assert!(validate_session_process_environment(&environment).is_err());
+        let secret = BTreeMap::from([
+            ("CLAUDE_CODE_EXECUTABLE".to_owned(), file),
+            (
+                "OTHER".to_owned(),
+                SessionProcessEnvironmentValue::DeliveredSecret {
+                    name: "CLAUDE_CODE_EXECUTABLE_SHA256".to_owned(),
+                },
+            ),
+        ]);
+        assert!(validate_session_process_environment(&secret).is_err());
+    }
+
+    #[test]
     fn session_process_environment_accepts_only_typed_unprotected_bindings() {
         let valid = BTreeMap::from([
             (
@@ -2214,6 +2355,7 @@ mod tests {
                     realization_id: "rust-toolchain".to_owned(),
                     relative_path: "rustup".to_owned(),
                     path_kind: SessionProcessEnvironmentPathKind::Directory,
+                    member_sha256: None,
                 },
             ),
             (

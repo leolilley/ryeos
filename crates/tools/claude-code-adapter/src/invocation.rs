@@ -53,6 +53,9 @@ pub struct Config {
     /// Claude Code's executable. Not the workload executable: that is the
     /// adapter itself.
     pub executable: PathBuf,
+    /// The sha256 the node recorded for that executable when the launch was
+    /// admitted, delivered beside the path. Without it the turn is refused.
+    pub executable_sha256: Option<String>,
     /// Claude Code's configuration directory (the profile's workload home).
     pub home: PathBuf,
     /// The signed MCP server list, written to the adapter's own MCP config.
@@ -132,8 +135,11 @@ impl Config {
             }
         }
         let bare = present("ANTHROPIC_BASE_URL");
+        let executable_sha256 =
+            get("CLAUDE_CODE_EXECUTABLE_SHA256").filter(|value| !value.is_empty());
         Ok(Self {
             executable,
+            executable_sha256,
             home,
             mcp_config,
             bare,
@@ -321,6 +327,7 @@ mod tests {
         }
         Config {
             executable: "/opt/claude-code/bin/claude".into(),
+            executable_sha256: None,
             home: "/home/w/.claude".into(),
             mcp_config: json!({"mcpServers": {}}),
             bare: base_url.is_some(),

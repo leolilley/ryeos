@@ -66,7 +66,10 @@ fn create_thread(state: &AppState, thread_id: &str, requested_by: &str) {
                 .trust_store
                 .owner_for(requested_by)
                 .ok()
-                .map(|owner| owner.principal),
+                .map(|owner| owner.principal)
+                // A retired key resolves to no owner; the fixture names another
+                // identity for its run, which the reader below is not.
+                .or_else(|| Some(ryeos_app::state_store::fixture_owner())),
         })
         .expect("create fixture thread");
     state

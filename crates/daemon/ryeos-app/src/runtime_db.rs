@@ -45,6 +45,7 @@ pub use original_close::{
     quote_runtime_host_context, quote_runtime_membership, quote_runtime_outside_frame,
     quote_runtime_packet_sources, quote_unused_runtime_bound_parts,
 };
+pub mod isolation_program_record;
 pub mod process_resource_custody;
 pub mod process_resource_launch;
 pub mod process_resource_settlement;
@@ -1082,6 +1083,7 @@ pub struct RuntimeThreadHistoryDiscardReport {
     pub launch_windows: usize,
     pub seat_leases: usize,
     pub launch_planning: usize,
+    pub isolation_program_records: usize,
 }
 
 impl RuntimeThreadHistoryDiscardReport {
@@ -1105,6 +1107,7 @@ impl RuntimeThreadHistoryDiscardReport {
             self.launch_windows,
             self.seat_leases,
             self.launch_planning,
+            self.isolation_program_records,
         ]
         .into_iter()
         .try_fold(0usize, usize::checked_add)
@@ -2180,7 +2183,7 @@ const SCOPE_LIFETIME_FENCE_SQL: &str = r#"CREATE TABLE execution_lifetime_fence 
 
 pub(crate) fn runtime_schema_sql() -> String {
     format!(
-        "{SCOPE_LIFETIME_FENCE_SQL};\nINSERT INTO execution_lifetime_fence VALUES(1,1,NULL);\n{SCHEMA_SQL}\n{};\nINSERT INTO external_execution_guard VALUES(1,1,0);\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{SCOPE_LIFETIME_FENCE_SQL};\nINSERT INTO execution_lifetime_fence VALUES(1,1,NULL);\n{SCHEMA_SQL}\n{};\nINSERT INTO external_execution_guard VALUES(1,1,0);\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         external_execution::GUARD_SQL,
         ryeos_state::external_execution::journal::CHANNEL_SQL,
         external_execution::JOURNAL_SQL,
@@ -2199,6 +2202,7 @@ pub(crate) fn runtime_schema_sql() -> String {
         restored_verifier_attempt::JOURNAL_SQL,
         runtime_snapshot_qualification_termination::JOURNAL_SQL,
         external_execution::RELAY_BOOTSTRAP_SQL,
+        isolation_program_record::JOURNAL_SQL,
     )
 }
 
@@ -2859,6 +2863,48 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
     sqlite_schema::SchemaSpec {
         application_id: RUNTIME_APP_ID,
         tables: &[
+            sqlite_schema::TableSpec {
+                name: "isolation_program_record",
+                class: sqlite_schema::StoreClass::Work,
+                columns: &[
+                    sqlite_schema::ColumnSpec {
+                        name: "record_id",
+                        col_type: "INTEGER",
+                        pk: true,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "path",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "digest",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "recorded_at_ms",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "superseded_at_ms",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "replaced_by_digest",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                ],
+            },
             sqlite_schema::TableSpec {
                 name: "scoped_child_attempt",
                 class: sqlite_schema::StoreClass::Work,
@@ -7068,6 +7114,12 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                 unique: false,
             },
             sqlite_schema::IndexSpec {
+                name: "idx_isolation_program_record_open",
+                table: "isolation_program_record",
+                columns: &["path"],
+                unique: true,
+            },
+            sqlite_schema::IndexSpec {
                 name: "idx_credential_profile_reservation_operation",
                 table: "credential_profile_reservation",
                 columns: &["operation_id"],
@@ -7675,6 +7727,7 @@ fn validate_current_runtime_store_with(
     restored_verifier_attempt::validate_current(&tx)?;
     runtime_snapshot_qualification_termination::validate_current(&tx)?;
     scoped_child_attempt::validate_current(&tx)?;
+    isolation_program_record::validate_current(&tx)?;
     decide_unreadable_lifetime_fence(&tx, fence)?;
     let rows = {
         let mut statement = tx.prepare(
@@ -17429,6 +17482,7 @@ impl RuntimeDb {
                     launch_windows: count(connection, "launch_window")?,
                     seat_leases: count(connection, "seat_lease")?,
                     launch_planning: count(connection, "launch_planning")?,
+                    isolation_program_records: count(connection, "isolation_program_record")?,
                 });
             }
 
@@ -17449,6 +17503,8 @@ impl RuntimeDb {
                 launch_windows: conn.execute("DELETE FROM launch_window", [])?,
                 seat_leases: conn.execute("DELETE FROM seat_lease", [])?,
                 launch_planning: conn.execute("DELETE FROM launch_planning", [])?,
+                isolation_program_records: conn
+                    .execute("DELETE FROM isolation_program_record", [])?,
                 hook_dispatch_ledger: conn.execute("DELETE FROM hook_dispatch_ledger", [])?,
                 runtime_action_intents: conn.execute("DELETE FROM runtime_action_intent", [])?,
                 recovery_waits: conn.execute("DELETE FROM thread_recovery_wait", [])?,
@@ -36523,6 +36579,7 @@ mod tests {
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
                 effective_blob_file_bytes: 32 * 1024 * 1024,
+                effective_manifest_bytes: 1024 * 1024,
             }],
             products: Vec::new(),
             partition_identity: String::new(),

@@ -5,6 +5,7 @@
 //! below; `classify-merge-gate.py --check-e2e-coverage` refuses one that is not.
 
 mod acting_principal_e2e;
+mod admission_claim_e2e;
 mod controller_grant_inventory_e2e;
 mod credential_backup_cli_e2e;
 mod endorsement_e2e;
@@ -30,12 +31,15 @@ mod remote_offline_operation_delivery_e2e;
 #[path = "../common/remote_pair.rs"]
 mod remote_pair;
 mod remote_principal_operator_key_e2e;
+mod remote_worker_child_result_e2e;
 mod remote_worker_run_refusals_e2e;
+mod remote_worker_stub;
 mod retired_publisher_e2e;
 mod revoked_bundle_signer_e2e;
 mod root_admission_e2e;
 mod route_principal_authority_e2e;
 mod self_enrolment_e2e;
+mod self_enrolment_node_e2e;
 mod threads_list_read_e2e;
 mod trust_registry_e2e;
 mod two_identities_e2e;

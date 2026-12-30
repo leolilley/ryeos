@@ -20,7 +20,7 @@ use lillux::process_control::{
 use ryeos_engine::isolation::add_pid_namespace_containment;
 use serde::{Deserialize, Serialize};
 
-pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v12";
+pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v14";
 /// Provider-delivered environment values available for authorized delivery.
 pub const SECRETS_PROVIDER_ENV: &str = "secrets:provider_env";
 /// Provider id of the environment the hosting provider delivers to the node
@@ -210,6 +210,49 @@ pub struct RetiredPublicationFacts {
     pub reason: String,
 }
 
+/// The node's limits on keyless routes, as its loaded policy states them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeylessLimitFacts {
+    /// Requests on keyless routes the node works on at once, across them.
+    pub keyless_in_flight_max: u32,
+    /// The most requests one source address may make in a burst.
+    pub per_address_capacity: u32,
+    /// Milliseconds to add one request back to an address's allowance.
+    pub per_address_refill_millis: u64,
+    /// How many source addresses are remembered at once.
+    pub per_address_tracked_max: u32,
+    /// The ids of the keyless routes the node serves.
+    pub keyless_routes: Vec<String>,
+}
+
+/// The bundle set a node last applied, named by its selection hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActiveBundleSet {
+    pub selection_hash: String,
+}
+
+fn required_nullable_set<'de, D>(deserializer: D) -> Result<Option<ActiveBundleSet>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<ActiveBundleSet>::deserialize(deserializer)
+}
+
+/// The set the node at `app_root` last applied, read from its active-selection
+/// record: `None` when none was applied, an error when the record cannot be
+/// read. The capability report and `ryeos node doctor` both read it here.
+pub fn read_active_bundle_set(app_root: &Path) -> Result<Option<ActiveBundleSet>> {
+    Ok(
+        ryeos_app::bundle_set_transaction::read_active_selection(app_root)?.map(|selection| {
+            ActiveBundleSet {
+                selection_hash: selection.selection_hash,
+            }
+        }),
+    )
+}
+
 /// What the node publishes to strangers and the limits it publishes under.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -225,7 +268,12 @@ pub struct PublicationsReport {
     /// Set when the publication store could not be read.
     pub store_error: Option<String>,
     pub cap_note: String,
+    /// Whether keyless routes are limited per source address.
     pub per_address_limits: bool,
+    /// The limits and the keyless routes they apply to, read from the node's
+    /// loaded `public_routes` policy; `None` when the report was not given
+    /// that policy.
+    pub address_limits: Option<KeylessLimitFacts>,
     pub copies_note: String,
     pub retirement_note: String,
     pub node_key_rotation_note: String,
@@ -281,11 +329,35 @@ impl PublicationsReport {
             store_error: None,
             cap_note: "there are no per-address limits yet: a stranger can exhaust both the daily byte cap (every read is then refused until the window rolls) and the in-flight request slots (a request beyond them is answered publication_busy); the caps protect the node's bill, not its availability".to_owned(),
             per_address_limits: false,
+            address_limits: None,
             copies_note: ryeos_engine::trust::PUBLICATION_STATEMENT.to_owned(),
             retirement_note: ryeos_engine::trust::PUBLICATION_RETIREMENT_NOTE.to_owned(),
             node_key_rotation_note: ryeos_engine::trust::PUBLICATION_KEY_ROTATION_NOTE.to_owned(),
             operator_key_rotation_note: "a publication is served only while the operator key that signed it is active; after an operator key rotation, sign publications again".to_owned(),
         }
+    }
+
+    /// This report with the per-address limits of `policy`: the facts, and a
+    /// cap note that says what they protect and what they do not.
+    pub fn with_address_limits(
+        mut self,
+        policy: &ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
+    ) -> Self {
+        self.per_address_limits = true;
+        self.address_limits = Some(KeylessLimitFacts {
+            keyless_in_flight_max: policy.keyless_in_flight_max,
+            per_address_capacity: policy.per_address_capacity,
+            per_address_refill_millis: policy.per_address_refill_millis,
+            per_address_tracked_max: policy.per_address_tracked_max,
+            keyless_routes: policy.routes.keys().cloned().collect(),
+        });
+        self.cap_note = format!(
+            "each keyless route is limited per source address to a burst of {} requests with one added back every {} ms, and to {} requests in flight across the node; a stranger can still exhaust the daily byte cap (every read is then refused until the window rolls) from many addresses, and the caps protect the node's bill, not its availability",
+            policy.per_address_capacity,
+            policy.per_address_refill_millis,
+            policy.keyless_in_flight_max,
+        );
+        self
     }
 
     /// No publications, under `daily_byte_cap`.
@@ -372,6 +444,7 @@ pub fn refresh_publications(
     signing_key: &lillux::crypto::Ed25519SigningKey,
     daily_byte_cap: u64,
     retired_report_days: u32,
+    public_routes: &ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
 ) -> Result<bool> {
     let Some(signed) = SignedNodeCapabilityReport::read_verified(app_root)? else {
         return Ok(false);
@@ -382,7 +455,8 @@ pub fn refresh_publications(
         daily_byte_cap,
         retired_report_days,
         lillux::time::unix_secs_now(),
-    );
+    )
+    .with_address_limits(public_routes);
     let mut report = signed.report;
     report.publications = publications;
     report.sign(signing_key)?.write(app_root)?;
@@ -424,6 +498,11 @@ pub struct NodeCapabilityReport {
     pub established_residency: Option<ResidencyProof>,
     /// What the node publishes to strangers, and under what limits.
     pub publications: PublicationsReport,
+    /// The bundle set the node last applied, or an explicit `null` when none
+    /// was applied. Always present, so a `null` is never a report from a
+    /// build that does not know the field.
+    #[serde(deserialize_with = "required_nullable_set")]
+    pub active_bundle_set: Option<ActiveBundleSet>,
     /// What the node withholds from a caller that is not its operator.
     pub secret_floor: SecretFloorReport,
 }
@@ -580,6 +659,8 @@ impl NodeCapabilityReport {
             floor,
             established_residency: None,
             publications: inputs.publications,
+            active_bundle_set: read_active_bundle_set(inputs.app_root)
+                .context("read the active bundle set for the node capability report")?,
             secret_floor: SecretFloorReport::current(),
         })
     }
@@ -1432,7 +1513,7 @@ mod tests {
                 .retirement_note
                 .contains("the identity that retired the publication")
         );
-        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v12"));
+        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v14"));
     }
 
     #[test]
@@ -1649,6 +1730,7 @@ mod tests {
             capacity: BTreeMap::new(),
             established_residency: None,
             publications: PublicationsReport::empty(1 << 30),
+            active_bundle_set: None,
             secret_floor: SecretFloorReport::current(),
         }
     }
@@ -2566,6 +2648,35 @@ mod tests {
     }
 
     #[test]
+    fn the_active_bundle_set_is_always_present_and_null_when_none_applied() {
+        let mut base = report(HostCapabilities::default(), Vec::new());
+        assert_eq!(base.active_bundle_set, None);
+        let value = serde_json::to_value(&base).unwrap();
+        assert!(value["active_bundle_set"].is_null(), "present as null");
+        let back: NodeCapabilityReport = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(back.active_bundle_set, None);
+        // A report with the field absent is not read as "none applied".
+        let mut absent = value;
+        absent.as_object_mut().unwrap().remove("active_bundle_set");
+        assert!(serde_json::from_value::<NodeCapabilityReport>(absent).is_err());
+        base.active_bundle_set = Some(ActiveBundleSet {
+            selection_hash: "b".repeat(64),
+        });
+        let value = serde_json::to_value(&base).unwrap();
+        assert_eq!(value["active_bundle_set"]["selection_hash"], "b".repeat(64));
+    }
+
+    #[test]
+    fn the_set_is_read_from_the_active_selection_record() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_active_bundle_set(dir.path()).unwrap(), None);
+        let path = ryeos_app::bundle_set_transaction::active_selection_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(read_active_bundle_set(dir.path()).is_err());
+    }
+
+    #[test]
     fn a_report_in_an_older_format_is_refused_as_stale() {
         let current = serde_json::json!({
             "report": {"schema": CAPABILITY_REPORT_SCHEMA, "host": {"version": lillux::process_control::HOST_FACTS_VERSION}}
@@ -2578,6 +2689,14 @@ mod tests {
             stale_format(&older_schema)
                 .unwrap()
                 .contains("capability-report/v6")
+        );
+        let v12 = serde_json::json!({
+            "report": {"schema": "ryeos.node.capability-report/v12", "host": {"version": lillux::process_control::HOST_FACTS_VERSION}}
+        });
+        assert!(
+            stale_format(&v12)
+                .unwrap()
+                .contains("capability-report/v12")
         );
         let older_host = serde_json::json!({
             "report": {"schema": CAPABILITY_REPORT_SCHEMA, "host": {"version": 5}}

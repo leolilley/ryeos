@@ -2615,7 +2615,7 @@ fn dispatch_subject_components_from_capsule(
             &capsule.launch_authority().product_build_replay_digest()?,
         )?
     } else {
-        capsule.launch_authority_digest()?
+        capsule.launch_authority().replay_digest()?
     };
     Ok((
         subject_ref,
@@ -5915,6 +5915,7 @@ fn admitted_root_launch_metadata(
     finalized: FinalizedDirectAdmission,
     prepared_plan: &mut thread_lifecycle::PreparedItemPlan,
     protocol: &ryeos_engine::protocols::VerifiedProtocol,
+    preflighted: Option<&ryeos_app::external_placement::PreflightedExternalEndpoint>,
 ) -> Result<(
     ryeos_app::launch_metadata::RuntimeLaunchMetadata,
     DirectExternalRealizations,
@@ -6032,7 +6033,7 @@ fn admitted_root_launch_metadata(
         direct_executable_identity,
     )?;
     let cas = state.state_store.pinned_state_authority()?.cas_store()?;
-    prepared_plan.preflight_external_execution(state, protocol, &resume.project_authority)?;
+    prepared_plan.confirm_external_preflight_guarded(state, preflighted)?;
     let execution_closure = prepared_plan.admit_execution_closure(
         &cas,
         isolation,
@@ -6767,6 +6768,8 @@ pub async fn run_and_wait(
     let protocol =
         resolved_terminator_protocol(&engine, &params.resolved, wait_launch_isolation.as_ref())?;
     let stdout_shape = protocol.descriptor.stdout.shape;
+    let wait_preflighted =
+        prepared_plan.preflight_external_execution(&state, protocol, &wait_project_authority)?;
     let wait_cas_guard = state
         .state_store
         .pinned_state_authority()?
@@ -6780,6 +6783,7 @@ pub async fn run_and_wait(
         finalized_direct,
         &mut prepared_plan,
         protocol,
+        wait_preflighted.as_ref(),
     )?;
     let wait_requires_process_scope = with_host_access_containment(
         admitted_root_requires_process_scope(&wait_launch_metadata, state.isolation.is_enforced())?,
@@ -8048,6 +8052,8 @@ pub async fn run_detached(
     }
     let protocol =
         resolved_terminator_protocol(&engine, &params.resolved, bg_launch_isolation.as_ref())?;
+    let bg_preflighted =
+        prepared_plan.preflight_external_execution(&state, protocol, &bg_project_authority)?;
     let bg_cas_guard = state
         .state_store
         .pinned_state_authority()?
@@ -8061,6 +8067,7 @@ pub async fn run_detached(
         finalized_direct,
         &mut prepared_plan,
         protocol,
+        bg_preflighted.as_ref(),
     )?;
     let (created, inherited_stop) = birth_direct_root(
         &state,
@@ -12296,6 +12303,7 @@ mod tests {
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
                 effective_blob_file_bytes: 32 * 1024 * 1024,
+                effective_manifest_bytes: 1024 * 1024,
             }],
             products: Vec::new(),
             partition_identity: String::new(),
@@ -13542,8 +13550,11 @@ mod member_recovery_tests {
         )
         .unwrap();
         record.requested_by = Some(format!("fp:{fingerprint}"));
-        assert!(record.owner.is_none());
-        state.state_store.create_thread_for_test(&record).unwrap();
+        // A chain born before stamping: its root names no owner.
+        record.owner = None;
+        ryeos_app::state_store::with_legacy_unstamped_roots(|| {
+            state.state_store.create_thread_for_test(&record).unwrap()
+        });
         let error = super::super::launch::admit_launch_gate(
             &state,
             &ryeos_app::launch_authority::LaunchInputs::for_launch(

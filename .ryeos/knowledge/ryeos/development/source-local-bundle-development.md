@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-23T20:00:59Z:db1263e686b2eb4ed9b615253dc24b7a2229df846ee2ecf100f22b0fc71f955a:ed25519.fxQRpEx3iLcX2vz36YzI2TGqCsD5Zmj478zBEjb70/32XQWHZBoZuF3Q0msFSv9ROxsR6BQ7RXe/LenZ4IZNBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T20:15:03Z:85fbc20b925519bfb2019b0580acbc7c40b850eb1dd826a22be0b8a52aa84bcf:ed25519.62IawAIRt8ZvpOlb6iGVgIRWTHHyY2erfLGm7a6QDc6zXyBBFU2JX0T2WNxlLvD3Xp4ZLTSk9ieQc4xyDh5SDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -265,7 +265,7 @@ corrected bundle-set mapping and installer preflight the publisher executable
 before administrator authorization or node shutdown. Focused tests check that
 release-authority refuses a missing candidate while ordinary sets do not
 require it. A bounded architecture review confirms that the executable is
-excluded from `native_substrate_digest`: node substrate identity covers
+excluded from the node substrate digest: node substrate identity covers
 `ryeosd` and the CLI, while publication policy separately pins publisher
 bytes. Fresh operator evidence confirms the installed CLI, daemon, and
 publisher paths are byte-identical to their retained release candidates; the
@@ -1500,7 +1500,7 @@ from git, is therefore its own Cargo workspace with its own lock
 (`crates/clients/rune`), outside what the release chain vendors.
 
 Current release-authority acquisition (2026-12-07) used this entry and the
-crates.io-only root lock (sha256 `7f20207939a39cc1321f471ed9316b10fb95417740d5df96ba158126b473f5a9`,
+crates.io-only root lock (sha256 `f899d4884514eaa3ac31fd3073aa5b44b7690c096bcb7fdf1cf751bc31e4a522`,
 437 locked registry entries). A node import under a declared `release-imports`
 root measured 1,199 entries, 75,087,660 bytes and manifest
 `6e1612da6f9dad50f6926fb3127086709f466370bcf723495380cd3fba88ed97`

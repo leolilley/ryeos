@@ -275,6 +275,7 @@ session:
     let execution_plan = serde_json::to_value(&plan).unwrap();
     let exact_program = serde_json::to_value(&exact).unwrap();
     let mut capsule = AdmittedPersistentSessionCapsule {
+        workload_profile_id: None,
         external_candidate: None,
         schema: PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION,
         kind: PERSISTENT_SESSION_CAPSULE_KIND.into(),

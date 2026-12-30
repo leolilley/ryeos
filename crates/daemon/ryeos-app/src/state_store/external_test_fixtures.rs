@@ -843,4 +843,137 @@ fn fixture_owner(key: &str) -> Option<ryeos_state::principal_id::PrincipalId> {
         .owner_for(key)
         .ok()
         .map(|owner| owner.principal)
+        .or_else(|| Some(crate::state_store::fixture_owner()))
+}
+
+/// The external fixture's launch metadata with its execution realization
+/// stored, so thread birth verifies it as it would a real admission.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn realized_external_fixture_launch_metadata(
+    state: &crate::state::AppState,
+    project_root: &std::path::Path,
+    base_snapshot_hash: &str,
+    prepared_runtime_launch: serde_json::Value,
+) -> Result<crate::launch_metadata::RuntimeLaunchMetadata> {
+    use anyhow::Context as _;
+    let project_authority = ryeos_state::objects::ExecutionProjectAuthority::pinned(
+        "project:external-placement-test".to_owned(),
+        Some(project_root.to_path_buf()),
+        base_snapshot_hash.to_owned(),
+        ryeos_state::objects::PinnedProjectRealization::Cow {
+            terminal_publication: ryeos_state::objects::PinnedTerminalPublication::RetainResult,
+        },
+        ryeos_state::objects::EnvironmentAuthority::None,
+        Vec::new(),
+    )?
+    .with_child_policy(ryeos_state::objects::ChildProjectAuthorityPolicy::Inherit)?;
+    let mut launch_metadata = external_fixture_launch_metadata(
+        project_authority,
+        prepared_runtime_launch,
+        serde_json::json!({}),
+    );
+    let provisional = launch_metadata
+        .admitted_launch_capsule()?
+        .context("composed external fixture has no provisional launch capsule")?;
+    let authority = provisional.launch_authority();
+    let execution_identity = crate::execution_identity_probe::boot_node_execution_identity(
+        &state.state_store,
+        &state.identity,
+        &crate::build_info::get(),
+    )?;
+    let effective_definition_digest = provisional
+        .exact_program
+        .get("effective_definition_digest")
+        .and_then(serde_json::Value::as_str)
+        .context("composed external fixture exact program has no definition digest")?
+        .to_owned();
+    let ryeos_state::objects::AdmittedLaunchArtifactIdentity::ManagedRuntime {
+        runtime_ref,
+        runtime_content_hash,
+        ..
+    } = &provisional.artifact_identity
+    else {
+        anyhow::bail!("composed external fixture requires a managed runtime launch identity");
+    };
+    let realization = ryeos_state::objects::AdmittedExecutionRealization {
+        schema: ryeos_state::objects::EXECUTION_REALIZATION_SCHEMA_VERSION,
+        kind: ryeos_state::objects::ADMITTED_EXECUTION_REALIZATION_KIND.to_owned(),
+        substrate_identity_hash: execution_identity.identity_hash.clone(),
+        substrate_attestation_hash: execution_identity.attestation_hash.clone(),
+        launch_authority_digest: authority.digest()?,
+        effective_definition_digest,
+        artifact_identity_digest: authority.artifact_identity_digest()?,
+        execution_closure_digest: authority.execution_closure_digest()?,
+        contract_ref: runtime_ref.clone(),
+        contract_digest: runtime_content_hash.clone(),
+        components: Vec::new(),
+        properties: BTreeMap::new(),
+    };
+    let state_authority = state.state_store.pinned_state_authority()?;
+    let guard = state_authority.acquire_shared_guard()?;
+    let realization_hash = state_authority
+        .cas_store()?
+        .store_object(&realization.to_value()?)?;
+    state_authority.ensure_guard(&guard)?;
+    drop(guard);
+    drop(state_authority);
+    launch_metadata.execution_realization_hash = Some(realization_hash);
+    Ok(launch_metadata)
+}
+
+impl StateStore {
+    /// As `install_dedicated_session_with_settled_approvals`, over a placement
+    /// thread admitted through launch metadata whose prepared launch seals
+    /// `thread_acts` as a worker item's launch does, and with no approvals:
+    /// the thread's sealed acts are what a route reads for it. The session is
+    /// running a turn; approvals are added by the caller. Only a Store whose
+    /// node is not running may be seeded.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_dedicated_session_sealing_acts(
+        &self,
+        state: &crate::state::AppState,
+        placement_thread_id: &str,
+        workspace_id: &str,
+        worker_instance_id: &str,
+        owner_principal: &str,
+        project_root: &std::path::Path,
+        thread_acts: serde_json::Value,
+    ) -> Result<()> {
+        let (reservation, _binding) = dedicated_session_test_reservation(
+            placement_thread_id,
+            workspace_id,
+            worker_instance_id,
+        );
+        let metadata = realized_external_fixture_launch_metadata(
+            state,
+            project_root,
+            &reservation.base_snapshot_hash,
+            serde_json::json!({
+                "binding_records": {},
+                "required_secrets": [],
+                "runtime_data": {"worker_execution": {"thread_acts": thread_acts}},
+            }),
+        )?;
+        self.install_external_placement_test_fixture_with_workspace_inner(
+            &reservation,
+            None,
+            project_root,
+            owner_principal,
+            true,
+            false,
+            Some(&metadata),
+            |_| external_placement_test_workspace_binding(&reservation),
+            &format!("external-placement-test-{placement_thread_id}"),
+        )?;
+        self.with_runtime_sql_for_test(|connection| {
+            connection.execute(
+                "UPDATE dedicated_session
+                    SET state='turn_running', current_turn_id='turn-seeded'
+                  WHERE placement_thread_id=?1",
+                [placement_thread_id],
+            )?;
+            Ok(())
+        })?;
+        Ok(())
+    }
 }

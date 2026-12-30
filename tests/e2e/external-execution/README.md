@@ -458,8 +458,9 @@ qualification, a completed worker, actual worker restart, or provider acceptance
 Once the single compiler slot and disk headroom are available:
 
 ```sh
-cargo test --offline --locked -j1 -p ryeosd --test external_adapter_restart_e2e \
-  public_retained_runtime_capture_uses_real_pinned_producer \
+cargo test --offline --locked -j1 -p ryeosd \
+  --features scheduling,model-provider-setup --test external_adapter \
+  external_adapter_restart_e2e::public_retained_runtime_capture_uses_real_pinned_producer \
   -- --ignored --exact --nocapture --test-threads=1
 ```
 
@@ -2388,8 +2389,9 @@ artifacts first, then select their directory explicitly:
 CARGO_INCREMENTAL=0 cargo build -p ryeos-synthetic-external-lifecycle-adapter --bins --jobs 1
 RYEOS_TEST_SKIP_BUNDLE_REFRESH=1 \
 RYEOS_TEST_SYNTHETIC_BIN_DIR="$PWD/target/debug" \
-CARGO_INCREMENTAL=0 cargo test -p ryeosd --test external_adapter_restart_e2e \
-  --jobs 1 -- --ignored
+CARGO_INCREMENTAL=0 cargo test -p ryeosd \
+  --features scheduling,model-provider-setup --test external_adapter \
+  external_adapter_restart_e2e:: --jobs 1 -- --ignored
 ```
 
 The refresh opt-out applies only when the staged Core, Knowledge, Directive and Graph bundles are

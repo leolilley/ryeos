@@ -214,6 +214,10 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
             config.authorized_keys_dir.display()
         )
     })?;
+    tracing::info!(
+        directory = %config.authorized_keys_dir.display(),
+        "grants are read from this directory"
+    );
 
     Ok(())
 }
@@ -626,6 +630,10 @@ fn load_node_config_two_phase_with_socket(
                     publication.daily_bytes,
                     publication.retired_report_days,
                     lillux::time::unix_secs_now(),
+                )
+                .with_address_limits(
+                    node_policy
+                        .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>()?,
                 )
             },
         },

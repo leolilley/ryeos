@@ -138,7 +138,12 @@ fn thread_record(id: &str, ownership: &Ownership) -> NewThreadRecord {
                     .ownership_of(key)
                     .ok()
             })
-            .map(|owner| owner.principal),
+            .map(|owner| owner.principal)
+            .or_else(|| {
+                ownership
+                    .stamped
+                    .then(ryeos_app::state_store::fixture_owner)
+            }),
     }
 }
 
@@ -288,9 +293,11 @@ fn seat_with_initialization(
     ownership: &Ownership,
     initialization: serde_json::Value,
 ) -> Seat {
-    store
-        .create_thread_for_test(&thread_record(id, ownership))
-        .unwrap();
+    ryeos_app::state_store::with_legacy_unstamped_roots(|| {
+        store
+            .create_thread_for_test(&thread_record(id, ownership))
+            .unwrap()
+    });
     store
         .claim_thread_launch(id, &format!("claim-{id}"), "daemon:test")
         .unwrap();

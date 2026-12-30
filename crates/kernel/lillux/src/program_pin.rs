@@ -5,6 +5,19 @@
 //! program from that same handle and a swap of the path between the check and
 //! the start changes nothing. This module only judges; it never starts a
 //! process.
+//!
+//! What pins each program a tool starts by a path it was handed:
+//!
+//! | Program | Where its digest comes from | Refused with | Started from |
+//! |---|---|---|---|
+//! | The container runtime the OCI hook runs (`--runc`) | `--runc-sha256` in the installed hook's own arguments, written at install | `program_pin_missing`, `program_pin_malformed`, `program_digest_mismatch` | the checked descriptor, by process replacement |
+//! | a worker adapter's upstream executable (variable `<NAME>`) | the realization member's digest, recorded in the sealed launch capsule at admission and delivered as `<NAME>_SHA256` | the same codes, in the turn's failed answer | the checked descriptor, through `spawn_in_own_group_held` |
+//! | Node for the browser tool (`node_path`) | `node_sha256` in the tool's config | the same codes; no `NODE` variable and no `PATH` search | the checked descriptor |
+//! | A workspace file run by `session-exec` | not yet pinned: the digest would come with the admitted launch | not yet refused | by path |
+//!
+//! A file path handed to a session by a realization carries its digest
+//! beside it as `<NAME>_SHA256`; the capsule refuses any other entry that
+//! takes that name.
 
 use std::fmt;
 
@@ -83,6 +96,97 @@ pub fn require_program_digest(
             actual: actual.to_string(),
         })
     }
+}
+
+/// Open the program at `path` without following any link, check its bytes
+/// against `expected`, and return the held descriptor to start it from. A
+/// missing pin is refused before the file is read.
+pub fn open_checked_program(
+    path: &std::path::Path,
+    expected: Option<&str>,
+) -> Result<crate::exec::InheritedDescriptorAuthority, ProgramPinRefusal> {
+    if expected.is_none() {
+        return Err(ProgramPinRefusal::PinMissing);
+    }
+    if is_inherited_descriptor_path(path) {
+        return open_checked_inherited_descriptor(path, expected);
+    }
+    let file = crate::open_pinned_regular_file_no_follow(path)
+        .map_err(|error| ProgramPinRefusal::Unreadable(format!("{error:#}")))?;
+    require_program_digest(&file, expected)?;
+    file.into_inherited_descriptor_path()
+        .map_err(|error| ProgramPinRefusal::Unreadable(format!("{error:#}")))
+}
+
+/// Whether `path` is exactly `/proc/self/fd/<n>`: the spelling of a
+/// descriptor this process inherited, which already names one open inode.
+fn is_inherited_descriptor_path(path: &std::path::Path) -> bool {
+    path.to_str()
+        .and_then(|text| text.strip_prefix("/proc/self/fd/"))
+        .is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+/// An inherited descriptor path is not a pathname to resolve without
+/// following links: `/proc/self` is a link by design. Reopening it yields the
+/// same inode the node handed over, which is hashed from its own descriptor
+/// and then held for the start.
+fn open_checked_inherited_descriptor(
+    path: &std::path::Path,
+    expected: Option<&str>,
+) -> Result<crate::exec::InheritedDescriptorAuthority, ProgramPinRefusal> {
+    use std::io::Read as _;
+    let unreadable = |error: String| ProgramPinRefusal::Unreadable(error);
+    let text = expected.ok_or(ProgramPinRefusal::PinMissing)?;
+    let pin = Sha256Digest::parse(text)
+        .map_err(|error| ProgramPinRefusal::PinMalformed(error.to_string()))?;
+    let mut file = std::fs::File::open(path).map_err(|error| {
+        unreadable(format!(
+            "open inherited descriptor {}: {error}",
+            path.display()
+        ))
+    })?;
+    let before = file
+        .metadata()
+        .map_err(|error| unreadable(error.to_string()))?;
+    if !before.is_file() {
+        return Err(ProgramPinRefusal::NotARegularFile);
+    }
+    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| unreadable(error.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        sha2::Digest::update(&mut hasher, &buffer[..read]);
+    }
+    let after = file
+        .metadata()
+        .map_err(|error| unreadable(error.to_string()))?;
+    if before.len() != after.len() {
+        return Err(unreadable(format!(
+            "inherited descriptor {} changed while it was being digested",
+            path.display()
+        )));
+    }
+    let actual = Sha256Digest::from_bare_hex(&hex_of(&sha2::Digest::finalize(hasher)))
+        .map_err(|error| unreadable(error.to_string()))?;
+    if actual != pin {
+        return Err(ProgramPinRefusal::DigestMismatch {
+            expected: text.to_owned(),
+            actual: actual.to_string(),
+        });
+    }
+    crate::secure_fs::inherited_readable_duplicate_of_open_regular_file(&file)
+        .map_err(|error| unreadable(format!("{error:#}")))
+}
+
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]

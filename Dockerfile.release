@@ -595,12 +595,21 @@ COPY --from=published /workload-out/ /
 # resolves it. The archive is produced from the same compiled pair that
 # the standard image copies, never from a second build.
 FROM standard-pair AS node-binaries-package
+# The remote-authoring controller image is built from released bytes with no
+# signing key, so the release carries its daemon, with its own record, under
+# `controller/` in this archive.
+COPY --from=controller-pair /build/target/hosted-controller/ryeosd /controller-stage/ryeosd
 ARG VERSION
 ARG SOURCE_DATE_EPOCH
 ARG VCS_REF=unknown
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-RUN test -n "$VERSION" && \
+# The archive carries the signed record of its `ryeosd` (the digest of exactly
+# this binary), written by the same key that signed the bundles, in the same
+# solve; an install only copies it.
+RUN --mount=type=secret,id=publisher-key,required=true \
+    test -n "$VERSION" && \
     test -n "$SOURCE_DATE_EPOCH" && \
+    test -s /run/secrets/publisher-key && \
     test "$(/build/target/standard/ryeosd build-info --revision)" = "$VCS_REF" && \
     /build/target/standard/ryeos --version >/dev/null && \
     bash -c 'source scripts/pkg/bundle-sets.sh && ryeos_assert_glibc_floor "$(ryeos_glibc_floor /build)" /build/bundles /build/target/standard/ryeosd /build/target/standard/ryeos' && \
@@ -609,6 +618,19 @@ RUN test -n "$VERSION" && \
     install -m 0755 /build/target/standard/ryeosd "/node-stage/$name/bin/ryeosd" && \
     install -m 0755 /build/target/standard/ryeos "/node-stage/$name/bin/ryeos" && \
     install -m 0644 /build/LICENSE "/node-stage/$name/LICENSE" && \
+    publisher_fp="$(python3 -c 'import tomllib; print(tomllib.load(open("/build/bundles/.ryeos/PUBLISHER_TRUST.toml", "rb"))["fingerprint"])')" && \
+    /build/target/standard/ryeos binaries record \
+      --prefix "/node-stage/$name" \
+      --signing-key /run/secrets/publisher-key \
+      --fingerprint "$publisher_fp" && \
+    test -s "/node-stage/$name/share/ryeos/binaries.yaml" && \
+    mkdir -p "/node-stage/$name/controller/bin" && \
+    install -m 0755 /controller-stage/ryeosd "/node-stage/$name/controller/bin/ryeosd" && \
+    /build/target/standard/ryeos binaries record \
+      --prefix "/node-stage/$name/controller" \
+      --signing-key /run/secrets/publisher-key \
+      --fingerprint "$publisher_fp" && \
+    test -s "/node-stage/$name/controller/share/ryeos/binaries.yaml" && \
     tar -C /node-stage --sort=name --mtime="@${SOURCE_DATE_EPOCH}" \
       --owner=0 --group=0 --numeric-owner -cf - "$name" \
       | gzip -n -9 > "/node-out/${name}.tar.gz" && \
@@ -629,6 +651,9 @@ RUN name="ryeos-node-${VERSION}-x86_64-unknown-linux-gnu" && \
     (cd /node-out && sha256sum --check "${name}.tar.gz.sha256") && \
     mkdir /verify && tar -C /verify -xzf "/node-out/${name}.tar.gz" && \
     test "$("/verify/$name/bin/ryeosd" build-info --revision)" = "$VCS_REF" && \
+    test -s "/verify/$name/share/ryeos/binaries.yaml" && \
+    test -s "/verify/$name/controller/share/ryeos/binaries.yaml" && \
+    test -x "/verify/$name/controller/bin/ryeosd" && \
     "/verify/$name/bin/ryeos" --version >/dev/null
 
 FROM scratch AS node-binaries-artifact
@@ -636,6 +661,53 @@ COPY --from=node-binaries-verify /node-out/ /
 
 FROM scratch AS contained-oci-hook-artifact
 COPY --from=contained-publication /contained-hook-out/ /
+
+# The signed record of each image variant's own `ryeosd`, made with the key that
+# signed the build's bundles. An image carries it where the daemon resolves it
+# from `/usr/local/bin`: `/usr/local/share/ryeos/binaries.yaml`.
+FROM standard-pair AS standard-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/standard'
+
+FROM local-inference-pair AS local-inference-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/local-inference'
+
+FROM central-host-pair AS central-host-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/central-host'
+
+FROM contained-publication AS contained-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/release'
+
+FROM scheduler-free-publication AS scheduler-free-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/scheduler-free'
+
+FROM hosted-workflow-pair AS hosted-workflow-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/hosted-workflow'
+
+FROM core-pair AS core-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/core'
+
+FROM core-scheduling-pair AS core-scheduling-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/core-scheduling'
+
+FROM core-workflow-pair AS core-workflow-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/core-workflow'
+
+FROM core-knowledge-pair AS core-knowledge-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/core-knowledge'
+
+FROM controller-pair AS controller-record
+RUN --mount=type=secret,id=publisher-key,required=true \
+    bash -c 'source scripts/pkg/composition-features.sh && ryeos_record_daemon /build/target/hosted-controller'
 
 FROM node:22-trixie-slim@sha256:e6d9a389d34ff9678438af985c9913fbd1eb6ed36e80fea56644f4b4f6dd70ba AS node-runtime
 RUN npm install --global npm@12.0.1 && npm cache clean --force
@@ -688,10 +760,12 @@ RUN install -d -m 0700 /root/.ssh && \
 
 FROM workflow-runtime AS ryeos-standard
 COPY --from=standard-pair /build/target/standard/ryeosd /usr/local/bin/ryeosd
+COPY --from=standard-record /build/target/standard/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=standard-pair /build/target/standard/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos          /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core         /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles         /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=composition-publication /build/bundles/directive /opt/ryeos/directive
@@ -726,10 +800,12 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 FROM workflow-runtime AS ryeos-local-inference
 COPY --from=local-inference-pair /build/target/local-inference/ryeosd /usr/local/bin/ryeosd
+COPY --from=local-inference-record /build/target/local-inference/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=local-inference-pair /build/target/local-inference/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos             /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core            /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles            /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=composition-publication /build/bundles/directive /opt/ryeos/directive
@@ -760,10 +836,12 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 FROM workflow-runtime AS ryeos-central-host
 COPY --from=central-host-pair /build/target/central-host/ryeosd /usr/local/bin/ryeosd
+COPY --from=central-host-record /build/target/central-host/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=central-host-pair /build/target/central-host/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos                   /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core                  /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles                  /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/central-auth          /opt/ryeos/central-auth
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
@@ -818,11 +896,13 @@ RUN groupadd --gid 10001 ryeos-controller && \
     useradd --uid 10001 --gid 10001 --home-dir /data/app --no-create-home \
       --shell /usr/sbin/nologin ryeos-controller
 COPY --from=contained-publication /build/target/release/ryeosd           /usr/local/bin/ryeosd
+COPY --from=contained-record /build/target/release/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=contained-publication /build/target/release/ryeos            /usr/local/bin/ryeos
 COPY --from=contained-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=contained-publication /build/target/release/lillux     /usr/local/bin/lillux
 COPY --from=contained-publication /build/bundles/.ryeos          /opt/ryeos/.ryeos
 COPY --from=contained-publication /build/bundles/core         /opt/ryeos/core
+COPY --from=contained-publication /build/bundles/node-profiles         /opt/ryeos/node-profiles
 COPY --from=contained-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=contained-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=contained-publication /build/bundles/directive /opt/ryeos/directive
@@ -907,10 +987,12 @@ RUN install -d -m 0700 /root/.ssh && \
 # rebuild this image or replace its seed on restart.
 FROM hosted-runtime AS ryeos-substrate
 COPY --from=scheduler-free-publication /build/target/scheduler-free/ryeosd /usr/local/bin/ryeosd
+COPY --from=scheduler-free-record /build/target/scheduler-free/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=scheduler-free-publication /build/target/scheduler-free/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos           /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core          /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles          /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/bundle-source /opt/ryeos/bundle-source
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
@@ -937,10 +1019,12 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 FROM hosted-runtime AS ryeos-hosted-workflow
 COPY --from=hosted-workflow-pair /build/target/hosted-workflow/ryeosd /usr/local/bin/ryeosd
+COPY --from=hosted-workflow-record /build/target/hosted-workflow/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=hosted-workflow-pair /build/target/hosted-workflow/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos          /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core         /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles         /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=composition-publication /build/bundles/directive /opt/ryeos/directive
@@ -976,10 +1060,12 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # sets and the image never does.
 FROM hosted-runtime AS ryeos-core
 COPY --from=core-pair /build/target/core/ryeosd /usr/local/bin/ryeosd
+COPY --from=core-record /build/target/core/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=core-pair /build/target/core/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles /opt/ryeos/node-profiles
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 ENV RYEOS_APP_ROOT=/data/app
@@ -1004,10 +1090,12 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 FROM hosted-runtime AS ryeos-core-scheduling
 COPY --from=core-scheduling-pair /build/target/core-scheduling/ryeosd /usr/local/bin/ryeosd
+COPY --from=core-scheduling-record /build/target/core-scheduling/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=core-scheduling-pair /build/target/core-scheduling/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
@@ -1033,10 +1121,12 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 FROM hosted-runtime AS ryeos-core-workflow
 COPY --from=core-workflow-pair /build/target/core-workflow/ryeosd /usr/local/bin/ryeosd
+COPY --from=core-workflow-record /build/target/core-workflow/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=core-workflow-pair /build/target/core-workflow/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/graph /opt/ryeos/graph
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
@@ -1062,10 +1152,12 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 FROM hosted-runtime AS ryeos-core-knowledge
 COPY --from=core-knowledge-pair /build/target/core-knowledge/ryeosd /usr/local/bin/ryeosd
+COPY --from=core-knowledge-record /build/target/core-knowledge/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=core-knowledge-pair /build/target/core-knowledge/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
@@ -1093,10 +1185,12 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # runtime with Node.js beside Python.
 FROM workflow-runtime AS ryeos-hosted-controller
 COPY --from=controller-pair /build/target/hosted-controller/ryeosd /usr/local/bin/ryeosd
+COPY --from=controller-record /build/target/hosted-controller/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=controller-pair /build/target/hosted-controller/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
+COPY --from=composition-publication /build/bundles/node-profiles /opt/ryeos/node-profiles
 COPY --from=composition-publication /build/bundles/graph /opt/ryeos/graph
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=composition-publication /build/bundles/codex /opt/ryeos/codex
@@ -1126,9 +1220,11 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # The remote-authoring controller built from the already-published, officially
 # signed release bundles. The build context `released-bundles` is a directory
 # laid out as `.ryeos` plus one directory per controller bundle. This stage chain
-# never runs the publication step and holds no publisher key: only the node
-# binaries are compiled here, from the tagged source and lockfile, with the
-# controller's exact native features. The bundles are the released bytes.
+# never runs the publication step and holds no publisher key. The bundles are
+# the released bytes, and so is the daemon: the build context `released-node`
+# holds the release's own `ryeosd` and its record, checked before the build.
+# Only `ryeos` and the core tools are compiled here, from the tagged source and
+# lockfile, with the controller's exact native features.
 FROM rust:1.95-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS controller-release-binaries
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 RUN set -e; \
@@ -1166,26 +1262,35 @@ RUN --mount=type=cache,id=ryeos-release-cargo-registry,target=/usr/local/cargo/r
     source scripts/pkg/bundle-sets.sh && \
     source scripts/pkg/composition-features.sh && \
     features=() && \
-    for package in ryeosd ryeos-cli; do \
-      selected="$(ryeos_bundle_set_cargo_features hosted-controller "$package")" || exit 1; \
-      if [ -n "$selected" ]; then features+=("$selected"); fi; \
-    done && \
+    selected="$(ryeos_bundle_set_cargo_features hosted-controller ryeos-cli)" || exit 1 && \
+    if [ -n "$selected" ]; then features+=("$selected"); fi && \
     case "$BUNDLE_BUILD_PROFILE" in \
-      release) ;; \
-      latency-profiling) features+=(ryeosd/latency-profiling) ;; \
+      release|latency-profiling) ;; \
       *) exit 2 ;; \
     esac && \
-    ryeos_build_daemon_pair hosted-controller-pair && \
+    mapfile -t cli_args < <(ryeos_pair_feature_args ryeos-cli) && \
+    echo "hosted-controller-pair: cargo build -p ryeos-cli ${cli_args[*]:-<no features>}" && \
+    RYEOS_EXACT_BUILD_PROVENANCE=1 CARGO_TARGET_DIR=/build/target-cache \
+    cargo build --release --locked --no-default-features -p ryeos-cli "${cli_args[@]}" && \
     RYEOS_EXACT_BUILD_PROVENANCE=1 CARGO_TARGET_DIR=/build/target-cache \
     cargo build --release --locked -p ryeos-core-tools && \
     mkdir -p /build/target/hosted-controller && \
-    cp /build/target-cache/release/ryeosd /build/target/hosted-controller/ryeosd && \
-    ryeos_assert_compiled_features hosted-controller-pair /build/target/hosted-controller/ryeosd && \
     cp /build/target-cache/release/ryeos /build/target/hosted-controller/ryeos && \
     cp /build/target-cache/release/ryeos-core-tools /build/target/hosted-controller/ryeos-core-tools
 
+# The release's own daemon and record, checked here with the `ryeos` just
+# built, under the official publisher's key alone, before either reaches the
+# image: the record must be signed by that key and name the daemon's digest.
+# The release built that daemon in this stage, with these features.
+ARG RELEASED_DAEMON_STAGE=controller-pair
+COPY --from=released-node / /released-node/
+RUN test -f /released-node/bin/ryeosd && test ! -L /released-node/bin/ryeosd && \
+    test -f /released-node/share/ryeos/binaries.yaml && test ! -L /released-node/share/ryeos/binaries.yaml && \
+    /build/target/hosted-controller/ryeos binaries verify --prefix /released-node
+
 FROM workflow-runtime AS ryeos-hosted-controller-released
-COPY --from=controller-release-binaries /build/target/hosted-controller/ryeosd /usr/local/bin/ryeosd
+COPY --from=controller-release-binaries /released-node/bin/ryeosd /usr/local/bin/ryeosd
+COPY --from=controller-release-binaries /released-node/share/ryeos/binaries.yaml /usr/local/share/ryeos/binaries.yaml
 COPY --from=controller-release-binaries /build/target/hosted-controller/ryeos /usr/local/bin/ryeos
 COPY --from=controller-release-binaries /build/target/hosted-controller/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=released-bundles / /opt/ryeos/

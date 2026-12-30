@@ -220,13 +220,24 @@ pub struct ProductCompositionBinding {
     pub binding: BindResponse,
 }
 
+/// Code of the refusal for a selection list that is empty, longer than the
+/// bound or whose inputs are larger than the bound.
+pub const PRODUCT_SELECTION_BATCH_REFUSED: &str = "product_selection_batch_refused";
+
 pub(super) fn validate_selection_batch(selectors: &[ProductSelection]) -> anyhow::Result<()> {
     if selectors.is_empty()
         || selectors.len() > MAX_PRODUCT_SELECTIONS
         || lillux::canonical_json(&serde_json::to_value(selectors)?)?.len()
             > MAX_PRODUCT_SELECTION_INPUTS_BYTES
     {
-        bail!("product selections exceed the bounded nonempty batch contract");
+        return Err(crate::handler_error::typed_refusal(
+            PRODUCT_SELECTION_BATCH_REFUSED,
+            422,
+            format!(
+                "product_selection_batch_refused: a selection list names between 1 and {MAX_PRODUCT_SELECTIONS} products and its inputs stay within {MAX_PRODUCT_SELECTION_INPUTS_BYTES} bytes"
+            ),
+        )
+        .into());
     }
     for selector in selectors {
         selector.validate()?;

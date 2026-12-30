@@ -32,10 +32,17 @@ use serde_json::Value;
 use crate::node_policy::{ErasedNodePolicy, NodePolicyContext, NodePolicySection, TypedNodePolicy};
 
 pub const SECTION_NAME: &str = "public_routes";
-pub const CURRENT_SCHEMA: u32 = 2;
+pub const CURRENT_SCHEMA: u32 = 3;
 
 /// Most requests one public route may work on at once.
 pub const MAX_CONCURRENT_CEILING: u32 = 1024;
+/// Most requests the node may work on at once across all keyless routes.
+pub const MAX_KEYLESS_IN_FLIGHT_CEILING: u32 = 65_536;
+/// Longest wait, in milliseconds, between one request added back to an
+/// address's allowance and the next: a day.
+pub const MAX_REFILL_MILLIS: u64 = 86_400_000;
+/// Most source addresses the limiter may be told to remember.
+pub const MAX_TRACKED_CEILING: u32 = 1_000_000;
 /// Longest route id the section accepts.
 pub const MAX_ROUTE_ID_BYTES: usize = 128;
 /// Most routes one node may name.
@@ -45,6 +52,15 @@ pub const MAX_ROUTES: usize = 64;
 #[serde(deny_unknown_fields)]
 pub struct PublicRoutesPolicy {
     pub schema: u32,
+    /// Requests on keyless routes the node works on at once, across all of
+    /// them. Each route's own `concurrent_max` still applies.
+    pub keyless_in_flight_max: u32,
+    /// The most requests one source address may make in a burst.
+    pub per_address_capacity: u32,
+    /// Milliseconds to add one request back to an address's allowance.
+    pub per_address_refill_millis: u64,
+    /// How many source addresses the limiter remembers at once.
+    pub per_address_tracked_max: u32,
     /// Route id to its limits. A route not named here is not served.
     pub routes: BTreeMap<String, PublicRouteLimits>,
 }
@@ -87,6 +103,27 @@ impl PublicRoutesPolicy {
         if self.routes.len() > MAX_ROUTES {
             bail!("node public_routes policy names more than {MAX_ROUTES} routes");
         }
+        if self.keyless_in_flight_max == 0
+            || self.keyless_in_flight_max > MAX_KEYLESS_IN_FLIGHT_CEILING
+        {
+            bail!(
+                "node public_routes policy: keyless_in_flight_max must be 1 to {MAX_KEYLESS_IN_FLIGHT_CEILING}"
+            );
+        }
+        if self.per_address_capacity == 0 {
+            bail!("node public_routes policy: per_address_capacity must be at least 1");
+        }
+        if self.per_address_refill_millis == 0 || self.per_address_refill_millis > MAX_REFILL_MILLIS
+        {
+            bail!(
+                "node public_routes policy: per_address_refill_millis must be 1 to {MAX_REFILL_MILLIS}"
+            );
+        }
+        if self.per_address_tracked_max == 0 || self.per_address_tracked_max > MAX_TRACKED_CEILING {
+            bail!(
+                "node public_routes policy: per_address_tracked_max must be 1 to {MAX_TRACKED_CEILING}"
+            );
+        }
         for (id, limits) in &self.routes {
             if !route_id_ok(id) {
                 bail!("node public_routes policy names an invalid route id {id:?}");
@@ -105,10 +142,14 @@ impl PublicRoutesPolicy {
         self.routes.get(route_id).copied()
     }
 
-    /// A section that serves no keyless route.
+    /// A section that serves no keyless route, at the tightest limits.
     pub fn as_shipped() -> Self {
         Self {
             schema: CURRENT_SCHEMA,
+            keyless_in_flight_max: 1,
+            per_address_capacity: 1,
+            per_address_refill_millis: MAX_REFILL_MILLIS,
+            per_address_tracked_max: 1,
             routes: BTreeMap::new(),
         }
     }
@@ -155,12 +196,20 @@ pub fn parses(body: &Value) -> bool {
 
 /// The body of a section that serves no public route.
 pub fn grants_nothing() -> Value {
-    serde_json::json!({"schema": CURRENT_SCHEMA, "routes": {}})
+    serde_json::json!({
+        "schema": CURRENT_SCHEMA,
+        "keyless_in_flight_max": 1,
+        "per_address_capacity": 1,
+        "per_address_refill_millis": MAX_REFILL_MILLIS,
+        "per_address_tracked_max": 1,
+        "routes": {}
+    })
 }
 
 /// Whether `candidate` serves more than `base`: a route `base` does not name
 /// (which turns on keyless access to it), or a route whose daily byte limit or
-/// concurrent request limit is raised (no byte limit is above every limit). A body that does not read as the
+/// concurrent request limit is raised (no byte limit is above every limit),
+/// or the node-wide or per-address allowance is raised or refilled faster. A body that does not read as the
 /// current schema of this section is judged wider; [`parses`] tells that case
 /// apart.
 pub fn widens(base: &Value, candidate: &Value) -> bool {
@@ -172,9 +221,27 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
     // grant nothing. The schema number was checked on reading.
     let PublicRoutesPolicy {
         schema: _,
+        keyless_in_flight_max: base_in_flight,
+        per_address_capacity: base_capacity,
+        per_address_refill_millis: base_refill,
+        per_address_tracked_max: base_tracked,
         routes: base_routes,
     } = &base;
-    let PublicRoutesPolicy { schema: _, routes } = &candidate;
+    let PublicRoutesPolicy {
+        schema: _,
+        keyless_in_flight_max,
+        per_address_capacity,
+        per_address_refill_millis,
+        per_address_tracked_max,
+        routes,
+    } = &candidate;
+    if keyless_in_flight_max > base_in_flight
+        || per_address_capacity > base_capacity
+        || per_address_refill_millis < base_refill
+        || per_address_tracked_max > base_tracked
+    {
+        return true;
+    }
     routes.iter().any(|(id, limits)| {
         base_routes.get(id).is_none_or(|known| {
             let PublicRouteLimits {
@@ -202,6 +269,10 @@ mod tests {
     fn one(id: &str, daily_bytes: Option<u64>, concurrent_max: u32) -> PublicRoutesPolicy {
         PublicRoutesPolicy {
             schema: CURRENT_SCHEMA,
+            keyless_in_flight_max: 8,
+            per_address_capacity: 4,
+            per_address_refill_millis: 500,
+            per_address_tracked_max: 100,
             routes: [(
                 id.to_owned(),
                 PublicRouteLimits {
@@ -267,7 +338,6 @@ mod tests {
                 .is_err()
         );
         let too_many = PublicRoutesPolicy {
-            schema: CURRENT_SCHEMA,
             routes: (0..=MAX_ROUTES)
                 .map(|n| {
                     (
@@ -279,16 +349,17 @@ mod tests {
                     )
                 })
                 .collect(),
+            ..one("public/front", Some(1), 1)
         };
         assert!(too_many.validate().is_err());
     }
 
     #[test]
     fn unknown_fields_are_refused() {
-        let body = serde_json::json!({ "schema": 2, "routes": {}, "default": {} });
+        let body = serde_json::json!({ "schema": 3, "routes": {}, "default": {} });
         assert!(serde_json::from_value::<PublicRoutesPolicy>(body).is_err());
         let body = serde_json::json!({
-            "schema": 2,
+            "schema": 3,
             "routes": { "public/front": { "daily_bytes": 1, "concurrent_max": 1, "extra": 1 } }
         });
         assert!(serde_json::from_value::<PublicRoutesPolicy>(body).is_err());
@@ -296,7 +367,11 @@ mod tests {
 
     fn body_of(routes: &[(&str, Option<u64>, u32)]) -> Value {
         serde_json::json!({
-            "schema": 2,
+            "schema": 3,
+            "keyless_in_flight_max": 8,
+            "per_address_capacity": 4,
+            "per_address_refill_millis": 500,
+            "per_address_tracked_max": 100,
             "routes": routes
                 .iter()
                 .map(|(id, bytes, max)| (
@@ -357,10 +432,11 @@ mod tests {
     #[test]
     fn an_unparsable_public_routes_body_is_not_judged() {
         for unparsable in [
-            serde_json::json!({"schema": 2}),
-            serde_json::json!({"schema": 1, "routes": {}}),
-            serde_json::json!({"schema": 2, "routes": {"public/front": {"daily_bytes": 1}}}),
-            serde_json::json!({"schema": 2, "routes": {"public/front": {"concurrent_max": 1}}}),
+            serde_json::json!({"schema": 3}),
+            serde_json::json!({"schema": 2, "routes": {}}),
+            serde_json::json!({"schema": 3, "routes": {}}),
+            serde_json::json!({"schema": 3, "routes": {"public/front": {"daily_bytes": 1}}}),
+            serde_json::json!({"schema": 3, "routes": {"public/front": {"concurrent_max": 1}}}),
         ] {
             assert!(!super::parses(&unparsable));
             assert!(super::widens(&super::grants_nothing(), &unparsable));
@@ -374,13 +450,23 @@ mod tests {
             &super::grants_nothing(),
             &body_of(&[("public/front", Some(1), 1)])
         ));
-        assert!(!super::widens(&super::grants_nothing(), &body_of(&[])));
+        // No route and the same minimum allowance grants nothing more; the
+        // same empty route list at a higher allowance does.
+        assert!(!super::widens(
+            &super::grants_nothing(),
+            &super::grants_nothing()
+        ));
+        assert!(super::widens(&super::grants_nothing(), &body_of(&[])));
     }
 
     #[test]
     fn no_byte_limit_and_a_zero_limit_are_both_stated() {
         let unlimited: PublicRoutesPolicy = serde_json::from_value(serde_json::json!({
-            "schema": 2,
+            "schema": 3,
+            "keyless_in_flight_max": 8,
+            "per_address_capacity": 4,
+            "per_address_refill_millis": 500,
+            "per_address_tracked_max": 100,
             "routes": {"health/status": {"daily_bytes": null, "concurrent_max": 256}}
         }))
         .unwrap();
@@ -402,19 +488,69 @@ mod tests {
     }
 
     #[test]
-    fn a_schema_1_section_is_refused_by_its_number() {
+    fn a_schema_2_section_is_refused_by_its_number() {
         let refused = crate::node_policy::generation::check_section_schema(
             SECTION_NAME,
             PublicRoutesPolicySection.accepted_schemas(),
-            &serde_json::json!({"schema": 1, "routes": {}}),
+            &serde_json::json!({"schema": 2, "routes": {}}),
         )
-        .expect_err("schema 1 is refused");
+        .expect_err("schema 2 is refused");
         let stale = refused
             .downcast_ref::<crate::node_policy::generation::SectionSchemaStale>()
             .expect("refused by its number");
         assert_eq!(
             (stale.section.as_str(), stale.stored, stale.required),
-            (SECTION_NAME, 1, 2)
+            (SECTION_NAME, 2, 3)
         );
+    }
+
+    #[test]
+    fn each_limit_field_is_required_and_bounded() {
+        let whole = body_of(&[]);
+        for field in [
+            "keyless_in_flight_max",
+            "per_address_capacity",
+            "per_address_refill_millis",
+            "per_address_tracked_max",
+        ] {
+            let mut body = whole.clone();
+            body.as_object_mut().unwrap().remove(field);
+            assert!(!super::parses(&body), "{field} absent was read");
+        }
+        for (field, bad) in [
+            ("keyless_in_flight_max", 0),
+            (
+                "keyless_in_flight_max",
+                MAX_KEYLESS_IN_FLIGHT_CEILING as u64 + 1,
+            ),
+            ("per_address_capacity", 0),
+            ("per_address_refill_millis", 0),
+            ("per_address_refill_millis", MAX_REFILL_MILLIS + 1),
+            ("per_address_tracked_max", 0),
+            ("per_address_tracked_max", MAX_TRACKED_CEILING as u64 + 1),
+        ] {
+            let mut body = whole.clone();
+            body[field] = serde_json::json!(bad);
+            let policy: PublicRoutesPolicy = serde_json::from_value(body).unwrap();
+            assert!(policy.validate().is_err(), "{field} = {bad} accepted");
+        }
+    }
+
+    #[test]
+    fn a_looser_node_wide_or_per_address_limit_is_wider() {
+        let base = body_of(&[]);
+        for (field, looser, tighter) in [
+            ("keyless_in_flight_max", 9, 7),
+            ("per_address_capacity", 5, 3),
+            ("per_address_refill_millis", 499, 501),
+            ("per_address_tracked_max", 101, 99),
+        ] {
+            let mut wide = base.clone();
+            wide[field] = serde_json::json!(looser);
+            let mut narrow = base.clone();
+            narrow[field] = serde_json::json!(tighter);
+            assert!(super::widens(&base, &wide), "{field} looser");
+            assert!(!super::widens(&base, &narrow), "{field} tighter");
+        }
     }
 }

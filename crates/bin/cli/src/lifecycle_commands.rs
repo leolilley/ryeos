@@ -169,7 +169,7 @@ fn run_node_host_retire_command(argv: &[String], console: &crate::tty::Console) 
     let daemon = installed_daemon()?;
     lillux::run_as_administrator(&daemon, &arguments)
         .with_context(|| format!("run administrator host retire through {}", daemon.display()))?;
-    Ok(())
+    crate::host_profile_admin::settle_profiles()
 }
 
 #[derive(Parser, Debug)]
@@ -3130,6 +3130,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // The bundle set the node last applied, from its own record.
+    if initialized {
+        checks.push(crate::doctor_active_bundle_set::check(&config.app_root));
+    }
+
     // Public-page routes the running node left out at its start.
     if daemon_running {
         checks.push(crate::doctor_public_routes::check(&config.app_root).await);
@@ -3179,6 +3184,12 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     } else {
         crate::doctor_host_id_map_tools::not_checked("the node is not initialized")
     });
+    // The PATH the node's host service was set up with.
+    checks.push(if initialized {
+        crate::doctor_host_service_path::check(&config.app_root)
+    } else {
+        crate::doctor_host_service_path::not_checked("the node is not initialized")
+    });
 
     // The shipped idle-outbound allowed set, read from the installed core
     // bundle. It is printed, never measured here.
@@ -3201,9 +3212,17 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     // 5. Verified node config + per-bundle doctor. Requires init; degrades to
     //    n/a rather than piling failures onto an uninitialized node.
     if initialized {
+        // These rows verify the node's config and bundles; they do not
+        // measure isolation, which the `capabilities` row reads from the
+        // node's own signed report. The verification load checks
+        // the isolation backend's bundle, adapter and artifacts without
+        // running the adapter, so it works on a host whose security module
+        // forbids this shell's namespace probe.
         let isolation =
-            ryeos_node_runtime::engine_init::load_locked_registered_isolation(&config.app_root)
-                .map_err(|error| error.to_string());
+            ryeos_node_runtime::engine_init::load_locked_registered_verification_isolation(
+                &config.app_root,
+            )
+            .map_err(|error| error.to_string());
         let snapshot = match &isolation {
             Ok(runtime) => crate::node_descriptors::load_verified_snapshot_with_trust(
                 &config.app_root,
@@ -3255,15 +3274,36 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                     checks.extend(skipped.iter().map(skipped_lane_check));
                 }
                 if !args.no_bundles {
+                    // Verifying a bundle's items parses them through handlers
+                    // that launch under isolation, so these rows need the
+                    // inspected backend, which probes this shell. Where the
+                    // probe is refused the rows say so as a warning and not as a
+                    // verification that never ran; the `capabilities` row
+                    // carries the node's own answer.
+                    let launching = ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(
+                        &config.app_root,
+                    )
+                    .map_err(|error| format!("{error:#}"));
                     for record in &snapshot.bundles {
-                        // Skip import dry-runs, but parser-backed verification
-                        // still uses the node's immutable isolation snapshot.
+                        let launching = match &launching {
+                            Ok(runtime) => runtime,
+                            Err(reason) => {
+                                let refusal =
+                                    lillux::userns_probe::probe_unprivileged_user_namespace().err();
+                                checks.push(bundle_row_without_backend(
+                                    &record.name,
+                                    &record.path,
+                                    reason,
+                                    refusal.as_ref(),
+                                ));
+                                continue;
+                            }
+                        };
+                        // Skip import dry-runs; parser-backed verification
+                        // uses the inspected isolation snapshot.
                         let report = ryeos_core_tools::actions::doctor::run_doctor(
                             Err("node doctor runs static checks only"),
-                            isolation
-                                .as_ref()
-                                .map(std::sync::Arc::clone)
-                                .map_err(String::as_str),
+                            Ok(std::sync::Arc::clone(launching)),
                             &record.path,
                             &roots,
                             &config.app_root,
@@ -3981,6 +4021,35 @@ fn durable_identity_check(
     }
 }
 
+/// The row for a bundle whose items could not be parsed because the inspected
+/// isolation backend did not load. When this shell's own user namespace probe
+/// is refused, the check applies but could not run from here: a warning that
+/// says so. Any other load error is a failure.
+fn bundle_row_without_backend(
+    name: &str,
+    path: &std::path::Path,
+    reason: &str,
+    refusal: Option<&lillux::userns_probe::UsernsRefusal>,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, WARN};
+    let mut detail = serde_json::json!({
+        "path": path,
+        "verified": false,
+        "reason": reason,
+    });
+    let status = match refusal {
+        Some(refusal) => {
+            detail["note"] = serde_json::json!(
+                "the bundle's items were not parsed: this shell's user namespace probe is refused, so the isolation backend that launches the parsers cannot be inspected from here; the `capabilities` row carries the node's own answer"
+            );
+            detail["probe_refusal"] = serde_json::json!(refusal.to_string());
+            WARN
+        }
+        None => FAIL,
+    };
+    check(&format!("bundle:{name}"), status, detail)
+}
+
 /// The node's wall-clock trust against the clock requirement its signed
 /// execution policy declares, if any. Reporting needs no policy: without one
 /// (or without an initialized node) the row is informational.
@@ -3993,7 +4062,7 @@ fn wall_clock_check(
     let requirement = if initialized {
         (|| -> Result<_> {
             let isolation =
-                ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(
+                ryeos_node_runtime::engine_init::load_locked_registered_verification_isolation(
                     app_root,
                 )?;
             let node_trust = isolation
@@ -4084,7 +4153,7 @@ fn schedule_authority_check(
                 "note": "`superseded` schedules pin a grant generation that no longer holds (revoked, lapsed or replaced): each refuses its next fire and pauses itself. `expiring` schedules pin a grant that lapses soon. `paused_by_authority` schedules were paused because their authority was withdrawn.",
                 "fix": {
                     "superseded or paused": "as each schedule's owner: ryeos scheduler reauthorize --schedule-id <schedule_id>, then ryeos scheduler resume --schedule-id <schedule_id>. A revoked grant is not revived by authorizing the key again: re-register the schedule",
-                    "expiring or lapsed": "as the grant's granter or the node operator: ryeos renew-key --fingerprint <grant-fingerprint>; renewal re-seals every schedule the renewed grant still covers",
+                    "expiring or lapsed": "as the grant's granter, or a holder of ryeos.key.renew: ryeos renew-key --fingerprint <grant-fingerprint>; renewal re-seals every schedule the renewed grant still covers",
                 },
             }),
         ),
@@ -4710,7 +4779,7 @@ fn inspect_capability_report(
     );
     let shell_view = shell.capabilities();
     let shell_json = serde_json::json!({
-        "note": "observed from this shell, whose limits can differ from the daemon's",
+        "note": "observed from this shell, not the node's answer: the node's own answer is isolation_namespaces; this shell's limits can differ from the daemon's",
         "provided": shell_view.provided,
         "missing": shell_view.missing,
         "host": shell,
@@ -4791,11 +4860,42 @@ fn inspect_capability_report(
                 "enclosure_exit": signed.report.host.enclosure_exit,
                 "enclosure_exit_refusal": signed.report.host.enclosure_exit_refusal,
                 "residency_established": signed.report.established_residency,
+                "isolation_namespaces": isolation_namespaces_answer(&signed),
                 "report": signed.report,
                 "shell": shell_json,
             });
             (status, detail, Some(signed))
         }
+    }
+}
+
+/// The node's own answer for `isolation:namespaces`, from its signed report:
+/// what the node measured for itself, not what this shell could do. The shell
+/// block beside it is not an answer.
+fn isolation_namespaces_answer(
+    signed: &ryeos_node::capability_report::SignedNodeCapabilityReport,
+) -> serde_json::Value {
+    let digest12: String = signed.digest.chars().take(12).collect();
+    let answer = namespaces_result(&signed.report.provided, &signed.report.missing);
+    serde_json::json!({
+        "measured_by": "node",
+        "report": digest12,
+        "generated_at": signed.report.generated_at,
+        "result": answer,
+    })
+}
+
+/// The report's own words for `isolation:namespaces`: provided with its
+/// evidence, missing with the reason the node gave, or not reported at all.
+fn namespaces_result<E: serde::Serialize>(
+    provided: &std::collections::BTreeMap<String, E>,
+    missing: &std::collections::BTreeMap<String, String>,
+) -> serde_json::Value {
+    const NAME: &str = "isolation:namespaces";
+    match (provided.get(NAME), missing.get(NAME)) {
+        (Some(evidence), _) => serde_json::json!({ "answer": "provided", "evidence": evidence }),
+        (None, Some(reason)) => serde_json::json!({ "answer": "missing", "reason": reason }),
+        (None, None) => serde_json::json!({ "answer": "not reported" }),
     }
 }
 
@@ -5191,7 +5291,9 @@ fn ui_browser_sessions_check(
     }
     let loaded = (|| -> Result<UiBrowserSessionPolicy> {
         let isolation =
-            ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(app_root)?;
+            ryeos_node_runtime::engine_init::load_locked_registered_verification_isolation(
+                app_root,
+            )?;
         let node_trust = isolation
             .registered_generation_node_trust()
             .context("retained isolation generation omitted node trust")?;
@@ -5246,7 +5348,9 @@ fn vault_names_without_ceiling_check(
     }
     let policy = (|| -> Result<SealedVaultNamesPolicy> {
         let isolation =
-            ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(app_root)?;
+            ryeos_node_runtime::engine_init::load_locked_registered_verification_isolation(
+                app_root,
+            )?;
         let node_trust = isolation
             .registered_generation_node_trust()
             .context("retained isolation generation omitted node trust")?;
@@ -5797,6 +5901,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
     });
     rows.push(crate::doctor_record_keys::key_links_retired(app_root));
     rows.push(crate::doctor_hook_layer::hook_layer_renamed(app_root));
+    rows.extend(crate::doctor_programs::isolation_program_rows(app_root));
     rows.push(crate::doctor_record_keys::principal_keys_without_grant(
         app_root,
     ));
@@ -6758,9 +6863,7 @@ fn node_policy_failure_detail(
 }
 
 fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
-    use ryeos_node_runtime::node_policy::generation::{
-        NodePolicySectionsMissing, POLICY_GENERATION_RESET_COMMAND,
-    };
+    use ryeos_node_runtime::node_policy::generation::NodePolicySectionsMissing;
     if let Some(detail) = stale_section_schema_detail(error) {
         return detail;
     }
@@ -6768,14 +6871,9 @@ fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
         .chain()
         .find_map(|cause| cause.downcast_ref::<NodePolicySectionsMissing>())
     {
-        Some(missing) => serde_json::json!({
-            "code": "node_policy_section_missing",
-            "sections": missing.sections,
-            "error": format!("{error:#}"),
-            "fix": format!(
-                "stop the daemon, then run: {POLICY_GENERATION_RESET_COMMAND}"
-            ),
-        }),
+        Some(missing) => {
+            ryeos_node::shipped_profile_judgement::sections_missing_detail(missing, error)
+        }
         None => serde_json::json!({
             "error": format!("{error:#}"),
             "fix": "publish a complete valid `.ryeos/node/policies/` generation; then run `ryeos node doctor` again",
@@ -6786,7 +6884,11 @@ fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
 fn inspect_isolation_policy(app_root: &std::path::Path) -> Result<IsolationPolicyInspection> {
     use ryeos_engine::isolation::IsolationMode;
 
-    let runtime = ryeos_node_runtime::engine_init::load_locked_registered_isolation(app_root)?;
+    // The policy as signed, with the backend verified but its adapter not
+    // run here: what the host enforces is the node's own answer, read from
+    // its signed report by the `capabilities` row.
+    let runtime =
+        ryeos_node_runtime::engine_init::load_locked_registered_verification_isolation(app_root)?;
     let inspection = runtime.inspection();
     let enforced = runtime.mode() == IsolationMode::Enforce;
     let open_files_status = match (enforced, inspection.limits.open_files) {
@@ -6908,9 +7010,15 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
             capacity,
             capacity_error,
             service_window,
+            capacity_waiting,
             ..
         } => {
             let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "RUNNING");
+            for (key, value) in
+                ryeos_node::status::capacity_waiting_status_rows(capacity_waiting.as_ref())
+            {
+                banner.rows.push(crate::tty::Row::key_value(key, value));
+            }
             for (key, value) in ryeos_node::status::capacity_status_rows(
                 capacity.as_ref(),
                 capacity_error.as_deref(),
@@ -7087,6 +7195,31 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn the_namespaces_answer_is_the_reports_own_word_never_the_shells() {
+        use std::collections::BTreeMap;
+        let provided = BTreeMap::from([("isolation:namespaces".to_owned(), "proven".to_owned())]);
+        let missing = BTreeMap::from([(
+            "isolation:namespaces".to_owned(),
+            "user namespaces are restricted for the node".to_owned(),
+        )]);
+        let none = BTreeMap::new();
+        assert_eq!(
+            super::namespaces_result(&provided, &BTreeMap::new())["answer"],
+            "provided"
+        );
+        let refused = super::namespaces_result(&BTreeMap::<String, String>::new(), &missing);
+        assert_eq!(refused["answer"], "missing");
+        assert_eq!(
+            refused["reason"],
+            "user namespaces are restricted for the node"
+        );
+        assert_eq!(
+            super::namespaces_result(&BTreeMap::<String, String>::new(), &none)["answer"],
+            "not reported"
+        );
+    }
 
     fn development_signing_key() -> lillux::crypto::Ed25519SigningKey {
         lillux::crypto::load_signing_key(
@@ -8191,17 +8324,24 @@ mod tests {
             controller_oom_score_adj: -500,
         };
         let plain =
-            host_provision_arguments(Path::new("/node"), &account, &resources, None).unwrap();
-        assert_eq!(plain.len(), 7);
+            host_provision_arguments(Path::new("/node"), &account, &resources, &[], None).unwrap();
+        assert_eq!(plain.len(), 9);
         assert_eq!(plain[5], "--node-resources-json");
+        assert_eq!(plain[7], "--service-path-json");
+        assert_eq!(plain[8], "[]");
 
-        let declared =
-            host_provision_arguments(Path::new("/node"), &account, &resources, Some(&declaration))
-                .unwrap();
-        assert_eq!(declared.len(), 9);
-        assert_eq!(declared[..7], plain[..]);
-        assert_eq!(declared[7], "--bundle-publisher-json");
-        let json = declared[8].to_str().unwrap();
+        let declared = host_provision_arguments(
+            Path::new("/node"),
+            &account,
+            &resources,
+            &[],
+            Some(&declaration),
+        )
+        .unwrap();
+        assert_eq!(declared.len(), 11);
+        assert_eq!(declared[..9], plain[..]);
+        assert_eq!(declared[9], "--bundle-publisher-json");
+        let json = declared[10].to_str().unwrap();
         assert!(!json.contains(' '), "{json}");
         assert_eq!(
             json,
@@ -8901,6 +9041,7 @@ mod tests {
             },
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            active_bundle_set: None,
             secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         let row = |section: &crate::tty::Section, key: &str| {
@@ -9031,6 +9172,7 @@ mod tests {
                         publications: ryeos_node::capability_report::PublicationsReport::empty(
                             1 << 30,
                         ),
+                        active_bundle_set: None,
                         secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
                     },
                     digest: "sha256:fixture".to_owned(),
@@ -9256,6 +9398,7 @@ mod tests {
             Path::new("/home/leo/ryeos-rm/probe/app"),
             &account,
             &resources,
+            &[PathBuf::from("/opt/node/bin")],
             None,
         )
         .unwrap();
@@ -9270,7 +9413,9 @@ mod tests {
                 "--node-resources-json",
             ]
         );
-        assert_eq!(argv.len(), 7);
+        assert_eq!(argv.len(), 9);
+        assert_eq!(argv[7], "--service-path-json");
+        assert_eq!(argv[8], "[\"/opt/node/bin\"]");
         for token in [argv[4], argv[6]] {
             assert!(
                 !token.is_empty() && !token.contains(char::is_whitespace),
@@ -9476,6 +9621,7 @@ mod tests {
                 revoked_at: "2026-12-01T00:00:00Z".to_owned(),
                 revoked_by: operator.clone(),
                 reason: "signer revoked in the trust registry".to_owned(),
+                public_key: None,
             })),
         };
         // Revoked and no current grant: no admitted operator remains.
@@ -9613,5 +9759,22 @@ mod tests {
         }
         let error = run_node_policy_apply_command(&apply_argv, 256 * 1024, &console).unwrap_err();
         assert!(!is_upgrade_in_progress(&error), "{error:#}");
+    }
+
+    #[test]
+    fn a_bundle_row_warns_only_when_the_namespace_probe_is_refused() {
+        use ryeos_core_tools::actions::doctor::{FAIL, WARN};
+        let path = std::path::Path::new("/bundle");
+        let refusal = lillux::userns_probe::UsernsRefusal {
+            stage: "setgroups",
+            errno: 1,
+            apparmor_restricted: true,
+        };
+        let warned = bundle_row_without_backend("core", path, "load refused", Some(&refusal));
+        assert_eq!(warned.status, WARN);
+        assert_eq!(warned.detail["verified"], serde_json::json!(false));
+        let failed = bundle_row_without_backend("core", path, "manifest signature bad", None);
+        assert_eq!(failed.status, FAIL);
+        assert_eq!(failed.name, "bundle:core");
     }
 }

@@ -528,6 +528,8 @@ pub struct IsolationInspection {
     pub host_lifetime_bound: Option<lillux::process_control::HostLifetimeBound>,
     /// Whether this host class offers the host-direct execution posture.
     pub host_direct: super::policy::IsolationHostDirect,
+    /// What a launch does when a recorded program's bytes changed.
+    pub on_program_change: super::policy::IsolationProgramChange,
     /// Populated only after the retained provider's actual placement/barrier/
     /// termination probe succeeded, never from a list of implemented features.
     pub process_scope_capabilities: BTreeSet<lillux::ProcessScopeCapability>,
@@ -707,6 +709,10 @@ pub enum IsolationBackendStatus {
     Available,
     Unavailable,
     Incompatible,
+    /// The signed backend was verified (manifest, adapter and artifact
+    /// digests, signer) but its adapter was not run, so nothing is known of
+    /// what it can enforce. A runtime in this state launches nothing.
+    NotInspected,
 }
 
 #[cfg(test)]

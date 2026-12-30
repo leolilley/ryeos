@@ -9,6 +9,7 @@ pub mod launch;
 pub mod limits;
 pub mod matcher;
 pub mod parsed_ref;
+pub mod public_address_limits;
 pub mod public_limits;
 pub mod redaction;
 pub mod response_modes;

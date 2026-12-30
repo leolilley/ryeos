@@ -89,6 +89,8 @@ pub enum IssuerBreak {
     Cycle,
     /// The issuer no longer holds the capability at a covering scope.
     NotHolding,
+    /// The chain is longer than its role allows the capability to be passed on.
+    HopCap,
 }
 
 impl IssuerBreak {
@@ -98,6 +100,7 @@ impl IssuerBreak {
             Self::Missing => "issuer_missing",
             Self::Cycle => "issuer_cycle",
             Self::NotHolding => "issuer_not_holding",
+            Self::HopCap => "pass_on_hop_cap_exceeded",
         }
     }
 }

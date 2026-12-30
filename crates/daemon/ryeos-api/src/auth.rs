@@ -247,7 +247,7 @@ fn load_authorized_key_unjudged(
         auth_dir,
         node_identity,
     )?
-    .ok_or_else(|| anyhow::anyhow!("unknown principal"))?;
+    .ok_or_else(|| anyhow::Error::new(revoked::UnknownPrincipal))?;
     Ok(AuthorizedKey {
         public_key: grant.public_key.clone(),
         scopes: grant.gate_scopes(),
@@ -647,15 +647,36 @@ pub(crate) fn verify_request_arriving(
 
     check_request_freshness(state, timestamp)?;
 
+    // Compute audience (this node's identity)
+    let audience = state.identity.principal_id();
+
+    // Build string-to-sign
+    let body_hash = lillux::cas::sha256_hex(body);
+    let canon = canonical_path(uri);
+    let content_hash =
+        request_content_hash(method, &canon, &body_hash, timestamp, nonce, &audience);
+
     // Load authorized key file. Expiry is judged only after the signature
     // check below, so a caller that does not hold the key learns nothing about
-    // the grant.
-    let auth_key = load_authorized_key_unjudged(
+    // the grant. A key with no grant that loads is refused plainly, unless its
+    // signature proves it holds a key whose grant was revoked.
+    let auth_key = match load_authorized_key_unjudged(
         fingerprint,
         &state.config.authorized_keys_dir,
         &state.identity,
-    )
-    .map_err(|e| format!("{e:#}"))?;
+    ) {
+        Ok(key) => key,
+        Err(error) => {
+            return Err(revoked::refusal_without_grant(
+                &state.config.authorized_keys_dir,
+                &state.identity,
+                fingerprint,
+                error,
+                &content_hash,
+                signature,
+            ));
+        }
+    };
     if auth_key.principal_class == AuthorizedKeyPrincipalClass::RemoteNode {
         let configured_operator = OperatorPublicIdentity::load(&state.config.app_root)
             .map_err(|error| format!("load configured operator identity: {error:#}"))?;
@@ -665,15 +686,6 @@ pub(crate) fn verify_request_arriving(
             );
         }
     }
-
-    // Compute audience (this node's identity)
-    let audience = state.identity.principal_id();
-
-    // Build string-to-sign
-    let body_hash = lillux::cas::sha256_hex(body);
-    let canon = canonical_path(uri);
-    let content_hash =
-        request_content_hash(method, &canon, &body_hash, timestamp, nonce, &audience);
 
     // Verify signature
     crate::signature_check::verify_base64(&auth_key.public_key, content_hash.as_bytes(), signature)
@@ -1216,6 +1228,13 @@ fn verify_delegated(
 // All auth now happens per-route inside the dispatcher's auth_invoker chain.
 // verify_request() is still used by CompiledRyeosSignedVerifier.
 // ---------------------------------------------------------------------------
+
+#[path = "auth_revoked.rs"]
+mod revoked;
+
+#[cfg(test)]
+#[path = "auth_revoked_tests.rs"]
+mod revoked_tests;
 
 #[cfg(test)]
 #[path = "auth_condition_tests.rs"]

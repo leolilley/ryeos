@@ -101,8 +101,8 @@ sleep or a sub-second deadline.
 | bin/daemon/tests/scheduler_authority_e2e.rs:89, 313, 510, 788 | 200 and 250 ms polls under 30 s and 45 s deadlines | safe | observation waits |
 | bin/daemon/tests/scheduler_authority_e2e.rs:410, 559 | 1.1 s sleep so a grant's second-resolution stamp differs | safe | a lower bound; a stall only lengthens it |
 | bin/daemon/tests/scheduler_authority_e2e.rs:673 | 7 s sleep, then no fire may exist after a revocation | safe | a negative check a stall can only make pass |
-| bin/daemon/tests/external_adapter_restart_e2e.rs:1560, 2141, 2344, 2629, 3341, 3607 | 100 and 250 ms polls for a terminal root under 90 to 330 s timeouts | safe | observation waits |
-| bin/daemon/tests/external_adapter_restart_e2e.rs:288, 336 | fixture TLS connection serve bound 10 s, client TLS connect bound 5 s; now 30 s each | fixed | upper bounds on a handshake under shard load |
+| bin/daemon/tests/external_adapter/external_adapter_restart_e2e.rs:1560, 2141, 2344, 2629, 3341, 3607 | 100 and 250 ms polls for a terminal root under 90 to 330 s timeouts | safe | observation waits |
+| bin/daemon/tests/external_adapter/external_adapter_restart_e2e.rs:288, 336 | fixture TLS connection serve bound 10 s, client TLS connect bound 5 s; now 30 s each | fixed | upper bounds on a handshake under shard load |
 | bin/daemon/tests/session_secret_delivery_e2e.rs:647, 740, 835, 1120, 1212 | 100 and 250 ms polls, 240 to 300 attempts (60 to 30 s) | safe | observation waits |
 | bin/daemon/tests/claude_code_worker_follow_e2e.rs:478, 511, 1337, 1375, 1397 | 200 ms to 2 s polls under 60 to 150 s deadlines | safe | observation waits |
 | bin/daemon/tests/graph_crash_recovery_e2e.rs:135, 168, 375, 584 | 50 and 100 ms polls under 30 to 60 s deadlines | safe | observation waits |

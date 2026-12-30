@@ -913,7 +913,13 @@ pub fn import_managed_activation_component(
     if response.manifest_hash != component.expected_manifest_hash
         || response.manifest_kind != component.expected_manifest_kind
     {
-        bail!("managed external-content component differs from its signed manifest commitment");
+        bail!(
+            "managed external-content component differs from its signed manifest commitment: expected {} {}, imported {} {}",
+            component.expected_manifest_kind,
+            component.expected_manifest_hash,
+            response.manifest_kind,
+            response.manifest_hash
+        );
     }
     source_root.ensure_path_binding()?;
     drop(stage);
@@ -2115,7 +2121,8 @@ fn capture_content_import(
             .then_some("content_tier.max_file_bytes"),
         (content_tier.max_total_bytes < request.maximum_bytes)
             .then_some("content_tier.max_total_bytes"),
-    );
+    )
+    .bounding_manifest(content_tier.max_manifest_bytes as u64);
     let capture_policy =
         ryeos_state::ExternalCapturePolicy::new(request.path.clone(), configured_ignore)?;
     let mut sink = DurableContentSink { _guard: guard, cas };
@@ -2194,6 +2201,7 @@ fn capture_large_import(
         max_file_bytes: limits.max_file_bytes.min(request.maximum_bytes),
         max_total_bytes: request.maximum_bytes,
         max_blob_file_bytes: content_tier.max_file_bytes,
+        max_manifest_bytes: ryeos_state::MAX_CAPTURE_MANIFEST_BYTES,
     };
     let capture_policy = ryeos_state::LargeContentCapturePolicy::new(
         request.path.clone(),

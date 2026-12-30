@@ -15,9 +15,12 @@ pub mod forward;
 pub mod import;
 pub(crate) mod move_job;
 pub mod product_push;
+pub mod profiles_member;
+pub mod public_key_answer;
 pub mod pull;
 pub mod push;
 pub mod qualification_testimony_push;
+mod request_body;
 pub mod result_attestation;
 #[cfg(feature = "test-support")]
 pub mod test_publication;

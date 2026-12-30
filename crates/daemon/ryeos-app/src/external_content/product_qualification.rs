@@ -20,6 +20,10 @@ pub use worker_launch_contract::{
     QualificationWorkerCredentialRequirement, QualificationWorkerLaunchContract,
 };
 mod retained_verifier;
+mod sealed_authority;
+#[cfg(test)]
+#[path = "product_qualification/sealed_authority_tests.rs"]
+mod sealed_authority_tests;
 pub(crate) use execution_evidence::{
     AuthenticatedConsumerRoot, authenticate_consumer_callback_root, authenticate_consumer_root,
 };
@@ -4678,7 +4682,11 @@ pub(in crate::external_content) fn resolve_current_bundle_verifier_identity_agai
     admitted_resolution: Option<&ResolutionOutput>,
 ) -> anyhow::Result<CurrentBundleVerifierIdentity> {
     require_unguarded_resolution("current qualification verifier resolution")?;
-    crate::operator_authority::require_admitted_operator(state, context)?;
+    crate::owned_operation::owner_authority(
+        state,
+        &context.fingerprint,
+        crate::owned_operation::OwnedOperation::ProductQualification,
+    )?;
     state.engine.with_checked_bundle_generation(|_| {
         resolve_current_bundle_verifier_identity_in_generation(
             state,
@@ -4733,9 +4741,9 @@ fn resolve_current_bundle_verifier_identity_in_generation(
                         "independent product qualification rejects delegated verifier principals"
                     );
                 };
-                context.validate_execution_authority(
-                    &principal.fingerprint,
-                    &principal.scopes,
+                sealed_authority::narrowed_to_sealed_authority(
+                    context,
+                    principal,
                     &plan_context.current_site_id,
                     &plan_context.origin_site_id,
                 )?;
@@ -4787,9 +4795,9 @@ fn resolve_current_bundle_verifier_identity_in_generation(
                         "independent product qualification rejects delegated verifier principals"
                     );
                 };
-                context.validate_execution_authority(
-                    &principal.fingerprint,
-                    &principal.scopes,
+                sealed_authority::narrowed_to_sealed_authority(
+                    context,
+                    principal,
                     &plan_context.current_site_id,
                     &plan_context.origin_site_id,
                 )?;
@@ -4844,9 +4852,9 @@ fn resolve_current_bundle_verifier_identity_in_generation(
         let EffectivePrincipal::Local(principal) = &pinned.plan_context.requested_by else {
             bail!("independent product qualification rejects delegated verifier principals");
         };
-        context.validate_execution_authority(
-            &principal.fingerprint,
-            &principal.scopes,
+        sealed_authority::narrowed_to_sealed_authority(
+            context,
+            principal,
             &pinned.plan_context.current_site_id,
             &pinned.plan_context.origin_site_id,
         )?;
@@ -5454,7 +5462,11 @@ pub(crate) fn verify_current_product_qualification_for_export(
         .clone();
     let policy_ref = evidence.policy_source.canonical_ref.clone();
     let owner_principal = &context.fingerprint;
-    crate::operator_authority::require_admitted_operator(state, context)?;
+    crate::owned_operation::owner_authority(
+        state,
+        &context.fingerprint,
+        crate::owned_operation::OwnedOperation::ProductQualification,
+    )?;
     let limits = state
         .node_policy
         .require::<NodeObjectClosurePolicy>()?
@@ -5571,12 +5583,12 @@ pub(crate) fn verify_current_external_runtime_qualification(
 ) -> anyhow::Result<VerifiedQualificationWitness> {
     binding.validate()?;
     require_canonical_hash("external runtime manifest", expected_manifest_hash)?;
-    let operator = crate::operator_authority::admitted_operator_authority_for_principal(
+    let operator = crate::owned_operation::owner_authority(
         state,
         &binding.owner_principal,
+        crate::owned_operation::OwnedOperation::ProductQualification,
     )?;
     let context = operator.handler_context();
-    crate::operator_authority::require_admitted_operator(state, &context)?;
     let limits = state
         .node_policy
         .require::<NodeObjectClosurePolicy>()?

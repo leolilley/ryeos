@@ -597,7 +597,7 @@ mod tests {
                     view_sets: Default::default(),
                     contract_revision: crate::UI_BINDING_CONTRACT_REVISION.into(),
                     principal: crate::binding_principal::Principal::Named(
-                        "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+                        "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
                             .into(),
                     ),
                     signer_project: ryeos_engine::contracts::LogicalProject::Absent(

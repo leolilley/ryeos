@@ -449,6 +449,7 @@ mod policy_tests {
         };
         let launcher = lillux::sealed_memfd(c"live-project-test-launcher", b"").unwrap();
         let backend = ryeos_engine::isolation::ResolvedIsolationBackend {
+            inspection: ryeos_engine::isolation::BackendInspection::Inspected,
             selection: selection.clone(),
             declaration: IsolationBackendDeclaration {
                 id: "fixture".to_owned(),
