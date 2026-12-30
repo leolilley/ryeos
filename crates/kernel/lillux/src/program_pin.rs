@@ -11,7 +11,7 @@
 //! | Program | Where its digest comes from | Refused with | Started from |
 //! |---|---|---|---|
 //! | The container runtime the OCI hook runs (`--runc`) | `--runc-sha256` in the installed hook's own arguments, written at install | `program_pin_missing`, `program_pin_malformed`, `program_digest_mismatch` | the checked descriptor, by process replacement |
-//! | Claude Code (worker adapter, `CLAUDE_CODE_EXECUTABLE`) | the realization member's digest, recorded in the sealed launch capsule at admission and delivered as `CLAUDE_CODE_EXECUTABLE_SHA256` | the same codes, in the turn's failed answer | the checked descriptor, through `spawn_in_own_group_held` |
+//! | a worker adapter's upstream executable (variable `<NAME>`) | the realization member's digest, recorded in the sealed launch capsule at admission and delivered as `<NAME>_SHA256` | the same codes, in the turn's failed answer | the checked descriptor, through `spawn_in_own_group_held` |
 //! | Node for the browser tool (`node_path`) | `node_sha256` in the tool's config | the same codes; no `NODE` variable and no `PATH` search | the checked descriptor |
 //! | A workspace file run by `session-exec` | not yet pinned: the digest would come with the admitted launch | not yet refused | by path |
 //!
