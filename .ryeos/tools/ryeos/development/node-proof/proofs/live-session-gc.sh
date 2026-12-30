@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T15:12:32Z:298559c6f5791db3c72eb28d652902b62d89f7ef3a788ff40b9091aae4fb1781:ed25519.+7k/BB7DOs7nos7jweNLStR8WBIe+umz7DT8cuba3JPo7TnmofpZoq7uMlczuvB/5fpd7dsUh4vMiBy5kWviDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T16:00:53Z:6004137132ad1bca397927ff3940b35e2a0028b96f8eda0fdc32032b1dfe7a81:ed25519.CDNOk+62s39/J/FsQAABR2ihofyreISMRy2Sy/dPHw3WriGYb8iIWkLFh3MyA7WtHgOw3BQDMthYeiIhxlIzBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -330,7 +330,8 @@ profile_src="$(find "$repo/bundles/.ryeos/node/init/profiles" -name 'core.yaml' 
 [[ -n "$profile_src" ]] || die "no shipped init profile to seal beside the bundle"
 cp "$profile_src" "$work/profile.yaml"
 
-on_ok bundle seal --source "$src" --profile "$work/profile.yaml" --trust-out "$work/PUBLISHER_TRUST.toml"
+on_ok bundle seal --source "$src" --profile "$work/profile.yaml" --trust-out "$work/PUBLISHER_TRUST.toml" \
+    --registry-root "$repo/bundles/core"
 [[ -s "$work/PUBLISHER_TRUST.toml" ]] || die "the seal wrote no trust document"
 note "publisher trust document: $(grep -c fingerprint "$work/PUBLISHER_TRUST.toml") fingerprint line(s); the key is destroyed by the command"
 
