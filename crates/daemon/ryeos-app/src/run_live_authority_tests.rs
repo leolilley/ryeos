@@ -108,20 +108,21 @@ fn run_narrowing_an_act_is_judged_by_the_owners_grant_as_it_stands() {
     let (_root, _store, state) = state();
     let owner = grant(&state, 31, &[EXECUTE]);
     running(&state, "T-running-narrowed", &owner);
-    judge_running_thread(&state, "T-running-narrowed", Some(ITEM)).unwrap();
+    judge_running_thread(&state, "T-running-narrowed", Some(ITEM), &[]).unwrap();
 
     grant(&state, 31, &["ryeos.execute.tool.test/other"]);
     assert_eq!(
         code(judge_running_thread(
             &state,
             "T-running-narrowed",
-            Some(ITEM)
+            Some(ITEM),
+            &[]
         )),
         "capability_missing"
     );
 
     grant(&state, 31, &[EXECUTE]);
-    judge_running_thread(&state, "T-running-narrowed", Some(ITEM)).unwrap();
+    judge_running_thread(&state, "T-running-narrowed", Some(ITEM), &[]).unwrap();
 }
 
 /// A grant withdrawn while the run is going refuses the run's next act,
@@ -131,19 +132,25 @@ fn run_narrowing_a_withdrawn_grant_refuses_the_next_act() {
     let (_root, _store, state) = state();
     let owner = grant(&state, 32, &[EXECUTE]);
     running(&state, "T-running-withdrawn", &owner);
-    judge_running_thread(&state, "T-running-withdrawn", None).unwrap();
+    judge_running_thread(&state, "T-running-withdrawn", None, &[]).unwrap();
 
     std::fs::remove_file(grant_path(&state, &owner)).unwrap();
     assert_eq!(
         code(judge_running_thread(
             &state,
             "T-running-withdrawn",
-            Some(ITEM)
+            Some(ITEM),
+            &[]
         )),
         "launch_grant_missing"
     );
     assert_eq!(
-        code(judge_running_thread(&state, "T-running-withdrawn", None)),
+        code(judge_running_thread(
+            &state,
+            "T-running-withdrawn",
+            None,
+            &[]
+        )),
         "launch_grant_missing"
     );
 }
@@ -169,4 +176,74 @@ fn run_narrowing_bookkeeping_methods_are_not_judged() {
     sorted.sort_unstable();
     sorted.dedup();
     assert_eq!(sorted, OWNER_JUDGED_RUNTIME_METHODS);
+}
+
+const STEP_TWO: &str = "ryeos.execute.tool.test/step-two";
+
+/// Step 2's own capability is judged, not only the thread's item: a grant
+/// that still lets the owner run the thread but no longer holds what step 2
+/// calls refuses step 2, and restoring it admits step 2 again.
+#[test]
+fn run_narrowing_step_twos_own_capability_is_judged_live() {
+    let (_root, _store, state) = state();
+    let owner = grant(&state, 33, &[EXECUTE, STEP_TWO]);
+    running(&state, "T-running-step-two", &owner);
+    let step_two = [STEP_TWO.to_owned()];
+    judge_running_thread(&state, "T-running-step-two", Some(ITEM), &step_two).unwrap();
+
+    grant(&state, 33, &[EXECUTE]);
+    judge_running_thread(&state, "T-running-step-two", Some(ITEM), &[]).unwrap();
+    assert_eq!(
+        code(judge_running_thread(
+            &state,
+            "T-running-step-two",
+            Some(ITEM),
+            &step_two
+        )),
+        "capability_missing"
+    );
+
+    grant(&state, 33, &[EXECUTE, STEP_TWO]);
+    judge_running_thread(&state, "T-running-step-two", Some(ITEM), &step_two).unwrap();
+}
+
+fn with_narrowing_policy(
+    state: &mut AppState,
+    run_on_grant_narrowing: ryeos_node_runtime::node_policy::sections::authority_change::RunOnGrantNarrowing,
+) {
+    use ryeos_node_runtime::node_policy::sections::authority_change::AuthorityChangePolicy;
+    state.node_policy = std::sync::Arc::new(
+        ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
+            std::sync::Arc::new(AuthorityChangePolicy {
+                run_on_grant_narrowing,
+                node_may_be_sealed: false,
+                one_key_change_delay_secs: 0,
+            }),
+        ]),
+    );
+}
+
+/// Under `next_step` a refused act answers that the run waits before the
+/// step, naming the one check's code; under `at_once` it keeps that code, so
+/// the step fails; a machine that cannot judge is never turned into a wait.
+#[test]
+fn run_narrowing_the_policy_field_decides_wait_or_fail() {
+    use ryeos_node_runtime::node_policy::sections::authority_change::RunOnGrantNarrowing;
+    let (_root, _store, mut state) = state();
+    let refused = || LaunchRefusal::Refused {
+        code: "capability_missing",
+        message: "the launch needs `x`".to_owned(),
+    };
+
+    with_narrowing_policy(&mut state, RunOnGrantNarrowing::NextStep);
+    let waiting = stop_refusal(&state, refused());
+    assert_eq!(waiting.code(), RUN_WAITING_ON_CAPABILITY);
+    assert!(waiting.to_string().contains("capability_missing"));
+    assert!(matches!(
+        stop_refusal(&state, LaunchRefusal::Unavailable("down".to_owned())),
+        LaunchRefusal::Unavailable(_)
+    ));
+
+    with_narrowing_policy(&mut state, RunOnGrantNarrowing::AtOnce);
+    assert_eq!(stop_refusal(&state, refused()).code(), "capability_missing");
 }

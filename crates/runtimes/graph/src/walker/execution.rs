@@ -449,6 +449,11 @@ impl Walker {
                         error: dispatch_error.diagnostic,
                     };
                 }
+                if dispatch_error.waiting_on_capability {
+                    return StepOutcome::AuthorityWait {
+                        error: dispatch_error.diagnostic,
+                    };
+                }
                 // A transport/dispatch failure with retry attempts remaining
                 // reschedules a fresh-step re-dispatch; exhausted → on_error.
                 if dispatch_error.retryable
