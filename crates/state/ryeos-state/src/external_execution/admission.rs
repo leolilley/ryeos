@@ -280,12 +280,14 @@ impl ExternalCandidateQualificationUse {
                 );
             }
         }
-        canonical_value_digest(&serde_json::json!({
+        let inputs = serde_json::json!({
             "domain": "ryeos.external-candidate.execution-environment.v1",
             "executable_search": executable_search,
             "process_environment": process_environment,
             "realizations": realizations.to_value()?,
-        }))
+        });
+        eprintln!("DIAG execution environment inputs: {inputs}");
+        canonical_value_digest(&inputs)
     }
 
     pub fn from_value(value: &serde_json::Value) -> Result<Self> {
