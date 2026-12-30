@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T17:49:20Z:c5f628ca73f6169bf7d3959bb2c5f5e568738231a54097397f5e0128a996672b:ed25519.2ZfYRFP9mfRV0eUwAFEfI0M0BNwjo4UAwxLjkuINEPDjRi6sYpA/eN5P+0IT6ukNGWapFTbb6e+xXqm2rTh/DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T17:52:02Z:d99498adbd7240be5135f7973cb7494649ee2c003f7b95a878586d75aaaf89bd:ed25519.HLSJpRVHRBUzi1nTomTrMLyKLh2BIYARHbooJK/Mgrw1QnjmUk5ODw34NFEPh5BvN23MDFwOomNlEXHwy8i/Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -58,6 +58,28 @@ probe="$project/.ryeos/fixtures/authority-probe/.ryeos"
 mkdir -p "$probe"
 printf 'name: two-fire-grant-project\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.source.yaml"
 printf 'name: authority-probe\nversion: "0.1.0"\n' >"$probe/manifest.source.yaml"
+# The checkout is registered to the maker's identity, as the daemon e2e
+# registers its checkout for the schedule's owner. A key with no principal
+# record speaks for its own solo principal, the digest of its inception.
+printf 'name: two-fire-grant-project\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.yaml"
+principal="$(python3 -I - "$fingerprint" <<'PY'
+import hashlib, json, sys
+solo = json.dumps({"key_fingerprint": sys.argv[1], "kind": "key", "schema": "ryeos/principal-inception/v1"},
+                  separators=(",", ":"), sort_keys=True)
+print("pid:v1:" + hashlib.sha256(solo.encode()).hexdigest())
+PY
+)"
+note "maker principal: $principal"
+register_checkout() {
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" project register "$project" --owner "$principal" \
+        --app-root "$app_root" </dev/null >"$work/checkout.out" 2>&1
+}
+if stopped register_checkout; then
+    note "checkout registered to the maker's identity: $(tr -d '\n' <"$work/checkout.out" | cut -c1-300)"
+else
+    note "FAIL registering the checkout: $(tail -c 600 "$work/checkout.out")"
+    exit 1
+fi
 spec="$(python3 -I - "$project" "$app_root/.ryeos/bundles/core" <<'PY'
 import json, sys
 print(json.dumps({
