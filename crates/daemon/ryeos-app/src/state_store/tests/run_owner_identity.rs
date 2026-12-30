@@ -3,6 +3,9 @@
 //! root's stamp. This file holds the cases no other test proves; the rest are
 //! proved where they already are, and this index names each one.
 //!
+//! Owner and authority always come from the caller that registers or
+//! launches, never from the file a schedule or an item is declared in.
+//!
 //! Acceptance 1 (a schedule runs under its registrar's grant; narrowing
 //! narrows or refuses; removal stops it):
 //! - `launch_authority_tests`: `a_schedule_capability_outside_the_live_grant_is_typed_narrowed`,
