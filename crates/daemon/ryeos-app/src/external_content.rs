@@ -917,31 +917,11 @@ pub fn import_managed_activation_component(
             ryeos_state::objects::load_if_large_content_manifest(&cas, &response.manifest_hash)
                 .ok()
                 .flatten()
-                .map(|manifest| {
-                    manifest
-                        .entries
-                        .iter()
-                        .map(|entry| {
-                            format!(
-                                "{}|{:?}|{:?}|{:?}|{}|{:?}",
-                                entry.path,
-                                entry.kind,
-                                entry.mode,
-                                entry.size,
-                                entry
-                                    .file_sha256
-                                    .as_deref()
-                                    .or(entry.blob_hash.as_deref())
-                                    .unwrap_or("-"),
-                                entry.target
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                })
+                .and_then(|manifest| manifest.to_value().ok())
+                .and_then(|value| lillux::canonical_json(&value).ok())
                 .unwrap_or_else(|| "imported manifest unreadable".to_owned());
         bail!(
-            "managed external-content component differs from its signed manifest commitment: expected {} {}, imported {} {} entries [{}]",
+            "managed external-content component differs from its signed manifest commitment: expected {} {}, imported {} {} manifest json {}",
             component.expected_manifest_kind,
             component.expected_manifest_hash,
             response.manifest_kind,

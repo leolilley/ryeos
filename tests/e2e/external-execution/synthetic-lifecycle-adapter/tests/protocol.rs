@@ -869,21 +869,10 @@ fn install_external_large_runtime_content(
     .unwrap();
     let mut sink = Sink { cas, large };
     let manifest = ryeos_state::capture_large_tree(runtime, &policy, &mut sink).unwrap();
-    for entry in &manifest.entries {
-        eprintln!(
-            "expected manifest entry: {}|{:?}|{:?}|{:?}|{}|{:?}",
-            entry.path,
-            entry.kind,
-            entry.mode,
-            entry.size,
-            entry
-                .file_sha256
-                .as_deref()
-                .or(entry.blob_hash.as_deref())
-                .unwrap_or("-"),
-            entry.target
-        );
-    }
+    eprintln!(
+        "expected manifest json: {}",
+        lillux::canonical_json(&manifest.to_value().unwrap()).unwrap()
+    );
     let manifest_hash = sink
         .cas
         .store_object(&manifest.to_value().unwrap())
@@ -4652,6 +4641,9 @@ async fn run_production_tls_candidate(
             .unwrap()
             .as_bytes(),
     );
+    eprintln!(
+        "declared hash: runtime_manifest_hash {runtime_manifest_hash} (the tree printed just above)"
+    );
     let qualification_runtime_directory =
         lillux::PinnedDirectory::open(qualification_runtime.path())
             .unwrap()
@@ -4662,6 +4654,9 @@ async fn run_production_tls_candidate(
         lillux::canonical_json(&qualification_runtime_manifest.to_value().unwrap())
             .unwrap()
             .as_bytes(),
+    );
+    eprintln!(
+        "declared hash: qualification_runtime_manifest_hash {qualification_runtime_manifest_hash} (the tree printed just above)"
     );
     let command_tools = codex
         .as_ref()
