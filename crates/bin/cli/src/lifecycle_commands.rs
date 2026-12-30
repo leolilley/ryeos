@@ -3219,7 +3219,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         // running the adapter, so it works on a host whose security module
         // forbids this shell's namespace probe.
         let isolation =
-            ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(
+            ryeos_node_runtime::engine_init::load_locked_registered_verification_isolation(
                 &config.app_root,
             )
             .map_err(|error| error.to_string());
@@ -6834,7 +6834,7 @@ fn inspect_isolation_policy(app_root: &std::path::Path) -> Result<IsolationPolic
     // run here: what the host enforces is the node's own answer, read from
     // its signed report by the `capabilities` row.
     let runtime =
-        ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(app_root)?;
+        ryeos_node_runtime::engine_init::load_locked_registered_verification_isolation(app_root)?;
     let inspection = runtime.inspection();
     let enforced = runtime.mode() == IsolationMode::Enforce;
     let open_files_status = match (enforced, inspection.limits.open_files) {

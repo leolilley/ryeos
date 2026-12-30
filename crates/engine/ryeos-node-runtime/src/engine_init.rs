@@ -266,6 +266,23 @@ pub fn load_locked_registered_definition_isolation(
         app_root,
         ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation,
         false,
+        ryeos_engine::isolation::BackendInspection::Inspected,
+    )
+}
+
+/// Verify the registered isolation backend by its manifest, adapter and
+/// artifact signatures and digests without running its adapter, under the same
+/// trust, lock and generation lifeline as [`load_locked_registered_definition_isolation`].
+/// The runtime it returns reports no backend capabilities and refuses every
+/// launch, so it serves only a caller that reads the policy as signed (the
+/// node doctor's definition rows) and never one that builds an engine.
+pub fn load_locked_registered_verification_isolation(
+    app_root: &std::path::Path,
+) -> Result<Arc<ryeos_engine::isolation::IsolationRuntime>> {
+    load_locked_registered_isolation_with(
+        app_root,
+        ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation,
+        false,
         ryeos_engine::isolation::BackendInspection::NotInspected,
     )
 }
