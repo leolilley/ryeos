@@ -54,7 +54,10 @@ page.on('console', (message) => {
   // The browser reports a refused picture fetch as a console error; the flat
   // phase refuses them on purpose.
   if (phase === 'flat' && message.location().url.includes('/ui/art/')) return;
-  failures.push(`console error: ${message.text()}`);
+  // The browser's own text for a refused fetch carries no address, so say which
+  // resource it was.
+  const source = message.location().url;
+  failures.push(`console error: ${message.text()}${source ? ` (${source})` : ''}`);
 });
 // Set while the page is being reloaded: leaving a page cancels what it still
 // has open (its event stream, the seat's reads, the seat's give-back).
