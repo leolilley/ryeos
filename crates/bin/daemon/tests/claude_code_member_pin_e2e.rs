@@ -327,6 +327,7 @@ config:
         params:
           credential_profile_id: "{CREDENTIAL_PROFILE_ID}"
           goal:
+            session_start_payload: {{}}
             turn_start_payload:
               prompt: "{PROMPT}"
       assign:
