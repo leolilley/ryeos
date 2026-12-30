@@ -1730,6 +1730,7 @@ mod tests {
             &digest,
             &granter_fingerprint(),
             "half done",
+            None,
             &fx.node,
         )
         .unwrap();

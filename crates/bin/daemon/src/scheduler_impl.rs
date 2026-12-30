@@ -749,6 +749,7 @@ impl AppSchedulerContext {
                     ref_bindings,
                     product_selections: Vec::new(),
                     acting_principal: &acting_principal,
+                    run_owner: None,
                     project_path: &project_path,
                     provenance,
                     lifecycle_authority,

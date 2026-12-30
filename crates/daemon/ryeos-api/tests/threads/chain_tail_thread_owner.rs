@@ -100,10 +100,12 @@ fn record_event(state: &AppState, thread_id: &str) {
 /// events root, theirs, mine, theirs in chain order.
 fn seed(state: &AppState) {
     for (id, owner) in [("T-root", A), ("T-mine", A), ("T-theirs", B)] {
-        state
-            .state_store
-            .create_thread_for_test(&thread(id, owner))
-            .unwrap();
+        ryeos_app::state_store::with_legacy_mixed_owner_chains(|| {
+            state
+                .state_store
+                .create_thread_for_test(&thread(id, owner))
+                .unwrap();
+        });
     }
     for id in ["T-root", "T-theirs", "T-mine", "T-theirs"] {
         record_event(state, id);

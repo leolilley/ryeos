@@ -165,20 +165,26 @@ async fn post(
     (status, value)
 }
 
+/// A signed webhook names no identity: its principal is the webhook route,
+/// not a key, so a delivery that passes the signature check starts no run. It
+/// is refused with the typed 403, the handler's tool never runs, and nothing
+/// is stored for it. A wrong or missing signature is refused before that.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_correctly_signed_webhook_runs_the_handlers_fixed_tool_and_a_wrong_signature_does_not() {
-    let h = start().await;
+async fn a_correctly_signed_webhook_has_no_identity_to_own_a_run_and_a_wrong_signature_is_refused()
+{
+    let mut h = start().await;
     let markers = tempfile::tempdir().expect("marker directory");
 
     let good = br#"{"event":"good"}"#;
     let (status, value) = post(&h, markers.path(), good, &hmac_signature(good)).await;
-    assert_eq!(status, reqwest::StatusCode::OK, "{value:#}");
-    assert_eq!(value["ran"], Value::Bool(true), "{value:#}");
-    assert_eq!(value["event"], "good", "{value:#}");
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{value:#}");
     assert_eq!(
-        value["wrote_marker"],
-        Value::Bool(true),
-        "the tool must be able to leave its marker, or the refusals below prove nothing: {value:#}"
+        value["code"], "route_principal_has_no_identity",
+        "the refusal must be the typed no-identity answer: {value:#}"
+    );
+    assert!(
+        value.get("ran").is_none() && !markers.path().join("ran-good").exists(),
+        "the tool must not have run: {value:#}"
     );
 
     // The same route, a body signed for a different payload: refused with the
@@ -190,10 +196,6 @@ async fn a_correctly_signed_webhook_runs_the_handlers_fixed_tool_and_a_wrong_sig
     assert!(
         value.get("ran").is_none(),
         "the tool must not have run: {value:#}"
-    );
-    assert!(
-        markers.path().join("ran-good").exists(),
-        "the accepted request's marker is on disk"
     );
     assert!(
         !markers.path().join("ran-bad").exists(),
@@ -210,4 +212,19 @@ async fn a_correctly_signed_webhook_runs_the_handlers_fixed_tool_and_a_wrong_sig
         .await
         .expect("post without a signature");
     assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    // Nothing was stored for the refused delivery: no thread names the
+    // handler's tool.
+    h.kill_daemon().await.expect("stop daemon");
+    let store = common::open_stopped_node_store(&h.state_path).expect("open stopped node store");
+    let stored: Vec<_> = store
+        .list_threads_filtered(500, None)
+        .expect("list every thread")
+        .into_iter()
+        .filter(|thread| thread.item_ref.contains("hook"))
+        .collect();
+    assert!(
+        stored.is_empty(),
+        "a refused delivery stored threads: {stored:?}"
+    );
 }

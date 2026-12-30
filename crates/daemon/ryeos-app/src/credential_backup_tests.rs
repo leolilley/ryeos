@@ -82,6 +82,7 @@ fn node() -> Node {
         &lillux::sha256_hex(revoked_grant.as_bytes()),
         "fp:operator",
         "test",
+        None,
         &node.identity,
     )
     .unwrap();
@@ -402,6 +403,7 @@ fn a_revocation_export_taken_during_revocations_always_verifies() {
                     &lillux::sha256_hex(grant.as_bytes()),
                     "fp:operator",
                     "concurrent",
+                    None,
                     &node.identity,
                 )
                 .unwrap();

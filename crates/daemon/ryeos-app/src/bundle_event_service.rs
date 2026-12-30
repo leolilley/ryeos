@@ -580,7 +580,10 @@ mod tests {
     ) {
         let mut record = crate::state_store::tests::thread_record(thread_id, chain_root_id);
         record.owner = owner;
-        state.state_store.create_thread_for_test(&record).unwrap();
+        // A run with no owner stamp is a chain born before stamping.
+        crate::state_store::with_legacy_unstamped_roots(|| {
+            state.state_store.create_thread_for_test(&record).unwrap()
+        });
     }
 
     fn person(name: &str) -> ryeos_state::principal_id::PrincipalId {

@@ -64,7 +64,7 @@ fn record(thread_id: &str, owner: &str, item_ref: &str) -> NewThreadRecord {
                 ),
             },
         }),
-        owner: None,
+        owner: Some(ryeos_app::state_store::fixture_owner()),
     }
 }
 

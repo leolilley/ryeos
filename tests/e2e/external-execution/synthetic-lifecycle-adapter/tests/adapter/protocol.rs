@@ -1,4 +1,4 @@
-#![recursion_limit = "256"]
+use crate::*;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read as _, Write as _};
@@ -37,28 +37,6 @@ use ryeos_state::external_execution::transport::{
     ExternalControllerTransportContract, ExternalNetworkInputPolicy, ExternalNetworkInputSelection,
     ExternalSupervisorBootstrap, external_tls_root_bundle_digest,
 };
-
-#[path = "../../support/signed_bundle.rs"]
-mod signed_bundle;
-
-#[path = "../../support/admitted_worker_evidence.rs"]
-mod admitted_worker_evidence;
-#[path = "../../support/candidate_authoring.rs"]
-mod candidate_authoring;
-#[path = "../../support/candidate_operation_sources.rs"]
-mod candidate_operation_sources;
-#[path = "../../support/candidate_requirement.rs"]
-mod candidate_requirement;
-#[path = "../../support/independent_verifier_scenario.rs"]
-mod independent_verifier_scenario;
-#[path = "../../support/node_capability_report.rs"]
-mod node_capability_report;
-#[path = "../../support/qualification_node.rs"]
-mod qualification_node;
-#[path = "../../support/runtime_qualification.rs"]
-mod runtime_qualification;
-#[path = "../../support/runtime_qualification_placement.rs"]
-mod runtime_qualification_placement;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "routed_verifier/mod.rs"]
@@ -2223,6 +2201,7 @@ fn dispatch_pinned_public_worker(
                         ref_bindings,
                         product_selections,
                         acting_principal: &context.principal_fingerprint,
+                        run_owner: None,
                         project_path: &effective_project,
                         provenance,
                         lifecycle_authority:
@@ -4294,7 +4273,7 @@ fn pinned_codex_artifact() -> (PathBuf, String) {
             .expect("select the exact pinned Codex artifact explicitly"),
     );
     let activation: serde_yaml::Value = serde_yaml::from_slice(include_bytes!(
-        "../../../../../bundles/codex/.ryeos/config/codex/activation.yaml"
+        "../../../../../../bundles/codex/.ryeos/config/codex/activation.yaml"
     ))
     .unwrap();
     let expected = activation["sources"]
@@ -4329,7 +4308,7 @@ fn install_pinned_codex_command_tools(
     let hash = ryeos_state::external_content_manifest_digest(&manifest).unwrap();
     if !closed_guest_shell {
         let default_environment: serde_yaml::Value = serde_yaml::from_slice(include_bytes!(
-            "../../../../../bundles/codex/.ryeos/config/codex/environments/default.yaml"
+            "../../../../../../bundles/codex/.ryeos/config/codex/environments/default.yaml"
         ))
         .unwrap();
         assert_eq!(
@@ -4351,7 +4330,7 @@ fn stage_pinned_codex_command_tools(codex: &Path, closed_guest_shell: bool) -> t
         .and_then(Path::parent)
         .expect("pinned Codex path must be <package>/bin/codex");
     let activation: serde_yaml::Value = serde_yaml::from_slice(include_bytes!(
-        "../../../../../bundles/codex/.ryeos/config/codex/environment-activation.yaml"
+        "../../../../../../bundles/codex/.ryeos/config/codex/environment-activation.yaml"
     ))
     .unwrap();
     let members = activation["sources"][0]["members"].as_sequence().unwrap();
@@ -4381,7 +4360,7 @@ fn stage_pinned_codex_command_tools(codex: &Path, closed_guest_shell: bool) -> t
                 .expect("closed guest shell test needs RYEOS_TEST_AUTHORING_SOURCE_INPUTS"),
         );
         let contract: serde_yaml::Value = serde_yaml::from_slice(include_bytes!(
-            "../../../../../.ryeos/config/development/ryeos/authoring-environment-inputs.yaml"
+            "../../../../../../.ryeos/config/development/ryeos/authoring-environment-inputs.yaml"
         ))
         .unwrap();
         let input_identities = &contract["inputs"];
@@ -4485,7 +4464,7 @@ fn stage_pinned_codex_command_tools(codex: &Path, closed_guest_shell: bool) -> t
         std::fs::copy(&shell, &historic_shell).unwrap();
         relocate(&historic_shell, true);
         let selection: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../../../authoring-environment/selection.json"
+            "../../../../authoring-environment/selection.json"
         ))
         .unwrap();
         assert_eq!(
@@ -5122,6 +5101,7 @@ async fn run_production_tls_candidate(
                             ref_bindings: BTreeMap::new(),
                             product_selections: Vec::new(),
                             acting_principal: &context.principal_fingerprint,
+                            run_owner: None,
                             project_path: &dispatch_project,
                             provenance,
                             lifecycle_authority:

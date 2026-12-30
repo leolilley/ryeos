@@ -843,6 +843,7 @@ fn fixture_owner(key: &str) -> Option<ryeos_state::principal_id::PrincipalId> {
         .owner_for(key)
         .ok()
         .map(|owner| owner.principal)
+        .or_else(|| Some(crate::state_store::fixture_owner()))
 }
 
 /// The external fixture's launch metadata with its execution realization

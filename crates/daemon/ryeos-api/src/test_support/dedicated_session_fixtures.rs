@@ -189,7 +189,7 @@ pub fn root_thread(thread_id: &str, owner: &str) -> NewThreadRecord {
                 ),
             },
         }),
-        owner: None,
+        owner: Some(ryeos_app::state_store::fixture_owner()),
     }
 }
 
@@ -330,8 +330,9 @@ pub fn seed_pending_turn_fixture_owned_by(
         .trust_store
         .owner_for(owner)
         .ok()
-        .map(|resolved| resolved.principal);
-    seed_pending_turn_fixture_stamped(state, root, early_progress, schema, owner, stamp)
+        .map(|resolved| resolved.principal)
+        .unwrap_or_else(ryeos_app::state_store::fixture_owner);
+    seed_pending_turn_fixture_stamped(state, root, early_progress, schema, owner, Some(stamp))
 }
 
 /// As [`seed_pending_turn_fixture_owned_by`], with the root thread's birth
@@ -353,13 +354,15 @@ pub fn seed_pending_turn_fixture_stamped(
         .reserve_fresh_thread_launch_active(root, &launch_owner, "daemon-test")
         .unwrap()
         .unwrap();
-    state
-        .state_store
-        .create_thread_for_test(&NewThreadRecord {
-            owner: stamp,
-            ..root_thread(root, owner)
-        })
-        .unwrap();
+    ryeos_app::state_store::with_legacy_unstamped_roots(|| {
+        state
+            .state_store
+            .create_thread_for_test(&NewThreadRecord {
+                owner: stamp,
+                ..root_thread(root, owner)
+            })
+            .unwrap()
+    });
     state.state_store.mark_thread_running(root, None).unwrap();
     let workspace_id = format!("W-{root}");
     state
