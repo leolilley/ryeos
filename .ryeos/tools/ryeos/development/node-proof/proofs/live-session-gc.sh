@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T19:44:13Z:5c2dfcaee304cb879a68d8f2c26190d52aab4e9443f59b8c47001add66a5010c:ed25519.yJDNkMVPIr+JLXruaMYXc/kwlIqC3lMVYnOOug9eR/UuuS/LwuqmaCLYfLCit6ijOqK38XYQgovxIizB7KcTAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T20:28:40Z:27c449d6e670e4b79201725c22c231b186c7eb0eb3364bc0e133a55e806860a7:ed25519.DZ5g9vIxpGOzMPfnQH0mywOydFw0V/jJWqeJZfymu9oBQgApuBuPuLpmwsCja7CZI8047JCY8Wlpirlx1vrOCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -54,8 +54,6 @@ die() { note "FAIL setup: $*"; exit 1; }
 work="$(mktemp -d)"
 chmod 0755 "$work"
 trap 'rc=$?; rm -rf "$work"; ((rc == 0)) || printf "FAIL the proof stopped with exit %s\n" "$rc" | tee -a "$transcript" >&2' EXIT
-# shellcheck source=../lib/node-sign.sh
-. "$here/../lib/node-sign.sh"
 
 rc=0
 on() { # ARGS...: the CLI as the node's operator; the output is kept in $work/out and $work/err
@@ -365,14 +363,14 @@ ryeos="${NODE_PROOF_RYEOS_BIN:-$ryeos}" on_ok stop
 on_ok trust pin --from "$work/PUBLISHER_TRUST.toml" --role publisher
 on_ok bundle install "$bundle" "$src"
 
-node_pem="$root/.ryeos/node/identity/private_key.pem"
 policies="$root/.ryeos/node/policies"
 edit_policy() { # FILE SED-EXPR: strip the signature line, edit, sign as the node
     local file="$policies/$1"
     sed '1{/^# ryeos:signed/d}' "$file" >"$work/policy.body"
     sed -i -E "$2" "$work/policy.body"
     cmp -s "$work/policy.body" <(sed '1{/^# ryeos:signed/d}' "$file") && die "the $1 edit changed nothing"
-    node_sign_body "$node_pem" "$work" "$file" "$work/policy.body"
+    cp "$work/policy.body" "$file"
+    on_ok node sign-edit "$file"
 }
 # Only the host class this node runs under (local_unconfined: isolation
 # disabled, no sandbox) opts in; the other classes stay as they were.
@@ -398,7 +396,8 @@ if not done:
 open(path, "w").write("\n".join(lines))
 PY
     cmp -s "$work/policy.body" "$work/policy.before" && die "the $1 edit changed nothing"
-    node_sign_body "$node_pem" "$work" "$file" "$work/policy.body"
+    cp "$work/policy.body" "$file"
+    on_ok node sign-edit "$file"
 }
 edit_policy_py isolation.yaml
 edit_policy maintenance.yaml 's/(gc_park_wait_millis:) [0-9]+/\1 300/; s/(gc_park_retries:) [0-9]+/\1 2/'
