@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T17:42:44Z:b1596b6d4d46818558060fad5798ef2d0fce1c8b03b82864c3d7908efa544211:ed25519.4vpUxsG3ZJZNgZd6eTwEH5xeIEtEVi4Qfc9d3jey2NCZ5GH2V+4K0nDyfS4MR8+yHnBzNReyIB13Xg0Z9o1GAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T17:51:53Z:a8bb89d221fa3e9a18efbbdfa5b4aba8ae6e183de3efbe814ea16def705e92b0:ed25519.kcU9+RJW9qJLR0a0tBMaDJDdbfKM8kp6cucKYyx01QSDx0Vfm5DU5IaGyF1o/CHDxlhhT3AgvcMFo48jnlcRCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -340,7 +340,9 @@ on_ok bundle seal --source "$src" --profile "$work/profile.yaml" --trust-out "$w
 note "publisher trust document: $(grep -c fingerprint "$work/PUBLISHER_TRUST.toml") fingerprint line(s); the key is destroyed by the command"
 
 # The node is stopped for the trust pin, the install and the signed policy edits.
-on_ok stop
+# `stop` and `start` are command items of the installed package, which the binary
+# finds beside its own directory: the installed copy runs them.
+ryeos="${NODE_PROOF_RYEOS_BIN:-$ryeos}" on_ok stop
 on_ok trust pin --from "$work/PUBLISHER_TRUST.toml" --role publisher
 on_ok bundle install "$bundle" "$src"
 
@@ -357,7 +359,7 @@ edit_policy isolation.yaml 's/(trusted_process_group_sessions:) false/\1 true/'
 edit_policy maintenance.yaml 's/(gc_park_wait_millis:) [0-9]+/\1 300/; s/(gc_park_retries:) [0-9]+/\1 2/'
 note "isolation policy admits trusted process-group sessions; maintenance policy parks within 300 ms x 2"
 
-on_ok start
+ryeos="${NODE_PROOF_RYEOS_BIN:-$ryeos}" on_ok start
 wait_ready
 note "node ready"
 
