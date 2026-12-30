@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T23:28:40Z:d9a6d22127105655af9e8a273dbcdabe8ef452257880c4ab0db54d36bd651895:ed25519.F+L6uEH60+Z/VvXGpCk/rc9xRkyFfmQjRtSxBtAfXdzYrxABAxI/jHseRuW9mvDmD40hsutUa2hY/MiuxkHQBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T23:30:19Z:bf6a2e55508887d9b3158354877d088151bd9afceea8ef9c4ae81bac57134fdb:ed25519.QUi0NF6tTuImzN3v0gnJj6m4puzB4wqJTQYOEbiLGanHGjvhWjO1Jj74Yi/XnnXMIv/u06U0pen2b9pM/ksEBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -534,6 +534,13 @@ thread_state() { # THREAD: the thread's detail as the node reports it
     on execute service:threads/get --no-project --no-stream --input "{\"thread_id\":\"$1\",\"include\":[\"inspect\"],\"event_limit\":40}"
     head -c 6000 "$work/out" | tee -a "$transcript"
     tail -c 800 "$work/err" | tee -a "$transcript"
+    # The worker's own error is in the thread's final text above; a worker that
+    # never started leaves its reason as a warning in the node's own log.
+    note "node log lines naming the thread, and the node's warnings:"
+    for log in "$logs"/node-*/service.log "$root"/.ryeos/state/logs/*.log; do
+        [[ -f "$log" ]] || continue
+        sed 's/\x1b\[[0-9;]*m//g' "$log" | { grep -F -e "$1" -e ' WARN ' -e ' ERROR ' || true; } | grep -v 'StateStore contention' | tail -n 40 | cut -c1-700 | tee -a "$transcript"
+    done
 }
 # The service finds a route's permission through the session's placement, so a
 # command is sent only once the login thread is running; a thread that ended
