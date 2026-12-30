@@ -4,4 +4,4 @@ The node's `public_routes` policy section is now at schema 3 and carries four re
 
 Detector: a stored `public_routes` section at schema 2 is refused at start naming schema 3
 Operator steps:
-- Stop the node, run the command the refusal prints, with `--confirm`, and set the four fields to the values you want. The shipped profiles carry starting values: 20, 500 ms and 4096 for the three per-address fields, and for the node-wide limit the sum of the profile's own route limits (592, or 1168 in development, member and standard), which refuses nothing the route limits admit until you lower it.
+- Stop the node, run the command the refusal prints, with `--confirm`, and set the four fields to the values you want. The shipped profiles carry starting values: 100, 500 ms and 4096 for the three per-address fields, and for the node-wide limit the sum of the profile's own route limits (592, or 1168 in development, member and standard), which refuses nothing the route limits admit until you lower it.

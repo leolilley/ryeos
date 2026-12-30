@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-30T00:36:15Z:6d8db207045f77d2a4f6291503748fe6e9b107675c9fd1dac3c636b5d0e9cfa0:ed25519.0eGOqnsvtx4yoGHPvmqP/X5ITxOPXj8l1ju1y9dMHqMEZSjbCHo9US+G7XI37pCyb3/Heaz4ITsToUFlyuLNDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T10:10:59Z:bff485ed3cfc145af6de0b53c8226704f5a0d8bb001d9a09a9d09205f5058f80:ed25519.LXfJ1SUNId0/1iPG5whdBkPcJ4ubak8k1tACKuGy2/sGw1oe/+veymccx1lb+RtloVgFzJ0dQCfAUOmlek8BCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -238,7 +238,7 @@ policies:
     keyless_in_flight_max: 592
     # Per source address: the most requests in a burst, the milliseconds to
     # add one request back, and how many addresses are remembered at once.
-    per_address_capacity: 20
+    per_address_capacity: 100
     per_address_refill_millis: 500
     per_address_tracked_max: 4096
     # Every keyless route this node serves, by route id, with the bytes each

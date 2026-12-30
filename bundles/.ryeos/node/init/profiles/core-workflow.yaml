@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-30T00:36:15Z:e52305f65f32888ecf120b3b7e25e85077cce949fdbecb63b23fb2a159e5b992:ed25519.dywCG3CuWo7vQhJKjH2agC+5zqi1aLLgfj54otB8EON4z4UZR966oZdCzi6lus4VzlabPYkEddDpyiAd9bwLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T10:10:59Z:b6255e582189bf49d4bc98ac66d0bb4c5a0e2adf698c06cca3077f505b659c81:ed25519.bjWe5MtOiU8AXoyOOAR0qz19MZtlywmVvGf2KcwBgtM2nPYISBDNBocGu+QSqQNqLdgmJ8KwAzVFQVxR9Uh2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -239,7 +239,7 @@ policies:
     keyless_in_flight_max: 592
     # Per source address: the most requests in a burst, the milliseconds to
     # add one request back, and how many addresses are remembered at once.
-    per_address_capacity: 20
+    per_address_capacity: 100
     per_address_refill_millis: 500
     per_address_tracked_max: 4096
     # Every keyless route this node serves, by route id, with the bytes each

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-30T00:36:15Z:ba5bf0b03d30714cc65d50184151670deffcd8dd8a19f7d40c54c8964fab1187:ed25519.a3/pZXSitXWCmVr0+QM7plwE/uE+R+zjBrDvPLrqMxZdvc1fuSBsYIjxKQA2ge2H1GkqyJw2AksDJYrRcM2VAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T10:11:00Z:39feac7f5f63ab1e1739c7b372f073177ad37a2f83cb77220efbcf13057b2ab6:ed25519.9bgSwbSZF4v27nfAwe63p8fpp2PB7kdAmG2bZmPs4ZPN79F0Hr9d2eJPGLdXMvfKWkfURbsmxba6AT3isHXzCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -269,7 +269,7 @@ policies:
     keyless_in_flight_max: 1168
     # Per source address: the most requests in a burst, the milliseconds to
     # add one request back, and how many addresses are remembered at once.
-    per_address_capacity: 20
+    per_address_capacity: 100
     per_address_refill_millis: 500
     per_address_tracked_max: 4096
     # Every keyless route this node serves, by route id, with the bytes each
