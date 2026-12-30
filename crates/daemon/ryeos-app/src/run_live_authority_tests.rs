@@ -1,0 +1,172 @@
+//! A running thread's act, judged against its owner's live grant.
+
+use super::*;
+use ryeos_node_runtime::identity::{GrantContent, GrantTerms};
+
+const ITEM: &str = "tool:test/running-job";
+const EXECUTE: &str = "ryeos.execute.tool.test/running-job";
+
+fn state() -> (
+    tempfile::TempDir,
+    crate::state_store::test_native::TestStateStore,
+    AppState,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let (store, state) = crate::state::test_support::build(root.path()).unwrap();
+    (root, store, state)
+}
+
+/// Write (or replace) a node-signed grant holding `capabilities` for the
+/// key made from `seed`; returns its fingerprint.
+fn grant(state: &AppState, seed: u8, capabilities: &[&str]) -> String {
+    use base64::Engine as _;
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+    let verifying_key = key.public_key();
+    let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
+    std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
+    let path = grant_path(state, &fingerprint);
+    if path.exists() {
+        std::fs::remove_file(&path).unwrap();
+    }
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint,
+        &base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes()),
+        &GrantContent::for_tests(
+            "runner",
+            &capabilities
+                .iter()
+                .map(|capability| (*capability).to_owned())
+                .collect::<Vec<_>>(),
+        ),
+        "2026-01-01T00:00:00Z",
+        &GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .unwrap();
+    fingerprint
+}
+
+fn grant_path(state: &AppState, fingerprint: &str) -> std::path::PathBuf {
+    state
+        .config
+        .authorized_keys_dir
+        .join(format!("{fingerprint}.toml"))
+}
+
+fn running(state: &AppState, thread_id: &str, acting: &str) {
+    state
+        .state_store
+        .create_thread_for_test(&crate::state_store::NewThreadRecord {
+            thread_id: thread_id.to_owned(),
+            chain_root_id: thread_id.to_owned(),
+            kind: "runtime".to_owned(),
+            item_ref: ITEM.to_owned(),
+            executor_ref: "executor:test/running-job".to_owned(),
+            launch_mode: "wait".to_owned(),
+            current_site_id: "site:test".to_owned(),
+            origin_site_id: "site:test".to_owned(),
+            upstream_thread_id: None,
+            requested_by: Some(format!("fp:{acting}")),
+            backend_kind: None,
+            project_root: None,
+            project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            base_project_snapshot_hash: None,
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: Some(ryeos_state::objects::CapturedThreadHistoryPolicy {
+                retention: ryeos_state::objects::ThreadHistoryRetention::Durable,
+                canonical_item_ref: ITEM.to_owned(),
+                item_content_hash: "a".repeat(64),
+                item_signer_fingerprint: Some("b".repeat(64)),
+                item_trust_class: ryeos_state::objects::CapturedItemTrustClass::Trusted,
+                kind_schema_content_hash: "c".repeat(64),
+                resolved_from: ryeos_state::objects::CapturedPolicyProvenance::NodeDefault {
+                    node_policy:
+                        ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
+                },
+            }),
+            owner: Some(ryeos_node_runtime::grant_body::test_identity()),
+        })
+        .unwrap();
+}
+
+fn code(result: Result<(), LaunchRefusal>) -> &'static str {
+    match result {
+        Err(refusal @ LaunchRefusal::Refused { .. }) => refusal.code(),
+        Err(LaunchRefusal::Unavailable(cause)) => panic!("unavailable, not refused: {cause}"),
+        Ok(()) => panic!("the act was admitted"),
+    }
+}
+
+/// The owner's grant is read when the act is made, not when the run
+/// launched: an act is admitted while the grant still lets the owner run
+/// the thread's item, refused typed once the grant is narrowed below it,
+/// and admitted again once the capability is restored.
+#[test]
+fn run_narrowing_an_act_is_judged_by_the_owners_grant_as_it_stands() {
+    let (_root, _store, state) = state();
+    let owner = grant(&state, 31, &[EXECUTE]);
+    running(&state, "T-running-narrowed", &owner);
+    judge_running_thread(&state, "T-running-narrowed", Some(ITEM)).unwrap();
+
+    grant(&state, 31, &["ryeos.execute.tool.test/other"]);
+    assert_eq!(
+        code(judge_running_thread(
+            &state,
+            "T-running-narrowed",
+            Some(ITEM)
+        )),
+        "capability_missing"
+    );
+
+    grant(&state, 31, &[EXECUTE]);
+    judge_running_thread(&state, "T-running-narrowed", Some(ITEM)).unwrap();
+}
+
+/// A grant withdrawn while the run is going refuses the run's next act,
+/// even for a thread that runs no item (a method thread).
+#[test]
+fn run_narrowing_a_withdrawn_grant_refuses_the_next_act() {
+    let (_root, _store, state) = state();
+    let owner = grant(&state, 32, &[EXECUTE]);
+    running(&state, "T-running-withdrawn", &owner);
+    judge_running_thread(&state, "T-running-withdrawn", None).unwrap();
+
+    std::fs::remove_file(grant_path(&state, &owner)).unwrap();
+    assert_eq!(
+        code(judge_running_thread(
+            &state,
+            "T-running-withdrawn",
+            Some(ITEM)
+        )),
+        "launch_grant_missing"
+    );
+    assert_eq!(
+        code(judge_running_thread(&state, "T-running-withdrawn", None)),
+        "launch_grant_missing"
+    );
+}
+
+/// The methods judged here are the acting methods, never the bookkeeping a
+/// refused run needs to record how it ended.
+#[test]
+fn run_narrowing_bookkeeping_methods_are_not_judged() {
+    for method in [
+        "runtime.append_event",
+        "runtime.append_events",
+        "runtime.finalize_thread",
+        "runtime.mark_running",
+        "runtime.request_continuation",
+        "runtime.get_thread",
+        "runtime.replay_events",
+    ] {
+        assert!(!is_owner_judged_runtime_method(method), "{method}");
+    }
+    assert!(is_owner_judged_runtime_method("runtime.dispatch_action"));
+    assert!(is_owner_judged_runtime_method("runtime.vault_get"));
+    let mut sorted = OWNER_JUDGED_RUNTIME_METHODS.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted, OWNER_JUDGED_RUNTIME_METHODS);
+}

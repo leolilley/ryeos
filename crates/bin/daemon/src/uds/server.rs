@@ -531,6 +531,27 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
                 },
             )
         })?;
+        // A method that judges the thread's minted capabilities is judged
+        // first against its owner's live grant, so a grant narrowed or
+        // withdrawn since launch stops the run at its next act.
+        if ryeos_app::run_live_authority::is_owner_judged_runtime_method(method) {
+            ryeos_app::run_live_authority::judge_running_act(state, cap).map_err(|refusal| {
+                match refusal {
+                    ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+                        anyhow::Error::new(
+                            ryeos_executor::dispatch_error::DispatchError::LaunchPolicyForbidden {
+                                code: code.to_owned(),
+                                message: format!("callback `{method}` refused: {message}"),
+                                binding: None,
+                            },
+                        )
+                    }
+                    ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
+                        anyhow!("launch authority unavailable: {reason}")
+                    }
+                }
+            })?;
+        }
         if matches!(
             method,
             "runtime.consumer_verification_inputs"
@@ -3122,11 +3143,44 @@ mod tests {
     }
 
     fn create_running_test_thread(state: &AppState, thread_id: &str) {
-        state
-            .threads
-            .create_thread_for_test(&make_create_params(thread_id, thread_id))
-            .unwrap();
+        let mut params = make_create_params(thread_id, thread_id);
+        params.requested_by = Some(granted_runner_key(state));
+        state.threads.create_thread_for_test(&params).unwrap();
         state.threads.mark_running(thread_id).unwrap();
+    }
+
+    /// A key the node holds a live grant for, at scope any over every
+    /// capability, so the threads it requests pass the owner's live
+    /// judgement that each acting callback makes first.
+    fn granted_runner_key(state: &AppState) -> String {
+        use base64::Engine as _;
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x5a; 32]);
+        let verifying_key = key.public_key();
+        let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
+        let grant = state
+            .config
+            .authorized_keys_dir
+            .join(format!("{fingerprint}.toml"));
+        if !grant.exists() {
+            std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
+            ryeos_node_runtime::identity::create_authorized_key_toml(
+                &state.config.authorized_keys_dir,
+                &fingerprint,
+                &base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes()),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "runner",
+                    &[
+                        "ryeos.execute.tool.example-bundle/oauth/connect".to_owned(),
+                        "ryeos.execute.tool.example-bundle/send".to_owned(),
+                    ],
+                ),
+                "2026-01-01T00:00:00Z",
+                &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+                state.identity.signing_key(),
+            )
+            .unwrap();
+        }
+        format!("fp:{fingerprint}")
     }
 
     fn create_running_directive_thread(state: &AppState, thread_id: &str) {
@@ -7258,7 +7312,8 @@ mod tests {
         // A bundle event belongs to the identity the run belongs to, so the
         // thread is started by a key the node has an owner for.
         let mut params = make_create_params("T-bundle-1", "T-bundle-1");
-        params.requested_by = Some(OWNER_KEY.to_string());
+        let runner = granted_runner_key(&state);
+        params.requested_by = Some(runner.clone());
         state.threads.create_thread_for_test(&params).unwrap();
         state.threads.mark_running("T-bundle-1").unwrap();
         let cbt = generate_test_callback_with_context(
@@ -7309,7 +7364,7 @@ mod tests {
         );
         assert_eq!(
             rpc_ok(&append)["event"]["attribution"]["actor"],
-            OWNER_KEY,
+            runner,
             "actor must be the thread's recorded principal"
         );
         assert_eq!(
