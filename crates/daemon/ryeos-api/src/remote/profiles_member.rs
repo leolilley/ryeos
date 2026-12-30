@@ -157,7 +157,7 @@ pub async fn read_release_profiles(
             };
             fetch_one(client, &root, need, &mut held)
                 .await
-                .map_err(|error| ProfilesReadError::Transport(error))?;
+                .map_err(ProfilesReadError::Transport)?;
         }
         return Err(ProfilesReadError::Unverified(anyhow::anyhow!(
             "the release's profile chain needed more reads than any release's does"
