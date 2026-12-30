@@ -1,5 +1,8 @@
 //! A stand-in persistent-session worker for the garbage-collection node proof.
 //!
+//! The worker also answers the three credential routes of the login ceremony
+//! with a fixed fake account.
+//!
 //! The worker speaks the trusted structured-session protocol on the channel
 //! the daemon hands it, answers every request at once, and holds each
 //! `session.turn` until the proof releases it with a file. The proof is the
@@ -21,6 +24,8 @@ use serde_json::{Value, json};
 
 /// The id the worker gives its one session.
 const SESSION_ID: &str = "live-session-stub-session";
+/// The id the worker gives its one fake login.
+const LOGIN_ID: &str = "live-session-stub-login";
 /// How long a turn is held when the proof never releases it. A turn that
 /// outlives it answers with an error, never a success.
 const HELD_TURN_LIMIT: Duration = Duration::from_secs(300);
@@ -123,16 +128,32 @@ fn main() -> Result<()> {
                         continue;
                     }
                 }
-                send(
-                    &mut channel,
-                    "final",
-                    &request_id,
-                    json!({
+                // The login ceremony: the two credential routes answer a fixed
+                // fake account, and nothing is read from or written to a real
+                // provider.
+                let answer = match frame["body"]["route_id"].as_str() {
+                    Some("credential.login.start") => json!({
+                        "response": {"result": {"type": "fixtureLogin", "loginId": LOGIN_ID}},
+                        "result_retention": "ephemeral",
+                    }),
+                    Some("credential.account.read") => json!({
+                        "response": {"result": {"account": {
+                            "type": "fixture",
+                            "email": "fixture@example.test",
+                        }}},
+                        "result_retention": "ephemeral",
+                    }),
+                    Some("credential.login.cancel") => json!({
+                        "response": {"result": {"cancelled": true}},
+                        "result_retention": "ephemeral",
+                    }),
+                    _ => json!({
                         "response": {"result": {"session_id": SESSION_ID}},
                         "session_observations": [{"kind": "remote_thread", "id": SESSION_ID}],
                         "result_retention": "durable",
                     }),
-                )?;
+                };
+                send(&mut channel, "final", &request_id, answer)?;
             }
             Some("cancel") => send(
                 &mut channel,
