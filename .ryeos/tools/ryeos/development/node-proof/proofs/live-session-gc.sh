@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T16:50:39Z:ab3b8a19c698f830aa713226c203c21f1fd6ebf40bfdd314e26725e373a2f0bf:ed25519./W993zC/K7hT+Vo7s3Vuyn/KTsW4Y6qvjD36sk783A/IDL27Jyly96LrsKrIqmfV0jnLGgfzH9o2IcwZNUjyBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T17:42:44Z:b1596b6d4d46818558060fad5798ef2d0fce1c8b03b82864c3d7908efa544211:ed25519.4vpUxsG3ZJZNgZd6eTwEH5xeIEtEVi4Qfc9d3jey2NCZ5GH2V+4K0nDyfS4MR8+yHnBzNReyIB13Xg0Z9o1GAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -320,8 +320,8 @@ with open(os.path.join(ai, "worker-executions", bundle, "session.yaml"), "w") as
         "session",
         {"session.inspect": "none", "session.resume": "none", "session.start": "none", "session.turn": "followup"},
         ["pure_read", "session_mutation"], "false"))
-with open(os.path.join(ai, "manifest.yaml"), "w") as out:
-    out.write(f"name: {bundle}\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\n")
+with open(os.path.join(ai, "manifest.source.yaml"), "w") as out:
+    out.write(f'name: {bundle}\nversion: "1.0.0"\ndescription: "A test-only worker for the garbage-collection node proof"\nrequires_kinds:\n  - worker\n  - worker_execution\nuses_kinds: []\n')
 PY
 note "bundle source written: $(find "$src" -type f | wc -l) files, outside bundles/ and crates/"
 
