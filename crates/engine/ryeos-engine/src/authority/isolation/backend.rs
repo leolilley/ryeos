@@ -8,8 +8,20 @@ use ryeos_isolation_protocol::{
 use super::refused;
 use crate::error::EngineError;
 
+/// Whether the adapter was run to learn what this backend enforces. A
+/// backend that was only verified carries no capability facts at all: its
+/// `effective_capabilities` and `inspected_artifacts` are empty because
+/// nothing was observed, and every reader that gates a launch goes through
+/// [`ResolvedIsolationBackend::inspected_capabilities`], which refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackendInspection {
+    Inspected,
+    NotInspected,
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedIsolationBackend {
+    pub inspection: BackendInspection,
     pub selection: IsolationBackendSelection,
     pub declaration: IsolationBackendDeclaration,
     pub bundle_manifest_digest: String,
@@ -23,6 +35,18 @@ pub struct ResolvedIsolationBackend {
 }
 
 impl ResolvedIsolationBackend {
+    /// The capabilities the adapter reported, or a typed refusal when it was
+    /// never run. Never an empty set standing in for "not inspected".
+    pub fn inspected_capabilities(&self) -> Result<&BTreeSet<IsolationCapability>, EngineError> {
+        match self.inspection {
+            BackendInspection::Inspected => Ok(&self.effective_capabilities),
+            BackendInspection::NotInspected => Err(refused(
+                "isolation backend was verified but not inspected: its adapter was not run, so it reports no capabilities and cannot launch"
+                    .to_string(),
+            )),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), EngineError> {
         self.selection
             .validate()
@@ -63,6 +87,18 @@ impl ResolvedIsolationBackend {
             .keys()
             .copied()
             .collect::<BTreeSet<_>>();
+        if self.inspection == BackendInspection::NotInspected {
+            if captured_roles != declared_roles
+                || !inspected_roles.is_empty()
+                || !self.effective_capabilities.is_empty()
+            {
+                return Err(refused(
+                    "a backend that was not inspected carries exactly its declared captured artifacts and no inspected facts"
+                        .to_string(),
+                ));
+            }
+            return Ok(());
+        }
         if captured_roles != declared_roles || inspected_roles != declared_roles {
             return Err(refused(
                 "resolved isolation backend artifact sets do not exactly match its signed declaration"

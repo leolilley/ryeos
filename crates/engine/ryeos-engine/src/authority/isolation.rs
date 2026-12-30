@@ -57,7 +57,7 @@ pub use authority::{
     IsolationTargetChannelAuthority, IsolationTargetSealedPayloadAuthority, IsolationVerifiedCode,
     IsolationWritableRuntimeViewMountAuthority, OriginalProductManifestRole,
 };
-pub use backend::{ResolvedIsolationBackend, VerifiedIsolationBackendCapture};
+pub use backend::{BackendInspection, ResolvedIsolationBackend, VerifiedIsolationBackendCapture};
 pub use generation_scope::VerifiedGeneration;
 pub use inspection::{
     CALLBACK_CAPTURED_COMPATIBLE, DescendantContainmentGuarantee, DescendantContainmentReadiness,
@@ -1201,7 +1201,10 @@ impl IsolationRuntime {
     /// fenced to the same implementation and build.
     pub fn workspace_backend_identity(&self) -> Result<(&str, &str), EngineError> {
         match self.backend_capture.as_ref() {
-            Some(backend) => Ok((&backend.declaration.id, &backend.adapter_build)),
+            Some(backend) => {
+                backend.inspected_capabilities()?;
+                Ok((&backend.declaration.id, &backend.adapter_build))
+            }
             None if self.state == IsolationRuntimeState::Disabled => Ok((
                 DAEMON_PRIVATE_WORKSPACE_BACKEND_ID,
                 DAEMON_PRIVATE_WORKSPACE_BACKEND_VERSION,
@@ -1362,7 +1365,7 @@ impl IsolationRuntime {
                 ryeos_isolation_protocol::IsolationCapability::FilesystemProjectWorkspaceCow,
                 ryeos_isolation_protocol::IsolationCapability::FilesystemWorkspaceDelta,
             ] {
-                if !backend.effective_capabilities.contains(&capability) {
+                if !backend.inspected_capabilities()?.contains(&capability) {
                     return Err(refused(format!(
                         "isolation backend lacks required workspace capability {capability:?}"
                     )));
@@ -2523,6 +2526,7 @@ impl IsolationRuntime {
     /// policy decision.
     pub fn enforces_isolated_network(&self) -> bool {
         self.is_enforced()
+            && self.inspection.backend.status == IsolationBackendStatus::Available
             && self
                 .inspection
                 .backend
@@ -5999,6 +6003,9 @@ impl IsolationRuntime {
         } else {
             None
         };
+        let backend_not_inspected = captured_backend
+            .as_ref()
+            .is_some_and(|backend| backend.inspection == BackendInspection::NotInspected);
         let bundle_manifest_digest = captured_backend
             .as_ref()
             .map(|backend| backend.bundle_manifest_digest.clone());
@@ -6020,6 +6027,7 @@ impl IsolationRuntime {
             .map(|backend| backend.effective_capabilities.clone())
             .unwrap_or_default();
         if policy.nested_sandbox()
+            && !backend_not_inspected
             && !effective_capabilities.contains(&IsolationCapability::ProcessNestedSandbox)
         {
             return Err(refused(
@@ -6120,10 +6128,12 @@ impl IsolationRuntime {
                 process_scope_readiness,
                 backend: IsolationBackendInspection {
                     selection: policy.backend,
-                    status: if state == IsolationRuntimeState::Enforced {
-                        IsolationBackendStatus::Available
-                    } else {
+                    status: if state != IsolationRuntimeState::Enforced {
                         IsolationBackendStatus::Disabled
+                    } else if backend_not_inspected {
+                        IsolationBackendStatus::NotInspected
+                    } else {
+                        IsolationBackendStatus::Available
                     },
                     bundle_manifest_digest,
                     signer_fingerprint,
@@ -6847,9 +6857,10 @@ fn require_compiled_launch_capabilities(
     if original_occupancy {
         required.insert(IsolationCapability::ProcessOriginalNamespaceTerminalReporting);
     }
-    if !required.is_subset(&backend.effective_capabilities) {
+    let inspected = backend.inspected_capabilities()?;
+    if !required.is_subset(inspected) {
         let missing = required
-            .difference(&backend.effective_capabilities)
+            .difference(inspected)
             .map(|capability| format!("{capability:?}"))
             .collect::<Vec<_>>()
             .join(", ");
@@ -9176,6 +9187,7 @@ mod tests {
     fn resolved_backend() -> ResolvedIsolationBackend {
         let launcher = lillux::sealed_memfd(c"test-launcher", b"").unwrap();
         ResolvedIsolationBackend {
+            inspection: BackendInspection::Inspected,
             selection: IsolationBackendSelection {
                 bundle: "example-isolation-backend".to_string(),
                 implementation: "example".to_string(),
@@ -14415,6 +14427,49 @@ mod tests {
                 .to_string()
                 .contains("requires signed bundle `example-isolation-backend`")
         );
+    }
+
+    #[test]
+    fn a_verified_but_not_inspected_backend_reports_no_capabilities_and_cannot_launch() {
+        let app_root = tempfile::tempdir().unwrap();
+        let mut backend = resolved_backend();
+        backend.inspection = BackendInspection::NotInspected;
+        backend.effective_capabilities.clear();
+        backend.inspected_artifacts.clear();
+        backend.adapter_build = "not-inspected".to_owned();
+        backend.validate().unwrap();
+        // The typed state answers with a refusal, never an empty set.
+        assert!(
+            backend
+                .inspected_capabilities()
+                .unwrap_err()
+                .to_string()
+                .contains("not inspected")
+        );
+        // Facts the adapter alone can give may not be smuggled in.
+        let mut smuggled = backend.clone();
+        smuggled.effective_capabilities = resolved_backend().effective_capabilities;
+        assert!(smuggled.validate().is_err());
+
+        let backend = Arc::new(backend);
+        let mut policy = IsolationPolicy::disabled_for_authoring();
+        policy.mode = IsolationMode::Enforce;
+        policy.backend = Some(backend.selection.clone());
+        let runtime = IsolationRuntime::resolve_compiled_policy_for_definition_validation(
+            app_root.path(),
+            policy,
+            app_root.path().join("isolation.yaml"),
+            lillux::Sha256Digest::of(b"policy").to_string(),
+            Some(backend),
+        )
+        .unwrap();
+        assert_eq!(
+            runtime.inspection().backend.status,
+            IsolationBackendStatus::NotInspected
+        );
+        assert!(!runtime.enforces_isolated_network());
+        assert!(runtime.workspace_backend_identity().is_err());
+        assert!(runtime.inspection().job_controls_gap().is_some());
     }
 
     #[test]
