@@ -667,6 +667,28 @@ pub fn validate_session_process_environment(
             }
         }
     }
+    // A file path's digest is handed beside it as `<NAME>_SHA256`; no other
+    // entry, and no delivered secret, may take that name.
+    for (name, value) in environment {
+        if matches!(
+            value,
+            SessionProcessEnvironmentValue::RealizationPath {
+                path_kind: SessionProcessEnvironmentPathKind::File,
+                ..
+            }
+        ) {
+            let digest_name = format!("{name}_SHA256");
+            let taken = environment.contains_key(&digest_name)
+                || environment.values().any(|other| {
+                    matches!(other, SessionProcessEnvironmentValue::DeliveredSecret { name } if *name == digest_name)
+                });
+            if taken {
+                anyhow::bail!(
+                    "session process environment names `{digest_name}`, which carries the member digest of `{name}`"
+                );
+            }
+        }
+    }
     if session_process_environment_delivered_secret_names(environment).len()
         > MAX_SESSION_DELIVERED_SECRETS
     {
@@ -2289,6 +2311,33 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn no_entry_may_take_the_name_that_carries_a_files_member_digest() {
+        let file = SessionProcessEnvironmentValue::RealizationPath {
+            realization_id: "claude-code".to_owned(),
+            relative_path: ".".to_owned(),
+            path_kind: SessionProcessEnvironmentPathKind::File,
+            member_sha256: Some(lillux::Sha256Digest::of(b"claude").to_string()),
+        };
+        let literal = SessionProcessEnvironmentValue::Literal {
+            value: "x".to_owned(),
+        };
+        let mut environment = BTreeMap::from([("CLAUDE_CODE_EXECUTABLE".to_owned(), file.clone())]);
+        validate_session_process_environment(&environment).unwrap();
+        environment.insert("CLAUDE_CODE_EXECUTABLE_SHA256".to_owned(), literal);
+        assert!(validate_session_process_environment(&environment).is_err());
+        let secret = BTreeMap::from([
+            ("CLAUDE_CODE_EXECUTABLE".to_owned(), file),
+            (
+                "OTHER".to_owned(),
+                SessionProcessEnvironmentValue::DeliveredSecret {
+                    name: "CLAUDE_CODE_EXECUTABLE_SHA256".to_owned(),
+                },
+            ),
+        ]);
+        assert!(validate_session_process_environment(&secret).is_err());
     }
 
     #[test]
