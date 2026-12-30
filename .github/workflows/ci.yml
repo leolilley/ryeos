@@ -4383,7 +4383,9 @@ jobs:
           # The rows that verify the node's config and bundles load the
           # signed isolation backend without running its adapter, so they
           # pass here although this shell may not unshare namespaces.
-          timeout 60 ryeos node doctor --json > /tmp/doctor.json 2>/dev/null || true
+          doctor_exit=0
+          timeout 60 ryeos node doctor --json > /tmp/doctor.json 2>/dev/null || doctor_exit=$?
+          echo "doctor exit: $doctor_exit"
           python3 - <<'PY'
           import json
           rows = {c["name"]: c for c in json.load(open("/tmp/doctor.json"))["checks"]}
