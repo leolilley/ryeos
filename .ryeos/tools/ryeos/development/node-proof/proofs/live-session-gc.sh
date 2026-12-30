@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T19:07:09Z:c2b85a223840a24720b820f936b6aac645cf2c1b126966a2608d18b3c0abcc4d:ed25519.i00bRxeKnfvAfOFmxUu4T6lW20JLt+gU7iS2KSC032e9RSJlkqOW7NNT7kZnXZp7eOhuJSoKWBneQ9OeLNn2DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T19:39:10Z:759bf35e66df9bd2d65fa5d8d4e7d2db9175d7c9b4adcbe984c3f596e09980f3:ed25519.Q9N99VfSXdT1y9VxEycV+X1Y9h2aOGQl248Il5lMprBQCub4cuCUnV+zEuY/cP1meIXDeTFOfKU+OTX/K22YBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -329,28 +329,16 @@ with open(os.path.join(ai, "manifest.yaml"), "w") as out:
 PY
 note "bundle source written: $(find "$src" -type f | wc -l) files, outside bundles/ and crates/"
 
-# An init profile to seal beside the bundle: the node's own, copied unchanged.
-profile_src="$(find "$repo/bundles/.ryeos/node/init/profiles" -name 'core.yaml' | head -n 1)"
-[[ -n "$profile_src" ]] || die "no shipped init profile to seal beside the bundle"
-cp "$profile_src" "$work/profile.yaml"
-
-# The core bundle in this checkout is dev-signed: its publisher is the one the
-# checkout's own trust document names.
-core_publisher="$(sed -n 's/^fingerprint *= *"\([0-9a-f]\{64\}\)".*/\1/p' "$repo/bundles/.ryeos/PUBLISHER_TRUST.toml" | head -n 1)"
-[[ -n "$core_publisher" ]] || die "no publisher fingerprint in bundles/.ryeos/PUBLISHER_TRUST.toml"
-on_ok bundle seal --source "$src" --profile "$work/profile.yaml" --trust-out "$work/PUBLISHER_TRUST.toml" \
-    --registry-root "$repo/bundles/core" --registry-publisher "fp:$core_publisher"
-[[ -s "$work/PUBLISHER_TRUST.toml" ]] || die "the seal wrote no trust document"
-note "publisher trust document: $(grep -c fingerprint "$work/PUBLISHER_TRUST.toml") fingerprint line(s); the key is destroyed by the command"
-
-note "sealed source tree:"
+# Probe: the node's own publish pipeline signs the bundle and writes its manifest
+# (the route a node owner takes for a bundle of their own), with no key held here.
+on_ok bundle publish "$src"
+note "published source tree:"
 (cd "$src" && find . -type f | sort | tee -a "$transcript")
 
-# The node is stopped for the trust pin, the install and the signed policy edits.
+# The node is stopped for the install and the signed policy edits.
 # `stop` and `start` are command items of the installed package, which the binary
 # finds beside its own directory: the installed copy runs them.
 ryeos="${NODE_PROOF_RYEOS_BIN:-$ryeos}" on_ok stop
-on_ok trust pin --from "$work/PUBLISHER_TRUST.toml" --role publisher
 on_ok bundle install "$bundle" "$src"
 
 node_pem="$root/.ryeos/node/identity/private_key.pem"
