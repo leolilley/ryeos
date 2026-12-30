@@ -138,7 +138,7 @@ pub enum LaunchRefusal {
 }
 
 impl LaunchRefusal {
-    fn refused(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn refused(code: &'static str, message: impl Into<String>) -> Self {
         Self::Refused {
             code,
             message: message.into(),

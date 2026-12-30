@@ -300,7 +300,7 @@ const ALLOWED_BEFORE_GATE: &[(&str, &str, &str, &str)] = &[
 
 /// The body of the function whose header is `header`: from its first `{` to
 /// the matching `}`.
-fn function_body<'a>(source: &'a str, header: &str) -> Option<&'a str> {
+pub(crate) fn function_body<'a>(source: &'a str, header: &str) -> Option<&'a str> {
     let start = source.find(header)?;
     let open = start + source[start..].find('{')?;
     let mut depth = 0usize;
@@ -343,7 +343,7 @@ fn repo_root() -> PathBuf {
 }
 
 /// Remove every module gated on a `cfg(...)` naming `test`, and comment lines.
-fn production_source(source: &str) -> String {
+pub(crate) fn production_source(source: &str) -> String {
     let mut text = source.to_owned();
     while let Some(start) = find_test_module(&text) {
         let Some(open) = text[start..].find('{').map(|offset| start + offset) else {
