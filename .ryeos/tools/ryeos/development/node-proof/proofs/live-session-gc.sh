@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T18:35:10Z:04d889c94df2abc0da5b0f792a634f41c5629acfc3bc26932026ef07a66a5916:ed25519.KjVDxd1TzCluILjffbz5+VQ+5uzHwIVhyyaR7et4jim35k1vblEosNtKGDByxIQLF/BmWXaLAvMi8jgTRI3yDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T19:07:09Z:c2b85a223840a24720b820f936b6aac645cf2c1b126966a2608d18b3c0abcc4d:ed25519.i00bRxeKnfvAfOFmxUu4T6lW20JLt+gU7iS2KSC032e9RSJlkqOW7NNT7kZnXZp7eOhuJSoKWBneQ9OeLNn2DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -322,6 +322,10 @@ with open(os.path.join(ai, "worker-executions", bundle, "session.yaml"), "w") as
         ["pure_read", "session_mutation"], "false"))
 with open(os.path.join(ai, "manifest.source.yaml"), "w") as out:
     out.write(f'name: {bundle}\nversion: "1.0.0"\ndescription: "A test-only worker for the garbage-collection node proof"\nrequires_kinds:\n  - worker\n  - worker_execution\nuses_kinds: []\n')
+# The generated manifest the node's install reads, as a hand-written bundle
+# carries it (bundle-stage-owner.sh does the same); seal signs it with the rest.
+with open(os.path.join(ai, "manifest.yaml"), "w") as out:
+    out.write(f'name: {bundle}\nversion: 1.0.0\ndescription: A test-only worker for the garbage-collection node proof\nprovides_kinds: []\nrequires_kinds:\n- worker\n- worker_execution\nuses_kinds: []\n')
 PY
 note "bundle source written: $(find "$src" -type f | wc -l) files, outside bundles/ and crates/"
 
