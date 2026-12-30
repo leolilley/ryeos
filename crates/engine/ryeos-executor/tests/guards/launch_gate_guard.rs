@@ -334,7 +334,7 @@ fn effects_before_gate(source: &str, header: &str, gate: &str, effects: &[&str])
         .collect()
 }
 
-pub(crate) fn repo_root() -> PathBuf {
+fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(3)

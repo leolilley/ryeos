@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::launch_gate_guard::{function_body, production_source, repo_root};
+use crate::launch_gate_guard::{function_body, production_source};
 
 const PATTERN: &str = "ThreadCaps::from_minted(";
 
@@ -121,6 +121,15 @@ fn expected() -> BTreeMap<&'static str, (usize, Site)> {
             ),
         ),
     ])
+}
+
+/// The repository root: this guard reads the whole workspace's source.
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("the repository root above crates/engine/ryeos-executor")
+        .to_path_buf()
 }
 
 fn scanned_files(root: &Path) -> Vec<PathBuf> {
