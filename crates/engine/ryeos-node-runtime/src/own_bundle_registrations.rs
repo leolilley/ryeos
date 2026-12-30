@@ -76,6 +76,7 @@ pub fn read_own_bundle_registrations(
     app_root: &Path,
     owner: &str,
     trust_store: &TrustStore,
+    node_fingerprint: &str,
 ) -> Result<Vec<OwnBundleRegistration>> {
     let directory_name = principal_directory_name(owner)?;
     let node_dir = app_root.join(ryeos_engine::AI_DIR).join("node");
@@ -95,8 +96,6 @@ pub fn read_own_bundle_registrations(
         Ok(root) => root,
         Err(error) => return Err(refuse(format!("{}: {error}", own_root.display()))),
     };
-    let node_fingerprint = crate::identity::node_identity_fingerprint(app_root)
-        .map_err(|error| refuse(format!("{error:#}")))?;
     let files = scan_yaml_files(&section, false).map_err(|error| refuse(format!("{error:#}")))?;
     let mut found = Vec::new();
     for file in files {

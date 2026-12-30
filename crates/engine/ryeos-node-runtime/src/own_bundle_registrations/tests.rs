@@ -73,7 +73,12 @@ impl Node {
     }
 
     fn read(&self, owner_id: &str) -> Result<Vec<OwnBundleRegistration>> {
-        read_own_bundle_registrations(self.root.path(), owner_id, &self.trust)
+        read_own_bundle_registrations(
+            self.root.path(),
+            owner_id,
+            &self.trust,
+            self.identity.fingerprint(),
+        )
     }
 }
 
