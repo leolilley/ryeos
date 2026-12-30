@@ -298,7 +298,7 @@ fn require_normalized_absolute(path: &Path, what: &str) -> Result<()> {
 
 /// A deterministic local service filename, not a generated node identity.
 /// The complete administrator-owned record must still prove the association.
-fn service_name(app_root: &Path) -> Result<String> {
+pub(crate) fn service_name(app_root: &Path) -> Result<String> {
     require_normalized_absolute(app_root, "host service app root")?;
     Ok(format!(
         "ryeos-{}",
@@ -307,7 +307,7 @@ fn service_name(app_root: &Path) -> Result<String> {
 }
 
 /// The publisher association's name, derived from the node's.
-fn publisher_service_name(node_service_name: &str) -> String {
+pub(crate) fn publisher_service_name(node_service_name: &str) -> String {
     format!("{node_service_name}{PUBLISHER_SERVICE_SUFFIX}")
 }
 
@@ -1099,7 +1099,7 @@ impl NodeHostService {
         })
     }
 
-    fn retirable_launch(&self) -> Result<&lillux::HostServiceLaunch> {
+    pub(crate) fn retirable_launch(&self) -> Result<&lillux::HostServiceLaunch> {
         match (&self.launch, &self.problem) {
             (Some(launch), None) => Ok(launch),
             (_, Some(problem)) => bail!(

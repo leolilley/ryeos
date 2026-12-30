@@ -1862,7 +1862,20 @@ impl LinuxSandboxProcess {
             if descriptor.revents & (libc::POLLIN | libc::POLLHUP) == 0 {
                 return Err("sandbox applied-launch channel has invalid readiness".into());
             }
-            let mut receipt = imp::read_applied_launch(channel.as_raw_fd())?;
+            let mut receipt = match imp::read_applied_launch(channel.as_raw_fd()) {
+                Ok(receipt) => receipt,
+                Err(error) => {
+                    let cause = match imp::read_launch_failure(self.launch_failure.take()) {
+                        Ok(Some(failure)) => format!(
+                            "{:?} errno {}: {}",
+                            failure.stage, failure.errno, failure.diagnostic
+                        ),
+                        Ok(None) => "no launch failure recorded".to_owned(),
+                        Err(read) => read,
+                    };
+                    return Err(format!("{error}; the child reported: {cause}"));
+                }
+            };
             receipt.owned_child_pid = self.pid as u32;
             self.applied_launch = None;
             self.observed_applied_launch = Some(receipt.clone());
@@ -4056,6 +4069,7 @@ mod imp {
         network: LinuxSandboxNetwork,
         private_source: Option<&LinuxSealedPrivateSourceFilesystem>,
     ) -> Result<(), String> {
+        crate::workload_profile::request_workload_stack()?;
         if let Some(source) = private_source {
             let task_count = std::fs::read_dir("/proc/self/task")
                 .map_err(|error| format!("inspect private source owner threads: {error}"))?

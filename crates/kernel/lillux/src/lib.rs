@@ -66,6 +66,8 @@ pub mod tree_entry;
 pub mod tty;
 pub mod userns_probe;
 pub mod vault;
+#[cfg(target_os = "linux")]
+pub mod workload_profile;
 
 pub use character_device::{
     CharacterDeviceAccess, CharacterDeviceAuthority, CharacterDeviceIdentity, CharacterDeviceSet,
@@ -132,8 +134,9 @@ pub use host_service::{
     HostServicePolicy, HostServiceProbe, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
     MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources, NodeHostResourcesRefusal,
     discover_host_service, exec_install_transaction, host_log_root_admission, host_service_manager,
-    host_service_manager_for, list_host_services, provision_host_service, retire_host_service,
-    run_as_administrator, validate_install_transaction,
+    host_service_manager_for, install_host_service_profile, list_host_services,
+    provision_host_service, retire_host_service, run_as_administrator,
+    settle_host_service_profiles, validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{

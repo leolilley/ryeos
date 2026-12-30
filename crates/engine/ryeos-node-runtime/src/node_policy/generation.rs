@@ -332,6 +332,12 @@ pub struct NodeInitProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_setup: Option<Value>,
     pub policies: BTreeMap<String, Value>,
+    /// The policy sections a node may do without when it has none of its own
+    /// for them: those the releasing build's own table gives a value for
+    /// their absence. A node judging a release it has no table for reads
+    /// this list instead of its own. The publish step derives it from the
+    /// table, and a test holds each shipped profile to that list.
+    pub optional_sections: Vec<String>,
 }
 
 /// The host class a profile gives a first initialization: one class, or one
@@ -428,6 +434,22 @@ impl NodeInitProfile {
             limits.validate()?;
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
+        let mut previous: Option<&str> = None;
+        for name in &self.optional_sections {
+            validate_policy_name("node profile optional section", name)?;
+            if previous.is_some_and(|candidate| candidate >= name.as_str()) {
+                bail!("node init profile optional sections must be sorted and unique");
+            }
+            if policy_table
+                .get(name)
+                .is_some_and(|section| section.when_absent().is_none())
+            {
+                bail!(
+                    "node init profile lists section `{name}` as optional, which its own release's table makes mandatory"
+                );
+            }
+            previous = Some(name);
+        }
         if let Some(rules) = &self.host_setup {
             super::host_setup_rules::read_rules(rules)?;
         }
@@ -511,6 +533,11 @@ impl NodeInitProfile {
 
     pub fn policies(&self) -> &BTreeMap<String, Value> {
         &self.policies
+    }
+
+    /// The sections this profile's release says a node may do without.
+    pub fn optional_sections(&self) -> &[String] {
+        &self.optional_sections
     }
 
     pub fn validated_generation(

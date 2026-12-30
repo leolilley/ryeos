@@ -2041,6 +2041,15 @@ fn run_init_under_lock_on_storage(
                 &plan,
                 &genesis::roles_needed_before_genesis(roles, &profile.policies)?,
             );
+            let first = if log_headed {
+                bundle_judge::with_registered_bundles(
+                    first,
+                    &plan,
+                    &installed_bundle_names(&opts.app_root)?,
+                )
+            } else {
+                first
+            };
             if log_headed {
                 if first.is_empty() {
                     bail!(
@@ -4139,6 +4148,8 @@ pub struct ShippedNodeProfile {
     pub policies: BTreeMap<String, serde_json::Value>,
     /// The exact bundle inventory an initialization from this profile installs.
     pub bundles: Vec<String>,
+    /// The sections the profile's release says a node may do without.
+    pub optional_sections: Vec<String>,
 }
 
 /// Read, verify and narrow the profile `name` of `source_dir` for `app_root`,
@@ -4159,6 +4170,7 @@ pub fn load_shipped_node_profile(
         digest,
         policies: profile.policies().clone(),
         bundles: profile.exact_bundles().to_vec(),
+        optional_sections: profile.optional_sections().to_vec(),
     })
 }
 
@@ -6310,6 +6322,11 @@ mod tests {
             &source.join("central-auth"),
         )
         .expect("copy central-auth bundle");
+        copy_dir_recursive(
+            &workspace_root().join("bundles/node-profiles"),
+            &source.join("node-profiles"),
+        )
+        .expect("copy node-profiles bundle");
         copy_source_seed(&source);
 
         let state = tmp.path().join("state");
@@ -6339,7 +6356,10 @@ mod tests {
         };
 
         let report = run_init(&opts).expect("init hosted-node profile");
-        assert_eq!(report.bundles_installed, vec!["core".to_string()]);
+        assert_eq!(
+            report.bundles_installed,
+            vec!["core".to_string(), "node-profiles".to_string()]
+        );
         assert!(state.join(".ryeos/bundles/core/.ryeos").is_dir());
         assert!(state.join(".ryeos/node/bundles/core.yaml").exists());
         for name in ["knowledge", "directive", "graph", "ryeos-docs"] {

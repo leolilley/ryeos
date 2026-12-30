@@ -185,14 +185,10 @@ path = "tests/directive_crash_recovery_e2e.rs"
 name = "execution_history_reset_scheduler_e2e"
 path = "tests/execution_history_reset_scheduler_e2e.rs"
 
+# feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary.
 [[test]]
 name = "epoch_cut_survival_e2e"
 path = "tests/epoch_cut_survival_e2e.rs"
-
-# includes 17 external-execution support modules by #[path] and a local mod host_backed_qualification.
-[[test]]
-name = "external_adapter_restart_e2e"
-path = "tests/external_adapter_restart_e2e.rs"
 
 # listed among the crash suite subjects in the coverage map; kept beside the other crash tests.
 [[test]]
@@ -209,6 +205,7 @@ path = "tests/handoff_crash_recovery_e2e.rs"
 name = "local_worker_route_e2e"
 path = "tests/local_worker_route_e2e.rs"
 
+# feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary.
 [[test]]
 name = "launch_trust_scheduler_e2e"
 path = "tests/launch_trust_scheduler_e2e.rs"
@@ -227,11 +224,6 @@ path = "tests/external_product_slot_e2e.rs"
 [[test]]
 name = "external_recorded_graph_e2e"
 path = "tests/external_recorded_graph_e2e.rs"
-
-# includes the external-execution signed_bundle support module by #[path], as external_adapter_restart_e2e does.
-[[test]]
-name = "leased_session_startup_e2e"
-path = "tests/leased_session_startup_e2e.rs"
 
 # feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
 [[test]]
@@ -272,16 +264,6 @@ path = "tests/session_secret_delivery_e2e.rs"
 [[test]]
 name = "stub_probes_e2e"
 path = "tests/stub_probes_e2e.rs"
-
-# a source guard: guards are found by their tests/*guard*.rs path and run by name.
-[[test]]
-name = "compiled_service_handlers_guard"
-path = "tests/compiled_service_handlers_guard.rs"
-
-# a source guard: guards are found by their tests/*guard*.rs path and run by name.
-[[test]]
-name = "install_boundary_guard"
-path = "tests/install_boundary_guard.rs"
 
 # needs the release-authority bundle set and a process-scope enclosure: routed by its coverage entry (bundle_set, isolation) to the process-scope job.
 [[test]]

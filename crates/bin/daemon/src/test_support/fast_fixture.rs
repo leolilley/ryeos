@@ -194,9 +194,9 @@ impl FastFixtureProfile {
     pub(super) fn exact_bundles(self) -> Result<Vec<String>> {
         let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         match self {
-            Self::Core => Ok(owned(&["core"])),
-            Self::CoreScheduling => Ok(owned(&["core", "scheduling"])),
-            Self::CoreKnowledge => Ok(owned(&["core", "knowledge"])),
+            Self::Core => Ok(owned(&["core", "node-profiles"])),
+            Self::CoreScheduling => Ok(owned(&["core", "node-profiles", "scheduling"])),
+            Self::CoreKnowledge => Ok(owned(&["core", "knowledge", "node-profiles"])),
             Self::Standard
             | Self::StandardLocal
             | Self::StandardCentralAuth
@@ -318,6 +318,9 @@ pub fn validate_profile_bundle_records(
     for bundle_name in &expected {
         let root = if bundle_name == "core" {
             state_path.join(AI_DIR).join("bundles/core")
+        } else if bundle_name == "node-profiles" {
+            // The fixture installs its own copy beside core, like a real node.
+            state_path.join(AI_DIR).join("bundles/node-profiles")
         } else if let Some((_, root)) = root_override.filter(|(name, _)| name == bundle_name) {
             root.to_path_buf()
         } else {
@@ -856,6 +859,31 @@ pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join("core.yaml"), signed)?;
     admit_fixture_bundle(state_path, "core", &abs, &fixture.node)?;
+    // Every shipped profile selects the data-only `node-profiles` member
+    // right after Core, so its record is registered with Core's.
+    // The installed copy lives in the app root beside Core's, as `init`
+    // installs it; an app root a real `init` already populated keeps its own.
+    let installed = state_path
+        .join(AI_DIR)
+        .join("bundles")
+        .join("node-profiles");
+    if !installed.exists() {
+        super::copy_dir_recursive(
+            &super::workspace_root()
+                .join("bundles")
+                .join("node-profiles"),
+            &installed,
+        )
+        .context("copy the node-profiles bundle into the app root")?;
+    }
+    let record = state_path
+        .join(AI_DIR)
+        .join("node")
+        .join("bundles")
+        .join("node-profiles.yaml");
+    if !record.exists() {
+        register_bundle_record_at(state_path, fixture, "node-profiles", &installed)?;
+    }
     Ok(())
 }
 
@@ -1188,7 +1216,8 @@ fn register_composition(
         // Core was already registered against the copied state-root bundle
         // by the base fixture. Preserve that exact root rather than replacing
         // it with the workspace source tree.
-        if *bundle_name == "core" {
+        // `node-profiles` is registered with Core, against its own installed copy.
+        if *bundle_name == "core" || *bundle_name == "node-profiles" {
             continue;
         }
         register_bundle_record(state_path, fixture, bundle_name)?;

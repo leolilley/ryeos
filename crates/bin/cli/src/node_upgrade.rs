@@ -6310,6 +6310,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
                     digest: "sha256:p".to_owned(),
                     policies: [("launch_trust".to_owned(), body)].into(),
                     bundles: bundles.iter().map(|name| (*name).to_owned()).collect(),
+                    optional_sections: Vec::new(),
                 },
                 tree.trust.clone(),
             )))
@@ -6450,6 +6451,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
                     policies: [("launch_trust".to_owned(), launch_trust_admitting("gadget"))]
                         .into(),
                     bundles: ["core".to_owned()].into_iter().collect(),
+                    optional_sections: Vec::new(),
                 },
                 self.trust.clone(),
             )))

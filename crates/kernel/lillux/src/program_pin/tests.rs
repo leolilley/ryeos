@@ -46,3 +46,21 @@ fn a_missing_or_malformed_pin_is_refused_not_skipped() {
         );
     }
 }
+
+#[test]
+fn an_opened_program_is_held_only_when_its_bytes_carry_the_pin() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tool");
+    std::fs::write(&path, b"original").unwrap();
+    let pin = digest_of(b"original");
+    assert!(open_checked_program(&path, Some(&pin)).is_ok());
+    assert_eq!(
+        open_checked_program(&path, None).unwrap_err().code(),
+        "program_pin_missing"
+    );
+    std::fs::write(&path, b"swapped").unwrap();
+    assert_eq!(
+        open_checked_program(&path, Some(&pin)).unwrap_err().code(),
+        "program_digest_mismatch"
+    );
+}

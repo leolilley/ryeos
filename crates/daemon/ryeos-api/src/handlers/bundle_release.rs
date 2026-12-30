@@ -4147,6 +4147,7 @@ fn genesis_set_compose_handler(
         let _guard = proof.authority.acquire_shared_guard()?;
         let set =
             ryeos_bundle_publication_contract::BundleSet::from_current_value(&request.bundle_set)?;
+        ryeos_app::bundle_publication::node_profiles_member::require_node_profiles_member(&set)?;
         let set_hash = set.content_hash()?;
         let cas = proof.authority.cas_store()?;
         let policy = state.node_policy.require::<
@@ -4224,6 +4225,7 @@ fn set_compose_handler(
             Err(i) => set.entries.insert(i, replacement),
         }
         set.validate()?;
+        ryeos_app::bundle_publication::node_profiles_member::require_node_profiles_member(&set)?;
         let set_hash = set.content_hash()?;
         let binding = ryeos_app::bundle_publication::ReleasePolicyBinding {
             catalog_namespace: request.catalog_namespace.clone(),

@@ -565,6 +565,7 @@ fn launch_purpose_retains_same_generation_consumer_definitions() {
                 realization_id: "ambient-tool".into(),
                 relative_path: "content".into(),
                 path_kind: crate::objects::SessionProcessEnvironmentPathKind::File,
+                member_sha256: Some(format!("sha256:{}", "ab".repeat(32))),
             },
         );
     assert!(purpose.validate().is_err());

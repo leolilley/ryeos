@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T17:34:43Z:7d2d7aea874337f6134c7bd5397563b386bd507de60b3dd10e6d1f868036f3b5:ed25519.MnPGgtVeUGRAQTiviWpjmeHilDiDNaCOqyzGb/me5SIx7eo3WaGZsUKcrDq1Ad+V05f5wRn1OiPDMLS+3hlNDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T19:17:59Z:d5aa5c39c16b22296fcbc610c0f165906a3868f73bf9267682905e3682d8a422:ed25519.uFWGCB1M6Q/mPFC5I5DObzWHqhki4OnqARV9BbG5F41K71q7jBULb3KstamX4Wpz9B+TLiogb2pSXWbtaKLSBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -11,6 +11,7 @@ exact_bundles:
   - environment-qualification
   - graph
   - knowledge
+  - node-profiles
   - opencode
   - render-sandbox
   - ryeos-docs
@@ -44,6 +45,11 @@ host_setup:
   node_processes: {share_of_process_limit: {numerator: 1, denominator: 2}}
   controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
   controller_oom_score_adj: {value: -500}
+# The sections this profile's release gives a value for their absence (derived
+# from the release's own policy table; a test holds this list to it).
+optional_sections:
+  - host_resources
+  - self_enrolment
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.

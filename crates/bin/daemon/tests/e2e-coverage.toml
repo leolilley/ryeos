@@ -273,6 +273,8 @@ cli_bin = true
 
 [tests.external_content_bind_selected]
 
+[tests.external_content_forwarded_binding]
+
 [tests.external_content_project_binding]
 
 [tests.external_status_e2e]

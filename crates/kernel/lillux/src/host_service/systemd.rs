@@ -537,7 +537,12 @@ fn run_systemctl(arguments: &[&str], timeout: f64) -> Result<String> {
     run_root_tool(SYSTEMCTL, "systemctl", arguments, timeout)
 }
 
-fn run_root_tool(path: &str, argv0: &str, arguments: &[&str], timeout: f64) -> Result<String> {
+pub(super) fn run_root_tool(
+    path: &str,
+    argv0: &str,
+    arguments: &[&str],
+    timeout: f64,
+) -> Result<String> {
     let tool = Path::new(path);
     let parent = PinnedDirectory::open_owned_hierarchy(
         tool.parent().context("host tool has no parent")?,

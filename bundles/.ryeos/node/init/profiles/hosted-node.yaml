@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-28T17:34:44Z:5b8eb150255b4d601a42f1e4475c72e4d3058af88dd15678ba3a5040e0c726e2:ed25519.QN+WfuULMj5z+4qXmu7C8rm7sVH3HtXCCSmx3IX5jXrkrjdeqthHiZ2NgtP9Etmw2PAL3kdTMAPLuQLH1ZIiCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T19:17:59Z:0509c7da8d8ca6db0fc90182966ec9d0cbf3fd72d7c218aaa7916f6704194bff:ed25519.+J7oMrTf3pxmPFFmNDZGIrkcRjmbPMjGPkitQZtDmwrG0+vi2WwBu1E+3Hv19YrfQl2Xe5zTklKhXuCWBzYVBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
+  - node-profiles
 # The role items the first grants name: the identity that runs first run
 # takes the full role, and the node's own key the node-own role.
 genesis_roles:
@@ -26,6 +27,11 @@ host_setup:
   node_processes: {share_of_process_limit: {numerator: 3, denominator: 4}}
   controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
   controller_oom_score_adj: {value: -500}
+# The sections this profile's release gives a value for their absence (derived
+# from the release's own policy table; a test holds this list to it).
+optional_sections:
+  - host_resources
+  - self_enrolment
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.
