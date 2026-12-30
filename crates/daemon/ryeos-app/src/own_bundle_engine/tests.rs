@@ -220,3 +220,32 @@ fn an_item_only_a_lapsed_bundle_held_is_named_as_lapsed_and_a_missing_one_is_not
     );
     assert_eq!(engine.lapsed_own_bundle_holding(&absent), None);
 }
+
+#[test]
+fn the_outcome_of_the_judgement_is_part_of_the_cache_key() {
+    let joined = own_bundle_cache_key(1, "", "pid", "digest", OwnBundleOutcome::Joined);
+    let lapsed = own_bundle_cache_key(1, "", "pid", "digest", OwnBundleOutcome::Lapsed);
+    assert_ne!(
+        joined, lapsed,
+        "same grant file, different outcome, different engine"
+    );
+}
+
+#[test]
+fn a_refused_person_reads_its_code_from_the_typed_field() {
+    let (_root, _store, state) = state();
+    let person = grant(&state, 61, &[OWN_SPACE_INSTALL_CAPABILITY]);
+    let owner = owner_of(&state, &person);
+    register(&state, &owner, "mine");
+    let file = state
+        .config
+        .app_root
+        .join(".ryeos/node/own-bundle-registrations")
+        .join(
+            ryeos_node_runtime::own_bundle_registrations::principal_directory_name(&owner).unwrap(),
+        )
+        .join("mine.yaml");
+    std::fs::write(&file, "owner: nobody\n").unwrap();
+    let error = derive(&state, &person).unwrap_err();
+    assert_eq!(error.code(), "own_bundle_registrations_unreadable");
+}

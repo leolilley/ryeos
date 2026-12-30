@@ -24,6 +24,11 @@ pub enum ProjectSourceError {
     /// embedded inline.
     #[error("no pushed HEAD for project '{project_path}' — push first")]
     PushFirst { project_path: String },
+    /// The person's own bundles could not join the launch. The code is typed:
+    /// `own_bundle_registrations_unreadable` (503) or `own_bundle_shadowed`
+    /// (409).
+    #[error("{code}: {detail}")]
+    OwnBundles { code: &'static str, detail: String },
     /// CAS checkout / snapshot fetch failed for an existing pushed
     /// HEAD. Carries the underlying detail so operators can see what
     /// went wrong (snapshot not in CAS, materialization race, etc.).
@@ -378,7 +383,10 @@ pub fn resolve_project_context(
         &base_identity,
         principal_id,
     )
-    .map_err(|error| ProjectSourceError::Other(format!("{}: {error}", error.code())))?;
+    .map_err(|error| ProjectSourceError::OwnBundles {
+        code: error.code(),
+        detail: error.to_string(),
+    })?;
 
     tracing::info!(
         source = ?ctx.source,

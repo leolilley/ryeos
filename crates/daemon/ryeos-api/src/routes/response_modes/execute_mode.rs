@@ -1152,6 +1152,9 @@ pub(crate) fn map_project_source_error(
             DispatchError::ProjectSourceCheckoutFailed(detail)
         }
         project_source::ProjectSourceError::Other(detail) => DispatchError::ProjectSource(detail),
+        project_source::ProjectSourceError::OwnBundles { code, detail } => {
+            DispatchError::OwnBundles { code, detail }
+        }
         error @ (project_source::ProjectSourceError::AiOnlyBaseNotMutable { .. }
         | project_source::ProjectSourceError::SnapshotNotCurrentHead { .. }) => {
             DispatchError::ProjectSource(error.to_string())
@@ -4598,6 +4601,12 @@ mod tests {
             checkout,
             ryeos_executor::dispatch_error::DispatchError::ProjectSourceCheckoutFailed(_)
         ));
+
+        let own = map_project_source_error(project_source::ProjectSourceError::OwnBundles {
+            code: "own_bundle_shadowed",
+            detail: "x".to_string(),
+        });
+        assert_eq!(own.code(), "own_bundle_shadowed");
     }
 
     fn make_raw(auth: &str, body: RawRequestBody) -> RawRouteSpec {

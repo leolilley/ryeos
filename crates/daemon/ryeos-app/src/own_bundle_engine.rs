@@ -67,19 +67,43 @@ impl From<BuildWaitError> for OwnBundleEngineError {
     }
 }
 
+/// What the launch's judgement decided about a person's own bundles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnBundleOutcome {
+    /// The grant allows an own-space install: the bundles join.
+    Joined,
+    /// It does not: the bundles lapse.
+    Lapsed,
+}
+
+impl OwnBundleOutcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Joined => "joined",
+            Self::Lapsed => "lapsed",
+        }
+    }
+}
+
 /// The cache key of a person's engine: the node generation, the engine it was
-/// derived from, the person, and the digest of the grant the launch was judged
-/// on, so a person revoked and granted again does not get back an engine built
-/// for the earlier grant.
+/// derived from, the person, the digest of the grant the launch was judged on
+/// (so a person revoked and granted again does not get back an engine built
+/// for the earlier grant), and the outcome of the judgement (a role edit
+/// changes the outcome and neither the generation nor the grant file, so the
+/// outcome is part of the key; the judgement itself runs fresh every launch).
 pub fn own_bundle_cache_key(
     generation: u64,
     base_identity: &str,
     owner: &str,
     launch_grant_digest: &str,
+    outcome: OwnBundleOutcome,
 ) -> CacheKey {
     CacheKey {
         system_install_generation: generation,
-        snapshot_hash: format!("own-bundles:{base_identity}:{owner}:{launch_grant_digest}"),
+        snapshot_hash: format!(
+            "own-bundles:{base_identity}:{owner}:{launch_grant_digest}:{}",
+            outcome.as_str()
+        ),
     }
 }
 
@@ -162,6 +186,7 @@ pub fn engine_for_person(
                 base_identity,
                 &owner_text,
                 &grant.source_file_hash,
+                OwnBundleOutcome::Lapsed,
             );
             return state.engine_cache.get_or_insert_with(
                 key,
@@ -182,6 +207,7 @@ pub fn engine_for_person(
         base_identity,
         &owner_text,
         &grant.source_file_hash,
+        OwnBundleOutcome::Joined,
     );
     state.engine_cache.get_or_insert_with(
         key,
