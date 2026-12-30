@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T14:30:07Z:830587f145fb31e9e3330bf2aa753b6ad238e49e3a5feae58672fc70f587e3d8:ed25519.Evq07ky9j/5ngYFK8NgjVNOGtIXI+z6SgVGVh3neF6kwZYdu1yb4sEY1khG3zBTvQ/CML/IGr3bhunSaQgRiDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T15:43:48Z:e0879037b8766f63580451223940c630bc470f36c4d8cfc8c2416fe517d9d3a9:ed25519.qRQNvNVKi1jiUIAOw3Ryj3bAgjbO5cjTR7QfaGhs/ZdZUphrgJJl5VIR4cDNgXzwqOy4qYrh6DJ6f6RNn2WTDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
 #
 # A schedule runs under the grant of the person who registered it, judged at
-# each fire. On a real node a person is admitted with a role, registers an
+# each fire. On a real node a person is granted the scheduling scopes, registers an
 # interval schedule that runs the node doctor tool, and the proof reads one
 # dispatched fire. The operator then revokes the person's grant on the
 # running node (`identity/revoke-key`, no restart). The schedule is paused
@@ -43,9 +43,11 @@ note "ryeos: $("$ryeos" --version 2>&1 | head -n 1)"
 
 scopes="ryeos.execute.service.scheduler/register,ryeos.execute.service.scheduler/explain,ryeos.execute.service.scheduler/show_fires,ryeos.execute.tool.ryeos/core/node/doctor,ryeos.read.project.live"
 make_key maker
-member_role "$scopes"
-stopped true
-admit_member maker "$scopes"
+RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file \
+    --public-key "$(public_key_b64 maker)" --scopes "$scopes" --label "two-fire-grant-maker" \
+    </dev/null >"$work/maker.grant.json" 2>"$work/maker.grant.err" \
+    || { note "FAIL grant for the maker: $(tail -c 400 "$work/maker.grant.err")"; exit 1; }
+note "maker granted: $(tr -d '\n' <"$work/maker.grant.json" | cut -c1-300)"
 fingerprint="$(openssl pkey -in "$work/maker.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | sha256sum | cut -c1-64)"
 note "maker: fp:$fingerprint"
 
