@@ -34,7 +34,7 @@
 //!
 //! Acceptance 3 (receipts only): `launch_authority_tests::run_owner_identity_the_node_key_acts_with_no_authority_of_its_own`.
 //!
-//! Acceptance 4 (a node-owned maintenance fire goes through the one check):
+//! Acceptance 3 (a), a node-owned maintenance fire goes through the one check:
 //! `launch_authority_tests::run_owner_identity_a_node_owned_maintenance_fire_goes_through_the_one_check`
 //! (the node key's grant admits the fire and refuses a capability outside it;
 //! the stamp is the node's own principal), with the shipped role's content in

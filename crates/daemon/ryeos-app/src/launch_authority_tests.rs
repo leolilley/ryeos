@@ -715,7 +715,7 @@ fn run_owner_identity_the_node_key_acts_with_no_authority_of_its_own() {
     );
 }
 
-/// `run_owner_identity` acceptance 4 (a node-owned maintenance fire): the
+/// `run_owner_identity` acceptance 3 (a) (a node-owned maintenance fire): the
 /// node's own key is judged by the one check on its live grant. A grant of
 /// the node-own role's one capability admits the maintenance fire, a
 /// capability outside it is refused, and the run's stamp is the node's own
@@ -753,9 +753,22 @@ fn run_owner_identity_a_node_owned_maintenance_fire_goes_through_the_one_check()
         .trust_store
         .owner_for(&format!("fp:{node}"))
         .expect("the node key has an owner");
+    // The resolver answers the node's own principal for the node key, the
+    // same on either spelling of it, and not another identity's.
+    let by_principal = state
+        .engine
+        .trust_store
+        .owner_for(&state.identity.principal_id())
+        .expect("the node principal has an owner");
     assert_eq!(
-        owner.principal,
-        ryeos_state::principal_id::PrincipalId::solo(&state.identity.principal_id()).unwrap(),
+        owner.principal, by_principal.principal,
         "the stamp of a node-owned run reads back as the node's own principal"
     );
+    let holder = grant(&state, 43, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let other = state
+        .engine
+        .trust_store
+        .owner_for(&format!("fp:{holder}"))
+        .expect("another key has an owner");
+    assert_ne!(owner.principal, other.principal);
 }
