@@ -485,6 +485,7 @@ async fn the_adapter_runs_the_admitted_bytes_and_planted_bytes_never_run() -> Re
     )
     .await?;
     let project = common::process_scopes::tempdir()?;
+    std::fs::create_dir_all(project.path().join(".ryeos"))?;
     let project_path = project
         .path()
         .to_str()
