@@ -130,8 +130,10 @@ fn a_grant_that_no_longer_allows_an_own_install_drops_the_bundles_at_the_next_la
     // The grant is given back without the right to install.
     grant(&state, 61, &["ryeos.execute.tool.test/job"]);
     let engine = derive(&state, &person).unwrap();
-    assert!(Arc::ptr_eq(&engine, &state.engine));
+    // The bundle no longer joins; the engine is the node's, remembering the
+    // lapse so an item only the bundle held fails typed.
     assert!(engine.registered_bundle_root("mine").is_none());
+    assert!(!Arc::ptr_eq(&engine, &state.engine));
 }
 
 #[test]
@@ -183,4 +185,38 @@ fn a_registration_that_cannot_be_read_refuses_and_never_falls_back() {
     std::fs::write(&file, "owner: nobody\n").unwrap();
     let error = derive(&state, &person).unwrap_err();
     assert_eq!(error.code(), OWN_BUNDLE_REGISTRATIONS_UNREADABLE);
+}
+
+#[test]
+fn an_item_only_a_lapsed_bundle_held_is_named_as_lapsed_and_a_missing_one_is_not() {
+    let (_root, _store, state) = state();
+    let person = grant(&state, 61, &[OWN_SPACE_INSTALL_CAPABILITY]);
+    let owner = owner_of(&state, &person);
+    register(&state, &owner, "mine");
+    let Some(schema) = state.engine.kinds.get("tool") else {
+        // No `tool` kind in this test state: the engine-level case is
+        // covered where kinds exist.
+        return;
+    };
+    let extension = schema.extensions[0].ext.clone();
+    let files = state
+        .config
+        .app_root
+        .join(".ryeos/node/own-bundles")
+        .join(
+            ryeos_node_runtime::own_bundle_registrations::principal_directory_name(&owner).unwrap(),
+        )
+        .join("mine/.ryeos")
+        .join(&schema.directory);
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join(format!("only-mine{extension}")), "x").unwrap();
+    grant(&state, 61, &["ryeos.execute.tool.test/job"]);
+    let engine = derive(&state, &person).unwrap();
+    let held = ryeos_engine::canonical_ref::CanonicalRef::parse("tool:only-mine").unwrap();
+    let absent = ryeos_engine::canonical_ref::CanonicalRef::parse("tool:nowhere").unwrap();
+    assert_eq!(
+        engine.lapsed_own_bundle_holding(&held).as_deref(),
+        Some("mine")
+    );
+    assert_eq!(engine.lapsed_own_bundle_holding(&absent), None);
 }

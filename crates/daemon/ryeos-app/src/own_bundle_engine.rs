@@ -152,21 +152,31 @@ pub fn engine_for_person(
     };
     match judge_launch(&reader, &inputs) {
         Ok(()) => {}
-        Err(LaunchRefusal::Refused { .. }) => return Ok(Arc::clone(base)),
+        Err(LaunchRefusal::Refused { .. }) => {
+            // A lapse drops the bundles, nothing else: the person's engine is
+            // the node's with the lapsed bundles remembered, so an item only
+            // one of them held fails typed.
+            let lapsed = bundle_roots(&registrations);
+            let key = own_bundle_cache_key(
+                state.engine_cache.system_install_generation(),
+                base_identity,
+                &owner_text,
+                &grant.source_file_hash,
+            );
+            return state.engine_cache.get_or_insert_with(
+                key,
+                || -> Result<(Arc<Engine>, Option<Arc<crate::temp_dir_guard::TempDirGuard>>), OwnBundleEngineError> {
+                    Ok((Arc::new(base.with_lapsed_own_bundles(lapsed)), None))
+                },
+            );
+        }
         Err(LaunchRefusal::Unavailable(cause)) => {
             return Err(OwnBundleEngineError::Unreadable(format!(
                 "{OWN_BUNDLE_REGISTRATIONS_UNREADABLE}: the launch's grant could not be judged: {cause}"
             )));
         }
     }
-    let roots: Vec<RegisteredBundleRoot> = registrations
-        .iter()
-        .map(|registration| RegisteredBundleRoot {
-            name: registration.name.clone(),
-            canonical_root: registration.path.clone(),
-            owned_namespaces: Vec::new(),
-        })
-        .collect();
+    let roots = bundle_roots(&registrations);
     let key = own_bundle_cache_key(
         state.engine_cache.system_install_generation(),
         base_identity,
@@ -182,6 +192,19 @@ pub fn engine_for_person(
             Ok((Arc::new(derived), None))
         },
     )
+}
+
+fn bundle_roots(
+    registrations: &[ryeos_node_runtime::own_bundle_registrations::OwnBundleRegistration],
+) -> Vec<RegisteredBundleRoot> {
+    registrations
+        .iter()
+        .map(|registration| RegisteredBundleRoot {
+            name: registration.name.clone(),
+            canonical_root: registration.path.clone(),
+            owned_namespaces: Vec::new(),
+        })
+        .collect()
 }
 
 #[cfg(test)]

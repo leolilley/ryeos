@@ -961,6 +961,12 @@ pub struct Engine {
     /// generation; directory basenames are never treated as bundle identity.
     registered_bundle_roots: Vec<crate::item_resolution::RegisteredBundleRoot>,
 
+    /// A person's own bundles that no longer join this engine because the
+    /// launch's grant no longer allows an own-space install. They supply
+    /// nothing; they are kept only so an item that only one of them held
+    /// fails as `OwnBundleAdmissionLapsed` rather than plain not-found.
+    lapsed_own_bundle_roots: Vec<crate::item_resolution::RegisteredBundleRoot>,
+
     /// Operator-owned `.ryeos/` root. This is intentionally excluded from
     /// ordinary item resolution and is admitted only for signed launch-config
     /// inputs, between an active project and installed bundles.
@@ -1626,6 +1632,7 @@ impl Engine {
             execution_resource_policy: None,
             bundle_roots,
             registered_bundle_roots: Vec::new(),
+            lapsed_own_bundle_roots: Vec::new(),
             node_config_root: None,
             node_role_record: None,
             isolation_generation: std::sync::Arc::new(
@@ -1933,6 +1940,37 @@ impl Engine {
         derived.immutable_request_snapshot_cache =
             Arc::new(Mutex::new(ImmutableRequestSnapshotCache::default()));
         Ok(derived)
+    }
+
+    /// The engine of a person whose own bundles have lapsed: this node's
+    /// engine, with the lapsed bundles remembered so that an item only one of
+    /// them supplied fails typed (`own_bundle_admission_lapsed`).
+    pub fn with_lapsed_own_bundles(
+        &self,
+        lapsed: Vec<crate::item_resolution::RegisteredBundleRoot>,
+    ) -> Self {
+        let mut derived = self.clone();
+        derived.lapsed_own_bundle_roots = lapsed;
+        derived
+    }
+
+    /// The lapsed own bundle that holds `item_ref`'s file, when there is one.
+    pub fn lapsed_own_bundle_holding(&self, item_ref: &CanonicalRef) -> Option<String> {
+        let schema = self.kinds.get(&item_ref.kind)?;
+        self.lapsed_own_bundle_roots.iter().find_map(|root| {
+            let directory = root
+                .canonical_root
+                .join(crate::AI_DIR)
+                .join(&schema.directory);
+            schema.extensions.iter().find_map(|spec| {
+                let path = directory.join(format!("{}{}", item_ref.bare_id, spec.ext));
+                matches!(
+                    lillux::inspect_optional_entry_no_follow(&path),
+                    Ok(Some(lillux::secure_fs::PinnedEntryType::Regular))
+                )
+                .then(|| root.name.clone())
+            })
+        })
     }
 
     /// Resolve one exact publisher-owned Config from a retained project
@@ -2644,6 +2682,35 @@ impl Engine {
     }
 
     fn resolve_current_with_request_snapshot_and_source(
+        &self,
+        ctx: &PlanContext,
+        item_ref: &CanonicalRef,
+        project_root: Option<PathBuf>,
+        request_snapshot: &EffectiveRequestSnapshot,
+        project_content: Option<&dyn crate::project_content::AuthoritativeProjectContent>,
+    ) -> Result<(ResolvedItem, String), EngineError> {
+        let resolved = self.resolve_current_with_request_snapshot_and_source_inner(
+            ctx,
+            item_ref,
+            project_root,
+            request_snapshot,
+            project_content,
+        );
+        match resolved {
+            Err(EngineError::ItemNotFound { .. }) if !self.lapsed_own_bundle_roots.is_empty() => {
+                match self.lapsed_own_bundle_holding(item_ref) {
+                    Some(bundle) => Err(EngineError::OwnBundleAdmissionLapsed {
+                        bundle,
+                        canonical_ref: item_ref.to_string(),
+                    }),
+                    None => resolved,
+                }
+            }
+            other => other,
+        }
+    }
+
+    fn resolve_current_with_request_snapshot_and_source_inner(
         &self,
         ctx: &PlanContext,
         item_ref: &CanonicalRef,
