@@ -913,7 +913,13 @@ pub fn import_managed_activation_component(
     if response.manifest_hash != component.expected_manifest_hash
         || response.manifest_kind != component.expected_manifest_kind
     {
-        bail!("managed external-content component differs from its signed manifest commitment");
+        bail!(
+            "managed external-content component differs from its signed manifest commitment: expected {} {}, imported {} {}",
+            component.expected_manifest_kind,
+            component.expected_manifest_hash,
+            response.manifest_kind,
+            response.manifest_hash
+        );
     }
     source_root.ensure_path_binding()?;
     drop(stage);

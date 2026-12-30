@@ -742,7 +742,13 @@ impl RuntimeArchive {
                 let bytes = std::fs::read(path).unwrap();
                 largest = largest.max(bytes.len() as u64);
                 total += bytes.len() as u64;
-                tar_file(&mut tar, relative, &bytes);
+                // The archive keeps each file's own permission bits, so the tree the activation extracts commits
+                // to the same manifest as the tree it was packed from (a file that was not executable stays so).
+                let mode = {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+                };
+                tar_file(&mut tar, relative, mode, &bytes);
             }
         });
         tar.extend_from_slice(&[0u8; 1024]);
@@ -769,6 +775,17 @@ impl RuntimeArchive {
     pub fn activation_grant(&self, archive_root: &Path) -> ManagedActivationGrant {
         let mib = 1024 * 1024;
         let round = |value: u64| value.div_ceil(mib) * mib + 16 * mib;
+        // The large store already holds the copies of this runtime a fixture installs before it activates one
+        // (up to two), and the import then reserves the activation's declared maximum, which is this archive's
+        // size or more: two resident copies plus that reservation and the slack round() adds, so a real-sized
+        // archive is not refused for budget.
+        let resident_copies = 2;
+        let store_budget =
+            (resident_copies + 1) * round(self.expanded_bytes) + round(self.largest_file_bytes);
+        assert!(
+            store_budget >= (resident_copies + 1) * self.expanded_bytes + self.largest_file_bytes,
+            "the managed grant's store budget must cover the resident copies and one declared reservation"
+        );
         ManagedActivationGrant {
             archive_root_name: CONTENT_ARCHIVE_ROOT.to_owned(),
             archive_root: archive_root.to_owned(),
@@ -783,7 +800,7 @@ impl RuntimeArchive {
                 max_member_bytes: round(self.largest_file_bytes),
                 max_concurrent_activations: 1,
                 cache_budget_bytes: 2 * round(self.compressed_bytes),
-                store_budget_bytes: 2 * round(self.expanded_bytes),
+                store_budget_bytes: store_budget,
                 minimum_free_bytes: 64 * mib,
                 max_attempts: 2,
                 offline_only_activation_refs: Vec::new(),
@@ -835,8 +852,8 @@ fn tar_directory_header(tar: &mut Vec<u8>, name: &str) {
     tar.extend_from_slice(&tar_header(name, 0o755, 0, b'5'));
 }
 
-fn tar_file(tar: &mut Vec<u8>, name: &str, bytes: &[u8]) {
-    tar.extend_from_slice(&tar_header(name, 0o755, bytes.len() as u64, b'0'));
+fn tar_file(tar: &mut Vec<u8>, name: &str, mode: u32, bytes: &[u8]) {
+    tar.extend_from_slice(&tar_header(name, mode, bytes.len() as u64, b'0'));
     tar.extend_from_slice(bytes);
     tar.resize(tar.len().div_ceil(512) * 512, 0);
 }
@@ -1222,8 +1239,9 @@ async fn wait_for_activation(state: &ryeos_app::state::AppState, job_id: &str) -
         }
         assert!(
             Instant::now() < deadline,
-            "managed activation did not settle; phase={}",
-            job.phase
+            "managed activation did not settle; phase={} last_error={:?}",
+            job.phase,
+            job.last_error
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
