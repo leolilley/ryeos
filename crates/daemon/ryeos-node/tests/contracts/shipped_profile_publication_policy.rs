@@ -129,6 +129,17 @@ fn every_shipped_profile_names_exactly_its_bundles_keyless_routes() {
             }
         }
         assert!(!expected.routes.is_empty(), "every profile installs core");
+        // The node-wide limit is the sum of the profile's own route limits, so
+        // it binds only as a backstop; the per-address values are the same
+        // starting values in every profile.
+        expected.keyless_in_flight_max = expected
+            .routes
+            .values()
+            .map(|limits| limits.concurrent_max)
+            .sum();
+        expected.per_address_capacity = 20;
+        expected.per_address_refill_millis = 500;
+        expected.per_address_tracked_max = 4096;
         assert_eq!(policy, expected, "{}", path.display());
         checked += 1;
     }

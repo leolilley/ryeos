@@ -28,6 +28,7 @@ fn journals_are_owner_only_under_a_permissive_umask() {
     // A public route's journal, through the limiter.
     let mut policy =
         ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy::as_shipped();
+    policy.per_address_refill_millis = 1;
     policy.routes.insert(
         "public/front".into(),
         ryeos_node_runtime::node_policy::sections::public_routes::PublicRouteLimits {
@@ -36,7 +37,13 @@ fn journals_are_owner_only_under_a_permissive_umask() {
         },
     );
     let limiter = PublicRouteLimiter::build(&state, &policy, 1_000);
-    let permit = limiter.admit("public/front").expect("a permit");
+    let permit = limiter
+        .admit(
+            "public/front",
+            std::net::IpAddr::from([192, 0, 2, 1]),
+            std::time::Instant::now(),
+        )
+        .expect("a permit");
     let response =
         axum::response::IntoResponse::into_response((axum::http::StatusCode::OK, vec![b'x'; 4]));
     let sent = limiter.charge(

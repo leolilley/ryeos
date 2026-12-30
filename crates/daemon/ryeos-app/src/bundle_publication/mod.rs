@@ -25,6 +25,9 @@ pub mod admitted_build;
 pub mod core_seed;
 pub mod node_profiles_member;
 pub mod producer;
+pub mod profiles_reader;
+#[cfg(test)]
+mod profiles_reader_tests;
 pub mod recipe;
 pub mod release_records;
 pub mod standalone_publisher;
@@ -47,6 +50,33 @@ impl PublicationObjectReader for lillux::CasStore {
         lillux::CasStore::get_object(self, hash)
     }
 }
+
+/// Minimal blob read authority, for reading the few files a verified
+/// generation's content manifest names.
+pub trait PublicationBlobReader {
+    fn get_blob(&self, hash: &str) -> anyhow::Result<Option<Vec<u8>>>;
+}
+
+impl PublicationBlobReader for lillux::CasStore {
+    fn get_blob(&self, hash: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        lillux::CasStore::get_blob(self, hash)
+    }
+}
+
+/// A read that failed because the answer could not be fetched, not because
+/// the answer was wrong. A reader that fetches from a remote returns it as
+/// the error of `get_object` or `get_blob`, so a caller can tell an
+/// unreachable remote from a refused release.
+#[derive(Debug)]
+pub struct PublicationTransportError(pub String);
+
+impl std::fmt::Display for PublicationTransportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "publication read failed in transport: {}", self.0)
+    }
+}
+
+impl std::error::Error for PublicationTransportError {}
 
 /// Authority that proves the publisher performed exactly its declared closed
 /// mutation.  Implementations may use authenticated execution evidence or a

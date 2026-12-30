@@ -232,6 +232,7 @@ pub fn load_registered_isolation(
         app_root,
         ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy,
         true,
+        ryeos_engine::isolation::BackendInspection::Inspected,
     )
     .map(|generation| generation.0)
 }
@@ -249,8 +250,17 @@ pub fn load_locked_registered_isolation(
         app_root,
         ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy,
         true,
+        LAUNCHING_LOADERS_INSPECTION,
     )
 }
+
+/// What each registered-isolation loader asks of the backend. A loader that
+/// builds an engine launches handlers and so needs the inspected backend; the
+/// verification loader never does.
+const LAUNCHING_LOADERS_INSPECTION: ryeos_engine::isolation::BackendInspection =
+    ryeos_engine::isolation::BackendInspection::Inspected;
+const VERIFICATION_LOADER_INSPECTION: ryeos_engine::isolation::BackendInspection =
+    ryeos_engine::isolation::BackendInspection::NotInspected;
 
 /// Verify registered definitions under the same trust, lock and generation
 /// lifeline as execution, without acquiring the supervisor's process scopes.
@@ -264,6 +274,24 @@ pub fn load_locked_registered_definition_isolation(
         app_root,
         ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation,
         false,
+        LAUNCHING_LOADERS_INSPECTION,
+    )
+}
+
+/// Verify the registered isolation backend by its manifest, adapter and
+/// artifact signatures and digests without running its adapter, under the same
+/// trust, lock and generation lifeline as [`load_locked_registered_definition_isolation`].
+/// The runtime it returns reports no backend capabilities and refuses every
+/// launch, so it serves only a caller that reads the policy as signed (the
+/// node doctor's definition rows) and never one that builds an engine.
+pub fn load_locked_registered_verification_isolation(
+    app_root: &std::path::Path,
+) -> Result<Arc<ryeos_engine::isolation::IsolationRuntime>> {
+    load_locked_registered_isolation_with(
+        app_root,
+        ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation,
+        false,
+        VERIFICATION_LOADER_INSPECTION,
     )
 }
 
@@ -282,12 +310,13 @@ fn load_locked_registered_isolation_with(
     app_root: &std::path::Path,
     resolve: RegisteredIsolationResolver,
     retain_captures: bool,
+    inspection: ryeos_engine::isolation::BackendInspection,
 ) -> Result<Arc<ryeos_engine::isolation::IsolationRuntime>> {
     let generation_lock =
         crate::registry::BundleRegistryReadLock::acquire_for_composition(app_root)
             .context("acquire bundle-generation read lock for isolation composition")?;
     let (runtime, node_trust, generation) =
-        load_registered_generation_under_lock(app_root, resolve, retain_captures)?;
+        load_registered_generation_under_lock(app_root, resolve, retain_captures, inspection)?;
     let bundle_roots = generation.registered_roots();
     let lifeline = Arc::new(RetainedRegisteredGeneration {
         app_root: app_root.to_path_buf(),
@@ -306,6 +335,7 @@ fn load_registered_generation_under_lock(
     app_root: &std::path::Path,
     resolve: RegisteredIsolationResolver,
     retain_captures: bool,
+    inspection: ryeos_engine::isolation::BackendInspection,
 ) -> Result<(
     Arc<ryeos_engine::isolation::IsolationRuntime>,
     TrustStore,
@@ -343,10 +373,22 @@ fn load_registered_generation_under_lock(
         .clone();
     let (backend, verified_backend_capture) = generation.checked(&trust_store, || {
         if retain_captures {
-            resolve_isolation_backend_with_verified_captures(&generation, &trust_store, &policy)
+            resolve_isolation_backend_with_capture_retention(
+                &generation,
+                &trust_store,
+                &policy,
+                true,
+                inspection,
+            )
         } else {
-            resolve_isolation_backend(&generation, &trust_store, &policy)
-                .map(|backend| (backend, None))
+            resolve_isolation_backend_with_capture_retention(
+                &generation,
+                &trust_store,
+                &policy,
+                false,
+                inspection,
+            )
+            .map(|(backend, _)| (backend, None))
         }
     })?;
     let runtime = resolve(
@@ -373,8 +415,14 @@ pub fn resolve_isolation_backend(
     node_trust_store: &TrustStore,
     policy: &ryeos_engine::isolation::IsolationPolicy,
 ) -> Result<Option<Arc<ryeos_engine::isolation::ResolvedIsolationBackend>>> {
-    resolve_isolation_backend_with_capture_retention(generation, node_trust_store, policy, false)
-        .map(|(backend, _)| backend)
+    resolve_isolation_backend_with_capture_retention(
+        generation,
+        node_trust_store,
+        policy,
+        false,
+        ryeos_engine::isolation::BackendInspection::Inspected,
+    )
+    .map(|(backend, _)| backend)
 }
 
 /// Retain actual selected executable captures as content facts alongside the
@@ -388,7 +436,13 @@ pub fn resolve_isolation_backend_with_verified_captures(
     Option<Arc<ryeos_engine::isolation::ResolvedIsolationBackend>>,
     Option<Arc<ryeos_engine::isolation::VerifiedIsolationBackendCapture>>,
 )> {
-    resolve_isolation_backend_with_capture_retention(generation, node_trust_store, policy, true)
+    resolve_isolation_backend_with_capture_retention(
+        generation,
+        node_trust_store,
+        policy,
+        true,
+        ryeos_engine::isolation::BackendInspection::Inspected,
+    )
 }
 
 fn resolve_isolation_backend_with_capture_retention(
@@ -396,6 +450,7 @@ fn resolve_isolation_backend_with_capture_retention(
     node_trust_store: &TrustStore,
     policy: &ryeos_engine::isolation::IsolationPolicy,
     retain_captures: bool,
+    inspection: ryeos_engine::isolation::BackendInspection,
 ) -> Result<(
     Option<Arc<ryeos_engine::isolation::ResolvedIsolationBackend>>,
     Option<Arc<ryeos_engine::isolation::VerifiedIsolationBackendCapture>>,
@@ -424,6 +479,7 @@ fn resolve_isolation_backend_with_capture_retention(
         node_trust_store,
         "",
         retain_captures,
+        inspection,
     )?;
     Ok((Some(backend), capture))
 }
@@ -576,6 +632,7 @@ fn resolve_verified_isolation_backend(
         node_trust_store,
         diagnostic_prefix,
         false,
+        ryeos_engine::isolation::BackendInspection::Inspected,
     )
     .map(|(backend, _)| backend)
 }
@@ -587,6 +644,7 @@ fn resolve_verified_isolation_backend_with_capture_retention(
     node_trust_store: &TrustStore,
     diagnostic_prefix: &str,
     retain_captures: bool,
+    inspection: ryeos_engine::isolation::BackendInspection,
 ) -> Result<(
     Arc<ryeos_engine::isolation::ResolvedIsolationBackend>,
     Option<Arc<ryeos_engine::isolation::VerifiedIsolationBackendCapture>>,
@@ -640,15 +698,18 @@ fn resolve_verified_isolation_backend_with_capture_retention(
         artifact_handles.insert(*role, artifact.captured().handle.clone());
         artifact_captures.insert(*role, artifact);
     }
-    let inspection_response = inspect_isolation_backend(
-        &adapter.captured().handle,
-        &artifact_handles,
-        &artifact_digests,
-        &declaration,
-        target,
-    )
+    let inspection_response = backend_facts(inspection, &declaration, &artifact_digests, || {
+        inspect_isolation_backend(
+            &adapter.captured().handle,
+            &artifact_handles,
+            &artifact_digests,
+            &declaration,
+            target,
+        )
+    })
     .with_context(|| format!("inspect {diagnostic_prefix}isolation backend"))?;
     let backend = ryeos_engine::isolation::ResolvedIsolationBackend {
+        inspection,
         selection,
         declaration,
         bundle_manifest_digest: verified.body_digest,
@@ -676,6 +737,50 @@ fn resolve_verified_isolation_backend_with_capture_retention(
         None
     };
     Ok((backend, capture))
+}
+
+/// What the backend's facts are. An inspected backend answers from its
+/// adapter, run once. A backend that is only verified answers from the signed
+/// declaration and the captured, signature-checked artifacts alone: the same
+/// identity checks the inspection made (protocol, the artifact set against
+/// the declaration, each artifact's digest from its verified capture) hold
+/// without running the adapter, and what only the adapter can say (its build,
+/// its capabilities, its observed artifacts) is left absent, never invented.
+fn backend_facts(
+    inspection: ryeos_engine::isolation::BackendInspection,
+    declaration: &ryeos_isolation_protocol::IsolationBackendDeclaration,
+    artifact_digests: &std::collections::BTreeMap<
+        ryeos_isolation_protocol::IsolationArtifactRole,
+        String,
+    >,
+    inspect: impl FnOnce() -> Result<AdapterInspectionResponse>,
+) -> Result<AdapterInspectionResponse> {
+    match inspection {
+        ryeos_engine::isolation::BackendInspection::Inspected => inspect(),
+        ryeos_engine::isolation::BackendInspection::NotInspected => {
+            if declaration.protocol != IsolationAdapterProtocolVersion::Current {
+                anyhow::bail!("isolation backend declares a protocol this build does not speak");
+            }
+            let declared = declaration
+                .artifacts
+                .keys()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>();
+            let captured = artifact_digests
+                .keys()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>();
+            if declared != captured {
+                anyhow::bail!("isolation backend captured a different artifact set than declared");
+            }
+            Ok(AdapterInspectionResponse {
+                protocol: declaration.protocol,
+                adapter_build: "not-inspected".to_owned(),
+                effective_capabilities: std::collections::BTreeSet::new(),
+                artifacts: std::collections::BTreeMap::new(),
+            })
+        }
+    }
 }
 
 fn host_isolation_target() -> Result<ryeos_isolation_protocol::IsolationTargetTriple> {
@@ -1428,5 +1533,92 @@ mod isolation_generation_tests {
             Err(error) => error.to_string(),
         };
         assert!(error.contains("removes selected isolation bundle"));
+    }
+
+    fn declaration() -> ryeos_isolation_protocol::IsolationBackendDeclaration {
+        ryeos_isolation_protocol::IsolationBackendDeclaration {
+            id: "example".to_owned(),
+            protocol: IsolationAdapterProtocolVersion::Current,
+            targets: vec![ryeos_isolation_protocol::IsolationTargetTriple::X86_64UnknownLinuxGnu],
+            adapter: "adapter".to_owned(),
+            artifacts: std::collections::BTreeMap::from([(
+                ryeos_isolation_protocol::IsolationArtifactRole::Launcher,
+                "launcher".to_owned(),
+            )]),
+            capabilities: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_verification_only_backend_runs_no_adapter_and_an_inspected_one_runs_it_once() {
+        use ryeos_engine::isolation::BackendInspection;
+        let digests = std::collections::BTreeMap::from([(
+            ryeos_isolation_protocol::IsolationArtifactRole::Launcher,
+            "a".repeat(64),
+        )]);
+        let facts = backend_facts(
+            BackendInspection::NotInspected,
+            &declaration(),
+            &digests,
+            || panic!("the adapter was run for a verification-only load"),
+        )
+        .unwrap();
+        assert!(facts.effective_capabilities.is_empty());
+        assert!(facts.artifacts.is_empty());
+
+        let mut runs = 0;
+        let _ = backend_facts(
+            BackendInspection::Inspected,
+            &declaration(),
+            &digests,
+            || {
+                runs += 1;
+                anyhow::bail!("stub adapter ran")
+            },
+        )
+        .unwrap_err();
+        assert_eq!(runs, 1);
+
+        let wrong_set = std::collections::BTreeMap::new();
+        assert!(
+            backend_facts(
+                BackendInspection::NotInspected,
+                &declaration(),
+                &wrong_set,
+                || { panic!("not run") }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn only_the_verification_loader_leaves_the_backend_uninspected() {
+        use ryeos_engine::isolation::BackendInspection;
+        assert_eq!(LAUNCHING_LOADERS_INSPECTION, BackendInspection::Inspected);
+        assert_eq!(
+            VERIFICATION_LOADER_INSPECTION,
+            BackendInspection::NotInspected
+        );
+        let source = include_str!("engine_init.rs");
+        let loader = |name: &str| {
+            let start = source
+                .find(&format!("pub fn {name}("))
+                .expect("loader present");
+            let body = &source[start..];
+            &body[..body.find("\n}\n").expect("loader ends")]
+        };
+        for launching in [
+            "load_locked_registered_isolation",
+            "load_locked_registered_definition_isolation",
+        ] {
+            assert!(
+                loader(launching).contains("LAUNCHING_LOADERS_INSPECTION"),
+                "{launching}"
+            );
+        }
+        assert!(
+            loader("load_locked_registered_verification_isolation")
+                .contains("VERIFICATION_LOADER_INSPECTION")
+        );
     }
 }

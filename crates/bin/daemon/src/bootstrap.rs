@@ -631,6 +631,10 @@ fn load_node_config_two_phase_with_socket(
                     publication.retired_report_days,
                     lillux::time::unix_secs_now(),
                 )
+                .with_address_limits(
+                    node_policy
+                        .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>()?,
+                )
             },
         },
     )

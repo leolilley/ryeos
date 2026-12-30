@@ -709,6 +709,10 @@ pub enum IsolationBackendStatus {
     Available,
     Unavailable,
     Incompatible,
+    /// The signed backend was verified (manifest, adapter and artifact
+    /// digests, signer) but its adapter was not run, so nothing is known of
+    /// what it can enforce. A runtime in this state launches nothing.
+    NotInspected,
 }
 
 #[cfg(test)]

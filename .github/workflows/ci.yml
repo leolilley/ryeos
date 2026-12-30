@@ -52,6 +52,11 @@ on:
         required: true
         default: false
         type: boolean
+      pinned_codex_probe:
+        description: "Run the pinned-Codex ignored job on its own (with run_tests=false and merge_gates=false the other jobs that name no probe still start)"
+        required: true
+        default: false
+        type: boolean
       routed_probe:
         description: "Run one routed daemon e2e group on its own, as <bundle_set>/<isolation> (for example development/process_scope); with run_tests=false and merge_gates=false no other job starts. Empty: off"
         required: false
@@ -2722,6 +2727,99 @@ jobs:
           expect_ignored "$(ledger_count crates/bin/daemon/tests/external_adapter/leased_session_startup_e2e.rs)" \
             cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test external_adapter -- --ignored --test-threads=1 leased_session_startup_e2e::
 
+  # The ignored tests that run the exact Codex executable ran nowhere. This downloads the package the signed activation
+  # item names, checks the archive and the executable against the digests in that item, and runs the ledgered tests
+  # with RYEOS_TEST_PINNED_CODEX set. Counts come from the table as in pinned-binary-ignored. A full run, or a dispatch
+  # with pinned_codex_probe.
+  pinned-codex-ignored:
+    name: Ignored tests that run the pinned Codex executable
+    needs: [reuse, classify]
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    timeout-minutes: 60
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.pinned_codex_probe) }}
+    env:
+      E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
+
+      - name: Restore cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: workspace-crates-v1
+          cache-workspace-crates: false
+          save-if: false
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh
+
+      - name: Populate the bundle set
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
+          github-token: ${{ github.token }}
+          bin-cache: "true"
+
+      - name: Fetch the pinned Codex package the activation item names
+        run: |
+          set -euo pipefail
+          # The link and both digests are read from the signed activation item the tests also read, never typed here.
+          eval "$(python3 - <<'PY'
+          import yaml, shlex
+          source = yaml.safe_load(open("bundles/codex/.ryeos/config/codex/activation.yaml"))["sources"][0]
+          member = next(m for m in source["members"] if m["path"] == "bin/codex")
+          print("url=" + shlex.quote(source["url"]))
+          print("archive_sha=" + shlex.quote(source["sha256"]))
+          print("codex_sha=" + shlex.quote(member["sha256"]))
+          PY
+          )"
+          dir="$RUNNER_TEMP/codex"; mkdir -p "$dir"
+          curl --proto '=https' --tlsv1.2 --retry 5 --location --silent --show-error --fail --max-filesize 134217728 -o "$dir/package.tar.gz" "$url"
+          echo "$archive_sha  $dir/package.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/package.tar.gz" -C "$dir" --no-same-owner
+          echo "$codex_sha  $dir/bin/codex" | sha256sum -c -
+          chmod +x "$dir/bin/codex"
+          echo "RYEOS_TEST_PINNED_CODEX=$dir/bin/codex" >> "$GITHUB_ENV"
+
+      - name: Run the ignored pinned-Codex tests
+        run: |
+          set -euo pipefail
+          ledger_count() { # ledger_count <test file>: the table's count for this job's rows of that file
+            awk -F'\t' -v f="$1" '$1 == f && $5 ~ /^job:pinned-codex-ignored:/ { n += $2 } END { print n + 0 }' tests/development/ignored-tests.tsv
+          }
+          expect_ignored() { # expect_ignored N cargo test ...: run it and fail unless exactly N tests passed and none failed
+            local expected="$1"; shift
+            [[ "$expected" =~ ^[1-9][0-9]*$ ]] || { echo "FAIL: the table gives no count for: $*" >&2; exit 1; }
+            local log; log="$(mktemp)"
+            "$@" 2>&1 | tee "$log"
+            [[ "${PIPESTATUS[0]}" == 0 ]] || { echo "FAIL: '$*' failed" >&2; exit 1; }
+            local passed; passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed.*/\1/p' "$log" | tail -n 1)"
+            [[ "$passed" == "$expected" ]] || { echo "FAIL: expected $expected ignored tests to pass, saw '${passed:-none}': $*" >&2; exit 1; }
+          }
+          expect_ignored "$(ledger_count tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/adapter/protocol.rs)" \
+            cargo test -p ryeos-synthetic-external-lifecycle-adapter --locked --test adapter -- --ignored --exact protocol::pinned_codex_handshake_uses_authenticated_remote_tls_environment
+
   # The 21 capacity rollovers are `#[ignore]` and return early unless
   # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request
   # (a dispatch with long_e2e=true), sets the variable, passes `--ignored`, and
@@ -2899,7 +2997,7 @@ jobs:
     name: Workspace tests
     # Aggregates the build, shards and composition checks so the required
     # check keeps its name and fails if any part failed or was skipped.
-    needs: [reuse, bundles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, socket-authority-ignored, pinned-binary-ignored]
+    needs: [reuse, bundles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, socket-authority-ignored, pinned-binary-ignored, pinned-codex-ignored]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
@@ -4385,6 +4483,26 @@ jobs:
           cat /tmp/doctor.txt
           grep -q "proves isolation:namespaces (measured by host): unshare of user, pid and mount namespaces is allowed" /tmp/doctor.txt
           grep -q "proves isolation:enforced (measured by isolation)" /tmp/doctor.txt
+          # The rows that verify the node's config and bundles load the
+          # signed isolation backend without running its adapter, so they
+          # pass here although this shell may not unshare namespaces.
+          doctor_exit=0
+          timeout 60 ryeos node doctor --json > /tmp/doctor.json 2>/dev/null || doctor_exit=$?
+          echo "doctor exit: $doctor_exit"
+          python3 - <<'PY'
+          import json
+          rows = {c["name"]: c for c in json.load(open("/tmp/doctor.json"))["checks"]}
+          assert rows["node_config"]["status"] == "ok", rows["node_config"]
+          bundles = {n: c for n, c in rows.items() if n.startswith("bundle:")}
+          assert bundles, "no bundle rows"
+          failing = {n: c["detail"] for n, c in rows.items() if c["status"] == "fail"}
+          print("failing doctor rows:", sorted(failing))
+          assert not failing, failing
+          iso = rows["capabilities"]["detail"]["isolation_namespaces"]
+          assert iso["measured_by"] == "node" and iso["result"]["answer"] == "provided", iso
+          print("node_config ok; bundle rows:", {n: c["status"] for n, c in bundles.items()})
+          print("capabilities: isolation:namespaces measured by node:", iso["result"]["answer"], iso["report"])
+          PY
           # Nothing the node or its workloads did was denied by its profiles.
           denied="$(audit_lines "$mark" | grep 'profile="ryeos-userns-' || true)"
           echo "denials of the node's profiles since setup: [$denied]"
@@ -4824,7 +4942,7 @@ jobs:
   # passed. A stopped run's reasons are the failed policy or lint job and the stopper job that stopped it.
   merge-gate:
     name: Merge gate
-    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, socket-authority-ignored, pinned-binary-ignored, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
+    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, socket-authority-ignored, pinned-binary-ignored, pinned-codex-ignored, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}

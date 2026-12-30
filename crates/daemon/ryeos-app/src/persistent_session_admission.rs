@@ -2038,7 +2038,7 @@ fn verify_original_isolation_expectation(
     require_original_terminal_reporter_contract(
         backend.declaration.protocol,
         &backend.declaration.capabilities,
-        &backend.effective_capabilities,
+        backend.inspected_capabilities()?,
     )?;
     let mut selected_roots = roots
         .iter()
@@ -2185,7 +2185,7 @@ fn require_current_original_isolation_expectation(
     require_original_terminal_reporter_contract(
         backend.declaration.protocol,
         &backend.declaration.capabilities,
-        &backend.effective_capabilities,
+        backend.inspected_capabilities()?,
     )?;
     original.runtime.ensure_registered_generation_current()?;
     require_original_isolation_unexpired(original)?;

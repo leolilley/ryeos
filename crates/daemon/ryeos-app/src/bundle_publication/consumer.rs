@@ -1098,11 +1098,11 @@ pub fn admit_node_bundle_selection(
 // Portable generations contain no platform payload and can participate in a
 // native set. Native generations must match the set exactly, including ABI;
 // a portable set must never conceal a native generation.
-fn generation_target_fits_set(generation: &BundleTarget, set: &BundleTarget) -> bool {
+pub(super) fn generation_target_fits_set(generation: &BundleTarget, set: &BundleTarget) -> bool {
     matches!(generation, BundleTarget::Portable) || generation == set
 }
 
-fn read_attestation(
+pub(super) fn read_attestation(
     objects: &impl PublicationObjectReader,
     hash: &str,
 ) -> anyhow::Result<Attestation> {
@@ -1110,7 +1110,7 @@ fn read_attestation(
         .with_context(|| format!("bundle publication attestation {hash} is invalid"))
 }
 
-fn verify_publisher_attestation(
+pub(super) fn verify_publisher_attestation(
     policy: &(impl ConsumerPublicationPolicy + ?Sized),
     attestation: &Attestation,
     expected_claim: &str,
@@ -1124,7 +1124,7 @@ fn verify_publisher_attestation(
     policy.verify_publisher_attestation(attestation, expected_claim)
 }
 
-fn read_exact(
+pub(super) fn read_exact(
     objects: &impl PublicationObjectReader,
     expected_hash: &str,
 ) -> anyhow::Result<Value> {

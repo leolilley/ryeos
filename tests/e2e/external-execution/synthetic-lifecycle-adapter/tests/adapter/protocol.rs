@@ -107,6 +107,7 @@ fn fixture_qualification_use(
     evidence: &admitted_worker_evidence::AdmittedWorkerEvidence,
     runtime: &ryeos_state::objects::ExternalLargeContentManifestObject,
     real_codex: bool,
+    command_tools: Option<(&str, usize, u64)>,
 ) -> ryeos_state::external_execution::admission::ExternalCandidateQualificationUse {
     use ryeos_state::objects::{
         ExternalContentKind, ExternalContentMode, ExternalContentMountRoot,
@@ -126,7 +127,7 @@ fn fixture_qualification_use(
     // The selected auxiliary product and the Worker's provider-runtime pin
     // realize at distinct guest destinations, even when their manifest bytes
     // coincide. Qualification must exercise the full admitted mount set.
-    let realized = ExternalContentRealizationSet::new(vec![
+    let mut realizations = vec![
         ExternalContentRealization {
             id: "auxiliary".into(),
             kind: ExternalContentKind::Tree,
@@ -147,14 +148,33 @@ fn fixture_qualification_use(
             mount_root: ExternalContentMountRoot::ExecutionRuntime,
             mount: "provider-runtime".into(),
         },
-    ])
-    .unwrap();
+    ];
+    // A session whose environment carries command tools qualifies with them: the same realization and the same
+    // executable search entry the admitted environment names, or its environment digest is a different use.
+    let mut executable_search = Vec::new();
+    if let Some((manifest_hash, entry_count, total_bytes)) = command_tools {
+        realizations.push(ExternalContentRealization {
+            id: "authoring-tools".into(),
+            kind: ExternalContentKind::Tree,
+            mode: ExternalContentMode::Pinned,
+            manifest_hash: manifest_hash.to_owned(),
+            entry_count,
+            total_bytes,
+            mount_root: ExternalContentMountRoot::ExecutionRuntime,
+            mount: "authoring-tools".into(),
+        });
+        executable_search.push(ryeos_state::objects::ExecutableSearchPathEntry {
+            realization_id: "authoring-tools".into(),
+            relative_directory: "bin".into(),
+        });
+    }
+    let realized = ExternalContentRealizationSet::new(realizations).unwrap();
     ryeos_state::external_execution::admission::ExternalCandidateQualificationUse::from_admitted_inputs(
         &requirement,
         &evidence.profile,
         &evidence.source,
         &realized,
-        &[],
+        &executable_search,
         &BTreeMap::new(),
     )
     .unwrap()
@@ -414,8 +434,11 @@ fn install_live_engine(
         },
         content_tier: ContentTierLimits {
             max_entries: 16,
+            // The production content tier (32 MiB): the fixtures capture their runtime trees with this same bound,
+            // so a larger file is a large-store object on both sides and the import commits to the manifest the
+            // test installed.
             max_file_bytes: if large_runtime {
-                512 * 1024 * 1024
+                32 * 1024 * 1024
             } else {
                 64 * 1024 * 1024
             },
@@ -1137,6 +1160,14 @@ fn prepare_runtime_qualification_inputs(
     let archives = runtime_qualification::archive_root(node_root);
     archive.write_into(&archives);
     let grant = archive.activation_grant(&archives);
+    eprintln!(
+        "runtime archive: expanded {} compressed {}; managed grant store budget {} max expanded {} max member {}",
+        archive.expanded_bytes,
+        archive.compressed_bytes,
+        grant.limits.store_budget_bytes,
+        grant.limits.max_expanded_bytes,
+        grant.limits.max_member_bytes,
+    );
     RuntimeQualificationInputs {
         _guest_tree: guest_tree,
         guest_manifest,
@@ -1677,8 +1708,13 @@ fn run_signed_worker_admission_on(
         admitted.profile, authored_profile,
         "signed Worker capture compiled a different profile than authoring"
     );
-    let qualification_use =
-        fixture_qualification_use(&runtime_manifest_hash, &admitted, &runtime_manifest, false);
+    let qualification_use = fixture_qualification_use(
+        &runtime_manifest_hash,
+        &admitted,
+        &runtime_manifest,
+        false,
+        None,
+    );
     sign_candidate_qualification_inputs(
         &candidate_authoring_bundle.root,
         &state.identity,
@@ -4299,7 +4335,7 @@ fn install_pinned_codex_command_tools(
     state: &ryeos_app::state::AppState,
     codex: &Path,
     closed_guest_shell: bool,
-) -> (tempfile::TempDir, String) {
+) -> (tempfile::TempDir, String, usize, u64) {
     let tools = stage_pinned_codex_command_tools(codex, closed_guest_shell);
     let tools_directory = lillux::PinnedDirectory::open(tools.path())
         .unwrap()
@@ -4320,7 +4356,7 @@ fn install_pinned_codex_command_tools(
         );
     }
     install_external_runtime_content(state, tools.path(), &manifest);
-    (tools, hash)
+    (tools, hash, manifest.entry_count, manifest.total_bytes)
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -4615,7 +4651,10 @@ async fn run_production_tls_candidate(
     let command_tools = codex
         .as_ref()
         .map(|(path, _)| install_pinned_codex_command_tools(&state, path, scripted_turn));
-    let command_tools_manifest_hash = command_tools.as_ref().map(|(_, hash)| hash.as_str());
+    let command_tools_manifest_hash = command_tools.as_ref().map(|(_, hash, ..)| hash.as_str());
+    let command_tools_realization = command_tools
+        .as_ref()
+        .map(|(_, hash, entries, bytes)| (hash.as_str(), *entries, *bytes));
     state.started_at_iso = lillux::time::iso8601_now();
     let (external_bundle, external_trust, _) = install_signed_test_bundle_with_guests(
         root.path(),
@@ -4713,6 +4752,7 @@ async fn run_production_tls_candidate(
         &admitted,
         &runtime_manifest,
         codex.is_some(),
+        command_tools_realization,
     );
     sign_candidate_qualification_inputs(
         &candidate_authoring_bundle.root,
