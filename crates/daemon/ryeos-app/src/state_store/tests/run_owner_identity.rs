@@ -19,14 +19,31 @@
 //! - Here: `a_successor_after_a_key_changed_still_carries_the_roots_owner`
 //!   (an owner is an identity id, not a key).
 //!
+//! Acceptance 1, a schedule a project snapshot declares cannot give itself
+//! authority: `ryeos-scheduler-service`
+//! `project::deploy_recovery_tests::run_owner_identity_a_declared_schedule_cannot_give_itself_authority`.
+//!
+//! Acceptance 2, a resume, a recovery and a scheduled fire each re-check at
+//! launch: `crates/engine/ryeos-executor/tests/guards/launch_gate_guard.rs`
+//! `every_gated_entry_still_calls_the_gate` and `in_every_gated_entry_the_gate_comes_first`
+//! (its table names `run_existing_recovered_thread` and the scheduler's
+//! `dispatch_fire`, each gated before any row write or spawn).
+//!
 //! Acceptance 3 (receipts only): `launch_authority_tests::run_owner_identity_the_node_key_acts_with_no_authority_of_its_own`.
+//!
+//! Acceptance 3, a node-owned run takes the node's identity and no grant:
+//! `scheduled_execution_authority::tests::node_owned_schedule_pins_no_grant` and
+//! `crates/bin/daemon/tests/node_misc/scheduler_owner_identity_e2e.rs`
+//! `a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node`.
 //!
 //! Acceptance 5 (every kind of born thread carries the root's stamp; none
 //! without one):
 //! - Refusals: `owner_refusal_tests` (child, continuation, trace branch,
 //!   finalize successor, running continuation, in-process child, adoption).
 //! - Inheritance: `owner_inherit_tests::a_child_that_names_no_owner_inherits_the_chain_roots_stamp`
-//!   and here the trace branch and the finalize successor.
+//!   and here the trace branch, the finalize successor, the continuation a
+//!   resume or a request makes, the running continuation (a recovery, an
+//!   adoption, a graph resume) and the in-process child a worker turn makes.
 //!
 //! Acceptance 6 (a failed owner lookup is a typed 503 and nothing is saved):
 //! `thread_lifecycle::tests::a_root_whose_owner_lookup_cannot_run_is_refused_typed_and_never_stamped_unowned`,
@@ -115,6 +132,87 @@ fn a_successor_after_a_key_changed_still_carries_the_roots_owner() {
     );
     assert_eq!(
         store.chain_root_owner("T-roi-rotated").unwrap(),
+        Some(owner('a'))
+    );
+}
+
+#[test]
+fn a_continuation_with_a_request_fingerprint_carries_the_roots_owner() {
+    // The birth site a resume and a continuation request share.
+    let store = test_store();
+    owned_root(&store, "T-roi-resumed");
+    store
+        .create_or_get_continuation_for_test(
+            &thread_record("T-roi-resumed-next", "T-roi-resumed"),
+            "T-roi-resumed",
+            "T-roi-resumed",
+            Some("follow"),
+            "request-fingerprint",
+            None,
+        )
+        .expect("the continuation");
+    assert_eq!(
+        birth_owner(&store, "T-roi-resumed", "T-roi-resumed-next"),
+        Some(owner('a'))
+    );
+}
+
+#[test]
+fn a_running_continuation_successor_carries_the_roots_owner() {
+    // A machine cut-off, an adoption and a graph resume share this birth
+    // site: the recovery successor is the same owner's run.
+    let store = test_store();
+    let resume = continuation_resume_context(ProjectContext::LocalPath {
+        path: PathBuf::from("/work/project"),
+    });
+    let launch_metadata = crate::launch_metadata::RuntimeLaunchMetadata::default()
+        .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
+        .with_resume_context(resume.clone());
+    let mut root = thread_record("T-roi-cut", "T-roi-cut");
+    root.owner = Some(owner('a'));
+    store
+        .create_root_thread_with_events_and_launch_metadata(
+            &root,
+            Vec::new(),
+            Some(&launch_metadata),
+        )
+        .expect("the root");
+    store
+        .mark_thread_running("T-roi-cut", None)
+        .expect("running");
+    let mut successor = thread_record("T-roi-cut-next", "T-roi-cut");
+    successor.project_root = Some(PathBuf::from("/work/project"));
+    successor.base_project_snapshot_hash = Some("a".repeat(64));
+    successor.project_authority = resume.project_authority.clone();
+    store
+        .create_machine_continuation(&successor, "T-roi-cut", "T-roi-cut", Some("limit"))
+        .expect("the successor");
+    assert_eq!(
+        birth_owner(&store, "T-roi-cut", "T-roi-cut-next"),
+        Some(owner('a'))
+    );
+}
+
+#[test]
+fn an_in_process_child_carries_the_roots_owner() {
+    // A worker turn's in-process child is born under the chain's owner.
+    let store = test_store();
+    owned_root(&store, "T-roi-parent");
+    let child_id = "T-roi-in-process";
+    let handler = store
+        .register_in_process_handler(child_id)
+        .expect("register in-process child owner");
+    store
+        .create_in_process_child_with_events_and_launch_metadata(
+            &in_process_child_record(child_id, "T-roi-parent"),
+            in_process_child_birth_events(),
+            &in_process_launch_metadata(),
+            &handler,
+            json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
+        )
+        .expect("the child");
+    assert_eq!(
+        birth_owner(&store, "T-roi-parent", child_id),
         Some(owner('a'))
     );
 }
