@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T06:58:13Z:d99d7769c535be2772fbddb8536b443eebc5968973becb141daf3f4c0562a3fc:ed25519.37oTsgpIn+Z8FG1+6Y4x9TxoolDJVrOCUaIL85LeF+L79bao/edCUyG7WGNl2Lkk4uWpdNewzf0iCvssMJ13CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T08:01:26Z:ca1f710a46bf3c0689bfd79e598fb252597f55f9999bf9eaf00e96ff2b3ee7b9:ed25519.jR4uwxBNpw4pDYbAsOnWPQEZNfXzEnKx5fkXddmaEd5PRzUeXfEBgRaKbx1rLgj06foQZFykD/FNuX3R8byZBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from. Last refreshed from the eight shard logs
@@ -120,6 +120,7 @@ seconds:
   ryeos-structured-session::bin/ryeos-structured-session-bridge: 5.3
   ryeos-structured-session::bin/ryeos-worker-execution-launch-preparer: 0.1
   ryeos-structured-session::bin/ryeos-worker-execution-runtime: 0.1
+  ryeos-synthetic-external-lifecycle-adapter::adapter: 619.5
   ryeos-synthetic-external-lifecycle-adapter::bin/ryeos-synthetic-codex-external-configuration: 0.0
   ryeos-synthetic-external-lifecycle-adapter::bin/ryeos-synthetic-external-candidate-connector: 0.0
   ryeos-synthetic-external-lifecycle-adapter::bin/ryeos-synthetic-external-evaluator: 0.0
@@ -128,10 +129,6 @@ seconds:
   ryeos-synthetic-external-lifecycle-adapter::bin/ryeos-synthetic-guest-occurrence-owner: 0.1
   ryeos-synthetic-external-lifecycle-adapter::bin/ryeos-synthetic-native-mechanism-probe: 0.0
   ryeos-synthetic-external-lifecycle-adapter::bin/ryeos-synthetic-runtime-input-probe: 0.0
-  ryeos-synthetic-external-lifecycle-adapter::capability_report_reader: 0.0
-  ryeos-synthetic-external-lifecycle-adapter::local_route_worker: 0.0
-  ryeos-synthetic-external-lifecycle-adapter::protocol: 588.6
-  ryeos-synthetic-external-lifecycle-adapter::qualification_fixture: 30.9
   ryeos-timeline: 0.0
   ryeos-timeline::timeline: 1.3
   ryeos-tracing: 0.1
