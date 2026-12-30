@@ -202,7 +202,7 @@ fn an_in_process_child_carries_the_roots_owner() {
     let handler = store
         .register_in_process_handler(child_id)
         .expect("register in-process child owner");
-    store
+    let (_events, _unspawned) = store
         .create_in_process_child_with_events_and_launch_metadata(
             &in_process_child_record(child_id, "T-roi-parent"),
             in_process_child_birth_events(),

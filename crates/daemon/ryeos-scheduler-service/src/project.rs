@@ -2861,7 +2861,7 @@ mod deploy_recovery_tests {
             identity: Arc::clone(&fixture.identity),
         }));
         let mut session = node.service.acquire_project_schedules().await.unwrap();
-        let refusal = format!("{:#}", session.plan(request).err().expect("a refused plan"));
+        let refusal = format!("{:#}", session.plan(request).expect_err("a refused plan"));
         assert!(refusal.contains("no registration authority"), "{refusal}");
         drop(session);
         assert_eq!(fixture.observe(&node.db)[ALPHA], (None, None));
