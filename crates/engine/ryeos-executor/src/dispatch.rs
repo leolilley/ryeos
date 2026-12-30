@@ -3691,6 +3691,7 @@ async fn dispatch_via_method_executor(
             args: Some(args.clone()),
         }),
         disclosure_class: ctx.disclosure_class,
+        handler_dispatch_refs: Vec::new(),
     };
 
     let dispatch_req = DispatchRequest {
@@ -3915,10 +3916,11 @@ fn admit_tool_launch(
         launch_params,
         project_mint,
     )?);
-    caps.extend(ryeos_app::route_handler_principal::tool_dispatch_caps(
-        &ctx.principal_fingerprint,
-        &ctx.caller_scopes,
-    ));
+    caps.extend(
+        ctx.handler_dispatch_refs
+            .iter()
+            .map(|item_ref| ryeos_app::route_handler_principal::declared_dispatch_cap(item_ref)),
+    );
     admit_tool_node_requirements(node, resolved_item, item_ref)?;
     Ok(caps)
 }
@@ -4175,6 +4177,7 @@ fn dispatch_daemon_owned_inner(
         plan_ctx: ctx.plan_ctx.clone(),
         requested_call: ctx.requested_call.clone(),
         disclosure_class: ctx.disclosure_class,
+        handler_dispatch_refs: Vec::new(),
     };
     let state = state.clone();
 
@@ -6768,6 +6771,7 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                                 },
                                             ),
                                             disclosure_class: ctx.disclosure_class,
+                                            handler_dispatch_refs: Vec::new(),
                                         };
                                         let mut target = preflight_root_dispatch_with_remote_consumer(
                                             &target_ref,
@@ -7059,6 +7063,7 @@ pub fn preflight_root_dispatch_for_provenance_with_remote_consumer(
             .map_err(DispatchError::Internal)?,
         requested_call: ctx.requested_call.clone(),
         disclosure_class: ctx.disclosure_class,
+        handler_dispatch_refs: Vec::new(),
     };
     let mut admitted = preflight_root_dispatch_with_remote_consumer(
         item_ref,
@@ -7797,6 +7802,7 @@ metadata:
             )),
             plan_ctx: test_plan_context(bundle_root),
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+            handler_dispatch_refs: Vec::new(),
             requested_call: None,
         }
     }
@@ -7844,6 +7850,7 @@ metadata:
                 validate_only: false,
             },
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+            handler_dispatch_refs: Vec::new(),
             requested_call: None,
         }
     }
@@ -9845,6 +9852,37 @@ requires:
     }
 
     #[test]
+    fn a_tool_launch_carries_only_the_directives_its_handler_route_declared() {
+        let bundle = tempdir().join("example-bundle");
+        write_signed_manifest(&bundle.join(ryeos_engine::AI_DIR), SELF_BUNDLE_MANIFEST);
+        let mut ctx = test_execution_context(bundle.clone());
+        let plain = resolved_tool(&bundle, "tool:example-bundle/plain");
+        let launch = |ctx: &ExecutionContext| {
+            admit_tool_launch(
+                &ryeos_app::extension_state::ExtensionState::new(),
+                &plain.resolved_item,
+                fixture_trust(&plain.resolved_item),
+                &plain.item_ref,
+                ctx,
+                &json!({}),
+                ryeos_app::runtime_capability_admission::ProjectMint::OperatorKey,
+            )
+            .unwrap()
+        };
+        assert!(
+            launch(&ctx).is_empty(),
+            "a launch no route declared for holds none"
+        );
+        ctx.handler_dispatch_refs = vec!["directive:mail/triage".to_string()];
+        assert_eq!(
+            launch(&ctx),
+            vec![ryeos_app::route_handler_principal::declared_dispatch_cap(
+                "directive:mail/triage"
+            )]
+        );
+    }
+
+    #[test]
     fn a_tool_launch_is_refused_with_the_reports_reason_for_an_unproved_guarantee() {
         let bundle = tempdir().join("example-bundle");
         write_signed_manifest(&bundle.join(ryeos_engine::AI_DIR), SELF_BUNDLE_MANIFEST);
@@ -10163,6 +10201,7 @@ runtime_authority:
             engine: std::sync::Arc::new(engine),
             plan_ctx,
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+            handler_dispatch_refs: Vec::new(),
             requested_call: None,
         };
         // `unknown` kind has no schema; only `runtime` was loaded.

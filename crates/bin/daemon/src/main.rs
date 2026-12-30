@@ -10189,6 +10189,7 @@ async fn run_service_standalone(
         // Standalone service execution runs with the stopped node's own
         // operator authority.
         disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+        handler_dispatch_refs: Vec::new(),
     };
 
     let outcome = service_executor::execute_service_verified(

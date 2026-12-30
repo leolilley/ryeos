@@ -51,20 +51,12 @@ impl RouteHandlerPrincipal {
     }
 }
 
-/// The directive-execute scopes a handler route's tool may use through its
-/// callback channel: the ones among `scopes` when `principal` is a handler
-/// route's, none for any other caller. The principal id is built only by the
-/// route compiler, and its scopes are the ones the signed route declared.
-pub fn tool_dispatch_caps(principal: &str, scopes: &[String]) -> Vec<String> {
-    if !principal.starts_with(ROUTE_HANDLER_PRINCIPAL_PREFIX) {
-        return Vec::new();
-    }
-    let prefix = ryeos_runtime::authorizer::canonical_cap("directive", "", "execute");
-    scopes
-        .iter()
-        .filter(|scope| scope.starts_with(&prefix))
-        .cloned()
-        .collect()
+/// The capability a handler route's tool holds for one directive its signed
+/// route declared. It names the declaration only: it is not the execute
+/// capability of the directive, so it admits nothing by itself.
+pub fn declared_dispatch_cap(directive_ref: &str) -> String {
+    let (kind, subject) = directive_ref.split_once(':').unwrap_or(("", directive_ref));
+    ryeos_runtime::authorizer::canonical_cap(kind, subject, "dispatch_declared")
 }
 
 /// The handler routes that may receive the node's own secrets, keyed by
@@ -129,16 +121,11 @@ mod tests {
     }
 
     #[test]
-    fn only_a_handler_routes_directive_scopes_reach_its_tool() {
-        let scopes = vec![
-            "ryeos.execute.tool.mail/hook".to_string(),
-            "ryeos.execute.directive.mail/triage".to_string(),
-        ];
+    fn a_declared_directive_has_its_own_capability_name() {
         assert_eq!(
-            tool_dispatch_caps("route-handler:mail:track", &scopes),
-            vec!["ryeos.execute.directive.mail/triage".to_string()]
+            declared_dispatch_cap("directive:mail/triage"),
+            "ryeos.dispatch_declared.directive.mail/triage"
         );
-        assert!(tool_dispatch_caps("pid:v1:abc", &scopes).is_empty());
     }
 
     #[test]

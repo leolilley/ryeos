@@ -379,6 +379,7 @@ fn callback_execution_context(
             plan_ctx,
             requested_call: params.action.call.clone(),
             disclosure_class,
+            handler_dispatch_refs: Vec::new(),
         },
         handler_context,
     ))
@@ -699,6 +700,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         cap.effective_caps.clone()
     };
 
+    refuse_handler_directive_without_owner(&params.action.item_id, &dispatch_caps)?;
     // Authority is selected before capability evaluation. Ordinary callbacks
     // use the root program's grants; hook callbacks use only the exact hook
     // source's captured grants and can never borrow root authority.
@@ -1569,6 +1571,25 @@ fn validate_hook_identity_authority(
     }
     ryeos_engine::canonical_ref::CanonicalRef::parse(&action.item_id)
         .map_err(|error| hook_integrity(format!("invalid hook item ref: {error}")))?;
+    Ok(())
+}
+
+/// A handler route's tool names a directive its signed route declared, but
+/// no person's grant stands behind a webhook's run yet, so the daemon will not
+/// run it as the node: the call is refused with its own code.
+pub(crate) fn refuse_handler_directive_without_owner(
+    item_id: &str,
+    effective_caps: &[String],
+) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
+    let declared = ryeos_app::route_handler_principal::declared_dispatch_cap(item_id);
+    if effective_caps.contains(&declared) {
+        return Err(crate::dispatch_error::DispatchError::CapabilityRejected {
+            reason: format!(
+                "handler_directive_owner_unavailable: `{item_id}` is declared by the route, \
+                 but a webhook's directive run has no identity whose grant it could run under"
+            ),
+        });
+    }
     Ok(())
 }
 
@@ -3270,31 +3291,26 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_handler_routes_tool_may_call_only_the_directives_its_route_declared() {
+    fn a_handler_routes_tool_cannot_run_even_a_declared_directive_without_an_owner() {
         let auth = test_auth();
-        let handler = "route-handler:mail:mail.track";
-        // The route's scopes: its own tool, live write, and one declared directive.
-        let declared = vec![
-            "ryeos.execute.tool.mail/hook".to_owned(),
-            "ryeos.write.project.live".to_owned(),
-            "ryeos.execute.directive.mail/triage".to_owned(),
-        ];
-        let undeclared = &declared[..2];
-
-        let caps = ryeos_app::route_handler_principal::tool_dispatch_caps(handler, &declared);
-        enforce_test_callback_caps("directive:mail/triage", &caps, &auth)
-            .expect("the declared directive passes the callback check");
+        // What the tool holds when its route declared one directive.
+        let caps = vec![ryeos_app::route_handler_principal::declared_dispatch_cap(
+            "directive:mail/triage",
+        )];
+        match refuse_handler_directive_without_owner("directive:mail/triage", &caps) {
+            Err(crate::dispatch_error::DispatchError::CapabilityRejected { reason }) => {
+                assert!(
+                    reason.starts_with("handler_directive_owner_unavailable"),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected the owner refusal, got {other:?}"),
+        }
+        // A directive the route did not declare is refused by the ordinary check.
+        refuse_handler_directive_without_owner("directive:mail/other", &caps).unwrap();
         match enforce_test_callback_caps("directive:mail/other", &caps, &auth) {
             Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
                 assert_eq!(required, "ryeos.execute.directive.mail/other");
-            }
-            other => panic!("expected missing_cap, got {other:?}"),
-        }
-
-        let caps = ryeos_app::route_handler_principal::tool_dispatch_caps(handler, undeclared);
-        match enforce_test_callback_caps("directive:mail/triage", &caps, &auth) {
-            Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
-                assert_eq!(required, "ryeos.execute.directive.mail/triage");
             }
             other => panic!("expected missing_cap, got {other:?}"),
         }

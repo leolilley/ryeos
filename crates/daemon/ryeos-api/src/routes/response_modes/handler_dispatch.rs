@@ -1,17 +1,15 @@
 //! The directives a signed handler route lets its tool run.
 //!
 //! A route's `source_config.authority.dispatch` names exact directive refs.
-//! Each becomes an execute scope on the route's fixed handler principal, so
-//! the tool it launches may ask the daemon to run that directive through its
-//! callback channel. The declaration only narrows what the tool may ask for:
-//! the callback still judges the directive against the authority the run
-//! acts under, so a ref the declaration lacks is refused and a ref it holds
-//! gives no authority of its own.
+//! The refs travel with the handler's launch as their own field, never as
+//! scopes of the route's principal, so the tool it launches may name those
+//! directives in a callback and no others. The declaration only narrows what
+//! the tool may ask for and gives no authority of its own.
 
 use crate::route_error::RouteConfigError;
 
-/// The execute scope for each declared directive ref, in declaration order.
-pub(super) fn dispatch_scopes(
+/// The declared directive refs, each checked exact, in declaration order.
+pub(super) fn dispatch_refs(
     refs: &[String],
     route_id: &str,
 ) -> Result<Vec<String>, RouteConfigError> {
@@ -29,11 +27,7 @@ pub(super) fn dispatch_scopes(
             if subject.contains('*') {
                 return Err(invalid("a directive ref must be exact, not a pattern"));
             }
-            Ok(ryeos_runtime::authorizer::canonical_cap(
-                "directive",
-                subject,
-                "execute",
-            ))
+            Ok(item_ref.clone())
         })
         .collect()
 }
@@ -47,16 +41,9 @@ mod tests {
     }
 
     #[test]
-    fn each_exact_directive_ref_becomes_its_execute_scope() {
-        let scopes =
-            dispatch_scopes(&refs(&["directive:mail/triage", "directive:a"]), "r").unwrap();
-        assert_eq!(
-            scopes,
-            vec![
-                "ryeos.execute.directive.mail/triage".to_string(),
-                "ryeos.execute.directive.a".to_string()
-            ]
-        );
+    fn each_exact_directive_ref_is_kept_in_order() {
+        let kept = dispatch_refs(&refs(&["directive:mail/triage", "directive:a"]), "r").unwrap();
+        assert_eq!(kept, refs(&["directive:mail/triage", "directive:a"]));
     }
 
     #[test]
@@ -68,7 +55,7 @@ mod tests {
             "mail/triage",
             "*",
         ] {
-            assert!(dispatch_scopes(&refs(&[bad]), "r").is_err(), "{bad}");
+            assert!(dispatch_refs(&refs(&[bad]), "r").is_err(), "{bad}");
         }
     }
 }

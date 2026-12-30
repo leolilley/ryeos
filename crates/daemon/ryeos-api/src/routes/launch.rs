@@ -488,6 +488,7 @@ fn preflight_dispatch_launch_core(
         // Admission planning resolves and verifies; it never runs a handler,
         // so it holds the lowest class.
         disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Public,
+        handler_dispatch_refs: Vec::new(),
     };
     let project_binding = ryeos_app::thread_lifecycle::AdmittedProjectBinding::from_provenance(
         request.request_engine,
@@ -784,6 +785,7 @@ fn spawn_dispatch_launch_inner(
             plan_ctx,
             requested_call: call,
             disclosure_class,
+            handler_dispatch_refs: Vec::new(),
         };
 
         let dispatch_req = ryeos_executor::dispatch::DispatchRequest {

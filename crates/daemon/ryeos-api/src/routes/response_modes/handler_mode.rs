@@ -74,6 +74,8 @@ pub struct CompiledHandlerMode {
     execution_scopes: Vec<String>,
     /// The signed route's `source_config.authority.operator_vault`.
     declares_operator_vault: bool,
+    /// The directive refs the signed route lets its tool ask the daemon to run.
+    dispatch_refs: Vec<String>,
     invoker: Arc<CompiledDispatchInvoker>,
 }
 
@@ -304,14 +306,12 @@ impl ResponseMode for HandlerMode {
         // signed route declares `authority.operator_vault`; each request then
         // also requires the route bundle's signed manifest to allow it.
         let declares_operator_vault = config.authority.operator_vault;
-        let mut execution_scopes = handler_execution_scopes(
+        let execution_scopes = handler_execution_scopes(
             handler_execute_scope(source_ref, &raw.id)?,
             declares_operator_vault,
         );
-        execution_scopes.extend(super::handler_dispatch::dispatch_scopes(
-            &config.authority.dispatch,
-            &raw.id,
-        )?);
+        let dispatch_refs =
+            super::handler_dispatch::dispatch_refs(&config.authority.dispatch, &raw.id)?;
 
         Ok(Arc::new(CompiledHandlerMode {
             source_ref: source_ref.to_string(),
@@ -323,6 +323,7 @@ impl ResponseMode for HandlerMode {
             route_handler,
             execution_scopes: execution_scopes.clone(),
             declares_operator_vault,
+            dispatch_refs,
             invoker: Arc::new(CompiledDispatchInvoker {
                 item_ref: source_ref.to_string(),
                 authority: DispatchAuthority::FixedPrincipal {
@@ -530,6 +531,7 @@ impl CompiledHandlerMode {
                     subject: pinned_subject,
                     workspace,
                     environment,
+                    dispatch_refs: self.dispatch_refs.clone(),
                 },
             )
             .await?;
@@ -1233,23 +1235,28 @@ mod tests {
     }
 
     #[test]
-    fn a_route_declaring_directives_gives_its_principal_exactly_their_execute_scopes() {
-        let scopes_of = |source_config: Value| {
+    fn a_route_declaring_directives_lends_its_principal_no_scope_for_them() {
+        let compile = |source_config: Value| {
             let compiled = HandlerMode
                 .compile(&raw_handler_route(source_config))
                 .unwrap();
-            compiled
+            let handler = compiled
                 .as_any()
                 .downcast_ref::<CompiledHandlerMode>()
-                .unwrap()
-                .execution_scopes
-                .clone()
+                .unwrap();
+            (
+                handler.execution_scopes.clone(),
+                handler.dispatch_refs.clone(),
+            )
         };
-        let none = scopes_of(json!({"authority": {}}));
-        assert!(none.iter().all(|scope| !scope.contains("directive")));
-        let declared = scopes_of(json!({"authority": {"dispatch": ["directive:mail/triage"]}}));
-        assert!(declared.contains(&"ryeos.execute.directive.mail/triage".to_string()));
-        assert_eq!(declared.len(), none.len() + 1);
+        let (none_scopes, none_refs) = compile(json!({"authority": {}}));
+        assert!(none_refs.is_empty());
+        let (scopes, refs) = compile(json!({"authority": {"dispatch": ["directive:mail/triage"]}}));
+        assert_eq!(refs, vec!["directive:mail/triage".to_string()]);
+        assert_eq!(
+            scopes, none_scopes,
+            "a declared ref lends the principal no scope"
+        );
         assert!(
             HandlerMode
                 .compile(&raw_handler_route(

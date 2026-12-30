@@ -247,6 +247,7 @@ async fn run_entry(
         plan_ctx,
         requested_call: None,
         disclosure_class: ryeos_app::operator_authority::disclosure_class_for(state, ctx),
+        handler_dispatch_refs: Vec::new(),
     };
     if let Err(error) =
         ryeos_app::execution_policy::authorize_standard_local_live_execution(&ctx.scopes)

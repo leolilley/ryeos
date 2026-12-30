@@ -141,6 +141,7 @@ pub async fn handle(
         requested_call: None,
         // Applicability checks resolve a launch contract; no handler runs.
         disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Public,
+        handler_dispatch_refs: Vec::new(),
     };
     let applicability = ryeos_executor::dispatch::launch_contract_applicability(
         &req.item_ref,
