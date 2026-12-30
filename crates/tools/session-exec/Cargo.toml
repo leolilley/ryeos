@@ -10,5 +10,8 @@ repository = "https://github.com/leolilley/ryeos"
 name = "ryeos-session-exec"
 path = "src/main.rs"
 
+[dependencies]
+lillux = { workspace = true }
+
 [lints]
 workspace = true

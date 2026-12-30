@@ -29,6 +29,7 @@ fn refuse(
     refuse_unrunnable_program(
         Some(PlanProgram {
             source_path: path,
+            args: &[],
             env: &env,
         }),
         ceiling,

@@ -41,6 +41,9 @@ mod program_check;
 #[cfg(test)]
 mod program_check_tests;
 mod program_refusal;
+mod session_exec_pin;
+#[cfg(test)]
+mod session_exec_pin_tests;
 
 use super::external_structured_session_relay::{
     ExternalStructuredSessionRelayCursor, ExternalStructuredSessionRelayPump,
@@ -1113,6 +1116,7 @@ pub(crate) fn classify_prepared_session_admission_error(
         .or_else(|| classify_executor_identity_refusal(error))
         .or_else(|| program_refusal::classify_missing_program(error))
         .or_else(|| program_refusal::classify_unrunnable_program(error))
+        .or_else(|| session_exec_pin::classify_session_exec_target(error))
 }
 
 /// The stable code of a launch refused because a worker executable's bytes or
@@ -1994,6 +1998,31 @@ fn observed_manifest_entry(
     })
 }
 
+/// The entry a realization's retained manifest holds for `member`.
+fn manifest_member_entry(
+    state: &AppState,
+    realization: &ryeos_state::objects::ExternalContentRealization,
+    member: &str,
+) -> Result<
+    Option<(
+        ryeos_state::objects::ExternalContentManifestEntryKind,
+        Option<String>,
+    )>,
+> {
+    let cas_read = state.acquire_cas_read()?;
+    let object = cas_read
+        .cas()
+        .get_object(&realization.manifest_hash)?
+        .ok_or_else(|| anyhow!("realization `{}` has no retained manifest", realization.id))?;
+    observed_manifest_entry(
+        &object,
+        member,
+        &realization.id,
+        "session target",
+        &realization.id,
+    )
+}
+
 fn validate_realization_path_exists(
     state: &AppState,
     dependency_name: &str,
@@ -2385,6 +2414,24 @@ fn admit_session_capsule(
             .intersect(outer_filesystem_authority_ceiling),
         environment,
     )?;
+    if let Some(program) = plan.verified_program() {
+        let realized = match finalized
+            .resolution()
+            .composed
+            .derived
+            .get(ryeos_state::objects::EXTERNAL_REALIZATIONS_DERIVED_KEY)
+        {
+            Some(value) => ryeos_state::objects::ExternalContentRealizationSet::from_value(value)?,
+            None => ryeos_state::objects::ExternalContentRealizationSet::default(),
+        };
+        session_exec_pin::require_session_exec_target_pin(
+            program.source_path,
+            program.args,
+            program.env,
+            &realized,
+            |realization, member| manifest_member_entry(state, realization, member),
+        )?;
+    }
     engine
         .admit_execution_target(
             plan.target_requirement(),

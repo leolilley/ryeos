@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-28T06:04:51Z:7e4bc7d2812a943a6bc955f6a14a95eb6a2cb68a5c1fd7fc55cb18530484ec24:ed25519.GvbHDvF0z94H7U8bHB11/MGKHtyFmu0Mg+4UapbHIiwFW0zwkH2nWiUaVgDyEASIQCxNZKLSPQCdlbqx2i8UBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T17:49:16Z:cd15c0ff5f657042d6f88d9e2e678b0dcaed94c24386051d2b90dddf9bb69fef:ed25519.aZQwveHlqCesio/3KRqjSfg3i+LvLiAWx6aNZmV/zRq5hhNn+O2aYYDWejCrOVafjqLzBaDokqbEfQhCbXE8Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "local-inference"
 version: "1.0.0"
 workload_profile: "worker:local-inference/persistent"
@@ -70,6 +70,7 @@ config:
     PYTHONNOUSERSITE: "1"
     PYTHONSAFEPATH: "1"
     PYTHONUNBUFFERED: "1"
+    RYEOS_SESSION_EXEC_TARGET_SHA256: "sha256:1cc5c3f502179e2a4befae29658fb109102effefc75742893aa4a449fd3fbb03"
     PATH: ""
     DEV: "CPU"
     RYEOS_LOCAL_MODEL_PROFILE: "qwen3-0.6b"

@@ -377,6 +377,33 @@ class LocalInferenceContractTests(unittest.TestCase):
             self.assertIsNotNone(match, "worker source digest is absent")
             self.assertEqual(match.group(1), worker_source_manifest_digest())
 
+    def test_session_exec_target_digest_is_the_measured_loader_of_the_pinned_runtime_tree(
+        self,
+    ) -> None:
+        # The codex qualification contract records the loader's digest as
+        # measured from the same pinned runtime tree.
+        contract = (
+            REPOSITORY
+            / "bundles/codex/.ryeos/tools/codex/qualification/lib/product-contract/build.py"
+        ).read_text(encoding="utf-8")
+        measured = re.search(
+            r'"path": "lib/ld-musl-x86_64\.so\.1",\s*"bytes": \d+,\s*"sha256": "([0-9a-f]{64})"',
+            contract,
+        )
+        self.assertIsNotNone(measured)
+        verifier = (
+            REPOSITORY
+            / "bundles/codex/.ryeos/tools/codex/qualification/consumer-runtime-verifier.yaml"
+        ).read_text(encoding="utf-8")
+        for worker in self.workers.values():
+            runtime = next(item for item in worker["external_content"] if item["id"] == "runtime")
+            self.assertIn(runtime["digest"], verifier)
+            self.assertEqual(worker["config"]["args"][0], "runtime/lib/ld-musl-x86_64.so.1")
+            self.assertEqual(
+                worker["config"]["env"]["RYEOS_SESSION_EXEC_TARGET_SHA256"],
+                "sha256:" + measured.group(1),
+            )
+
     def test_worker_declares_its_shared_real_uid_process_ceiling(self) -> None:
         for profile, process_limit in PROFILE_SPECS.items():
             self.assertEqual(

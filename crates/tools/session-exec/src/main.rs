@@ -4,8 +4,16 @@
 //! with it. It has no ryeos configuration, item, network, or filesystem
 //! discovery surface; bundle publication requires this binary to be fully
 //! static so the bridge itself adds no ambient dynamic-loader closure.
+//!
+//! The executable is started only if its bytes carry the digest the node
+//! delivered in `RYEOS_SESSION_EXEC_TARGET_SHA256`. The bridge checks the open
+//! file and starts that same file, then removes the variable so the program it
+//! becomes does not inherit it.
 
 use std::path::{Component, Path, PathBuf};
+
+/// The environment variable that carries the target's expected digest.
+const TARGET_DIGEST_VARIABLE: &str = "RYEOS_SESSION_EXEC_TARGET_SHA256";
 
 fn main() {
     if let Err(error) = run(std::env::args_os().skip(1)) {
@@ -47,7 +55,25 @@ fn run(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<(), St
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
-        let error = std::process::Command::new(&target).args(arguments).exec();
+        let expected = std::env::var(TARGET_DIGEST_VARIABLE).ok();
+        let held = lillux::program_pin::open_checked_program(&target, expected.as_deref())
+            .map_err(|refusal| {
+                format!(
+                    "admitted session executable {} was not started: {refusal}",
+                    target.display()
+                )
+            })?;
+        let mut command = std::process::Command::new(held.path());
+        lillux::exec::configure_inherited_descriptor_authorities(
+            &mut command,
+            std::slice::from_ref(&held),
+        )
+        .map_err(|error| format!("hold admitted session executable: {error}"))?;
+        let error = command
+            .arg0(&target)
+            .args(arguments)
+            .env_remove(TARGET_DIGEST_VARIABLE)
+            .exec();
         Err(format!(
             "exec admitted session target {}: {error:#}",
             target.display()

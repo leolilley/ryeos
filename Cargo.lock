@@ -3715,6 +3715,9 @@ dependencies = [
 [[package]]
 name = "ryeos-session-exec"
 version = "0.6.0"
+dependencies = [
+ "lillux",
+]
 
 [[package]]
 name = "ryeos-state"

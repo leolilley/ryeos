@@ -2341,6 +2341,22 @@ mod tests {
     }
 
     #[test]
+    fn the_session_exec_target_digest_name_is_protected_for_entries_and_secrets() {
+        let literal = SessionProcessEnvironmentValue::Literal {
+            value: "x".to_owned(),
+        };
+        let entry = BTreeMap::from([("RYEOS_SESSION_EXEC_TARGET_SHA256".to_owned(), literal)]);
+        assert!(validate_session_process_environment(&entry).is_err());
+        let secret = BTreeMap::from([(
+            "OTHER".to_owned(),
+            SessionProcessEnvironmentValue::DeliveredSecret {
+                name: "RYEOS_SESSION_EXEC_TARGET_SHA256".to_owned(),
+            },
+        )]);
+        assert!(validate_session_process_environment(&secret).is_err());
+    }
+
+    #[test]
     fn session_process_environment_accepts_only_typed_unprotected_bindings() {
         let valid = BTreeMap::from([
             (

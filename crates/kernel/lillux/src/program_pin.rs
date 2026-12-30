@@ -13,11 +13,15 @@
 //! | The container runtime the OCI hook runs (`--runc`) | `--runc-sha256` in the installed hook's own arguments, written at install | `program_pin_missing`, `program_pin_malformed`, `program_digest_mismatch` | the checked descriptor, by process replacement |
 //! | a worker adapter's upstream executable (variable `<NAME>`) | the realization member's digest, recorded in the sealed launch capsule at admission and delivered as `<NAME>_SHA256` | the same codes, in the turn's failed answer | the checked descriptor, through `spawn_in_own_group_held` |
 //! | Node for the browser tool (`node_path`) | `node_sha256` in the tool's config | the same codes; no `NODE` variable and no `PATH` search | the checked descriptor |
-//! | A workspace file run by `session-exec` | not yet pinned: the digest would come with the admitted launch | not yet refused | by path |
+//! | A workspace file run by `session-exec` | `RYEOS_SESSION_EXEC_TARGET_SHA256` in the worker item's signed environment, which admission checks against the pinned content tree's manifest entry for the file | at admission `session_exec_target_unpinned`, `session_exec_target_digest_mismatch`; from the bridge the same codes as above | the checked descriptor, by process replacement; the rest of the tree is re-verified at each launch |
 //!
 //! A file path handed to a session by a realization carries its digest
 //! beside it as `<NAME>_SHA256`; the capsule refuses any other entry that
-//! takes that name.
+//! takes that name. The `RYEOS_` prefix is reserved, so no session
+//! environment entry or delivered secret can set the `session-exec` digest.
+//! A worker that reaches `session-exec` through a startup contract instead of
+//! its own item needs the same variable under the same admission check before
+//! it ships.
 
 use std::fmt;
 

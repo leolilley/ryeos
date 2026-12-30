@@ -10,6 +10,7 @@ use super::PreparedItemPlan;
 pub struct PlanProgram<'a> {
     /// The verified bundle or captured file the plan executes.
     pub source_path: &'a Path,
+    pub args: &'a [ryeos_engine::contracts::PlanArgument],
     pub env: &'a HashMap<String, String>,
 }
 
@@ -22,6 +23,7 @@ impl PreparedItemPlan {
                 let command = spec.verified_command.as_ref()?;
                 Some(PlanProgram {
                     source_path: &command.code().source_path,
+                    args: &spec.args,
                     env: &spec.env,
                 })
             }
