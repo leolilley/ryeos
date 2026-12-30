@@ -714,3 +714,48 @@ fn run_owner_identity_the_node_key_acts_with_no_authority_of_its_own() {
         "signing a grant does not make the node key a holder"
     );
 }
+
+/// `run_owner_identity` acceptance 4 (a node-owned maintenance fire): the
+/// node's own key is judged by the one check on its live grant. A grant of
+/// the node-own role's one capability admits the maintenance fire, a
+/// capability outside it is refused, and the run's stamp is the node's own
+/// principal.
+#[test]
+fn run_owner_identity_a_node_owned_maintenance_fire_goes_through_the_one_check() {
+    const GC: &str = "ryeos.execute.service.maintenance/gc";
+    let (_root, _store, state) = state();
+    let node = state.identity.fingerprint().to_owned();
+    // The node-own role's grant, written for the node's own key.
+    use base64::Engine as _;
+    std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &node,
+        &base64::engine::general_purpose::STANDARD
+            .encode(state.identity.verifying_key().raw_bytes()),
+        &direct(&[GC]),
+        "2026-01-01T00:00:00Z",
+        &GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .unwrap();
+    assert!(
+        admit_launch(&state, &inputs(&node, &[GC], None)).is_ok(),
+        "the node-own grant admits its own maintenance fire"
+    );
+    assert_eq!(
+        code(admit_launch(&state, &inputs(&node, &[CAPABILITY], None))),
+        "capability_missing",
+        "a capability outside the node-own grant is refused"
+    );
+    let owner = state
+        .engine
+        .trust_store
+        .owner_for(&format!("fp:{node}"))
+        .expect("the node key has an owner");
+    assert_eq!(
+        owner.principal,
+        ryeos_state::principal_id::PrincipalId::solo(&state.identity.principal_id()).unwrap(),
+        "the stamp of a node-owned run reads back as the node's own principal"
+    );
+}
