@@ -7411,6 +7411,7 @@ async fn run_periodic_recovery_pass(
     >,
 ) -> Result<()> {
     spawn_parent_end_sweep(state);
+    log_run_resume_sweep(state);
     let recovered_project_applies =
         ryeos_api::handlers::project_apply_snapshot::retry_retained_project_snapshot_applies(state)
             .await
@@ -7565,6 +7566,26 @@ async fn run_periodic_recovery_pass(
 /// sweep waits out the stop grace, so it runs on its own host task instead of
 /// holding up the rest of the pass; one sweep runs at a time and the next pass
 /// starts another if work remains. A failure is logged and retried.
+/// Resume the parked runs whose owners hold their steps again. A failure is
+/// logged and the next pass retries.
+fn log_run_resume_sweep(state: &AppState) {
+    match ryeosd::run_resume_sweep::sweep(state) {
+        Ok(report) if report != Default::default() => tracing::info!(
+            resumed = report.resumed.len(),
+            still_waiting = report.still_waiting,
+            moved = report.moved,
+            cleared = report.cleared,
+            faults = report.faults.len(),
+            "parked run sweep"
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!(
+            error = %format!("{error:#}"),
+            "parked run sweep failed; the next pass retries"
+        ),
+    }
+}
+
 fn spawn_parent_end_sweep(state: &AppState) {
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     struct Release;

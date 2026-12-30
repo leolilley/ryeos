@@ -132,6 +132,7 @@ pub mod route_diagnostics;
 pub mod route_handler_principal;
 pub mod run_deadline;
 pub mod run_live_authority;
+pub mod run_stop;
 pub mod runtime_capability_admission;
 pub mod runtime_db;
 pub mod runtime_epoch;

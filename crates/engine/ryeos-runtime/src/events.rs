@@ -710,6 +710,9 @@ pub enum RuntimeEventType {
     AttentionAcknowledged,
     ActQueued,
     ActOutcome,
+    /// Daemon-authored: a parked run's stop and its resume.
+    RunStopped,
+    RunResumed,
 }
 
 impl RuntimeEventType {
@@ -778,6 +781,8 @@ impl RuntimeEventType {
             Self::AttentionAcknowledged => wire::ATTENTION_ACKNOWLEDGED,
             Self::ActQueued => wire::ACT_QUEUED,
             Self::ActOutcome => wire::ACT_OUTCOME,
+            Self::RunStopped => wire::RUN_STOPPED,
+            Self::RunResumed => wire::RUN_RESUMED,
         }
     }
 
@@ -848,6 +853,8 @@ impl RuntimeEventType {
             wire::ATTENTION_ACKNOWLEDGED => Ok(Self::AttentionAcknowledged),
             wire::ACT_QUEUED => Ok(Self::ActQueued),
             wire::ACT_OUTCOME => Ok(Self::ActOutcome),
+            wire::RUN_STOPPED => Ok(Self::RunStopped),
+            wire::RUN_RESUMED => Ok(Self::RunResumed),
             other if other.trim().is_empty() => bail!("event_type must not be empty"),
             other => bail!("invalid event_type: {other}"),
         }
@@ -960,7 +967,9 @@ impl RuntimeEventType {
             | Self::ThreadUsage
             | Self::AttentionAcknowledged
             | Self::ActQueued
-            | Self::ActOutcome => false,
+            | Self::ActOutcome
+            | Self::RunStopped
+            | Self::RunResumed => false,
         }
     }
 
@@ -1043,7 +1052,9 @@ impl RuntimeEventType {
             | Self::ThreadUsage
             | Self::AttentionAcknowledged
             | Self::ActQueued
-            | Self::ActOutcome => StorageClass::Indexed,
+            | Self::ActOutcome
+            | Self::RunStopped
+            | Self::RunResumed => StorageClass::Indexed,
         }
     }
 }

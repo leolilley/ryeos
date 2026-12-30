@@ -15,6 +15,7 @@
 
 use crate::callback_token::CallbackCapability;
 use crate::launch_authority::{LaunchInputs, LaunchRefusal, admit_launch};
+use crate::run_stop::{StopReason, StoppedStep, stop_at_step};
 use crate::state::AppState;
 
 /// The callback methods whose bodies judge a thread's minted capabilities,
@@ -55,8 +56,7 @@ pub const RUN_WAITING_ON_CAPABILITY: &str = ryeos_runtime::callback::RUN_WAITING
 /// stamp, must still be admitted to run the thread's item. A grant withdrawn
 /// or narrowed below that since launch is refused, as [`stop_refusal`] says.
 pub fn judge_running_act(state: &AppState, cap: &CallbackCapability) -> Result<(), LaunchRefusal> {
-    judge_running_thread(state, &cap.thread_id, cap.item_ref.as_deref(), &[])
-        .map_err(|refusal| stop_refusal(state, refusal))
+    judge_and_stop(state, &cap.thread_id, cap.item_ref.as_deref(), &[])
 }
 
 /// Judge the step a running thread's act starts: the owner's live grant must
@@ -67,21 +67,50 @@ pub fn judge_running_step(
     cap: &CallbackCapability,
     step_capabilities: &[String],
 ) -> Result<(), LaunchRefusal> {
-    judge_running_thread(
+    judge_and_stop(
         state,
         &cap.thread_id,
         cap.item_ref.as_deref(),
         step_capabilities,
     )
-    .map_err(|refusal| stop_refusal(state, refusal))
 }
 
-/// What a refused act answers. Under the node's `next_step` policy the
-/// refusal is [`RUN_WAITING_ON_CAPABILITY`], naming the one check's own code
-/// and why, so the runtime parks the run before the step. Under `at_once`,
-/// or when the policy cannot be read, it stays the check's own refusal and
-/// the step fails. A refusal because the machine cannot judge is kept.
-pub fn stop_refusal(state: &AppState, refusal: LaunchRefusal) -> LaunchRefusal {
+fn judge_and_stop(
+    state: &AppState,
+    thread_id: &str,
+    item_ref: Option<&str>,
+    step_capabilities: &[String],
+) -> Result<(), LaunchRefusal> {
+    judge_running_thread(state, thread_id, item_ref, step_capabilities).map_err(|refusal| {
+        stop_refusal(state, refusal, |code, message| {
+            stop_at_step(
+                state,
+                StoppedStep {
+                    thread_id,
+                    item_ref,
+                    step_capabilities,
+                    refused_code: code,
+                    message,
+                },
+                StopReason::OwnerGrantNarrowed,
+            )
+            .map(drop)
+        })
+    })
+}
+
+/// What a refused act answers. Under the node's `next_step` policy the run
+/// is stopped before the step (`stop` records it) and the refusal is
+/// [`RUN_WAITING_ON_CAPABILITY`], naming the one check's own code and why, so
+/// the runtime parks the run there. Under `at_once`, or when the policy
+/// cannot be read, it stays the check's own refusal and the step fails. A
+/// refusal because the machine cannot judge, or cannot record the stop, is
+/// [`LaunchRefusal::Unavailable`].
+pub fn stop_refusal(
+    state: &AppState,
+    refusal: LaunchRefusal,
+    stop: impl FnOnce(&str, &str) -> Result<(), LaunchRefusal>,
+) -> LaunchRefusal {
     use ryeos_node_runtime::node_policy::sections::authority_change::{
         AuthorityChangePolicy, RunOnGrantNarrowing,
     };
@@ -90,6 +119,9 @@ pub fn stop_refusal(state: &AppState, refusal: LaunchRefusal) -> LaunchRefusal {
     };
     match state.node_policy.require::<AuthorityChangePolicy>() {
         Ok(policy) if policy.run_on_grant_narrowing == RunOnGrantNarrowing::NextStep => {
+            if let Err(unrecorded) = stop(code, &message) {
+                return unrecorded;
+            }
             LaunchRefusal::refused(
                 RUN_WAITING_ON_CAPABILITY,
                 format!(
@@ -145,4 +177,4 @@ pub fn judge_running_thread(
 
 #[cfg(test)]
 #[path = "run_live_authority_tests.rs"]
-mod tests;
+pub(crate) mod tests;

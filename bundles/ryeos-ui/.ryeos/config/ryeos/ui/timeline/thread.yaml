@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-27T20:03:39Z:267105ba63c2b06cc04383ffdb61395f1b434224813aba58e4ffedcf2f1df204:ed25519.rFlqA6EUPGmQvJP2tLRO4b7gP/l3FxyYH3rlFH+ukeBnM9yuhwngxDGH4tjD1vMXsUGP91lTsNeY6mp+vjhLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T22:54:26Z:1d06aa81c7275155542e18117f0503477b3d303d43e5718e9f5c04dd7183fd9c:ed25519.58TcC49WFXzYgNKlMP0zyIjVuS17p2CUQueFBWq653VKGSq+oERta+Yt1jDnmTFYpkalmc4W6brCZjrKOrtdBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -262,6 +262,18 @@ events:
         - type: marker
           tone: [{default: warn}]
           project: {headline: {join: [{path: payload.reason, prefix: "project directory not re-checked: "}]}}
+
+  run_stopped:
+    - emit:
+        - type: marker
+          tone: [{default: warn}]
+          project: {headline: {join: [{path: payload.capability, prefix: "paused: the owner's grant no longer holds "}]}}
+
+  run_resumed:
+    - emit:
+        - type: marker
+          tone: [{default: accent}]
+          project: {headline: {join: [{path: payload.capability, prefix: "resumed: the owner's grant holds "}]}}
 
   # A failed thread writes one terminal event, the daemon's finalization; its
   # `error` carries the typed failure, so the reason reads `payload.error.summary`.
