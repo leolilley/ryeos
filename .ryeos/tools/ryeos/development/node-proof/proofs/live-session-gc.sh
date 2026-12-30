@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T22:33:37Z:d44fcfaeae7a748807e21d1c1ba69f1ca0e250dec35da8da25bfe0818dde6f53:ed25519.Rwind1ES54zjzgE/s7494BBUFUs5Q076MK/oiHL7Gjgokx1tot9g4piEHuTTG8v3Gr3tCu14kFV9Q0Z+7NkSBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T22:37:01Z:413dec86240a33267d53f250ba063919e86dfea2d7fceac8dc05bdb44f8ea932:ed25519.y+diD+sK1EopnG5QsI3cU1uWnubtamwgoXUFQDg5KbPKow88+qLFGiOrLxjWw0vnFfemMbhW1asl9O0ilsE9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -286,7 +286,7 @@ config:
   require_pinned_cow: {pinned}
   required_terminal_publication: {"any" if route_set == "enrollment" else "retain_result"}
   max_lifetime_seconds: 3600
-  recover_upstream_session: false
+  recover_upstream_session: {"false" if route_set == "enrollment" else "true"}
   mode:
     kind: session
   candidate_disposition: owner_decision
