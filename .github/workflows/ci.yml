@@ -4380,6 +4380,26 @@ jobs:
           cat /tmp/doctor.txt
           grep -q "proves isolation:namespaces (measured by host): unshare of user, pid and mount namespaces is allowed" /tmp/doctor.txt
           grep -q "proves isolation:enforced (measured by isolation)" /tmp/doctor.txt
+          # The rows that verify the node's config and bundles load the
+          # signed isolation backend without running its adapter, so they
+          # pass here although this shell may not unshare namespaces.
+          doctor_exit=0
+          timeout 60 ryeos node doctor --json > /tmp/doctor.json 2>/dev/null || doctor_exit=$?
+          echo "doctor exit: $doctor_exit"
+          python3 - <<'PY'
+          import json
+          rows = {c["name"]: c for c in json.load(open("/tmp/doctor.json"))["checks"]}
+          assert rows["node_config"]["status"] == "ok", rows["node_config"]
+          bundles = {n: c for n, c in rows.items() if n.startswith("bundle:")}
+          assert bundles, "no bundle rows"
+          failing = {n: c["detail"] for n, c in rows.items() if c["status"] == "fail"}
+          print("failing doctor rows:", sorted(failing))
+          assert not failing, failing
+          iso = rows["capabilities"]["detail"]["isolation_namespaces"]
+          assert iso["measured_by"] == "node" and iso["result"]["answer"] == "provided", iso
+          print("node_config ok; bundle rows:", {n: c["status"] for n, c in bundles.items()})
+          print("capabilities: isolation:namespaces measured by node:", iso["result"]["answer"], iso["report"])
+          PY
           # Nothing the node or its workloads did was denied by its profiles.
           denied="$(audit_lines "$mark" | grep 'profile="ryeos-userns-' || true)"
           echo "denials of the node's profiles since setup: [$denied]"
