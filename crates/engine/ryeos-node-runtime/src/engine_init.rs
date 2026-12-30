@@ -250,9 +250,17 @@ pub fn load_locked_registered_isolation(
         app_root,
         ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy,
         true,
-        ryeos_engine::isolation::BackendInspection::Inspected,
+        LAUNCHING_LOADERS_INSPECTION,
     )
 }
+
+/// What each registered-isolation loader asks of the backend. A loader that
+/// builds an engine launches handlers and so needs the inspected backend; the
+/// verification loader never does.
+const LAUNCHING_LOADERS_INSPECTION: ryeos_engine::isolation::BackendInspection =
+    ryeos_engine::isolation::BackendInspection::Inspected;
+const VERIFICATION_LOADER_INSPECTION: ryeos_engine::isolation::BackendInspection =
+    ryeos_engine::isolation::BackendInspection::NotInspected;
 
 /// Verify registered definitions under the same trust, lock and generation
 /// lifeline as execution, without acquiring the supervisor's process scopes.
@@ -266,7 +274,7 @@ pub fn load_locked_registered_definition_isolation(
         app_root,
         ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation,
         false,
-        ryeos_engine::isolation::BackendInspection::Inspected,
+        LAUNCHING_LOADERS_INSPECTION,
     )
 }
 
@@ -283,7 +291,7 @@ pub fn load_locked_registered_verification_isolation(
         app_root,
         ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation,
         false,
-        ryeos_engine::isolation::BackendInspection::NotInspected,
+        VERIFICATION_LOADER_INSPECTION,
     )
 }
 
@@ -1580,6 +1588,37 @@ mod isolation_generation_tests {
                 || { panic!("not run") }
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn only_the_verification_loader_leaves_the_backend_uninspected() {
+        use ryeos_engine::isolation::BackendInspection;
+        assert_eq!(LAUNCHING_LOADERS_INSPECTION, BackendInspection::Inspected);
+        assert_eq!(
+            VERIFICATION_LOADER_INSPECTION,
+            BackendInspection::NotInspected
+        );
+        let source = include_str!("engine_init.rs");
+        let loader = |name: &str| {
+            let start = source
+                .find(&format!("pub fn {name}("))
+                .expect("loader present");
+            let body = &source[start..];
+            &body[..body.find("\n}\n").expect("loader ends")]
+        };
+        for launching in [
+            "load_locked_registered_isolation",
+            "load_locked_registered_definition_isolation",
+        ] {
+            assert!(
+                loader(launching).contains("LAUNCHING_LOADERS_INSPECTION"),
+                "{launching}"
+            );
+        }
+        assert!(
+            loader("load_locked_registered_verification_isolation")
+                .contains("VERIFICATION_LOADER_INSPECTION")
         );
     }
 }

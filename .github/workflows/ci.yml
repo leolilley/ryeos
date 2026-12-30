@@ -4392,8 +4392,9 @@ jobs:
           assert rows["node_config"]["status"] == "ok", rows["node_config"]
           bundles = {n: c for n, c in rows.items() if n.startswith("bundle:")}
           assert bundles, "no bundle rows"
-          bad = {n: c["status"] for n, c in bundles.items() if c["status"] == "fail"}
-          assert not bad, bad
+          failing = {n: c["detail"] for n, c in rows.items() if c["status"] == "fail"}
+          print("failing doctor rows:", sorted(failing))
+          assert not failing, failing
           iso = rows["capabilities"]["detail"]["isolation_namespaces"]
           assert iso["measured_by"] == "node" and iso["result"]["answer"] == "provided", iso
           print("node_config ok; bundle rows:", {n: c["status"] for n, c in bundles.items()})

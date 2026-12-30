@@ -3214,7 +3214,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     if initialized {
         // These rows verify the node's config and bundles; they do not
         // measure isolation, which the `capabilities` row reads from the
-        // node's own signed report. The definition-validation load verifies
+        // node's own signed report. The verification load checks
         // the isolation backend's bundle, adapter and artifacts without
         // running the adapter, so it works on a host whose security module
         // forbids this shell's namespace probe.
@@ -3274,15 +3274,38 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                     checks.extend(skipped.iter().map(skipped_lane_check));
                 }
                 if !args.no_bundles {
+                    // Verifying a bundle's items parses them through handlers
+                    // that launch under isolation, so these rows need the
+                    // inspected backend, which probes this shell. Where the
+                    // probe is refused the rows say so as `na` and not as a
+                    // verification that never ran; the `capabilities` row
+                    // carries the node's own answer.
+                    let launching = ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(
+                        &config.app_root,
+                    )
+                    .map_err(|error| format!("{error:#}"));
                     for record in &snapshot.bundles {
-                        // Skip import dry-runs, but parser-backed verification
-                        // still uses the node's immutable isolation snapshot.
+                        let launching = match &launching {
+                            Ok(runtime) => runtime,
+                            Err(reason) => {
+                                checks.push(check(
+                                    &format!("bundle:{}", record.name),
+                                    NA,
+                                    serde_json::json!({
+                                        "path": record.path,
+                                        "verified": false,
+                                        "reason": reason,
+                                        "note": "the bundle's items were not parsed: this shell cannot probe the isolation backend that launches the parsers",
+                                    }),
+                                ));
+                                continue;
+                            }
+                        };
+                        // Skip import dry-runs; parser-backed verification
+                        // uses the inspected isolation snapshot.
                         let report = ryeos_core_tools::actions::doctor::run_doctor(
                             Err("node doctor runs static checks only"),
-                            isolation
-                                .as_ref()
-                                .map(std::sync::Arc::clone)
-                                .map_err(String::as_str),
+                            Ok(std::sync::Arc::clone(launching)),
                             &record.path,
                             &roots,
                             &config.app_root,
@@ -4012,7 +4035,7 @@ fn wall_clock_check(
     let requirement = if initialized {
         (|| -> Result<_> {
             let isolation =
-                ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(
+                ryeos_node_runtime::engine_init::load_locked_registered_verification_isolation(
                     app_root,
                 )?;
             let node_trust = isolation
@@ -5241,7 +5264,9 @@ fn ui_browser_sessions_check(
     }
     let loaded = (|| -> Result<UiBrowserSessionPolicy> {
         let isolation =
-            ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(app_root)?;
+            ryeos_node_runtime::engine_init::load_locked_registered_verification_isolation(
+                app_root,
+            )?;
         let node_trust = isolation
             .registered_generation_node_trust()
             .context("retained isolation generation omitted node trust")?;
@@ -5296,7 +5321,9 @@ fn vault_names_without_ceiling_check(
     }
     let policy = (|| -> Result<SealedVaultNamesPolicy> {
         let isolation =
-            ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(app_root)?;
+            ryeos_node_runtime::engine_init::load_locked_registered_verification_isolation(
+                app_root,
+            )?;
         let node_trust = isolation
             .registered_generation_node_trust()
             .context("retained isolation generation omitted node trust")?;
