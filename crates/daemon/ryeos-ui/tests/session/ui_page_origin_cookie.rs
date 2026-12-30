@@ -45,6 +45,14 @@ fn service_descriptors() -> &'static [ryeos_api::registry::ServiceDescriptor] {
 
 fn router(state: ryeos_app::state::AppState) -> ApiState {
     let ui = ryeos_ui::state::get_ui_state(&state).expect("UI state");
+    // As the daemon wires it: a launch's run is the identity whose key minted
+    // the token.
+    let launch_ui = ui.clone();
+    state.extensions.insert(Arc::new(
+        ryeos_app::launch_token_minter::LaunchTokenMinterReader::new(move |token| {
+            launch_ui.browser_sessions.peek_launch_minter(token)
+        }),
+    ));
     let descriptors = service_descriptors();
     let mut modes = ryeos_api::routes::response_modes::ResponseModeRegistry::with_api_builtins_from(
         descriptors,

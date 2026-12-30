@@ -210,8 +210,8 @@ impl StateStore {
             }
         }
 
-        if let Some(owner) = &thread.owner {
-            ryeos_state::owner_stamp::stamp(&mut payload, owner)?;
+        if let Some(owner) = chain_owner::inherited_owner_locked(g, thread)? {
+            ryeos_state::owner_stamp::stamp(&mut payload, &owner)?;
         }
         if let Some(kind) = thread.backend_kind {
             ryeos_state::backend_stamp::stamp(&mut payload, kind)?;
@@ -457,8 +457,8 @@ impl StateStore {
             }
         }
         let mut events = Vec::with_capacity(initial_events.len() + 1);
-        if let Some(owner) = &thread.owner {
-            ryeos_state::owner_stamp::stamp(&mut payload, owner)?;
+        if let Some(owner) = chain_owner::inherited_owner_locked(&g, thread)? {
+            ryeos_state::owner_stamp::stamp(&mut payload, &owner)?;
         }
         if let Some(kind) = thread.backend_kind {
             ryeos_state::backend_stamp::stamp(&mut payload, kind)?;
@@ -796,8 +796,8 @@ impl StateStore {
             }
         }
         let mut events = Vec::with_capacity(initial_events.len() + 1);
-        if let Some(owner) = &thread.owner {
-            ryeos_state::owner_stamp::stamp(&mut payload, owner)?;
+        if let Some(owner) = chain_owner::root_owner(thread)? {
+            ryeos_state::owner_stamp::stamp(&mut payload, &owner)?;
         }
         if let Some(kind) = thread.backend_kind {
             ryeos_state::backend_stamp::stamp(&mut payload, kind)?;
@@ -1123,8 +1123,8 @@ impl StateStore {
             "launch_mode": &thread.launch_mode,
             "trace_branch": true,
         });
-        if let Some(owner) = &thread.owner {
-            ryeos_state::owner_stamp::stamp(&mut create_payload, owner)?;
+        if let Some(owner) = chain_owner::inherited_owner_locked(&g, thread)? {
+            ryeos_state::owner_stamp::stamp(&mut create_payload, &owner)?;
         }
         if let Some(kind) = thread.backend_kind {
             ryeos_state::backend_stamp::stamp(&mut create_payload, kind)?;

@@ -5565,7 +5565,7 @@ mod tests {
                         ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: Some(ryeos_app::state_store::fixture_owner()),
         }
     }
 

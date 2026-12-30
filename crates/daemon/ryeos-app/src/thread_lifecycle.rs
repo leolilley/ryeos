@@ -195,6 +195,12 @@ pub struct ThreadCreateParams {
     pub usage_subject_asserted_by: Option<String>,
     #[serde(default)]
     pub captured_history_policy: Option<ryeos_state::objects::CapturedThreadHistoryPolicy>,
+    /// A root's owner named outright: a handler route's verified caller, or a
+    /// fixture that has no succession graph to resolve `requested_by` through.
+    /// Never read off the wire; otherwise `None`, and the owner is resolved
+    /// from `requested_by`.
+    #[serde(skip)]
+    pub run_owner: Option<ryeos_state::principal_id::PrincipalId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1042,6 +1048,11 @@ pub struct ResolvedExecutionRequest {
     pub requested_by: Option<String>,
     pub usage_subject: Option<UsageSubject>,
     pub usage_subject_asserted_by: Option<String>,
+    /// The identity that owns the root this request starts, when the route's
+    /// own principal is not a key: a handler route's verified caller. Set only
+    /// by the route invoker from the verified caller, never read from a
+    /// request; the root's owner stamp is the sealed record of it.
+    pub run_owner: Option<ryeos_state::principal_id::PrincipalId>,
     pub parameters: Value,
     pub ref_bindings: BTreeMap<String, String>,
     /// Invocation-time product selectors, keyed by the exact environment
@@ -2399,6 +2410,9 @@ pub struct RootExecutionAdmission {
     thread_profile: String,
     usage_subject: Option<UsageSubject>,
     usage_subject_asserted_by: Option<String>,
+    /// See [`ResolvedExecutionRequest::run_owner`]; never serialized, set once
+    /// by the route invoker after admission.
+    run_owner: Option<ryeos_state::principal_id::PrincipalId>,
     ref_bindings: BTreeMap<String, String>,
     product_selections:
         ryeos_state::external_content::products::composition::ProductSelectionInputs,
@@ -2422,6 +2436,15 @@ pub struct RootExecutionAdmission {
 }
 
 impl RootExecutionAdmission {
+    /// The identity that owns the root this admission starts (a handler
+    /// route's verified caller). Only the route invoker calls this, with the
+    /// caller its authentication verified.
+    #[must_use]
+    pub fn with_run_owner(mut self, owner: Option<ryeos_state::principal_id::PrincipalId>) -> Self {
+        self.run_owner = owner;
+        self
+    }
+
     /// The request's frozen trust view.
     pub fn request_trust(&self) -> &ryeos_engine::trust::TrustStore {
         &self.request_trust
@@ -2888,6 +2911,7 @@ impl RootExecutionAdmission {
             requested_by: Some(plan_principal_identifier(&self.plan_context).to_string()),
             usage_subject: self.usage_subject.clone(),
             usage_subject_asserted_by: self.usage_subject_asserted_by.clone(),
+            run_owner: self.run_owner.clone(),
             parameters,
             ref_bindings: self.ref_bindings.clone(),
             product_selections: self.product_selections.clone(),
@@ -3621,6 +3645,7 @@ impl RecordedServiceAdmission {
         }
         let authority = self.root.project_authority().clone();
         Ok(ThreadCreateParams {
+            run_owner: None,
             chain_root_id,
             thread_id,
             kind: self.root.thread_profile.clone(),
@@ -4358,7 +4383,10 @@ impl ThreadLifecycleService {
             usage_subject: request.usage_subject.clone(),
             usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
             captured_history_policy: Some(admission.captured_history_policy.clone()),
-            owner: self.root_owner(request.requested_by.as_deref())?,
+            owner: match &request.run_owner {
+                Some(owner) => Some(owner.clone()),
+                None => self.root_owner(request.requested_by.as_deref())?,
+            },
         })
     }
 
@@ -4894,7 +4922,10 @@ impl ThreadLifecycleService {
             // A root carries its owner; every other thread of the chain is
             // owned through its root.
             owner: if params.thread_id == params.chain_root_id {
-                self.root_owner(params.requested_by.as_deref())?
+                match &params.run_owner {
+                    Some(owner) => Some(owner.clone()),
+                    None => self.root_owner(params.requested_by.as_deref())?,
+                }
             } else {
                 None
             },
@@ -5374,7 +5405,7 @@ impl ThreadLifecycleService {
             usage_subject: params.usage_subject.clone(),
             usage_subject_asserted_by: params.usage_subject_asserted_by.clone(),
             captured_history_policy: params.captured_history_policy.clone(),
-            owner: None,
+            owner: params.run_owner.clone(),
         };
         let publication = self
             .state_store
@@ -8066,6 +8097,7 @@ pub fn resolve_root_execution(
                 requested_by: Some(requested_by),
                 usage_subject,
                 usage_subject_asserted_by,
+                run_owner: None,
                 parameters,
                 ref_bindings,
                 product_selections,
@@ -8684,6 +8716,7 @@ fn admit_verified_root_execution_inner(
         thread_profile,
         usage_subject,
         usage_subject_asserted_by,
+        run_owner: None,
         ref_bindings,
         product_selections,
         captured_history_policy: capture_thread_history_policy(&history)?,
@@ -9516,7 +9549,18 @@ fn root_owner_in(
             refusal @ (ryeos_engine::trust::OwnerRefusal::Unavailable
             | ryeos_engine::trust::OwnerRefusal::ChainCorrupt { .. }),
         ) => Err(crate::handler_context::owner_refusal_answer(&refusal).into()),
-        Err(_) => Ok(None),
+        // A principal that is not a key at all (a keyless route's `route:<id>`,
+        // a webhook's `webhook:hmac:<id>`, no id) acts for no identity: the run
+        // is refused typed here and nothing is stored, never saved ownerless.
+        Err(ryeos_engine::trust::OwnerRefusal::NotAFingerprint(_)) => {
+            Err(crate::handler_error::typed_refusal(
+                "route_principal_has_no_identity",
+                403,
+                "the caller acts for no identity on this node, so no run is started for it",
+            )
+            .into())
+        }
+        Err(refusal) => Err(crate::handler_context::owner_refusal_answer(&refusal).into()),
     }
 }
 
@@ -9573,6 +9617,21 @@ mod tests {
     use ryeos_engine::resolution::{
         KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor,
     };
+
+    #[test]
+    fn a_principal_that_is_not_a_key_starts_no_run_and_is_refused_typed() {
+        let trust = ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]);
+        for principal in ["route:ui-launch", "webhook:hmac:r1", ""] {
+            let refused = root_owner_in(&trust, Some(principal)).expect_err("refused");
+            match crate::handler_error::extract_handler_error(&refused).as_ref() {
+                Some(crate::handler_error::HandlerError::Structured { status, code, .. }) => {
+                    assert_eq!(*status, 403);
+                    assert_eq!(code, "route_principal_has_no_identity");
+                }
+                other => panic!("typed 403 for {principal:?}, got {other:?}"),
+            }
+        }
+    }
 
     #[test]
     fn a_stated_title_is_trimmed_bounded_and_free_of_control_characters() {
@@ -9632,6 +9691,7 @@ mod tests {
     #[test]
     fn a_recorded_service_thread_record_stamps_the_in_process_handler_driver() {
         let params = ThreadCreateParams {
+            run_owner: None,
             thread_id: "T-service".to_owned(),
             chain_root_id: "T-service".to_owned(),
             kind: "service_run".to_owned(),

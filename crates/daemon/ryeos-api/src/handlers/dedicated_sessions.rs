@@ -13200,7 +13200,7 @@ mod tests {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy,
-            owner: None,
+            owner: Some(ryeos_app::state_store::fixture_owner()),
         }
     }
 

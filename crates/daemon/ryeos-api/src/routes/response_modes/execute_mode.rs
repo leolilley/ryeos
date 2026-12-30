@@ -2955,6 +2955,7 @@ async fn admit_execution_with_publication(
         ref_bindings: request.ref_bindings.clone(),
         product_selections: request.product_selections.clone(),
         acting_principal: caller_principal_id.as_str(),
+        run_owner: None,
         project_path: &project_ctx.effective_path,
         provenance,
         lifecycle_authority,

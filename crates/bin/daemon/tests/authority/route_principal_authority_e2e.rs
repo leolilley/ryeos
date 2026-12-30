@@ -208,15 +208,23 @@ fn principal_id(auth: &str, name: &str) -> String {
     }
 }
 
-async fn route_whose_authority_covers_the_item_launches(auth: &str) {
+/// A route whose authority covers the item still starts no run when its
+/// principal is not a key: a webhook acts for no identity, so the launch is
+/// refused with the typed 403 and no thread id is exposed.
+async fn route_whose_authority_covers_the_item_but_names_no_identity_is_refused(auth: &str) {
     let (h, _project) = start().await;
 
     let (status, body) = post(&h, auth, "covered").await;
 
-    assert_eq!(status, reqwest::StatusCode::ACCEPTED, "body={body:#}");
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "body={body:#}");
+    assert_eq!(
+        body.get("code").and_then(Value::as_str),
+        Some("route_principal_has_no_identity"),
+        "body={body:#}"
+    );
     assert!(
-        body.get("thread_id").and_then(Value::as_str).is_some(),
-        "an admitted route launch exposes its thread id: {body:#}"
+        body.get("thread_id").is_none(),
+        "a refused route launch must not expose a thread id: {body:#}"
     );
 }
 
@@ -339,8 +347,8 @@ async fn anonymous_route_that_declares_no_authority_lends_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn hmac_route_whose_authority_covers_the_item_launches() {
-    route_whose_authority_covers_the_item_launches("hmac").await;
+async fn hmac_route_whose_authority_covers_the_item_but_names_no_identity_is_refused() {
+    route_whose_authority_covers_the_item_but_names_no_identity_is_refused("hmac").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

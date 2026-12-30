@@ -1,9 +1,12 @@
-# ryeos:signed:2026-12-24T00:48:28Z:9ae19a24283a6eb25510457bb01b2a715425f71cd36d9f6bda35aa0cae4dfc43:ed25519.X7co/omcLblJaJnu3CWUtwYs/JTkBMsLoc2oKtRsbMrKPCwgtAiQlaYdb1OCxx2gyn8RlrHG0fFPPciscwBvDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-29T14:52:27Z:7c4e3ce815704d8e9ee7672569a35fc75fce8828504de3d86ba716567a9d1337:ed25519.pi9I972/V+QlgViH+3r7TIkhLp42z5XNfJsU0XHSs3I7W7LtVzm3LKIcYuGUMMYrxsrLcE5gUmEVfUWkpiygDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: admission.claim
 owner:
   none: true
 issues_authority: true
+# A claimant acts for no identity yet, so the claim starts no run; the grant it
+# issues is recorded by its authority-log act.
+record_thread: false
 requires_fresh_act: false
 required_caps:
   - ryeos.execute.service.admission/claim

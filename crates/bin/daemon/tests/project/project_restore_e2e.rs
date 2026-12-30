@@ -90,8 +90,18 @@ async fn snapshot_value(h: &DaemonHarness, hash: &str) -> Result<Value> {
 
 /// The head the node reports for the next push: what `objects/put` observes.
 async fn observed_head(h: &DaemonHarness) -> Result<Option<String>> {
-    let session = project_push::post_ok(
+    observed_head_as(h, None).await
+}
+
+/// The same, for the project `key` pushes to: a head belongs to the principal
+/// that pushed it.
+async fn observed_head_as(
+    h: &DaemonHarness,
+    key: Option<&Ed25519SigningKey>,
+) -> Result<Option<String>> {
+    let session = project_push::post_ok_as(
         h,
+        key,
         "/objects/put",
         json!({
             "staging_id": null,
@@ -369,6 +379,78 @@ async fn a_key_that_can_push_but_lacks_the_restore_grant_is_refused_and_the_head
         Some(c.as_str()),
         "the refused restore left the head where it was: {}",
         session.1
+    );
+    Ok(())
+}
+
+/// A stale head is answered to a key that is no operator with the refusal's
+/// own code, its class status and its fixed text: no hash, no path.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_non_operator_is_answered_a_stale_head_with_its_declared_code_and_fixed_text()
+-> Result<()> {
+    let (h, _fixture) = DaemonHarness::start_fast_with(plant_keys, |_| {}).await?;
+    let (_live, live) = live_project()?;
+    let key = owner_key();
+
+    let mut parent: Option<String> = None;
+    let mut hashes = Vec::new();
+    for notes in ["first", "second", "third"] {
+        let source = checkout(notes)?;
+        let captured = project_push::capture_ai_only_snapshot(source.path(), parent.as_deref())?;
+        let pushed = project_push::push_snapshot_as(&h, Some(&key), &live, &captured).await?;
+        parent = Some(pushed.snapshot_hash.clone());
+        hashes.push(pushed.snapshot_hash);
+    }
+    let (a, b, c) = (hashes[0].clone(), hashes[1].clone(), hashes[2].clone());
+
+    // project/restore: the observed head is not the head.
+    let (status, body) = restore_as(&h, &key, &a, &b).await?;
+    assert_eq!(status, 409, "{body}");
+    let text = body.to_string();
+    assert!(text.contains("project_head_conflict"), "{text}");
+    assert!(
+        text.contains(ryeos_state::caller_refusal::PROJECT_HEAD_CONFLICT.message),
+        "{text}"
+    );
+    for hash in [&a, &b, &c] {
+        assert!(
+            !text.contains(hash.as_str()),
+            "a hash reached the caller: {text}"
+        );
+    }
+    assert!(
+        !text.contains(live.as_str()),
+        "the project path reached the caller: {text}"
+    );
+
+    // project/push-head: the upload was opened against head c, and another
+    // push moved the head on before it finished.
+    let stale_source = checkout("fourth")?;
+    let stale = project_push::capture_ai_only_snapshot(stale_source.path(), Some(&c))?;
+    let mover_source = checkout("fifth")?;
+    let mover = project_push::capture_ai_only_snapshot(mover_source.path(), Some(&c))?;
+    let (status, body) =
+        project_push::push_snapshot_as_after_head_moved(&h, Some(&key), &live, &stale, &mover)
+            .await?;
+    assert_eq!(status.as_u16(), 409, "{body}");
+    let text = body.to_string();
+    assert!(text.contains("push_head_conflict"), "{text}");
+    // The typed refusal's own text names both heads; a non-operator is told
+    // the fixed sentence.
+    assert!(text.contains("the service refused the request"), "{text}");
+    for hash in [&a, &b, &c, &mover.snapshot_hash, &stale.snapshot_hash] {
+        assert!(
+            !text.contains(hash.as_str()),
+            "a hash reached the caller: {text}"
+        );
+    }
+    assert!(
+        !text.contains(live.as_str()),
+        "the project path reached the caller: {text}"
+    );
+    assert_eq!(
+        observed_head_as(&h, Some(&key)).await?.as_deref(),
+        Some(mover.snapshot_hash.as_str())
     );
     Ok(())
 }

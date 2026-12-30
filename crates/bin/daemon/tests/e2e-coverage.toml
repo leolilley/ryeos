@@ -96,6 +96,8 @@ test = "real_portable_worker_completes_cross_site_handoff"
 [tests.acting_principal_e2e]
 authority = true
 
+[tests.admission_claim_e2e]
+
 [tests.auth_audience_e2e]
 
 [tests.authoring_key_e2e]

@@ -967,6 +967,21 @@ impl BrowserSessionStore {
             .map(|activation| activation.session_id)
     }
 
+    /// The principal that minted a pending launch token, without spending it.
+    /// `None` for an unknown, spent or expired token.
+    pub fn peek_launch_minter(&self, token: &str) -> Option<String> {
+        let presented = launch_token_hash(token);
+        let tokens = self.launch_tokens.lock().unwrap();
+        let mut found: Option<&LaunchToken> = None;
+        for (stored, launch) in tokens.iter() {
+            if constant_time_eq(stored.as_bytes(), presented.as_bytes()) {
+                found = Some(launch);
+            }
+        }
+        let launch = found?;
+        (launch.expires_at >= Instant::now()).then(|| launch.session.principal_id.clone())
+    }
+
     pub fn activate_launch_token(&self, token: &str) -> Option<LaunchActivation> {
         let presented = launch_token_hash(token);
         let mut tokens = self.launch_tokens.lock().unwrap();
@@ -5439,6 +5454,25 @@ pub(crate) mod tests {
             store.consume_launch_token(&token).is_none(),
             "a spent token must not activate again"
         );
+    }
+
+    #[test]
+    fn a_pending_token_names_its_minter_without_being_spent() {
+        let store = BrowserSessionStore::new();
+        let (_, token) = mint(&store, test_context());
+        let minter = store.peek_launch_minter(&token).expect("a pending token");
+        assert!(!minter.is_empty());
+        assert_eq!(
+            store.peek_launch_minter(&token),
+            Some(minter),
+            "reading the minter must not spend the token"
+        );
+        assert!(store.consume_launch_token(&token).is_some());
+        assert!(
+            store.peek_launch_minter(&token).is_none(),
+            "a spent token names no minter"
+        );
+        assert!(store.peek_launch_minter("never-minted").is_none());
     }
 
     #[test]
