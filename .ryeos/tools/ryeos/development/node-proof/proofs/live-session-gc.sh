@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T20:28:40Z:27c449d6e670e4b79201725c22c231b186c7eb0eb3364bc0e133a55e806860a7:ed25519.DZ5g9vIxpGOzMPfnQH0mywOydFw0V/jJWqeJZfymu9oBQgApuBuPuLpmwsCja7CZI8047JCY8Wlpirlx1vrOCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T20:31:18Z:52055bec0a990d2f8d94796610057c53acba2694863cf09a9e0670bb45919874:ed25519.rxMBOaSrjRcHy5YCO+h4uGFK5yNSxQPl6SxVFaDg5sU3UPoivGXXvZSnQ6/9vXIvf2yFYTZCLbR8Lg07JT8pBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -275,7 +275,7 @@ description: A test-only worker execution for the garbage-collection proof.
 config:
   worker_ref: worker:{bundle}/session
   environment_binding: null
-  required_credential_state: {"unauthenticated" if route_set == "enrollment" else "active"}
+  required_credential_state: {"any" if route_set == "enrollment" else "active"}
   route_set: {route_set}
   route_acts:
 {acts_text}
@@ -447,7 +447,7 @@ PY
 session_command() {
     local chain="$1" key="$2" route="$3" input="${4:-{\}}" attempt
     for attempt in $(seq 1 60); do
-        on worker session command "$chain" "$key" "$route" --input "$input" --json
+        on worker session command "$chain" "$key" "$route" --input "$input"
         ((rc == 0)) && return 0
         sleep 2
     done
@@ -482,7 +482,7 @@ PY
 # check says so, so it can fail.
 # ---------------------------------------------------------------------------
 chain=none
-on_ok maintenance gc --json
+on_ok maintenance gc
 if parked_names_session "$work/out"; then
     fail_check "4. red twin: the parked-list check passed with no live session, so it cannot fail"
 else
@@ -495,7 +495,7 @@ fi
 # ---------------------------------------------------------------------------
 profile_id=live-session-profile
 on_ok credential-profile create "$profile_id" --activation '{"kind":"ceremony"}'
-on_ok --project "$project" execute "worker_execution:$bundle/login" --async --credential-profile-id "$profile_id" --json
+on_ok execute "worker_execution:$bundle/login" --project "$project" --async --no-stream --credential-profile-id "$profile_id"
 login_chain="$(jfield thread_id chain_root_id)"
 [[ -n "$login_chain" ]] || die "the login launch named no thread: $(head -c 800 "$work/out")"
 note "login session thread: $login_chain"
@@ -503,19 +503,19 @@ session_command "$login_chain" login-start credential.login.start || die "the lo
 note "login start: $(head -c 400 "$work/out")"
 session_command "$login_chain" login-account credential.account.read || die "the account read never answered: $(tail -c 1000 "$work/err")"
 note "account read: $(head -c 400 "$work/out")"
-on_ok credential-profile get "$profile_id" --json
+on_ok credential-profile get "$profile_id"
 epoch="$(jfield login_epoch)"
 digest="$(jfield sanitized_account_digest)"
 [[ -n "$epoch" && -n "$digest" ]] || die "the profile shows no login epoch or account digest to confirm"
 on_ok credential-profile confirm "$profile_id" "$epoch" "$digest"
-on_ok credential-profile get "$profile_id" --json
+on_ok credential-profile get "$profile_id"
 [[ "$(jfield state)" == active ]] && pass "1. the credential profile is active after create, login and confirm" \
     || fail_check "1. the credential profile is not active: $(head -c 400 "$work/out")"
 
 # ---------------------------------------------------------------------------
 # 2. The persistent session, with one turn held.
 # ---------------------------------------------------------------------------
-on_ok --project "$project" execute "worker_execution:$bundle/session" --async --credential-profile-id "$profile_id" --json
+on_ok execute "worker_execution:$bundle/session" --project "$project" --async --no-stream --credential-profile-id "$profile_id"
 chain="$(jfield thread_id chain_root_id)"
 [[ -n "$chain" ]] || die "the session launch named no thread: $(head -c 800 "$work/out")"
 note "session thread: $chain"
@@ -523,7 +523,7 @@ session_command "$chain" start session.start || die "the session never accepted 
 pass "2. the live session is up on the test-only worker (session.start answered)"
 turn_input="{\"session_id\":\"$session_id\"}"
 (
-    RYEOS_APP_ROOT="$root" timeout 280 "$ryeos" worker session command "$chain" turn-1 session.turn --input "$turn_input" --json \
+    RYEOS_APP_ROOT="$root" timeout 280 "$ryeos" worker session command "$chain" turn-1 session.turn --input "$turn_input" \
         >"$work/turn1.out" 2>"$work/turn1.err" </dev/null
     echo $? >"$work/turn1.rc"
 ) &
@@ -536,7 +536,7 @@ pass "2. turn 1 is held in the worker (turn-1.started)"
 # 3. GC while the turn is held is refused, typed, naming the session; after the
 # release, GC parks the session and names it; a turn after GC completes.
 # ---------------------------------------------------------------------------
-on maintenance gc --json
+on maintenance gc
 ((rc != 0)) || fail_check "3. GC ran over a turn in flight: $(head -c 400 "$work/out")"
 refusal="$(cat "$work/out" "$work/err")"
 note "gc over a held turn (exit $rc): $(printf '%s' "$refusal" | head -c 600)"
@@ -546,7 +546,7 @@ grep -q 'gc_session_not_parked' <<<"$refusal" && pass "3. GC over a held turn is
 wait "$turn1_pid" || true
 [[ "$(cat "$work/turn1.rc" 2>/dev/null)" == 0 ]] && pass "3. the held turn completed once released" \
     || fail_check "3. the held turn did not complete: $(tail -c 500 "$work/turn1.err")"
-on_ok maintenance gc --json
+on_ok maintenance gc
 parked_names_session "$work/out" && pass "3. the parked list of the next GC names the live session" \
     || fail_check "3. the parked list does not name the session: $(head -c 600 "$work/out")"
 : >"$gates/turn-2.release"
