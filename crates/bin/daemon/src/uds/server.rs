@@ -3215,6 +3215,8 @@ mod tests {
                     &[
                         "ryeos.execute.tool.example-bundle/oauth/connect".to_owned(),
                         "ryeos.execute.tool.example-bundle/send".to_owned(),
+                        // The step the wildcard dispatch case starts.
+                        "ryeos.execute.directive.ryeos/agent/core/base".to_owned(),
                     ],
                 ),
                 "2026-01-01T00:00:00Z",
