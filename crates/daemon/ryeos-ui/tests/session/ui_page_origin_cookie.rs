@@ -76,6 +76,10 @@ async fn get(api: &ApiState, path: &str, headers: &[(&str, &str)]) -> Response {
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
+    request = request.extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+        [127, 0, 0, 1],
+        40_000,
+    ))));
     route_dispatcher(State(api.clone()), request.body(Body::empty()).unwrap()).await
 }
 

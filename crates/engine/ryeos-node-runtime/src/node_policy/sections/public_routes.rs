@@ -450,7 +450,13 @@ mod tests {
             &super::grants_nothing(),
             &body_of(&[("public/front", Some(1), 1)])
         ));
-        assert!(!super::widens(&super::grants_nothing(), &body_of(&[])));
+        // No route and the same minimum allowance grants nothing more; the
+        // same empty route list at a higher allowance does.
+        assert!(!super::widens(
+            &super::grants_nothing(),
+            &super::grants_nothing()
+        ));
+        assert!(super::widens(&super::grants_nothing(), &body_of(&[])));
     }
 
     #[test]

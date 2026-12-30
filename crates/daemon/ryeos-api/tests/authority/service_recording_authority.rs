@@ -288,6 +288,10 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
         Request::builder()
             .method(Method::GET)
             .uri("/public-key")
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                40_000,
+            ))))
             .body(Body::empty())
             .unwrap(),
     )
@@ -363,6 +367,10 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
         Request::builder()
             .method(Method::GET)
             .uri("/public-key-failure")
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                40_000,
+            ))))
             .body(Body::empty())
             .unwrap(),
     )
