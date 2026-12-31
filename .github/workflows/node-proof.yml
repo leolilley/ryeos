@@ -345,6 +345,18 @@ jobs:
             echo "$line"
           done
 
+      - name: Show that the nodes run the ordinary daemon and the second one differs
+        if: ${{ env.NODE_PROOF_RYEOSD_EXTRA_FEATURES != '' && env.NODE_PROOF_CI_RUN == '' }}
+        run: |
+          [[ -x "$NODE_PROOF_RYEOSD_EXTRA" ]] || { echo "::error::the second daemon is not built at $NODE_PROOF_RYEOSD_EXTRA"; exit 1; }
+          ordinary="$(sha256sum "$NODE_PROOF_RYEOSD_BIN" | cut -d' ' -f1)"
+          extra="$(sha256sum "$NODE_PROOF_RYEOSD_EXTRA" | cut -d' ' -f1)"
+          echo "nodes run:     $NODE_PROOF_RYEOSD_BIN  sha256 $ordinary"
+          echo "second daemon: $NODE_PROOF_RYEOSD_EXTRA  sha256 $extra"
+          [[ "$ordinary" != "$extra" ]] || { echo "::error::the nodes run the second daemon: the two binaries are the same"; exit 1; }
+          [[ "$NODE_PROOF_RYEOSD_BIN" != "$NODE_PROOF_RYEOSD_EXTRA" ]] || { echo "::error::the nodes' daemon path is the second daemon's"; exit 1; }
+          echo "- Nodes run \`$ordinary\`; second daemon \`$extra\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run the proof
         env:
           PROOF: ${{ env.NODE_PROOF_PROOF }}
