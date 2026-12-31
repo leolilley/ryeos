@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-26T14:36:30Z:53aa53a7070c05a9e13b467586aa84ae26a6c3f1f52aa9a3c65453584f9a5a05:ed25519.7cUGzD8E+BgcvQzWjfKmnvPD/6srhY+L1UH6p07HYZXp2IinwH9SqPztQVJaK+xiIEgGAQ3Xj9wYOeVWUsJCBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T15:00:45Z:b54f2880485bf0b13e503e06412261f2cff7f1dca164fddba00db6e845b57c25:ed25519.9765G4MwRuFqFmyVRlpYDR2zH5PNx9SFv9OnEIbKBz5Mf3dI6TwxO+ImXHYIlhn9NKBdzcVIuDB3xh1cKM2CDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -50,6 +50,74 @@ class UnitTests(unittest.TestCase):
     def test_an_empty_selection_is_refused(self):
         with self.assertRaises(e2e.Fault):
             e2e.selected_tests(listing({"ryeosd::a": {"t": False}}))
+
+
+def named(cases, names, claimed=()):
+    return e2e.empty_binaries(cases, list(names), list(claimed))
+
+
+class NamedBinaryTests(unittest.TestCase):
+    EMPTY = {"rust-suites": {"ryeosd::crashy": {"testcases": {}}}}
+
+    def test_an_empty_binary_another_job_claims_passes_and_is_named(self):
+        self.assertEqual(named(self.EMPTY, ["crashy"], ["crashy"]), ["ryeosd::crashy"])
+
+    def test_an_empty_binary_no_job_claims_is_refused(self):
+        with self.assertRaises(e2e.Fault):
+            named(self.EMPTY, ["crashy"], ["other"])
+        with self.assertRaises(e2e.Fault):
+            named(self.EMPTY, ["crashy"])
+
+    def test_a_binary_the_archive_lacks_is_refused(self):
+        with self.assertRaises(e2e.Fault):
+            named(FAMILY, ["missing"], ["missing"])
+
+    def test_a_binary_with_tests_none_of_which_match_is_refused(self):
+        with self.assertRaises(e2e.Fault):
+            named(listing({"ryeosd::a": {"t": False}}), ["a"])
+
+    def test_a_mix_of_an_empty_claimed_binary_and_a_real_one_is_not_a_shard_of_nothing(self):
+        mixed = {"rust-suites": {**self.EMPTY["rust-suites"], **FAMILY["rust-suites"]}}
+        self.assertEqual(named(mixed, ["crashy", "a"], ["crashy"]), ["ryeosd::crashy"])
+
+    def run_shard(self, cases, names, claimed=(), gate=None):
+        import contextlib, io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "list.json")
+            path.write_text(json.dumps(cases))
+            args = type("A", (), dict(list=str(path), seconds=None, shard=1, shards=2, binaries=json.dumps(names), claimed=json.dumps(list(claimed)), crash_binaries_from=gate))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = e2e.command_shard(args)
+        return code, out.getvalue().strip(), err.getvalue()
+
+    def test_a_shard_whose_every_binary_is_empty_and_claimed_prints_none_and_says_so(self):
+        code, out, err = self.run_shard(self.EMPTY, ["crashy"], ["crashy"])
+        self.assertEqual((code, out), (0, "none()"))
+        self.assertIn("run by another job", err)
+
+    def test_a_shard_with_an_empty_unclaimed_binary_still_faults(self):
+        with self.assertRaises(e2e.Fault):
+            self.run_shard(self.EMPTY, ["crashy"])
+
+    def test_a_mixed_selection_places_the_real_tests_and_notes_the_empty_binary(self):
+        mixed = {"rust-suites": {**self.EMPTY["rust-suites"], **FAMILY["rust-suites"]}}
+        code, out, err = self.run_shard(mixed, ["crashy", "a", "b"], ["crashy"])
+        self.assertEqual(code, 0)
+        self.assertIn("binary_id(=", out)
+        self.assertIn("ryeosd::crashy", err)
+
+    def test_the_crash_binaries_are_read_from_the_shipped_gate_script(self):
+        gate = HERE.parents[5] / "scripts" / "gate.sh"
+        names = e2e.crash_binaries(gate.read_text())
+        self.assertIn("directive_crash_recovery_e2e", names)
+        self.assertIn("supervision", names)
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_a_gate_script_without_the_table_is_refused(self):
+        with self.assertRaises(e2e.Fault):
+            e2e.crash_binaries("echo nothing\n")
 
 
 class PlanTests(unittest.TestCase):

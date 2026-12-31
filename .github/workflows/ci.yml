@@ -2360,8 +2360,10 @@ jobs:
           name: e2e-test-archive-${{ github.sha }}
           path: ${{ runner.temp }}/e2e-archive
 
-      # A binary gated on a crash-qualification feature compiles empty here (its own job runs it),
-      # and a shard may draw only such binaries.
+      # A binary gated on a crash-qualification feature compiles empty here (the crash chain runs
+      # it), and a shard may draw only such binaries: the planner passes such a shard only when
+      # the chain runs in this CI run, and faults when a selected binary is missing or has no
+      # matching test.
       - name: Run this shard of the daemon e2e tests
         env:
           # Same stack as the workspace shards (deep admission futures in debug builds).
@@ -2372,8 +2374,16 @@ jobs:
           RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
           # Only the selected tests: a family binary also holds tests the branch cannot reach.
           E2E_FILTER: ${{ needs.classify.outputs.e2e_filter }}
+          # The binaries the classifier selected, and whether the crash-qualification chain
+          # (which runs the binaries gated on its features) runs in this CI run: the
+          # condition of its crash-archive job.
+          E2E_BINARIES: ${{ needs.classify.outputs.e2e_binaries }}
+          CRASH_CHAIN_RUNS: ${{ (github.event_name != 'workflow_dispatch' || inputs.run_tests || (inputs.merge_gates && needs.classify.outputs.crash != 'false')) && needs.classify.outputs.mode != 'ui-only' }}
         run: |
           [[ "$E2E_FILTER" != ERROR && -n "$E2E_FILTER" ]] || { echo "::error::no e2e filterset from the classifier"; exit 1; }
+          [[ "$E2E_BINARIES" != ERROR && -n "$E2E_BINARIES" ]] || { echo "::error::no e2e binary list from the classifier"; exit 1; }
+          claim_args=()
+          if [[ "$CRASH_CHAIN_RUNS" == true ]]; then claim_args=(--crash-binaries-from scripts/gate.sh); fi
           # Every shard lists the same selected tests and places them by measured seconds
           # (daemon-e2e-test-seconds.yaml); the planner refuses unless each test is on one shard.
           archive="$RUNNER_TEMP/e2e-archive/e2e.tar.zst"
@@ -2381,7 +2391,8 @@ jobs:
             --extract-to "$PWD" --extract-overwrite --workspace-remap "$PWD" \
             -E "$E2E_FILTER" --message-format json > "$RUNNER_TEMP/e2e-list.json"
           shard_filter="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/e2e-shard-plan.py shard \
-            --list "$RUNNER_TEMP/e2e-list.json" --shard "${{ matrix.shard }}" --shards "$SHARDS")"
+            --list "$RUNNER_TEMP/e2e-list.json" --binaries "$E2E_BINARIES" "${claim_args[@]}" \
+            --shard "${{ matrix.shard }}" --shards "$SHARDS")"
           ./scripts/gate.sh \
             --nextest-run-archive "$archive" \
             -E "($E2E_FILTER) & ($shard_filter)" \

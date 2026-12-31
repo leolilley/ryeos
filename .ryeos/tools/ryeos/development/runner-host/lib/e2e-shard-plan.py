@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-26T14:36:30Z:1891affc3a6d8b32a8236e50a57bfc1371c2d0a6139bbba40648fce6c0c05496:ed25519.EpTpWa4Wr+RApRgHXCydiq/JnSGwiwDzjCSRup3BP3NUSBvWWBpTdirk7uRWK3/xyFWoKHDpcuYNKKJ7jVEeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T15:00:45Z:9c92ce6ea964ad7a5632ab33606e7e266c3ab2d79118f9be7d578eb36fb6cb25:ed25519.ux55mCWlMtDhRSwxylaJYlQXmCkl+QizYZ7G5WpmaCqyHxQ+1W3O5UkKECjEcgqiSosBGJqfKMHYhbkk9ByhCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -22,6 +22,17 @@ dropped.
            selected tests; prints the filterset of one shard (--shard k of
            --shards n). Before it prints, it plans every shard and refuses
            unless each selected test is on exactly one of them.
+           --binaries is the classifier's list of selected test binaries (a
+           JSON list of names, `e2e_binaries`), --claimed the binaries another
+           job of the same run runs (a JSON list, default empty);
+           --crash-binaries-from adds the binaries the crash-qualification
+           phases of scripts/gate.sh run (pass it only when that chain runs
+           in this CI run). A selected
+           binary the archive lacks is a fault; so is one that has tests of
+           which none match the filter. A selected binary the archive
+           compiled empty (gated on a feature this build lacks) passes only
+           when another job claims it; the shard says so on stderr, and when
+           every selected binary is such, it prints `none()` and runs nothing.
   seconds  reads nextest run output and prints the table in the form of
            daemon-e2e-test-seconds.yaml (a unit's seconds summed over its
            tests; several logs add up).
@@ -74,6 +85,58 @@ def selected_tests(listing: dict) -> dict[str, list[str]]:
     return units
 
 
+def binary_ids(listing: dict, name: str) -> list[str]:
+    """The listing's binary ids a selected binary name stands for (`ryeosd::NAME` or NAME)."""
+    suites = listing.get("rust-suites") or {}
+    return sorted(b for b in suites if b == name or b.endswith(f"::{name}"))
+
+
+def parse_names(text: str, what: str) -> list[str]:
+    try:
+        names = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise Fault(f"{what} is not JSON: {error}") from None
+    if not isinstance(names, list) or not all(isinstance(n, str) and SAFE.fullmatch(n) for n in names):
+        raise Fault(f"{what} is not a list of binary names")
+    return names
+
+
+def crash_binaries(gate_text: str) -> list[str]:
+    """The test binaries the crash-qualification phases run: the arms of `crash_phase_test` in gate.sh."""
+    body = re.search(r"^crash_phase_test\(\) \{\n(.*?)^\}", gate_text, re.S | re.M)
+    if not body:
+        raise Fault("gate.sh has no crash_phase_test table")
+    names = re.findall(r"^\s+[a-z-]+\) echo ([a-z0-9_]+) ;;$", body.group(1), re.M)
+    if not names:
+        raise Fault("gate.sh's crash_phase_test table names no binary")
+    return names
+
+
+def empty_binaries(listing: dict, names: list[str], claimed: list[str]) -> list[str]:
+    """The named binaries the archive compiled empty, each of them claimed by another job.
+
+    Faults on a named binary the archive lacks, on one with tests of which none
+    match the filter, and on an empty one no other job claims.
+    """
+    suites = listing.get("rust-suites") or {}
+    empty = []
+    for name in names:
+        ids = binary_ids(listing, name)
+        if not ids:
+            raise Fault(f"the selected binary {name!r} is not in the archive")
+        for binary_id in ids:
+            cases = suites[binary_id].get("testcases") or {}
+            if not cases:
+                if not any(binary_id == c or binary_id.endswith(f"::{c}") for c in claimed):
+                    raise Fault(
+                        f"the selected binary {name!r} compiled empty here and no other job of this run claims it, so nothing would run it"
+                    )
+                empty.append(binary_id)
+            elif not any((c.get("filter-match") or {}).get("status") == "matches" for c in cases.values()):
+                raise Fault(f"the selected binary {name!r} has tests but none match the filter")
+    return empty
+
+
 def load_seconds(path: Path = SECONDS_FILE) -> dict[str, float]:
     data = yaml.safe_load(path.read_text()) or {}
     return {str(k): float(v) for k, v in (data.get("seconds") or {}).items()}
@@ -122,6 +185,17 @@ def command_shard(args) -> int:
     seconds = load_seconds(Path(args.seconds)) if args.seconds else load_seconds()
     if not 1 <= args.shard <= args.shards:
         raise Fault(f"shard {args.shard} is outside 1..{args.shards}")
+    names = parse_names(args.binaries, "--binaries")
+    claimed = parse_names(args.claimed, "--claimed")
+    if args.crash_binaries_from:
+        claimed += crash_binaries(Path(args.crash_binaries_from).read_text())
+    empty = empty_binaries(listing, names, claimed)
+    if empty:
+        print(f"compiled empty here and run by another job: {', '.join(empty)}", file=sys.stderr)
+        if len(empty) == sum(len(binary_ids(listing, n)) for n in names):
+            print(f"e2e shard {args.shard}/{args.shards}: every selected binary is run by another job; nothing to run here", file=sys.stderr)
+            print("none()")
+            return 0
     units, placed, weight, missing = plan_all(listing, seconds, args.shards)
     total = sum(len(t) for t in units.values())
     mine = sum(len(units[u]) for u in placed[args.shard - 1])
@@ -161,6 +235,9 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     shard = sub.add_parser("shard")
     shard.add_argument("--list", required=True)
+    shard.add_argument("--binaries", required=True)
+    shard.add_argument("--claimed", default="[]")
+    shard.add_argument("--crash-binaries-from")
     shard.add_argument("--seconds")
     shard.add_argument("--shard", type=int, required=True)
     shard.add_argument("--shards", type=int, required=True)
