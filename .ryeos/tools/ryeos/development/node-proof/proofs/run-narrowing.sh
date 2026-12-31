@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T11:24:01Z:4f989cd26168c0d10011714103a3e3a2801657671838001e4ff8ba412782130a:ed25519.rcjEuEW2qi237Ez2KxJNS550zZdGbv7uRCiygIjdNPJq+jbLkQU9hptdnZlrOTSeqvhGLjDRTZa8IHfQrj2BCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T12:20:46Z:2ccf57b9df9622e7b37ccd426a9657233f15e38c8043e419bc997efb7fd5e075:ed25519.qqB/GEhvAH+FguLtHP2L96aMMM7RL7O00lGvHG1+UPg8sn9i4If62SyVY1T3ruqoo410c2uMI6AV2wYQegq5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -7,8 +7,11 @@
 # A run whose owner's grant narrows while it runs, on a real node, under each
 # setting of `authority_change.run_on_grant_narrowing`. `owner` holds a
 # three-step graph's launch capabilities through role `member`; step 1 is a
-# tool that waits for a release file, so the role can be narrowed (signed
-# again without step 2's tool, read live) while step 1 runs.
+# tool that waits for a release file, so the grant can be narrowed while step
+# 1 runs. The operator narrows it the way a running node allows: an
+# `identity/end-grant` act ends the grant now (role `member` names no leaver
+# role, so it then holds nothing), and withdrawing the end (`none`) restores
+# it.
 #   1. at_once (the shipped setting): the run stops now, step 1 still
 #      unreleased, and is cancelled; its chain records `run_stopped` with
 #      reason owner_grant_narrowed and when now; step 2 never starts.
@@ -18,7 +21,7 @@
 #   4. next_step: narrowed while step 1 runs, step 1 finishes and the run
 #      stops before step 2 (`run_stopped` when before_step, naming step 2's
 #      tool); its segment settles continued, not failed; step 2 does not start
-#      while the role lacks it. Once the role holds it again the run resumes
+#      while the grant is ended. Once the end is withdrawn the run resumes
 #      at step 2 (`run_resumed` once) and completes, each step run once.
 #   5. under next_step, the same cancel answers as in 2.
 #
@@ -134,13 +137,14 @@ note "ryeos sign (operator key): exit $rc: $(tr -d '\n' <"$work/sign.out" | cut 
 [[ -f "$project/.ryeos/manifest.yaml" ]] || printf 'name: run-narrowing-proof\n' >"$project/.ryeos/manifest.yaml"
 
 services="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list,ryeos.execute.service.events/replay"
-launches_without_two="ryeos.execute.graph.runstop_flow,$step_one,$step_three,ryeos.read.project.live,ryeos.write.project.live,ryeos.use.vault.operator"
-launches="$launches_without_two,$step_two"
+launches="ryeos.execute.graph.runstop_flow,$step_one,$step_two,$step_three,ryeos.read.project.live,ryeos.write.project.live,ryeos.use.vault.operator"
 # Only the services go in the token's scopes: what the role gives is what the
 # proof narrows.
 make_key owner
 make_key stranger
 MEMBER_ROLE_NO_HOST_LIMITS=1 member_role "$launches,$services"
+# A role a token is minted for must be in the node's authority log.
+stopped true || { note "FAIL logging role member"; exit 1; }
 admit_member owner "$services"
 owner_fp="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("fingerprint",""))' <"$work/owner.claim.json")"
 op authorize-client --custody file --public-key "$(public_key_b64 stranger)" \
@@ -165,8 +169,11 @@ else
     exit 1
 fi
 
-narrow() { MEMBER_ROLE_NO_HOST_LIMITS=1 member_role "$launches_without_two,$services"; note "role member signed again without $step_two"; }
-restore() { MEMBER_ROLE_NO_HOST_LIMITS=1 member_role "$launches,$services"; note "role member signed again with $step_two"; }
+end_grant() { # ENDS_AT: the operator's end-grant act on owner's grant
+    as_key operator identity/end-grant "$(json_of fingerprint "${owner_fp#fp:}" ends_at "$1")"
+}
+narrow() { note "owner's grant ended now: $(end_grant "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | cut -c1-300)"; }
+restore() { note "owner's grant end withdrawn: $(end_grant none | cut -c1-300)"; }
 
 thread_id_in() { # FILE: the first thread_id in a JSON answer
     python3 -I - "$1" <<'PY'
@@ -281,7 +288,7 @@ run="$(launch at-once)"
 note "at_once launch: $run $(tail -c 200 "$work/at-once.err" | tr -d '\n')"
 if [[ -n "$run" ]] && wait_for 90 "at_once: step 1 held" holding "$holds"; then
     narrow
-    # A role edit wakes no pass: the periodic pass (every 120 s) judges it.
+    # The end-grant act wakes a recovery pass, which judges every running run.
     if wait_for 200 "at_once: cancelled" status_is "$run" cancelled && [[ ! -f "$release" ]]; then
         stop="$(chain "$run" | awk '$2 == "run_stopped"' | head -1)"
         if [[ "$stop" == *'"reason": "owner_grant_narrowed"'* && "$stop" == *'"when": "now"'* ]]; then
@@ -339,10 +346,10 @@ if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$holds"; the
         segment="$(status_of "$run")"
         [[ "$segment" == continued ]] && pass "4. next_step: the stopped segment settled continued" \
             || fail_check "4. next_step: the stopped segment is $segment, not continued"
-        [[ "$(tool_threads tool:runstop/two)" == "$twos" ]] && pass "4. next_step: step 2 does not start while the role lacks it" \
-            || fail_check "4. next_step: step 2 started while the role lacked it"
+        [[ "$(tool_threads tool:runstop/two)" == "$twos" ]] && pass "4. next_step: step 2 does not start while the grant is ended" \
+            || fail_check "4. next_step: step 2 started while the grant was ended"
         restore
-        # The resume sweep runs in the periodic pass, every 120 s.
+        # Withdrawing the end wakes a recovery pass, whose resume sweep resumes it.
         if wait_for 300 "next_step: completed" chain_has "$run" graph_completed; then
             events="$(chain "$run")"
             resumed="$(printf '%s\n' "$events" | awk '$2 == "run_resumed"' | wc -l)"
@@ -354,7 +361,7 @@ if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$holds"; the
                 fail_check "4. next_step: resume or step counts are wrong"
             fi
         else
-            fail_check "4. next_step: the run did not complete after the role held step 2 again: $(chain "$run" | cut -c1-200 | tail -n 12 | tr '\n' '|')"
+            fail_check "4. next_step: the run did not complete after the end was withdrawn: $(chain "$run" | cut -c1-200 | tail -n 12 | tr '\n' '|')"
         fi
     else
         fail_check "4. next_step: no run_stopped: $(chain "$run" | cut -c1-200 | tail -n 12 | tr '\n' '|')"
