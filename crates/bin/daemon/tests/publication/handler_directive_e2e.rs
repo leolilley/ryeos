@@ -79,7 +79,9 @@ fn tool(name: &str) -> String {
          requires:\n  capabilities:\n    manifest:\n      runtime_authority: {{}}\n",
         // A node runs a command only from the live project or the system
         // runtime surface, so the shell starts the probe.
-        json!(["-c", "exec \"$1\"", "sh", PROBE_BINARY]),
+        // The report goes to the tool's stderr, which the daemon logs when
+        // the tool fails, so a run that starts nothing says why.
+        json!(["-c", "\"$1\" >&2; exit 3", "sh", PROBE_BINARY]),
         serde_json::to_string(&request.to_string()).unwrap(),
     )
 }
