@@ -52,7 +52,7 @@ fn refusal(code: &str, status: u16, message: String) -> HandlerError {
 }
 
 /// One lock per person, held for the whole install.
-fn person_lock(owner: &str) -> Arc<Mutex<()>> {
+pub(super) fn person_lock(owner: &str) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
     let mut locks = LOCKS
         .get_or_init(|| Mutex::new(HashMap::new()))

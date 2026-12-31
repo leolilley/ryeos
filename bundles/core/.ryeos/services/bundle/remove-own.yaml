@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-31T08:38:59Z:914b21a5b1c4db18fb294b33d92ab4c5de5a405861312614f3c13e66bd65e534:ed25519.gAnjyDA1No2MyvQZ4ZoMH6ThYy4EFUnfvparlWeK6oaRe/gXwx80GPufW1fczfnsZ8chER/Z2Owv5QvtGEc3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.remove-own
+owner:
+  record_kind: own_bundle
+  of: caller
+issues_authority: false
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.bundle/remove"]
+schema:
+  name: string
+  owner: string?
+description: "Remove a bundle installed into a person's own space, while the node runs. The registration is deleted in one act with its authority-log entry, so the person's next launch no longer resolves the bundle, and the directory is deleted after it. A holder at scope own removes bundles its own identity installed; a holder at scope any may name another person with `owner`. A bundle another person installed answers as one that does not exist to a scope-own holder. A run already going keeps the engine it started with."
+disclosure:
+  principal:
+    - "/name"
+    - "/removed"
+  max_items: 4
+  max_result_bytes: 1024

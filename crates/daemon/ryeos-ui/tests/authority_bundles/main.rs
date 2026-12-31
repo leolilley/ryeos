@@ -16,6 +16,7 @@ mod shapes;
 mod authority_family_bundle_pull;
 mod authority_family_bundle_registry_index;
 mod authority_family_bundles;
+mod authority_family_own_bundles;
 mod authority_family_products;
 mod authority_family_publication;
 mod authority_family_worker_workflows;

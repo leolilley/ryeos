@@ -108,6 +108,7 @@ pub mod objects_stage_chunk;
 pub mod offline_operations;
 pub(crate) mod offline_stop_declaration;
 pub mod own_bundle_install;
+pub mod own_bundle_remove;
 pub mod product_qualification_launch;
 pub mod project_apply_published;
 pub mod project_apply_snapshot;
@@ -480,6 +481,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     grants_list::DESCRIPTOR,
     end_grant::DESCRIPTOR,
     own_bundle_install::DESCRIPTOR,
+    own_bundle_remove::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
     self_enrol::DESCRIPTOR,
