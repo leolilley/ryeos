@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-31T15:00:45Z:9c92ce6ea964ad7a5632ab33606e7e266c3ab2d79118f9be7d578eb36fb6cb25:ed25519.ux55mCWlMtDhRSwxylaJYlQXmCkl+QizYZ7G5WpmaCqyHxQ+1W3O5UkKECjEcgqiSosBGJqfKMHYhbkk9ByhCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T15:14:33Z:e7cabb145b2ff5633832eb696ea35845cee8436e55a5160220ed26696ff3be60:ed25519.NErX3hwMaPucWga0N1qMHWjh5er2gQ/l4Bt5PN46FHsPIFqN3aqX6K7aALDQYQavNuFCl82jyE/qLaAEcVmGDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -24,10 +24,9 @@ dropped.
            unless each selected test is on exactly one of them.
            --binaries is the classifier's list of selected test binaries (a
            JSON list of names, `e2e_binaries`), --claimed the binaries another
-           job of the same run runs (a JSON list, default empty);
-           --crash-binaries-from adds the binaries the crash-qualification
-           phases of scripts/gate.sh run (pass it only when that chain runs
-           in this CI run). A selected
+           job of the same run runs (a JSON list, default empty; CI builds it
+           from `scripts/gate.sh --list-crash-binaries` when the
+           crash-qualification chain runs in this CI run). A selected
            binary the archive lacks is a fault; so is one that has tests of
            which none match the filter. A selected binary the archive
            compiled empty (gated on a feature this build lacks) passes only
@@ -98,17 +97,6 @@ def parse_names(text: str, what: str) -> list[str]:
         raise Fault(f"{what} is not JSON: {error}") from None
     if not isinstance(names, list) or not all(isinstance(n, str) and SAFE.fullmatch(n) for n in names):
         raise Fault(f"{what} is not a list of binary names")
-    return names
-
-
-def crash_binaries(gate_text: str) -> list[str]:
-    """The test binaries the crash-qualification phases run: the arms of `crash_phase_test` in gate.sh."""
-    body = re.search(r"^crash_phase_test\(\) \{\n(.*?)^\}", gate_text, re.S | re.M)
-    if not body:
-        raise Fault("gate.sh has no crash_phase_test table")
-    names = re.findall(r"^\s+[a-z-]+\) echo ([a-z0-9_]+) ;;$", body.group(1), re.M)
-    if not names:
-        raise Fault("gate.sh's crash_phase_test table names no binary")
     return names
 
 
@@ -186,10 +174,7 @@ def command_shard(args) -> int:
     if not 1 <= args.shard <= args.shards:
         raise Fault(f"shard {args.shard} is outside 1..{args.shards}")
     names = parse_names(args.binaries, "--binaries")
-    claimed = parse_names(args.claimed, "--claimed")
-    if args.crash_binaries_from:
-        claimed += crash_binaries(Path(args.crash_binaries_from).read_text())
-    empty = empty_binaries(listing, names, claimed)
+    empty = empty_binaries(listing, names, parse_names(args.claimed, "--claimed"))
     if empty:
         print(f"compiled empty here and run by another job: {', '.join(empty)}", file=sys.stderr)
         if len(empty) == sum(len(binary_ids(listing, n)) for n in names):
@@ -237,7 +222,6 @@ def main() -> int:
     shard.add_argument("--list", required=True)
     shard.add_argument("--binaries", required=True)
     shard.add_argument("--claimed", default="[]")
-    shard.add_argument("--crash-binaries-from")
     shard.add_argument("--seconds")
     shard.add_argument("--shard", type=int, required=True)
     shard.add_argument("--shards", type=int, required=True)

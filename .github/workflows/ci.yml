@@ -2382,8 +2382,11 @@ jobs:
         run: |
           [[ "$E2E_FILTER" != ERROR && -n "$E2E_FILTER" ]] || { echo "::error::no e2e filterset from the classifier"; exit 1; }
           [[ "$E2E_BINARIES" != ERROR && -n "$E2E_BINARIES" ]] || { echo "::error::no e2e binary list from the classifier"; exit 1; }
-          claim_args=()
-          if [[ "$CRASH_CHAIN_RUNS" == true ]]; then claim_args=(--crash-binaries-from scripts/gate.sh); fi
+          # The binaries the crash chain runs, as the gate script itself lists them.
+          claimed='[]'
+          if [[ "$CRASH_CHAIN_RUNS" == true ]]; then
+            claimed="$(./scripts/gate.sh --list-crash-binaries | jq -R . | jq -sc .)"
+          fi
           # Every shard lists the same selected tests and places them by measured seconds
           # (daemon-e2e-test-seconds.yaml); the planner refuses unless each test is on one shard.
           archive="$RUNNER_TEMP/e2e-archive/e2e.tar.zst"
@@ -2391,7 +2394,7 @@ jobs:
             --extract-to "$PWD" --extract-overwrite --workspace-remap "$PWD" \
             -E "$E2E_FILTER" --message-format json > "$RUNNER_TEMP/e2e-list.json"
           shard_filter="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/e2e-shard-plan.py shard \
-            --list "$RUNNER_TEMP/e2e-list.json" --binaries "$E2E_BINARIES" "${claim_args[@]}" \
+            --list "$RUNNER_TEMP/e2e-list.json" --binaries "$E2E_BINARIES" --claimed "$claimed" \
             --shard "${{ matrix.shard }}" --shards "$SHARDS")"
           ./scripts/gate.sh \
             --nextest-run-archive "$archive" \

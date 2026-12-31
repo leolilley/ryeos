@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-31T15:00:45Z:b54f2880485bf0b13e503e06412261f2cff7f1dca164fddba00db6e845b57c25:ed25519.9765G4MwRuFqFmyVRlpYDR2zH5PNx9SFv9OnEIbKBz5Mf3dI6TwxO+ImXHYIlhn9NKBdzcVIuDB3xh1cKM2CDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T15:14:33Z:010cc6c89fbed4a1eede1e49dbc7855bd6d6430bf662c96cf8ae66dbaedbbf98:ed25519.GAfQFzaBBS8tJZ3n5xDT2dShcRWgACULcbIxiQLhd198hRBIhHoqy1P5hZDYbk+BtQudD2wfW3cS1YuAomMNAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -80,13 +80,13 @@ class NamedBinaryTests(unittest.TestCase):
         mixed = {"rust-suites": {**self.EMPTY["rust-suites"], **FAMILY["rust-suites"]}}
         self.assertEqual(named(mixed, ["crashy", "a"], ["crashy"]), ["ryeosd::crashy"])
 
-    def run_shard(self, cases, names, claimed=(), gate=None):
+    def run_shard(self, cases, names, claimed=()):
         import contextlib, io
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "list.json")
             path.write_text(json.dumps(cases))
-            args = type("A", (), dict(list=str(path), seconds=None, shard=1, shards=2, binaries=json.dumps(names), claimed=json.dumps(list(claimed)), crash_binaries_from=gate))
+            args = type("A", (), dict(list=str(path), seconds=None, shard=1, shards=2, binaries=json.dumps(names), claimed=json.dumps(list(claimed))))
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = e2e.command_shard(args)
@@ -108,16 +108,16 @@ class NamedBinaryTests(unittest.TestCase):
         self.assertIn("binary_id(=", out)
         self.assertIn("ryeosd::crashy", err)
 
-    def test_the_crash_binaries_are_read_from_the_shipped_gate_script(self):
+    def test_the_gate_script_lists_the_crash_binaries_one_a_line(self):
+        import subprocess
+
         gate = HERE.parents[5] / "scripts" / "gate.sh"
-        names = e2e.crash_binaries(gate.read_text())
+        out = subprocess.run([str(gate), "--list-crash-binaries"], capture_output=True, text=True, check=True).stdout
+        names = out.split("\n")[:-1]
         self.assertIn("directive_crash_recovery_e2e", names)
         self.assertIn("supervision", names)
         self.assertEqual(len(names), len(set(names)))
-
-    def test_a_gate_script_without_the_table_is_refused(self):
-        with self.assertRaises(e2e.Fault):
-            e2e.crash_binaries("echo nothing\n")
+        self.assertTrue(all(e2e.SAFE.fullmatch(n) for n in names))
 
 
 class PlanTests(unittest.TestCase):
