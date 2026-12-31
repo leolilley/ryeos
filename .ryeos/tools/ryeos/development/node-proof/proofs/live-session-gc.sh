@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T01:42:03Z:b3ca6c951435ad0866a28a7beb0b6a336a8384f0e71c838af0c766965c21923b:ed25519.70qVBVh1XnVKej8Jq4sO+In8PxxfRmha3AIYeGJof6Oq1tvgdhf0lNDoqw3GZXul8mmCTP/+v+cWbuLbXiorAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T02:26:01Z:ceb9f439085a66ab457d9ae802c468346e493256eda6339bb7daf46170eb4498:ed25519.5YM2ZgVqjx0+qvNco3myVHlIxa01CptnF1Zp9rLW9cn0GzO/niMm6HJdhmiFaxWRSTp2WMBd4Tt2AdhZ4LdtAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -473,10 +473,22 @@ PY
 # command CHAIN KEY ROUTE [INPUT]: one idempotent worker-session command, retried
 # while the worker is still coming up.
 session_command() {
-    local chain="$1" key="$2" route="$3" input="${4:-{\}}" attempt
+    local chain="$1" key="$2" route="$3" input="${4:-{\}}" attempt first_out first_err
     for attempt in $(seq 1 60); do
         on worker session command "$chain" "$key" "$route" --input "{\"payload\":$input}"
         ((rc == 0)) && return 0
+        # The first refusal is the one that names the cause; a command the node
+        # says it will not resend is not asked again, and the first answer is
+        # kept for the caller to print.
+        if ((attempt == 1)); then
+            first_out="$(head -c 1500 "$work/out")"
+            first_err="$(tail -c 1500 "$work/err")"
+            note "$route (key $key), first answer: exit $rc: $first_out $first_err"
+        fi
+        if grep -q "will not be resent" "$work/err" "$work/out" 2>/dev/null; then
+            note "$route (key $key) was contacted once and will not be resent; attempt $attempt"
+            return 1
+        fi
         sleep 2
     done
     return 1
