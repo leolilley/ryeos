@@ -376,7 +376,18 @@ async fn a_client_that_goes_away_ends_a_waiting_gc_and_the_log_records_the_reaso
         // dropping the request closes its connection.
         let waiting = tokio::time::timeout(Duration::from_millis(1500), gc(&daemon)).await;
         let answered_early = waiting.map(|answer| format!("{answer:?}")).ok();
-        // The held turn is let go whatever happened, so no worker stays held.
+        // The held turn stays held until the daemon has noticed the client is
+        // gone and said so: releasing it at once would race the disconnect
+        // against the park finishing, and a park that finishes first is no
+        // interrupt. Within a poll of the disconnect the log carries the
+        // line; if it never does, the turn is let go anyway so no worker stays
+        // held, and the assertions below say what was missing.
+        for _ in 0..150 {
+            if daemon.stderr_so_far().contains("gc_interrupted") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         gates.release(1)?;
         Ok::<Option<String>, anyhow::Error>(answered_early)
     };
