@@ -86,8 +86,38 @@ fn tool(name: &str) -> String {
     )
 }
 
-fn plant(state: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
+/// The directive's model: a local mock provider that needs no secret, routed
+/// from the bundle itself so the run has no project to name one.
+fn plant_mock_model(
+    bundle_root: &Path,
+    base_url: &str,
+    fixture: &FastFixture,
+) -> anyhow::Result<()> {
+    let config = bundle_root.join(".ryeos/config/ryeos-runtime");
+    let provider = format!(
+        "family: chat_completions\ncapabilities: {{seed: true, temperature: true}}\n\
+         reviewed: unreviewed\ntransport:\n  kind: remote_http\n  base_url: \"{base_url}\"\n\
+         body_template:\n  model: \"{{model}}\"\n  messages: \"{{messages}}\"\n  \
+         tools: \"{{tools}}\"\n  stream: \"{{stream}}\"\nauth: {{}}\nheaders: {{}}\n\
+         schemas:\n  accounting:\n    require_usage: true\n  streaming:\n    mode: delta_merge\n  \
+         output_limit:\n    path: max_tokens\n    semantics: provider_native_output_tokens\n\
+         pricing:\n  input_per_million: \"0.0\"\n  output_per_million: \"0.0\"\n"
+    );
+    write_signed(
+        &config.join("model-providers/mock.yaml"),
+        &provider,
+        fixture,
+    )?;
+    write_signed(
+        &config.join("model_routing.yaml"),
+        "tiers:\n  cheap:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n",
+        fixture,
+    )
+}
+
+fn plant(state: &Path, fixture: &FastFixture, base_url: &str) -> anyhow::Result<()> {
     let bundle_root = state.join(".ryeos/bundles").join(BUNDLE);
+    plant_mock_model(&bundle_root, base_url, fixture)?;
     for name in ["first", "second"] {
         write_signed(
             &bundle_root.join(format!(".ryeos/node/routes/{name}.yaml")),
@@ -220,10 +250,14 @@ async fn installer_threads(h: &DaemonHarness, wait: bool) -> Vec<Value> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_handlers_directive_runs_as_the_installer_and_stops_when_the_grant_is_narrowed() {
-    let (h, fixture) =
-        DaemonHarness::start_fast_with(|state, _user, fixture| plant(state, fixture), |_cmd| {})
-            .await
-            .expect("start daemon with the handler bundle");
+    let mock = common::mock_provider::MockProvider::start(Vec::new()).await;
+    let url = mock.base_url.clone();
+    let (h, fixture) = DaemonHarness::start_fast_with(
+        move |state, _user, fixture| plant(state, fixture, &url),
+        |_cmd| {},
+    )
+    .await
+    .expect("start daemon with the handler bundle");
     let fingerprint = lillux::signature::compute_fingerprint(&installer_key().public_key());
 
     // Any verified caller may hit the route; the run belongs to the installer.
