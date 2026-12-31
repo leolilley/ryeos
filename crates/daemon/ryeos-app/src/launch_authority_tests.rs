@@ -837,3 +837,70 @@ fn a_handlers_directive_runs_as_the_installer_only_while_its_live_grant_holds_it
     let refused = own_declared_directive(&state, "mail", "directive:mail/triage").unwrap_err();
     assert_eq!(refused.code, "handler_directive_owner_not_granted");
 }
+
+#[test]
+fn a_declared_directive_is_admitted_for_the_installer_and_an_undeclared_one_is_left_alone() {
+    use crate::route_handler_owner::admit_declared_directive;
+    let (_root, _store, state) = state();
+    let directive = "ryeos.execute.directive.mail/triage";
+    let holder = grant(&state, 41, &direct(&[directive]), &GrantTerms::for_tests());
+    let installer = state
+        .engine
+        .trust_store
+        .owner_for(&holder)
+        .unwrap()
+        .principal;
+    let route_caps = vec![
+        crate::route_handler_principal::declared_dispatch_cap("directive:mail/triage"),
+        "ryeos.execute.tool.mail/hook".to_owned(),
+    ];
+    let tool = Some("tool:mail/hook");
+
+    // No installer record yet: refused with its own code.
+    let refused =
+        admit_declared_directive(&state, "directive:mail/triage", tool, &route_caps).unwrap_err();
+    assert_eq!(refused.code, "handler_directive_owner_unrecorded");
+
+    record_installer(&state, "mail", &installer);
+    let owned = admit_declared_directive(&state, "directive:mail/triage", tool, &route_caps)
+        .unwrap()
+        .expect("a declared directive is admitted for the installer");
+    assert_eq!(owned.acting_key, format!("fp:{holder}"));
+    assert!(
+        !owned.acting_key.starts_with("route-handler:"),
+        "never the handler route's principal"
+    );
+    assert_eq!(
+        owned.capabilities,
+        vec![directive.to_owned()],
+        "exactly the one directive's execute capability, not the tool's"
+    );
+
+    // A directive the route did not declare is left to the ordinary check.
+    assert_eq!(
+        admit_declared_directive(&state, "directive:mail/other", tool, &route_caps).unwrap(),
+        None
+    );
+    // A route's caps without the declaration never reach the installer.
+    assert_eq!(
+        admit_declared_directive(&state, "directive:mail/triage", tool, &[]).unwrap(),
+        None
+    );
+
+    // Narrowed after the install: refused with its own code.
+    for entry in std::fs::read_dir(&state.config.authorized_keys_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() && path.to_string_lossy().contains(&holder) {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    grant(
+        &state,
+        41,
+        &direct(&["ryeos.execute.directive.mail/other"]),
+        &GrantTerms::for_tests(),
+    );
+    let refused =
+        admit_declared_directive(&state, "directive:mail/triage", tool, &route_caps).unwrap_err();
+    assert_eq!(refused.code, "handler_directive_owner_not_granted");
+}

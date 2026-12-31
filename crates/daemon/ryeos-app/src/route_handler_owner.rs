@@ -91,3 +91,30 @@ pub fn own_declared_directive(
         capabilities,
     })
 }
+
+/// The step a callback takes before it judges a directive a calling tool names:
+/// when `caps` hold the declaration of `item_id` (the tool's route listed it),
+/// the run is admitted for the installer of the bundle `root_item_ref` belongs
+/// to. `None` leaves the callback exactly as it came, so a directive the route
+/// did not declare meets the ordinary capability check.
+pub fn admit_declared_directive(
+    state: &AppState,
+    item_id: &str,
+    root_item_ref: Option<&str>,
+    caps: &[String],
+) -> Result<Option<OwnedDirectiveRun>, HandlerDirectiveRefusal> {
+    if !caps.contains(&crate::route_handler_principal::declared_dispatch_cap(
+        item_id,
+    )) {
+        return Ok(None);
+    }
+    let bundle = root_item_ref
+        .and_then(crate::callback_token::effective_bundle_id_from_item_ref)
+        .filter(|bundle| !bundle.is_empty())
+        .ok_or_else(|| HandlerDirectiveRefusal {
+            code: "handler_directive_owner_unrecorded",
+            message: "the calling tool names no bundle whose installer could own the run"
+                .to_owned(),
+        })?;
+    own_declared_directive(state, &bundle, item_id).map(Some)
+}

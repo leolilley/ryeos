@@ -1592,28 +1592,21 @@ fn own_declared_directive_run(
     thread_auth: ThreadAuthState,
     dispatch_caps: Vec<String>,
 ) -> std::result::Result<(ThreadAuthState, Vec<String>), crate::dispatch_error::DispatchError> {
-    let declared = ryeos_app::route_handler_principal::declared_dispatch_cap(item_id);
-    if !dispatch_caps.contains(&declared) {
-        return Ok((thread_auth, dispatch_caps));
-    }
-    let refused = |refusal: ryeos_app::route_handler_owner::HandlerDirectiveRefusal| {
-        crate::dispatch_error::DispatchError::HandlerDirectiveRefused {
+    let owned = ryeos_app::route_handler_owner::admit_declared_directive(
+        state,
+        item_id,
+        root_item_ref,
+        &dispatch_caps,
+    )
+    .map_err(
+        |refusal| crate::dispatch_error::DispatchError::HandlerDirectiveRefused {
             code: refusal.code.to_owned(),
             message: refusal.message,
-        }
+        },
+    )?;
+    let Some(owned) = owned else {
+        return Ok((thread_auth, dispatch_caps));
     };
-    let bundle = root_item_ref
-        .and_then(ryeos_app::callback_token::effective_bundle_id_from_item_ref)
-        .filter(|bundle| !bundle.is_empty())
-        .ok_or_else(|| {
-            refused(ryeos_app::route_handler_owner::HandlerDirectiveRefusal {
-                code: "handler_directive_owner_unrecorded",
-                message: "the calling tool names no bundle whose installer could own the run"
-                    .to_owned(),
-            })
-        })?;
-    let owned = ryeos_app::route_handler_owner::own_declared_directive(state, &bundle, item_id)
-        .map_err(refused)?;
     let mut thread_auth = thread_auth;
     thread_auth.acting_principal = owned.acting_key;
     Ok((thread_auth, owned.capabilities))
@@ -3314,6 +3307,28 @@ pub(crate) mod tests {
     ) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
         let kinds = ryeos_engine::test_support::load_live_kind_registry();
         enforce_binding_caps(item_id, effective_caps, authorizer, &kinds)
+    }
+
+    #[test]
+    fn a_directive_a_handler_route_did_not_declare_is_refused_missing_cap() {
+        let auth = test_auth();
+        // What the tool holds when its route declared one directive: the
+        // declaration is not the execute capability of anything.
+        let caps = vec![
+            ryeos_app::route_handler_principal::declared_dispatch_cap("directive:mail/triage"),
+            "ryeos.execute.tool.mail/hook".to_owned(),
+        ];
+        for item in ["directive:mail/other", "directive:mail/triage"] {
+            match enforce_test_callback_caps(item, &caps, &auth) {
+                Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
+                    assert_eq!(
+                        required,
+                        format!("ryeos.execute.{}", item.replace(':', "."))
+                    );
+                }
+                other => panic!("expected missing_cap for {item}, got {other:?}"),
+            }
+        }
     }
 
     #[test]
