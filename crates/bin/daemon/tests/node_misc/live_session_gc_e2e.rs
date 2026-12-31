@@ -357,15 +357,24 @@ async fn a_client_that_goes_away_ends_a_waiting_gc_and_the_log_records_the_reaso
         // The client asks for GC and leaves while it waits for the held turn:
         // dropping the request closes its connection.
         let waiting = tokio::time::timeout(Duration::from_millis(1500), gc(&daemon)).await;
-        let answered_early = waiting.is_ok();
+        let answered_early = waiting.map(|answer| format!("{answer:?}")).ok();
         // The held turn is let go whatever happened, so no worker stays held.
         gates.release(1)?;
-        Ok::<bool, anyhow::Error>(answered_early)
+        Ok::<Option<String>, anyhow::Error>(answered_early)
     };
     let (held, during) = tokio::join!(held, during);
+    let answered_early = during?;
     assert!(
-        !during?,
-        "GC answered before the client left, so no wait was cut short"
+        answered_early.is_none(),
+        "GC answered before the client left, so no wait was cut short: {answered_early:?}; log tail:\n{}",
+        daemon
+            .drain_stderr_nonblocking()
+            .await
+            .lines()
+            .rev()
+            .take(40)
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     let (held_status, held_body) = held?;
     assert!(
