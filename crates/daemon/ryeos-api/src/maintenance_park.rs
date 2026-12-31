@@ -3,11 +3,17 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use ryeos_app::persistent_session::{ParkedExclusiveSessions, SessionParkRefusal};
+use ryeos_app::persistent_session::{ParkCancel, ParkedExclusiveSessions, SessionParkStop};
 use ryeos_app::state::AppState;
 
 /// The typed code of a GC that could not park a live session.
 pub const GC_SESSION_NOT_PARKED_CODE: &str = "gc_session_not_parked";
+
+/// The typed code of a GC that stopped waiting to park because its request was
+/// dropped (the client went away). The reason is the same for every caller.
+pub const GC_INTERRUPTED_CODE: &str = "gc_interrupted";
+/// The recorded reason of a [`GC_INTERRUPTED_CODE`] outcome.
+pub const GC_INTERRUPTED_REASON: &str = "client_gone";
 
 /// What parks and releases sessions, so the ordering is testable without a
 /// daemon.
@@ -17,7 +23,8 @@ pub trait SessionParker: Send + Sync + 'static {
         &self,
         wait_millis: u64,
         attempts: u32,
-    ) -> std::result::Result<Self::Held, SessionParkRefusal>;
+        cancel: &ParkCancel,
+    ) -> std::result::Result<Self::Held, SessionParkStop>;
     fn ids(held: &Self::Held) -> Vec<String>;
 }
 
@@ -27,8 +34,13 @@ impl SessionParker for ryeos_app::persistent_session::PersistentSessionPool {
         &self,
         wait_millis: u64,
         attempts: u32,
-    ) -> std::result::Result<Self::Held, SessionParkRefusal> {
-        self.park_exclusive_sessions(std::time::Duration::from_millis(wait_millis), attempts)
+        cancel: &ParkCancel,
+    ) -> std::result::Result<Self::Held, SessionParkStop> {
+        self.park_exclusive_sessions_cancellable(
+            std::time::Duration::from_millis(wait_millis),
+            attempts,
+            cancel,
+        )
     }
     fn ids(held: &Self::Held) -> Vec<String> {
         held.session_ids()
@@ -48,23 +60,66 @@ impl<P: SessionParker> ParkedForGc<P> {
     }
 }
 
+/// Sets the cancel flag when dropped, so a request that goes away (the person's
+/// interrupt, a closed connection) stops the parking wait running on the
+/// blocking thread, which dropping the awaiting future alone would not.
+struct CancelOnDrop(ParkCancel);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
 /// Park every live session on a blocking thread. A session that cannot be
 /// parked within the declared bound refuses with the typed code, naming the
-/// session, the bound and the attempts made.
+/// session, the bound and the attempts made. If the request is dropped while
+/// the wait runs, the wait ends, releases what it parked and records a warning
+/// with the reason; GC never reaches its gates.
 pub async fn park_for_gc<P: SessionParker>(
     parker: Arc<P>,
     wait_millis: u64,
     attempts: u32,
 ) -> Result<ParkedForGc<P>> {
-    let outcome = tokio::task::spawn_blocking(move || parker.park(wait_millis, attempts))
+    let cancel = ParkCancel::new();
+    let outcome = {
+        let _stop_on_drop = CancelOnDrop(cancel.clone());
+        let blocking_cancel = cancel.clone();
+        tokio::task::spawn_blocking(move || {
+            let outcome = parker.park(wait_millis, attempts, &blocking_cancel);
+            if let Err(SessionParkStop::Interrupted { released }) = &outcome {
+                // Nobody is left to read an answer, so the log is the record.
+                tracing::warn!(
+                    code = GC_INTERRUPTED_CODE,
+                    reason = GC_INTERRUPTED_REASON,
+                    released_sessions = ?released,
+                    "online GC stopped waiting to park live sessions: its request went away"
+                );
+            }
+            outcome
+        })
         .await
-        .map_err(|error| anyhow::anyhow!("session parking task failed: {error}"))?;
+        .map_err(|error| anyhow::anyhow!("session parking task failed: {error}"))?
+    };
     match outcome {
         Ok(held) => Ok(ParkedForGc {
             ids: P::ids(&held),
             _held: held,
         }),
-        Err(refusal) => Err(anyhow::Error::new(
+        Err(SessionParkStop::Interrupted { released }) => Err(anyhow::Error::new(
+            ryeos_app::handler_error::HandlerError::Structured {
+                code: GC_INTERRUPTED_CODE.to_owned(),
+                status: 409,
+                body: serde_json::json!({
+                    "code": GC_INTERRUPTED_CODE,
+                    "error": "online GC stopped waiting to park live sessions",
+                    "reason": GC_INTERRUPTED_REASON,
+                    "retryable": true,
+                    "released_sessions": released,
+                }),
+            },
+        )),
+        Err(SessionParkStop::Refused(refusal)) => Err(anyhow::Error::new(
             ryeos_app::handler_error::HandlerError::Structured {
                 code: GC_SESSION_NOT_PARKED_CODE.to_owned(),
                 status: 409,
@@ -106,6 +161,7 @@ mod tests {
     struct Fake {
         log: Arc<Log>,
         refuse: bool,
+        block_until_cancelled: bool,
     }
     struct Held(Arc<Log>);
     impl Drop for Held {
@@ -115,14 +171,30 @@ mod tests {
     }
     impl SessionParker for Fake {
         type Held = Held;
-        fn park(&self, _wait: u64, attempts: u32) -> std::result::Result<Held, SessionParkRefusal> {
+        fn park(
+            &self,
+            _wait: u64,
+            attempts: u32,
+            cancel: &ParkCancel,
+        ) -> std::result::Result<Held, SessionParkStop> {
             self.log.0.lock().unwrap().push("park".into());
-            if self.refuse {
-                return Err(SessionParkRefusal {
-                    session_id: "s1".into(),
-                    wait_millis: 5,
-                    attempts,
+            if self.block_until_cancelled {
+                while !cancel.is_cancelled() {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                self.log.0.lock().unwrap().push("cancelled".into());
+                return Err(SessionParkStop::Interrupted {
+                    released: vec!["s1".into()],
                 });
+            }
+            if self.refuse {
+                return Err(SessionParkStop::Refused(
+                    ryeos_app::persistent_session::SessionParkRefusal {
+                        session_id: "s1".into(),
+                        wait_millis: 5,
+                        attempts,
+                    },
+                ));
             }
             Ok(Held(Arc::clone(&self.log)))
         }
@@ -137,6 +209,7 @@ mod tests {
             Arc::new(Fake {
                 log: Arc::clone(&log),
                 refuse,
+                block_until_cancelled: false,
             }),
             log,
         )
@@ -186,5 +259,30 @@ mod tests {
             other => panic!("not structured: {other:?}"),
         }
         assert_eq!(steps(&log), ["park"], "no release: nothing was held");
+    }
+
+    #[tokio::test]
+    async fn a_dropped_request_stops_the_blocking_wait_before_the_gates() {
+        let log = Arc::new(Log::default());
+        let parker = Arc::new(Fake {
+            log: Arc::clone(&log),
+            refuse: false,
+            block_until_cancelled: true,
+        });
+        // The request goes away while the wait runs: the future is dropped.
+        let waiting = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            park_for_gc(Arc::clone(&parker), 5_000, 2),
+        )
+        .await;
+        assert!(waiting.is_err(), "the wait was still running");
+        // The blocking thread sees the flag and ends on its own.
+        for _ in 0..200 {
+            if steps(&log).contains(&"cancelled".to_owned()) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(steps(&log), ["park", "cancelled"], "no gate was reached");
     }
 }

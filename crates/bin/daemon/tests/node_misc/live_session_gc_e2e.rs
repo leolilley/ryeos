@@ -17,6 +17,12 @@
 //!      because of GC: its answer succeeds and neither the answer nor the
 //!      daemon's log names a refused write permit.
 //!
+//!   5. A client that goes away while GC waits for a held turn ends the wait: the
+//!      request is dropped by a real disconnect, GC stops before any gate, the
+//!      daemon's log records `gc_interrupted` with the reason `client_gone`,
+//!      nothing stays parked (the held turn completes, a turn after it
+//!      completes, and a GC after it succeeds) and no session write is refused.
+//!
 //! Each of 3 and 4 has a twin that runs its check on a case where the check
 //! must fail, so the check can fail.
 
@@ -336,4 +342,72 @@ fn the_write_permit_check_fails_on_the_daemons_own_words() {
     assert!(!names_a_refused_write_permit(
         "gc_session_not_parked: the session had a turn in flight"
     ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_goes_away_ends_a_waiting_gc_and_the_log_records_the_reason() -> Result<()> {
+    let gates_dir = tempfile::tempdir()?;
+    let project = tempfile::tempdir()?;
+    let gates = Gates::new(gates_dir.path());
+    let (mut daemon, chain_root_id) = start_session(gates_dir.path(), project.path()).await?;
+
+    let held = live_session::turn(&daemon, &chain_root_id, "held-turn");
+    let during = async {
+        gates.wait_started(1, Duration::from_secs(60)).await?;
+        // The client asks for GC and leaves while it waits for the held turn:
+        // dropping the request closes its connection.
+        let waiting = tokio::time::timeout(Duration::from_millis(1500), gc(&daemon)).await;
+        let answered_early = waiting.is_ok();
+        // The held turn is let go whatever happened, so no worker stays held.
+        gates.release(1)?;
+        Ok::<bool, anyhow::Error>(answered_early)
+    };
+    let (held, during) = tokio::join!(held, during);
+    assert!(
+        !during?,
+        "GC answered before the client left, so no wait was cut short"
+    );
+    let (held_status, held_body) = held?;
+    assert!(
+        held_status.is_success(),
+        "the held turn did not complete: {held_status}: {held_body:#}"
+    );
+
+    // The record: the interrupted wait is named in the daemon's log. The
+    // blocking wait notices the dropped request within a poll, so the line is
+    // there well before the deadline; it is not there if the disconnect never
+    // reached the parking loop.
+    let mut log = String::new();
+    for _ in 0..100 {
+        log = daemon.drain_stderr_nonblocking().await;
+        if log.contains("gc_interrupted") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        log.lines()
+            .any(|line| line.contains("gc_interrupted") && line.contains("client_gone")),
+        "the daemon's log does not record the interrupted GC and its reason"
+    );
+    assert!(
+        !log.lines().any(names_a_refused_write_permit),
+        "the daemon log names a refused write permit"
+    );
+
+    // Nothing stayed parked: a turn on the session completes and a GC after
+    // it succeeds and parks the session again.
+    gates.release(2)?;
+    let (status, turn) = live_session::turn(&daemon, &chain_root_id, "after-interrupt").await?;
+    assert!(
+        status.is_success(),
+        "a turn after the interrupted GC did not complete: {status}: {turn:#}"
+    );
+    let (status, body) = gc(&daemon).await?;
+    assert!(
+        status.is_success(),
+        "a GC after the interrupted one refused: {status}: {body:#}"
+    );
+    gates.release_all();
+    Ok(())
 }

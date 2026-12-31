@@ -42,6 +42,34 @@ impl std::fmt::Display for SessionParkRefusal {
 
 impl std::error::Error for SessionParkRefusal {}
 
+/// Asks a parking wait to stop. Cloning shares the flag; the wait looks at it
+/// at every poll, so it ends within one `LEASE_POLL`.
+#[derive(Debug, Clone, Default)]
+pub struct ParkCancel(Arc<std::sync::atomic::AtomicBool>);
+
+impl ParkCancel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// Why a cancellable parking wait did not park every session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionParkStop {
+    /// A session still had a turn in flight after every attempt.
+    Refused(SessionParkRefusal),
+    /// The wait was cancelled; the sessions parked before it were released.
+    Interrupted { released: Vec<String> },
+}
+
 impl ParkedExclusiveSessions {
     /// The ids of the sessions that were parked, sorted.
     pub fn session_ids(&self) -> Vec<String> {
@@ -76,6 +104,24 @@ impl PersistentSessionPool {
         wait: Duration,
         attempts: u32,
     ) -> std::result::Result<ParkedExclusiveSessions, SessionParkRefusal> {
+        match self.park_exclusive_sessions_cancellable(wait, attempts, &ParkCancel::new()) {
+            Ok(held) => Ok(held),
+            Err(SessionParkStop::Refused(refusal)) => Err(refusal),
+            Err(SessionParkStop::Interrupted { .. }) => {
+                unreachable!("a cancel flag nobody holds is never set")
+            }
+        }
+    }
+
+    /// `park_exclusive_sessions` that also ends when `cancel` is set: whatever
+    /// was parked is released and no parked mark stays, and the answer names
+    /// the sessions released.
+    pub fn park_exclusive_sessions_cancellable(
+        &self,
+        wait: Duration,
+        attempts: u32,
+        cancel: &ParkCancel,
+    ) -> std::result::Result<ParkedExclusiveSessions, SessionParkStop> {
         let mut candidates: Vec<(String, Arc<SessionProcess>)> = {
             let mut state = self
                 .inner
@@ -95,28 +141,33 @@ impl PersistentSessionPool {
             // that exist.
             let Some(total) = wait.checked_mul(attempts) else {
                 // Policy validation refuses a product that overflows.
-                return Err(SessionParkRefusal {
+                return Err(SessionParkStop::Refused(SessionParkRefusal {
                     session_id: String::new(),
                     wait_millis: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
                     attempts,
-                });
+                }));
             };
             let budget = MonotonicDeadline::after(total);
             while state.exclusive_starts_in_flight != 0 {
+                if cancel.is_cancelled() {
+                    return Err(SessionParkStop::Interrupted {
+                        released: Vec::new(),
+                    });
+                }
                 let remaining = budget.remaining();
                 if remaining.is_zero() {
                     let mut starting: Vec<&String> = state.exclusive_start_stages.keys().collect();
                     starting.sort();
-                    return Err(SessionParkRefusal {
+                    return Err(SessionParkStop::Refused(SessionParkRefusal {
                         session_id: starting.first().map(|id| (*id).clone()).unwrap_or_default(),
                         wait_millis: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
                         attempts,
-                    });
+                    }));
                 }
                 state = self
                     .inner
                     .changed
-                    .wait_timeout(state, remaining)
+                    .wait_timeout(state, remaining.min(LEASE_POLL))
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .0;
             }
@@ -137,6 +188,7 @@ impl PersistentSessionPool {
         };
         for (id, process) in candidates {
             let mut taken = false;
+            let mut cancelled = false;
             'attempts: for _ in 0..attempts {
                 let deadline = MonotonicDeadline::after(wait);
                 loop {
@@ -148,11 +200,27 @@ impl PersistentSessionPool {
                         taken = true;
                         break 'attempts;
                     }
+                    if cancel.is_cancelled() {
+                        cancelled = true;
+                        break 'attempts;
+                    }
                     if deadline.has_elapsed() {
                         break;
                     }
                     std::thread::sleep(LEASE_POLL);
                 }
+            }
+            if cancelled {
+                let released = guard.session_ids();
+                let mut state = self
+                    .inner
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.parked.clear();
+                drop(state);
+                drop(guard);
+                return Err(SessionParkStop::Interrupted { released });
             }
             if !taken {
                 // The one online GC at a time owns every parked mark, so the
@@ -165,11 +233,11 @@ impl PersistentSessionPool {
                 state.parked.clear();
                 drop(state);
                 drop(guard);
-                return Err(SessionParkRefusal {
+                return Err(SessionParkStop::Refused(SessionParkRefusal {
                     session_id: id,
                     wait_millis: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
                     attempts,
-                });
+                }));
             }
             guard.sessions.push((id, process));
         }
