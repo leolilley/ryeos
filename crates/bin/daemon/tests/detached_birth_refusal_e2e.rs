@@ -144,6 +144,16 @@ async fn start_execute_request(
     harness: &DaemonHarness,
     project_path: &Path,
 ) -> tokio::task::JoinHandle<Result<u16, String>> {
+    let key = harness.user_key.clone().expect("operator key");
+    start_execute_request_as(harness, &key, project_path).await
+}
+
+/// [`start_execute_request`] signed by `key`.
+async fn start_execute_request_as(
+    harness: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    project_path: &Path,
+) -> tokio::task::JoinHandle<Result<u16, String>> {
     let url = format!("http://{}/execute", harness.bind);
     let body = json!({
         "item_ref": "graph:detach_parent",
@@ -166,7 +176,7 @@ async fn start_execute_request(
     });
     let body_bytes = serde_json::to_vec(&body).expect("serialize execute request");
     let headers = build_signed_headers_for_bytes(
-        harness.user_key.as_ref().expect("operator key"),
+        key,
         harness.node_key.as_ref().expect("node key"),
         "POST",
         "/execute",
@@ -298,5 +308,277 @@ async fn a_sealed_unborn_detached_child_whose_root_was_replaced_is_refused_and_r
         .expect("the report stays");
     assert_eq!(report.reservations.len(), 1, "{report:#?}");
     assert_eq!(report.reservations[0].code, REFUSAL, "{report:#?}");
+    harness.kill_daemon().await.expect("stop daemon");
+}
+
+const PROJECT_A: &str = "birth-refusal-a";
+const PROJECT_B: &str = "birth-refusal-b";
+
+/// Wait until the daemon has announced the parked boundary `count` times.
+async fn wait_for_cuts(harness: &DaemonHarness, count: usize) {
+    let marker = format!(
+        "{}detached_birth:{CUT}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let reached = harness
+            .stderr_so_far()
+            .lines()
+            .filter(|line| line.contains(&marker))
+            .count();
+        if reached >= count {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{reached} of {count} detached births reached the cut within 120s"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A signed `/execute` call of a projectless service as `key`.
+async fn service_as(
+    harness: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    item_ref: &str,
+    parameters: serde_json::Value,
+) -> (reqwest::StatusCode, serde_json::Value) {
+    let body = json!({
+        "item_ref": item_ref,
+        "ref_bindings": {},
+        "parameters": parameters,
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait
+        ),
+    });
+    let bytes = serde_json::to_vec(&body).expect("encode the request");
+    let headers = build_signed_headers_for_bytes(
+        key,
+        harness.node_key.as_ref().expect("node key"),
+        "POST",
+        "/execute",
+        &bytes,
+    );
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", harness.bind))
+        .header("content-type", "application/json")
+        .body(bytes);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("send the service call");
+    let status = response.status();
+    (
+        status,
+        response.json().await.unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// The ids of the threads `key` lists.
+async fn thread_ids_of(harness: &DaemonHarness, key: &Ed25519SigningKey) -> Vec<String> {
+    let (status, body) =
+        service_as(harness, key, "service:threads/list", json!({"limit": 200})).await;
+    assert!(status.is_success(), "threads/list: {status} {body:#}");
+    body.pointer("/result/rows")
+        .and_then(serde_json::Value::as_array)
+        .unwrap_or_else(|| panic!("threads/list answered no rows: {body:#}"))
+        .iter()
+        .map(|row| row["thread_id"].as_str().expect("row thread_id").to_owned())
+        .collect()
+}
+
+/// Everything `key` reads of its own threads, as one string.
+async fn everything_read_by(harness: &DaemonHarness, key: &Ed25519SigningKey) -> String {
+    let mut all = String::new();
+    for id in thread_ids_of(harness, key).await {
+        let (status, body) = service_as(
+            harness,
+            key,
+            "service:threads/get",
+            json!({"thread_id": id}),
+        )
+        .await;
+        assert!(status.is_success(), "threads/get {id}: {status} {body:#}");
+        all.push_str(&body.to_string());
+    }
+    all
+}
+
+/// Two identities each park a detached child at the sealed boundary. Only
+/// B's live root is replaced before the restart: B's reservation is refused
+/// and listed with B's operation, B's parent ends with the same code, A's
+/// child is born, and nothing A can read carries the code.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identitys_child_is_born() {
+    let mock = MockProvider::start(Vec::new()).await;
+    let url = mock.base_url.clone();
+    let key_b = Ed25519SigningKey::from_seed(&[0x63_u8; 32]);
+    let key_b_plant = key_b.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_config_fixture_bundle(
+                state_path,
+                "fixture-refusal-model-config",
+                fixture,
+                |root| plant_mock_provider(root, &url, &fixture.publisher),
+            )?;
+            plant_vault_with_zen_key(state_path)?;
+            common::fast_fixture::write_authorized_key_with_own_scopes(
+                state_path,
+                &key_b_plant,
+                &fixture.node,
+                &["ryeos.execute.*"],
+            )?;
+            Ok(())
+        };
+    let (mut harness, fixture) = DaemonHarness::start_fast_with(plant, |command| {
+        command.env(ryeos_app::env_contract::DETACHED_BIRTH_TEST_CUT_ENV, CUT);
+    })
+    .await
+    .expect("start daemon");
+    let key_a = harness.user_key.clone().expect("operator key");
+
+    let mut projects = Vec::new();
+    for (key, name) in [(&key_a, PROJECT_A), (&key_b, PROJECT_B)] {
+        let project = tempfile::tempdir().expect("project tempdir");
+        std::fs::create_dir_all(project.path().join(".ryeos")).expect("project .ryeos");
+        std::fs::write(
+            project.path().join(".ryeos/manifest.yaml"),
+            format!("name: {name}\n"),
+        )
+        .expect("project manifest");
+        plant_routing(project.path(), &fixture.publisher).expect("routing");
+        plant_directive(project.path(), &fixture.publisher);
+        plant_graph(
+            project.path(),
+            &fixture.publisher,
+            "detach_parent",
+            DETACH_PARENT,
+        );
+        harness
+            .register_checkout_for_key(key, project.path(), name)
+            .expect("register the checkout");
+        projects.push(project);
+    }
+    let (project_a, project_b) = (&projects[0], &projects[1]);
+
+    let request_a = start_execute_request_as(&harness, &key_a, project_a.path()).await;
+    let request_b = start_execute_request_as(&harness, &key_b, project_b.path()).await;
+    wait_for_cuts(&harness, 2).await;
+    let parent_a = thread_ids_of(&harness, &key_a).await;
+    let parent_b = thread_ids_of(&harness, &key_b).await;
+    assert_eq!(
+        (parent_a.len(), parent_b.len()),
+        (1, 1),
+        "{parent_a:?} {parent_b:?}"
+    );
+    harness
+        .kill_daemon()
+        .await
+        .expect("kill daemon at the cuts");
+    request_a.abort();
+    request_b.abort();
+
+    // Only B's root is replaced, at the same path.
+    let aside = tempfile::tempdir().expect("aside tempdir");
+    std::fs::rename(project_b.path(), aside.path().join("original"))
+        .expect("move B's project directory aside");
+    std::fs::create_dir(project_b.path()).expect("create a new directory at the same path");
+    harness
+        .respawn_with(|command| {
+            command.env_remove(ryeos_app::env_contract::DETACHED_BIRTH_TEST_CUT_ENV);
+        })
+        .await
+        .expect("respawn daemon on the same boot");
+
+    // A's detached child is born across the restart.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        if thread_ids_of(&harness, &key_a).await.len() >= 2 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "A's detached child was never born"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    // Reconcile stores B's refusal and mirrors it into the report doctor
+    // reads: exactly one reservation, whose child is not A's.
+    let state_dir = ryeos_engine::roots::RuntimeRoot::new(harness.state_path.clone()).state();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let report = loop {
+        if let Ok(Some(report)) = ryeos_app::detached_birth_refusal_report::read_report(&state_dir)
+        {
+            break report;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no detached birth refusal was reported"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(report.reservations.len(), 1, "{report:#?}");
+    assert_eq!(report.reservations[0].code, REFUSAL, "{report:#?}");
+    assert!(
+        !report.reservations[0].operation_id.is_empty(),
+        "{report:#?}"
+    );
+    let refused_child = report.reservations[0].child_thread_id.clone();
+    let a_ids = thread_ids_of(&harness, &key_a).await;
+    assert!(
+        !a_ids.contains(&refused_child),
+        "the refused child is A's: {report:#?}"
+    );
+    assert!(
+        harness
+            .get_thread(&refused_child)
+            .await
+            .ok()
+            .flatten()
+            .is_none(),
+        "the refused child was born"
+    );
+
+    // B's parent ends with the code, read by B; A cannot read it at all.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (status, body) = service_as(
+            &harness,
+            &key_b,
+            "service:threads/get",
+            json!({"thread_id": parent_b[0]}),
+        )
+        .await;
+        assert!(status.is_success(), "B reads its parent: {status} {body:#}");
+        if body.to_string().contains(REFUSAL) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "B's parent never carried {REFUSAL}: {body:#}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let (status, body) = service_as(
+        &harness,
+        &key_a,
+        "service:threads/get",
+        json!({"thread_id": parent_b[0]}),
+    )
+    .await;
+    assert!(
+        status.is_client_error() || body.pointer("/result").is_none_or(|r| r.is_null()),
+        "A read B's parent: {status} {body:#}"
+    );
+    let a_reads = everything_read_by(&harness, &key_a).await;
+    assert!(
+        !a_reads.contains(REFUSAL),
+        "A's threads show B's refusal: {a_reads}"
+    );
     harness.kill_daemon().await.expect("stop daemon");
 }
