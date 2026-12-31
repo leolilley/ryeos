@@ -252,6 +252,18 @@ pub fn identity_holds(
     capabilities: &[String],
     except: Option<&str>,
 ) -> anyhow::Result<bool> {
+    Ok(identity_holding_key(state, identity, capabilities, except)?.is_some())
+}
+
+/// The bare fingerprint of the first live grant of a key that acts for
+/// `identity` and admits each of `capabilities` through the one check, as
+/// [`identity_holds`] judges it; `None` when no key does.
+pub fn identity_holding_key(
+    state: &AppState,
+    identity: &PrincipalId,
+    capabilities: &[String],
+    except: Option<&str>,
+) -> anyhow::Result<Option<String>> {
     let reader = GrantReader::from_state(state);
     let except = except.map(|key| key.strip_prefix("fp:").unwrap_or(key));
     for inspection in ryeos_node_runtime::identity::inspect_authorized_keys(
@@ -282,10 +294,10 @@ pub fn identity_holds(
             request_facts: None,
         };
         if judge_launch(&reader, &inputs).is_ok() {
-            return Ok(true);
+            return Ok(Some(fingerprint.to_owned()));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// The holdings the grant `grant` gives now, a grant that stands on its

@@ -68,6 +68,7 @@ pub(crate) async fn spawn_detached_child(
     operation_id: &str,
     request_hash: &str,
     workload: Option<&DetachedWorkloadAdmission<'_>>,
+    run_owner: Option<ryeos_state::principal_id::PrincipalId>,
 ) -> Result<Value> {
     let parent_thread_id = cap.thread_id.clone();
     // A parent that keeps running (it holds a workload-client grant) hands the
@@ -519,7 +520,10 @@ pub(crate) async fn spawn_detached_child(
         &child_provenance,
     )
     .context("detach: verified child history-policy preflight")?;
-    let child_root_admission = child_preflight.root_admission;
+    // A run a handler route declared is its own root owned by the identity
+    // that installed the route's bundle; any other detached child keeps the
+    // owner its requesting key acts for.
+    let child_root_admission = child_preflight.root_admission.with_run_owner(run_owner);
     let child_execution = child_root_admission.execution_request(
         ryeos_app::thread_lifecycle::RootExecutionRoute::ManagedRuntimeForKind(
             &child_runtime.canonical_ref,

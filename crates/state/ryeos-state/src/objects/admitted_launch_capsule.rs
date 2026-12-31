@@ -1783,7 +1783,10 @@ impl AdmittedLaunchAuthority {
     /// `replay_core`, which the dispatch-effect digest uses too. A launch that
     /// carries a workspace input is therefore refused here, typed, so a
     /// different input can never reuse an accepted product by omission.
-    pub fn product_build_replay_digest(&self) -> anyhow::Result<String> {
+    pub fn product_build_replay_digest(
+        &self,
+        project_authority: &serde_json::Value,
+    ) -> anyhow::Result<String> {
         self.validate()?;
         if self.workspace_input.is_some() {
             return Err(anyhow::Error::new(ProductBuildReuseRefused));
@@ -1796,12 +1799,19 @@ impl AdmittedLaunchAuthority {
         }
         // The workspace input is the one field this digest refuses instead of
         // keeping (guarded above); everything else it keeps or leaves out comes
-        // from the shared core.
+        // from the shared core. The project authority is the caller's reading
+        // of it as content, so a new generation of the same project is the same
+        // subject.
         let (core, _) = self.replay_core();
-        super::canonical_value_digest(&serde_json::to_value(ReplayAuthority {
-            schema: "ryeos.product_build_replay_authority.v1",
+        let mut value = serde_json::to_value(ReplayAuthority {
+            schema: "ryeos.product_build_replay_authority.v2",
             core,
-        })?)
+        })?;
+        value
+            .as_object_mut()
+            .context("a product-build replay authority is an object")?
+            .insert("project_authority".to_string(), project_authority.clone());
+        super::canonical_value_digest(&value)
     }
 
     pub fn execution_closure_digest(&self) -> anyhow::Result<String> {
@@ -2941,6 +2951,11 @@ fn cross_site_prepared_runtime_launch_projection(
 mod tests {
     use super::*;
 
+    /// The reuse digest over the authority's project authority as admitted.
+    fn reuse_digest(authority: &AdmittedLaunchAuthority) -> anyhow::Result<String> {
+        authority.product_build_replay_digest(&serde_json::to_value(&authority.project_authority)?)
+    }
+
     fn dependency_with_selections(
         selections: serde_json::Value,
     ) -> serde_json::Map<String, serde_json::Value> {
@@ -3923,8 +3938,8 @@ mod tests {
         other_origin.evaluator_origin_chain = Some("graph:test/origin".into());
         assert_eq!(replay, other_origin.replay_digest().unwrap());
         assert_eq!(
-            authority.product_build_replay_digest().unwrap(),
-            other_origin.product_build_replay_digest().unwrap()
+            reuse_digest(&authority).unwrap(),
+            reuse_digest(&other_origin).unwrap()
         );
         // A different workspace input never reuses a result, and the product
         // digest refuses it outright.
@@ -3934,11 +3949,11 @@ mod tests {
             output_capture_hash: None,
         });
         assert_ne!(replay, with_input.replay_digest().unwrap());
-        assert!(with_input.product_build_replay_digest().is_err());
+        assert!(reuse_digest(&with_input).is_err());
         // The replay identity is its own digest, never the recovery one or the
         // product-build one.
         assert_ne!(replay, authority.digest().unwrap());
-        assert_ne!(replay, authority.product_build_replay_digest().unwrap());
+        assert_ne!(replay, reuse_digest(&authority).unwrap());
     }
 
     #[test]
@@ -3951,13 +3966,13 @@ mod tests {
             directive_budget_id: Some("directive:first".into()),
         });
         let exact = authority.digest().unwrap();
-        let reusable = authority.product_build_replay_digest().unwrap();
+        let reusable = reuse_digest(&authority).unwrap();
         let mut next = authority.clone();
         let scope = next.accounting_scope.as_mut().unwrap();
         scope.execution_budget_id = "budget:second".into();
         scope.directive_budget_id = Some("directive:second".into());
         assert_ne!(exact, next.digest().unwrap());
-        assert_eq!(reusable, next.product_build_replay_digest().unwrap());
+        assert_eq!(reusable, reuse_digest(&next).unwrap());
         for change in 0..9 {
             let mut changed = authority.clone();
             match change {
@@ -3986,7 +4001,7 @@ mod tests {
             }
             assert_ne!(
                 reusable,
-                changed.product_build_replay_digest().unwrap(),
+                reuse_digest(&changed).unwrap(),
                 "authority change {change}"
             );
         }
@@ -3995,7 +4010,7 @@ mod tests {
             .unwrap()
             .execution_budget_id
             .clear();
-        assert!(next.product_build_replay_digest().is_err());
+        assert!(reuse_digest(&next).is_err());
     }
 
     fn bounded_ceiling(max_effect_class: ThreadEffectCeiling) -> ThreadWorkloadCeiling {
@@ -4265,13 +4280,13 @@ mod tests {
     #[test]
     fn a_launch_with_a_workspace_input_is_refused_product_build_reuse() {
         let mut authority = managed_capsule(serde_json::json!({})).launch_authority();
-        let reusable = authority.product_build_replay_digest().unwrap();
+        let reusable = reuse_digest(&authority).unwrap();
         // Lineage alone is outside the reusable digest.
         authority.evaluator_origin_chain = Some("T-session-root".to_string());
-        assert_eq!(reusable, authority.product_build_replay_digest().unwrap());
+        assert_eq!(reusable, reuse_digest(&authority).unwrap());
 
         authority.workspace_input = Some(input_pair());
-        let refused = authority.product_build_replay_digest().unwrap_err();
+        let refused = reuse_digest(&authority).unwrap_err();
         let typed = refused
             .downcast_ref::<ProductBuildReuseRefused>()
             .expect("the refusal is typed");

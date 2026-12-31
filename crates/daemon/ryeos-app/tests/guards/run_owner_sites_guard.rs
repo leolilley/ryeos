@@ -1,5 +1,6 @@
-//! A run's owner is named outright in one place: the route invoker, from the
-//! caller its authentication verified. This guard pins every production site
+//! A run's owner is named outright in two places: the route invoker, from the
+//! caller its authentication verified, and the launch of a directive a handler
+//! route declared, for the identity that installed its bundle. This guard pins every production site
 //! that sets a run owner (`with_run_owner(`), that none builds one inline
 //! (`run_owner: Some(`), and that the field on `ThreadCreateParams` is never
 //! read off the wire. Code under `#[cfg(test)]` does not count.
@@ -10,7 +11,9 @@ use super::rust_source_text;
 
 /// (file, `with_run_owner(` occurrences in production text). The definition
 /// is one of them; the executor sites copy the request's owner onto the
-/// admission, and the invoker sets it from the verified caller.
+/// admission, the invoker sets it from the verified caller, and the detached
+/// child's launch sets it to the installer of the bundle whose handler route
+/// declared the directive it runs.
 const SETTERS: &[(&str, usize)] = &[
     (
         "crates/daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs",
@@ -18,6 +21,10 @@ const SETTERS: &[(&str, usize)] = &[
     ),
     ("crates/daemon/ryeos-app/src/thread_lifecycle.rs", 1),
     ("crates/engine/ryeos-executor/src/dispatch.rs", 1),
+    (
+        "crates/engine/ryeos-executor/src/execution/spawn_detached_child.rs",
+        1,
+    ),
     (
         "crates/engine/ryeos-executor/src/dispatch/subprocess_policy.rs",
         1,

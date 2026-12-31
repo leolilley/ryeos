@@ -4,7 +4,6 @@ use super::*;
 /// daemon, using the existing small workspace-output producer fixture. This
 /// does not repeat the completed Codex runtime producer or qualify a guest.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "managed recorded replay across launches misses: dispatch subject keys on the snapshot generation (W-58 diagnostic gate 52274951830); row pending in Leo's thread"]
 async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::Result<()> {
     use ryeos_runtime::callback_contract::{
         RuntimeDispatchEffectClass, RuntimeDispatchEvidence, RuntimeDispatchPublication,
@@ -100,11 +99,17 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
     }
 
     let mut prior: Option<(Value, RuntimeDispatchEvidence, Value)> = None;
-    for pass in 0..2 {
+    for pass in 0..3 {
         let launch_id = [
             "L-f87889391aeb628e19d2cf0ab3444301",
             "L-f87889391aeb628e19d2cf0ab3444302",
+            "L-f87889391aeb628e19d2cf0ab3444303",
         ][pass];
+        if pass == 2 {
+            // The project's content changes: this launch is a different
+            // subject and must run its producer again.
+            std::fs::write(project.path().join("changed.txt"), "a changed file\n")?;
+        }
         let (status, accepted) = tokio::time::timeout(
             std::time::Duration::from_secs(60),
             harness.post_json("/execute/launch", json!({
@@ -218,7 +223,22 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
                 None => None,
             },
         });
-        if let Some((first_detail, first_dispatch, first_observed)) = &prior {
+        if pass == 2 {
+            let (_, _, first_observed) = prior.as_ref().context("the first launch's evidence")?;
+            assert_ne!(
+                observed["snapshot"]["project_tree_hash"],
+                first_observed["snapshot"]["project_tree_hash"],
+                "the changed file did not change the project tree"
+            );
+            assert_eq!(dispatch.source, RuntimeDispatchSource::Executed);
+            assert_eq!(dispatch.publication, RuntimeDispatchPublication::Inserted);
+            assert_eq!(dispatch.replayed_from, None);
+            assert_eq!(
+                linked_children.len(),
+                1,
+                "a changed project must run its producer again"
+            );
+        } else if let Some((first_detail, first_dispatch, first_observed)) = &prior {
             // What differs between the launches, in full: the snapshots'
             // tree, policy, parent and creation time, and every field of the
             // two effect identities.

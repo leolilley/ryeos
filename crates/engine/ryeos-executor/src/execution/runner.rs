@@ -2564,7 +2564,7 @@ fn verify_dispatch_effect_record(
                 );
             }
             let (subject_ref, launch_authority_digest, caller_authority_digest) =
-                dispatch_subject_components_from_capsule(&capsule)?;
+                dispatch_subject_components_from_capsule(&authority.cas_store()?, &capsule)?;
             if subject_ref != record.identity.subject.subject_ref
                 || launch_authority_digest != record.identity.subject.launch_authority_digest
                 || caller_authority_digest != record.identity.subject.caller_authority_digest
@@ -2584,6 +2584,7 @@ fn verify_dispatch_effect_record(
 }
 
 fn dispatch_subject_components_from_capsule(
+    cas: &lillux::CasStore,
     capsule: &ryeos_state::objects::AdmittedLaunchCapsule,
 ) -> Result<(String, String, String)> {
     if capsule.requires_unversioned_secret_input()? {
@@ -2609,10 +2610,11 @@ fn dispatch_subject_components_from_capsule(
             capsule,
             &outputs.partition.recipe_binding,
         )?;
-        product_build_subject_digest(
-            &producer,
+        super::product_build_subject::product_build_subject_from_capsule(
+            cas,
+            capsule,
             &outputs.partition.partition_identity,
-            &capsule.launch_authority().product_build_replay_digest()?,
+            &producer,
         )?
     } else {
         capsule.launch_authority().replay_digest()?
@@ -2622,24 +2624,6 @@ fn dispatch_subject_components_from_capsule(
         launch_authority_digest,
         capsule.dispatch_effect_caller_authority_digest()?,
     ))
-}
-
-fn product_build_subject_digest(
-    producer: &ryeos_state::external_content::products::ProductProducerAdmission,
-    partition_identity: &str,
-    replay_authority_digest: &str,
-) -> Result<String> {
-    producer.validate()?;
-    ryeos_effect_contract::require_hex64("producer partition identity", partition_identity)?;
-    ryeos_effect_contract::require_hex64("producer replay authority", replay_authority_digest)?;
-    ryeos_state::objects::canonical_value_digest(&json!({
-        "schema": "ryeos.product_build_dispatch_subject.v2",
-        "replay_authority_digest": replay_authority_digest,
-        "producer_project_snapshot_hash": producer.producer_project_snapshot_hash,
-        "producer_effective_definition_digest": producer.effective_definition_digest,
-        "producer_parameters_digest": producer.admitted_parameters_digest,
-        "producer_partition_identity": partition_identity,
-    }))
 }
 
 pub(crate) enum PreparedManagedDispatchEffect {
@@ -2673,8 +2657,10 @@ pub(crate) fn prepare_managed_dispatch_effect(
         &capsule.effective_caps,
         true,
     )?;
+    let authority = super::pinned_state_authority(state)?;
+    let _guard = authority.acquire_shared_guard()?;
     let (subject_ref, launch_authority_digest, caller_authority_digest) =
-        dispatch_subject_components_from_capsule(capsule)?;
+        dispatch_subject_components_from_capsule(&authority.cas_store()?, capsule)?;
     if subject_ref != resolved.item_ref {
         anyhow::bail!("managed effect subject differs from its admitted producer");
     }
@@ -2689,8 +2675,6 @@ pub(crate) fn prepare_managed_dispatch_effect(
         },
     };
     let cache_key = identity.cache_key()?;
-    let authority = super::pinned_state_authority(state)?;
-    let _guard = authority.acquire_shared_guard()?;
     let namespace =
         ryeos_state::ReplayIndexNamespace::new(ryeos_effect_contract::EFFECT_REPLAY_NAMESPACE)?;
     match state
@@ -2798,6 +2782,7 @@ fn refuse_declared_writes(
 }
 
 fn admitted_subject_from_capsule(
+    state: &AppState,
     resolved: &ResolvedExecutionRequest,
     capsule: &ryeos_state::objects::AdmittedLaunchCapsule,
     ceiling: ryeos_effect_contract::EffectClass,
@@ -2808,7 +2793,10 @@ fn admitted_subject_from_capsule(
         &capsule.effective_caps,
     )?;
     let (capsule_subject_ref, launch_authority_digest, caller_authority_digest) =
-        dispatch_subject_components_from_capsule(capsule)?;
+        dispatch_subject_components_from_capsule(
+            &super::pinned_state_authority(state)?.cas_store()?,
+            capsule,
+        )?;
     if capsule_subject_ref != resolved.item_ref {
         anyhow::bail!(
             "admitted dispatch capsule subject `{capsule_subject_ref}` contradicts resolved subject `{}`",
@@ -2874,8 +2862,10 @@ fn load_verified_dispatch_effect_record(
                 .context("retained effect admission evidence disappeared")?,
         )?;
         if let Some(current) = expected_current_capsule {
-            let current_subject = dispatch_subject_components_from_capsule(current)?;
-            let historical_subject = dispatch_subject_components_from_capsule(&historical_capsule)?;
+            let cas = authority.cas_store()?;
+            let current_subject = dispatch_subject_components_from_capsule(&cas, current)?;
+            let historical_subject =
+                dispatch_subject_components_from_capsule(&cas, &historical_capsule)?;
             if current_subject != historical_subject {
                 anyhow::bail!(
                     "retained product effect does not match current admitted reuse authority"
@@ -2947,7 +2937,7 @@ pub(crate) fn recover_terminal_dispatch_effect(
     let _recovery_guard = authority.acquire_shared_guard()?;
     let capsule = dispatch_effect_admission_capsule(state, child_thread_id)?;
     let (subject_ref, launch_authority_digest, caller_authority_digest) =
-        dispatch_subject_components_from_capsule(&capsule)?;
+        dispatch_subject_components_from_capsule(&authority.cas_store()?, &capsule)?;
     if subject_ref != expected_subject_ref {
         anyhow::bail!(
             "terminal durable action child subject `{subject_ref}` contradicts `{expected_subject_ref}`"
@@ -6820,6 +6810,7 @@ pub async fn run_and_wait(
                 )
             })?;
         let subject = admitted_subject_from_capsule(
+            &state,
             &params.resolved,
             &capsule,
             prepared.subject_effect_class_ceiling,
@@ -12959,54 +12950,6 @@ mod tests {
                 .has_retained_workspace_quarantine("T-runtime-parent")
                 .unwrap()
         );
-    }
-
-    #[test]
-    fn product_build_key_commits_original_source_parameters_and_partition() {
-        let producer = ryeos_state::external_content::products::ProductProducerAdmission {
-            canonical_ref: "graph:test/producer".into(),
-            effective_definition_digest: "a".repeat(64),
-            exact_program_hash: "b".repeat(64),
-            producer_project_snapshot_hash: "c".repeat(64),
-            launch_authority_digest: "d".repeat(64),
-            admitted_parameters_digest: "e".repeat(64),
-        };
-        let partition = "f".repeat(64);
-        let replay_authority = "0".repeat(64);
-        let original =
-            product_build_subject_digest(&producer, &partition, &replay_authority).unwrap();
-        assert_eq!(
-            original,
-            product_build_subject_digest(&producer.clone(), &partition, &replay_authority).unwrap()
-        );
-        let mut moved = producer.clone();
-        moved.producer_project_snapshot_hash = "1".repeat(64);
-        assert_ne!(
-            original,
-            product_build_subject_digest(&moved, &partition, &replay_authority).unwrap()
-        );
-        moved = producer.clone();
-        moved.admitted_parameters_digest = "2".repeat(64);
-        assert_ne!(
-            original,
-            product_build_subject_digest(&moved, &partition, &replay_authority).unwrap()
-        );
-        assert_ne!(
-            original,
-            product_build_subject_digest(&producer, &"3".repeat(64), &replay_authority).unwrap()
-        );
-        moved = producer.clone();
-        moved.launch_authority_digest = "4".repeat(64);
-        assert_eq!(
-            original,
-            product_build_subject_digest(&moved, &partition, &replay_authority).unwrap()
-        );
-        assert_ne!(
-            original,
-            product_build_subject_digest(&producer, &partition, &"5".repeat(64)).unwrap()
-        );
-        assert!(product_build_subject_digest(&producer, "pending", &replay_authority).is_err());
-        assert!(product_build_subject_digest(&producer, &partition, "pending").is_err());
     }
 
     fn retained_output_workspace(state: WorkspaceState) -> ryeos_app::runtime_db::WorkspaceRecord {
