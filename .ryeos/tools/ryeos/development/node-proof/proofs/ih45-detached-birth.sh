@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T16:23:05Z:a01e17514bc330b836a4865d5b4053bf06d67e6c656c915573f0f49edf08b55c:ed25519.ci3uCM5S5IG4rcrmHLVBUD4d8cv7dTWPL45RNUt4oc7FtWsz90MrZKCIPEHfwlAxrg9JP6JClVfEPwGZSLtLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T17:07:16Z:a3483da29adcebf2f32f5c57d84195845fdcff9e55f38437186254433ea365fd:ed25519.rfLrk//xd60Sv//aHzWRJdlER+r5ml+HC+l92W/m7dib+jha2aEhxlkSuNESrhWE7dstTnUr2tThlwLCv6K2DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -131,7 +131,7 @@ any="ryeos.execute.graph.ih45/detach_parent,ryeos.execute.graph.ih45/child"
 own="ryeos.write.project.live@own,ryeos.read.project.live@own,ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own"
 make_key a
 make_key b
-member_role "$any,$own"
+stopped member_role "$any,$own" || { note "FAIL the member role was not installed"; exit 1; }
 for who in a b; do
     admit_member "$who" "$any"
 done
