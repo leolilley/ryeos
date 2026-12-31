@@ -159,6 +159,18 @@ fn code(error: &ryeos_app::handler_error::HandlerError) -> String {
     }
 }
 
+/// Run the node's boot builders over the test node's registry and seal its
+/// claims, the state an installing node holds after a real boot.
+fn boot(state: &AppState) {
+    let kinds = &state.engine.kinds;
+    let trust = &state.engine.trust_store;
+    ryeos_engine::parsers::ParserRegistry::load_base(&[], trust, kinds).unwrap();
+    ryeos_engine::runtime_registry::RuntimeRegistry::build_from_bundles(&[], trust, kinds).unwrap();
+    ryeos_engine::handlers::HandlerRegistry::load_base_for_authoring(&[], trust, kinds).unwrap();
+    ryeos_engine::protocols::ProtocolRegistry::load_base(&[], trust, kinds).unwrap();
+    kinds.seal_boot_claims();
+}
+
 fn tool_dir(state: &AppState) -> String {
     state
         .engine
@@ -184,6 +196,7 @@ async fn an_own_install_is_recorded_resolved_for_the_caller_only_and_bounded_by_
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
     let state = Arc::new(state);
+    boot(&state);
     plant_role(&state, 2, 1 << 20);
     let (mine, theirs) = (
         Ed25519SigningKey::from_seed(&[81; 32]),
@@ -230,6 +243,7 @@ async fn a_bundle_carrying_an_item_a_run_does_not_resolve_installs_nothing_and_n
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
     let state = Arc::new(state);
+    boot(&state);
     plant_role(&state, 8, 1 << 20);
     let key = Ed25519SigningKey::from_seed(&[83; 32]);
     grant_naming_the_role(&state, &key);
@@ -251,6 +265,7 @@ async fn the_roles_byte_limit_holds_and_zero_refuses_all() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
     let state = Arc::new(state);
+    boot(&state);
     plant_role(&state, 8, 0);
     let key = Ed25519SigningKey::from_seed(&[84; 32]);
     grant_naming_the_role(&state, &key);
