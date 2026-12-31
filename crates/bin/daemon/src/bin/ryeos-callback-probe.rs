@@ -15,7 +15,9 @@
 use std::io::Read as _;
 
 use anyhow::{Context as _, Result, bail};
-use ryeos_runtime::callback::{CallbackError, RuntimeCallbackAPI};
+use ryeos_runtime::callback::{
+    ActionPayload, CallbackError, DispatchActionRequest, RuntimeCallbackAPI,
+};
 use ryeos_runtime::callback_uds::UdsRuntimeClient;
 use serde_json::{Value, json};
 
@@ -44,6 +46,35 @@ async fn main() -> Result<()> {
         "bundle_events_scan" => client.bundle_events_scan(&thread_id, params).await,
         "author_item" => client.author_item(&thread_id, params).await,
         "publish_state_anchor" => client.publish_state_anchor(&thread_id, params).await,
+        // Ask the daemon to run `params.item_id` as a detached child. The
+        // request's `operation_id` names the one logical occurrence.
+        "dispatch_action" => {
+            let text = |key: &str| {
+                params
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .with_context(|| format!("dispatch_action needs `{key}`"))
+            };
+            client
+                .dispatch_action(DispatchActionRequest {
+                    thread_id: thread_id.clone(),
+                    action: ActionPayload {
+                        operation_id: Some(text("operation_id")?),
+                        item_id: text("item_id")?,
+                        ref_bindings: Default::default(),
+                        product_selections: Default::default(),
+                        params: params.get("params").cloned().unwrap_or_else(|| json!({})),
+                        thread: text("thread")?,
+                        call: None,
+                        facets: None,
+                        launch_window: None,
+                    },
+                    hook_dispatch: None,
+                    effect_dispatch: None,
+                })
+                .await
+        }
         other => bail!("unknown callback `{other}`"),
     };
 

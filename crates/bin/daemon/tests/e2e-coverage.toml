@@ -349,6 +349,9 @@ paths = ["bundles/graph/.ryeos/config/ryeos/graph/replay-report.yaml", "bundles/
 [tests.handler_route_authority_e2e]
 authority = true
 
+[tests.handler_directive_e2e]
+authority = true
+
 [tests.handler_route_hmac_e2e]
 authority = true
 
