@@ -1629,6 +1629,7 @@ pub fn own_declared_directive_run(
     ),
     crate::dispatch_error::DispatchError,
 > {
+    tracing::warn!(item_id, ?dispatch_caps, ?root_item_ref, "A27DIAG");
     let owned = ryeos_app::route_handler_owner::admit_declared_directive(
         state,
         item_id,
