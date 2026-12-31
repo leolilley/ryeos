@@ -322,7 +322,8 @@ fn live_bundle_engine(
     )
     .unwrap();
     let protocols =
-        ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged_roots, &trust).unwrap();
+        ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged_roots, &trust, &kinds)
+            .unwrap();
     let launch_preparers = ryeos_engine::launch_preparers::LaunchPreparerRegistry::from_runtimes(
         &runtimes,
         &handlers,

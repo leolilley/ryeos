@@ -125,6 +125,25 @@ pub enum EngineError {
         refusal: crate::item_resolution::RegisteredBundleSelectionRefusal,
     },
 
+    /// A person's own bundle and a bundle the node holds, or two of the
+    /// person's own, carry one name. The run is refused until the person
+    /// removes or renames theirs; the node's bundle is never displaced.
+    #[error(
+        "own_bundle_shadowed: your own bundle `{name}` has the name of a bundle the node holds; remove or rename your own"
+    )]
+    OwnBundleShadowed { name: String },
+
+    /// An item only one of the person's own bundles held, and that bundle no
+    /// longer joins their launches because their grant no longer allows an
+    /// own-space install.
+    #[error(
+        "own_bundle_admission_lapsed: `{canonical_ref}` came from your own bundle `{bundle}`, which no longer joins your runs because your grant no longer allows installing into your own space"
+    )]
+    OwnBundleAdmissionLapsed {
+        bundle: String,
+        canonical_ref: String,
+    },
+
     #[error("item not found: `{canonical_ref}` (searched: {searched_spaces:?})")]
     ItemNotFound {
         canonical_ref: String,

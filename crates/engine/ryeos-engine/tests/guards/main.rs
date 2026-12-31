@@ -6,5 +6,6 @@
 //! `Cargo.toml`.
 
 mod authored_qualification_profiles;
+mod boot_builder_directories;
 mod control_directory_guard;
 mod node_name_readers;

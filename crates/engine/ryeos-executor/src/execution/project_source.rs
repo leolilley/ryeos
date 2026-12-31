@@ -24,6 +24,11 @@ pub enum ProjectSourceError {
     /// embedded inline.
     #[error("no pushed HEAD for project '{project_path}' — push first")]
     PushFirst { project_path: String },
+    /// The person's own bundles could not join the launch. The code is typed:
+    /// `own_bundle_registrations_unreadable` (503) or `own_bundle_shadowed`
+    /// (409).
+    #[error("{code}: {detail}")]
+    OwnBundles { code: &'static str, detail: String },
     /// CAS checkout / snapshot fetch failed for an existing pushed
     /// HEAD. Carries the underlying detail so operators can see what
     /// went wrong (snapshot not in CAS, materialization race, etc.).
@@ -275,7 +280,7 @@ pub fn resolve_project_context(
         }
     };
 
-    let ctx = match source {
+    let mut ctx = match source {
         ProjectSource::LiveFs => {
             if !original_path.is_dir() {
                 return Err(ProjectSourceError::Other(format!(
@@ -367,6 +372,21 @@ pub fn resolve_project_context(
             })?
         }
     };
+
+    // The person's own bundles join this launch's engine and no one else's.
+    // A run resumed from its pinned snapshot keeps the engine it started with
+    // and never passes through here.
+    let base_identity = ctx.snapshot_hash.clone().unwrap_or_default();
+    ctx.request_engine = ryeos_app::own_bundle_engine::engine_for_person(
+        state,
+        &ctx.request_engine,
+        &base_identity,
+        principal_id,
+    )
+    .map_err(|error| ProjectSourceError::OwnBundles {
+        code: error.code(),
+        detail: error.to_string(),
+    })?;
 
     tracing::info!(
         source = ?ctx.source,

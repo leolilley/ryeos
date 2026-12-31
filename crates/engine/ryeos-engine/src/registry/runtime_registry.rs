@@ -588,8 +588,18 @@ impl RuntimeRegistry {
         let mut by_kind: HashMap<String, Vec<VerifiedRuntime>> = HashMap::new();
         let mut by_ref: HashMap<CanonicalRef, VerifiedRuntime> = HashMap::new();
 
+        let directory =
+            kinds
+                .boot_directory("runtime")
+                .ok_or_else(|| {
+                    EngineError::SchemaLoaderError {
+                reason:
+                    "runtime kind schema not registered — required to build the runtime registry"
+                        .into(),
+            }
+                })?;
         for (bundle_root, root_trust) in bundle_roots {
-            let runtimes_dir = bundle_root.join(crate::AI_DIR).join("runtimes");
+            let runtimes_dir = bundle_root.join(crate::AI_DIR).join(directory);
             if !runtimes_dir.is_dir() {
                 continue;
             }

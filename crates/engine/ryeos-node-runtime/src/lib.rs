@@ -38,6 +38,7 @@ pub mod item_revision;
 pub mod launch_trust_admit;
 pub mod node_name;
 pub mod operator_identity;
+pub mod own_bundle_registrations;
 
 pub mod remote_delegation;
 pub mod role;
