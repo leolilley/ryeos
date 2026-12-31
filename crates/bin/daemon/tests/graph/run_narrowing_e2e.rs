@@ -33,6 +33,7 @@ fn owner_scopes(with_step_two: bool) -> Vec<&'static str> {
         STEP_ONE,
         STEP_THREE,
         "ryeos.read.project.live",
+        "ryeos.write.project.live",
         // The graph runtime's environment exposes the operator vault.
         "ryeos.use.vault.operator",
     ];
