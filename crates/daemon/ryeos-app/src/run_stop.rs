@@ -321,6 +321,29 @@ fn resume_recorded(state: &AppState, wait: &RunAuthorityWait) -> Result<bool> {
     }))
 }
 
+/// The launch gate's refusal codes that mean the owner's live grant no
+/// longer holds what the launch needs: the narrowings a parked run waits out.
+/// A parked run's continuation is refused with one of these when its
+/// successor is prepared, so the successor is recorded unprepared and waits
+/// too. Any other refusal (node policy, spend, project admission, a store
+/// that cannot be read) fails the continuation as it would any run.
+pub const GRANT_NARROWING_CODES: &[&str] = &[
+    "capability_missing",
+    "scope_outside",
+    "resource_outside",
+    "condition_unmet",
+    "launch_grant_missing",
+    "grant_expired",
+    "grant_ended",
+    "grant_revoked",
+];
+
+/// Whether a parked run's continuation refused with `code` waits for its
+/// owner rather than failing: only a grant narrowing does.
+pub fn continuation_waits_on_grant(code: &str) -> bool {
+    GRANT_NARROWING_CODES.contains(&code)
+}
+
 /// Whether the unlaunched successor `successor_thread_id` of
 /// `source_thread_id` is a parked run the sweep owns, so no other path may
 /// launch it. A wait still on the source, left by a stop whose continuation

@@ -421,6 +421,10 @@ async fn run_narrowing_a_three_step_run_stops_before_step_two_and_resumes_there(
         "{waiting:#?}"
     );
     assert_eq!(count(&waiting, "graph_completed"), 0, "{waiting:#?}");
+    // The stopped segment settles continued, never failed: the park's
+    // successor is recorded unprepared and waits.
+    assert_eq!(count(&waiting, "thread_failed"), 0, "{waiting:#?}");
+    assert_eq!(count(&waiting, "thread_continued"), 1, "{waiting:#?}");
     assert_eq!(count(&waiting, "run_resumed"), 0, "{waiting:#?}");
 
     // The tool is granted again: the run resumes at step 2 and completes.

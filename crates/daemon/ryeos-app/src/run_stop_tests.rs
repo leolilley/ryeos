@@ -365,3 +365,31 @@ fn at_once_stops_every_running_owner_a_change_narrowed_and_no_other() {
         );
     }
 }
+
+#[test]
+fn only_a_grant_narrowing_lets_a_parked_runs_continuation_wait() {
+    for code in [
+        "capability_missing",
+        "scope_outside",
+        "launch_grant_missing",
+        "grant_revoked",
+    ] {
+        assert!(
+            continuation_waits_on_grant(code),
+            "{code} narrows the grant"
+        );
+    }
+    for code in [
+        "caller_capability_not_covered",
+        "ref_binding_unauthorized",
+        "resume_project_not_admitted",
+        "authority_unavailable",
+        "launch_principal_unrecognised",
+        "run_waiting_on_capability",
+    ] {
+        assert!(
+            !continuation_waits_on_grant(code),
+            "{code} is no grant narrowing: the continuation fails"
+        );
+    }
+}
