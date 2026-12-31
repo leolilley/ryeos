@@ -19,6 +19,7 @@ mod graph_replay_report_e2e;
 mod graph_segment_continuation_e2e;
 mod graph_spawn_smoke;
 mod model_routing_e2e;
+mod run_narrowing_e2e;
 mod staged_cache_prefix_e2e;
 mod staged_gates_e2e;
 mod thread_title_e2e;

@@ -7,16 +7,17 @@ use ryeos_runtime::authorizer::AuthorizationPolicy;
 use ryeos_app::callback_token::ThreadAuthState;
 use ryeos_app::state::AppState;
 
+/// The wire params of one `runtime.dispatch_action` call.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DispatchActionParams {
-    callback_token: String,
-    thread_id: String,
-    thread_auth_token: String,
+pub struct DispatchActionParams {
+    pub callback_token: String,
+    pub thread_id: String,
+    pub thread_auth_token: String,
     // Use the shared callback wire type directly — no local duplicate — so the
     // action payload (incl. its `call` block) can't drift from the runtime
     // side of the wire.
-    action: ryeos_runtime::callback::ActionPayload,
+    pub action: ryeos_runtime::callback::ActionPayload,
     #[serde(default)]
     hook_dispatch: Option<ryeos_runtime::callback::HookDispatchIdentity>,
     #[serde(default)]
@@ -390,7 +391,7 @@ fn callback_execution_context(
 /// with the execution context it was judged under. Inline and detached calls
 /// are judged by this one function, so a detached child's declared
 /// projections are computed exactly as an inline call's are.
-fn callback_root_preflight(
+pub fn callback_root_preflight(
     params: &DispatchActionParams,
     state: &AppState,
     thread_auth: &ThreadAuthState,
@@ -700,7 +701,13 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         cap.effective_caps.clone()
     };
 
-    refuse_handler_directive_without_owner(&params.action.item_id, &dispatch_caps)?;
+    let (thread_auth, dispatch_caps, directive_owner) = own_declared_directive_run(
+        state,
+        &params.action.item_id,
+        cap.item_ref.as_deref(),
+        thread_auth,
+        dispatch_caps,
+    )?;
     // Authority is selected before capability evaluation. Ordinary callbacks
     // use the root program's grants; hook callbacks use only the exact hook
     // source's captured grants and can never borrow root authority.
@@ -924,6 +931,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         workload_workspace_access,
         lifecycle_authority,
         detached_admission,
+        directive_owner,
     )
     .await;
     drop(caller_thread);
@@ -1601,23 +1609,44 @@ fn validate_hook_identity_authority(
     Ok(())
 }
 
-/// A handler route's tool names a directive its signed route declared, but
-/// no person's grant stands behind a webhook's run yet, so the daemon will not
-/// run it as the node: the call is refused with its own code.
-pub(crate) fn refuse_handler_directive_without_owner(
+/// A handler route's tool names a directive its signed route declared: the run
+/// belongs to the identity that installed the route's bundle, judged by that
+/// identity's live grant, and is admitted as one of that identity's keys with
+/// exactly the capability to run the directive. The third value is that
+/// identity, which owns the run's own root; any other callback is returned as
+/// it came, with no owner.
+pub fn own_declared_directive_run(
+    state: &AppState,
     item_id: &str,
-    effective_caps: &[String],
-) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
-    let declared = ryeos_app::route_handler_principal::declared_dispatch_cap(item_id);
-    if effective_caps.contains(&declared) {
-        return Err(crate::dispatch_error::DispatchError::CapabilityRejected {
-            reason: format!(
-                "handler_directive_owner_unavailable: `{item_id}` is declared by the route, \
-                 but a webhook's directive run has no identity whose grant it could run under"
-            ),
-        });
-    }
-    Ok(())
+    root_item_ref: Option<&str>,
+    thread_auth: ThreadAuthState,
+    dispatch_caps: Vec<String>,
+) -> std::result::Result<
+    (
+        ThreadAuthState,
+        Vec<String>,
+        Option<ryeos_state::principal_id::PrincipalId>,
+    ),
+    crate::dispatch_error::DispatchError,
+> {
+    let owned = ryeos_app::route_handler_owner::admit_declared_directive(
+        state,
+        item_id,
+        root_item_ref,
+        &dispatch_caps,
+    )
+    .map_err(
+        |refusal| crate::dispatch_error::DispatchError::HandlerDirectiveRefused {
+            code: refusal.code.to_owned(),
+            message: refusal.message,
+        },
+    )?;
+    let Some(owned) = owned else {
+        return Ok((thread_auth, dispatch_caps, None));
+    };
+    let mut thread_auth = thread_auth;
+    thread_auth.acting_principal = owned.acting_key;
+    Ok((thread_auth, owned.capabilities, Some(owned.owner)))
 }
 
 /// V5.5 P2: enforce the callback's composed `effective_caps` against
@@ -1732,6 +1761,7 @@ async fn handle_execute(
     workload_workspace_access: Option<ryeos_engine::kind_registry::WorkspaceAccess>,
     lifecycle_authority: ryeos_state::objects::ExecutionLifecycleAuthority,
     detached_admission: Option<DetachedGrantAdmission>,
+    directive_owner: Option<ryeos_state::principal_id::PrincipalId>,
 ) -> Result<Value> {
     let action_digest = ryeos_runtime::callback::dispatch_action_digest(&params.action)?;
     let prepared_workspace_operation = workload_workspace_access
@@ -1812,6 +1842,7 @@ async fn handle_execute(
                 anyhow::anyhow!("detached callback action has no reserved request authority")
             })?,
             detached_workload.as_ref(),
+            directive_owner,
         )
         .await
         .map_err(|error| classify_detached_runtime_action_error(state, operation_id, error))?;
@@ -3327,28 +3358,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_handler_routes_tool_cannot_run_even_a_declared_directive_without_an_owner() {
+    fn a_directive_a_handler_route_did_not_declare_is_refused_missing_cap() {
         let auth = test_auth();
-        // What the tool holds when its route declared one directive.
-        let caps = vec![ryeos_app::route_handler_principal::declared_dispatch_cap(
-            "directive:mail/triage",
-        )];
-        match refuse_handler_directive_without_owner("directive:mail/triage", &caps) {
-            Err(crate::dispatch_error::DispatchError::CapabilityRejected { reason }) => {
-                assert!(
-                    reason.starts_with("handler_directive_owner_unavailable"),
-                    "{reason}"
-                );
+        // What the tool holds when its route declared one directive: the
+        // declaration is not the execute capability of anything.
+        let caps = vec![
+            ryeos_app::route_handler_principal::declared_dispatch_cap("directive:mail/triage"),
+            "ryeos.execute.tool.mail/hook".to_owned(),
+        ];
+        for item in ["directive:mail/other", "directive:mail/triage"] {
+            match enforce_test_callback_caps(item, &caps, &auth) {
+                Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
+                    assert_eq!(
+                        required,
+                        format!("ryeos.execute.{}", item.replace(':', "."))
+                    );
+                }
+                other => panic!("expected missing_cap for {item}, got {other:?}"),
             }
-            other => panic!("expected the owner refusal, got {other:?}"),
-        }
-        // A directive the route did not declare is refused by the ordinary check.
-        refuse_handler_directive_without_owner("directive:mail/other", &caps).unwrap();
-        match enforce_test_callback_caps("directive:mail/other", &caps, &auth) {
-            Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
-                assert_eq!(required, "ryeos.execute.directive.mail/other");
-            }
-            other => panic!("expected missing_cap, got {other:?}"),
         }
     }
 

@@ -744,10 +744,16 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
         "runtime.request_continuation" => {
             let (result, prepared) =
                 Box::pin(handle_request_continuation(&clean_params, state)).await?;
-            if continuation_is_parked(state, &clean_params, &result) {
-                drop(prepared);
-            } else {
-                spawn_machine_continuation_launch(state, &result, prepared);
+            match prepared {
+                Some(prepared) if !continuation_is_parked(state, &clean_params, &result) => {
+                    spawn_machine_continuation_launch(state, &result, prepared);
+                }
+                Some(prepared) => drop(prepared),
+                None => {
+                    // A parked run's successor, recorded unprepared: the wait
+                    // must move to it so only the resume sweep launches it.
+                    continuation_is_parked(state, &clean_params, &result);
+                }
             }
             Ok(result)
         }
@@ -1782,12 +1788,30 @@ fn continuation_preparation_error(
     }
 }
 
+/// Whether a parked source's successor preparation was refused for the
+/// grant narrowing that parked it, so the successor waits unprepared.
+fn parks_at_continuation(refusal: &ryeos_executor::dispatch_error::DispatchError) -> bool {
+    matches!(
+        refusal,
+        ryeos_executor::dispatch_error::DispatchError::LaunchPolicyForbidden { code, .. }
+            if ryeos_app::run_stop::continuation_waits_on_grant(code)
+    )
+}
+
+/// Cut the machine continuation a running source asks for. Its successor is
+/// prepared, and so admitted against the owner's live grant, before the
+/// continuation commits. A source parked before a step its owner's grant no
+/// longer holds is the one exception: preparation refuses it for the very
+/// narrowing that parked it, so its successor is recorded from the
+/// continuation seed alone, with no prepared launch, and the resume sweep
+/// prepares it through the full launch gate when the owner holds the step
+/// again.
 async fn handle_request_continuation(
     params: &serde_json::Value,
     state: &AppState,
 ) -> Result<(
     serde_json::Value,
-    ryeos_executor::execution::launch::PreparedMachineSuccessorLaunch,
+    Option<ryeos_executor::execution::launch::PreparedMachineSuccessorLaunch>,
 )> {
     let params: ThreadContinuationParams = serde_json::from_value(params.clone())
         .context("invalid runtime.request_continuation params")?;
@@ -1802,25 +1826,59 @@ async fn handle_request_continuation(
             )
         })?;
     let successor_thread_id = ryeos_app::thread_lifecycle::new_thread_id();
-    let prepared = ryeos_executor::execution::launch::prepare_machine_successor_launch(
+    let source_parked = state
+        .state_store
+        .run_authority_wait(&params.thread_id)?
+        .is_some();
+    let prepared = match ryeos_executor::execution::launch::prepare_machine_successor_launch(
         state,
         &successor_thread_id,
         &resume_context,
         &params.thread_id,
     )
     .await
-    .map_err(continuation_preparation_error)?;
-    let initial_events = prepared.initial_audit_events()?;
+    {
+        Ok(prepared) => Some(prepared),
+        Err(ryeos_executor::execution::launch::BuildAndLaunchError::LaunchPreparation(refusal))
+            if source_parked && parks_at_continuation(&refusal) =>
+        {
+            tracing::info!(
+                source_thread_id = %params.thread_id,
+                successor_thread_id = %successor_thread_id,
+                refusal = %refusal,
+                "machine continuation of a parked run: successor recorded unprepared; the resume sweep prepares it"
+            );
+            None
+        }
+        Err(error) => return Err(continuation_preparation_error(error)),
+    };
+    let (launch_metadata, initial_events) = match &prepared {
+        Some(prepared) => (
+            prepared.launch_metadata().clone(),
+            prepared.initial_audit_events()?,
+        ),
+        None => (
+            ryeos_executor::execution::launch::parked_machine_successor_metadata(
+                state,
+                &resume_context,
+                &params.thread_id,
+            )?,
+            Vec::new(),
+        ),
+    };
     let result = state.threads.request_continuation_with_events(
         &params,
         &successor_thread_id,
         &resume_context,
-        prepared.launch_metadata(),
+        &launch_metadata,
         initial_events,
     )?;
     let encoded = serde_json::to_value(result)
         .context("failed to encode runtime.request_continuation result")?;
-    Ok((encoded, prepared.with_persisted_birth_audit()))
+    Ok((
+        encoded,
+        prepared.map(|prepared| prepared.with_persisted_birth_audit()),
+    ))
 }
 
 /// The node's signed `event_storage` policy, which decides the class every
@@ -2531,7 +2589,7 @@ fn handle_get_facets(params: &serde_json::Value, state: &AppState) -> Result<ser
 mod rust_source_text;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #[test]
     fn a_delegate_read_is_unrestricted_and_not_a_chain_read() {
         assert!(is_unrestricted_runtime_read_method("runtime.get_delegate"));
@@ -2872,7 +2930,7 @@ mod tests {
     /// Build a minimal AppState for UDS dispatch tests. The Store owner sits
     /// between the directory and the application so destructuring drops the
     /// application before the Store closes; it stays on the building thread.
-    pub(super) fn setup_app_state() -> (TempDir, ryeos_app::test_support::TestStateStore, AppState)
+    pub(crate) fn setup_app_state() -> (TempDir, ryeos_app::test_support::TestStateStore, AppState)
     {
         let tmpdir = TempDir::new().unwrap();
         let runtime_db_path =
@@ -3111,7 +3169,7 @@ mod tests {
     /// A test key whose own identity owns the threads it requests.
     const OWNER_KEY: &str = "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57";
 
-    fn make_create_params(thread_id: &str, chain_root_id: &str) -> ThreadCreateParams {
+    pub(crate) fn make_create_params(thread_id: &str, chain_root_id: &str) -> ThreadCreateParams {
         let captured_history_policy = (thread_id == chain_root_id).then(|| {
             let hash = "a".repeat(64);
             ryeos_state::objects::CapturedThreadHistoryPolicy {
@@ -3195,7 +3253,7 @@ mod tests {
     /// A key the node holds a live grant for, at scope any over every
     /// capability, so the threads it requests pass the owner's live
     /// judgement that each acting callback makes first.
-    fn granted_runner_key(state: &AppState) -> String {
+    pub(crate) fn granted_runner_key(state: &AppState) -> String {
         use base64::Engine as _;
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x5a; 32]);
         let verifying_key = key.public_key();
@@ -3217,6 +3275,8 @@ mod tests {
                         "ryeos.execute.tool.example-bundle/send".to_owned(),
                         // The step the wildcard dispatch case starts.
                         "ryeos.execute.directive.ryeos/agent/core/base".to_owned(),
+                        // The fixture threads' own item.
+                        "ryeos.execute.directive.test/directive".to_owned(),
                     ],
                 ),
                 "2026-01-01T00:00:00Z",

@@ -363,7 +363,7 @@ crash_phase_test() {
         handoff) echo handoff_crash_recovery_e2e ;;
         schedule-deploy) echo project_schedule_deploy_e2e ;;
         reset-scheduler) echo execution_history_reset_scheduler_e2e ;;
-        child-lineage) echo child_lineage_crash_e2e ;;
+        child-lineage) echo child_lineage_crash_e2e detached_birth_refusal_e2e ;;
         pending-removal) echo pending_removal_crash_e2e ;;
         supervision) echo supervision ;;
         *) return 1 ;;
@@ -694,6 +694,7 @@ if [[ "$refresh_bundles" == "1" \
     "$CARGO" nextest run -p ryeosd \
         --features "$crash_qualification_features" \
         --test child_lineage_crash_e2e \
+        --test detached_birth_refusal_e2e \
         "${cargo_jobs_args[@]}" --test-threads 1
 
     gate_info "qualifying pending-transition quarantine crash cut"
