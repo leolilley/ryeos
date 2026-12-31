@@ -225,3 +225,25 @@ fn what_an_unfinished_install_left_behind_is_swept_before_the_next() {
     assert!(!orphan.exists());
     assert!(!node.person.join("stray-file").exists());
 }
+
+#[test]
+fn an_io_failure_is_not_a_refusal_of_the_bundle_and_leaves_nothing() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    // The people's directory cannot be made: a file stands where it would be.
+    std::fs::write(&node.people, b"not a directory").unwrap();
+    let error = install(&node, "mine", source.path(), BIG, &[]).unwrap_err();
+    assert!(
+        error
+            .downcast_ref::<ryeos_app::handler_error::HandlerError>()
+            .is_none(),
+        "an I/O failure carries no refusal: {error:#}"
+    );
+    assert!(
+        error
+            .chain()
+            .any(|cause| cause.downcast_ref::<std::io::Error>().is_some()),
+        "the I/O error stays in the chain, so the handler answers 5xx: {error:#}"
+    );
+    assert!(std::fs::metadata(&node.people).unwrap().is_file());
+}

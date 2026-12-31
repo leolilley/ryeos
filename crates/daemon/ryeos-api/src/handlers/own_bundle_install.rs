@@ -51,6 +51,24 @@ fn refusal(code: &str, status: u16, message: String) -> HandlerError {
     }
 }
 
+/// A failure of the install's staging as the caller sees it. A refusal the
+/// check made names what is wrong with the bundle; an I/O failure (a full
+/// disk, a permissions fault during the copy) is the node's, never the
+/// person's bundle being wrong, so it is an internal error.
+fn staging_error(error: anyhow::Error) -> HandlerError {
+    if let Some(handler) = ryeos_app::handler_error::extract_handler_error(&error) {
+        return handler;
+    }
+    let io_failure = error
+        .chain()
+        .any(|cause| cause.downcast_ref::<std::io::Error>().is_some());
+    if io_failure {
+        HandlerError::Internal(format!("{error:#}"))
+    } else {
+        HandlerError::BadRequest(format!("{error:#}"))
+    }
+}
+
 /// One lock per person, held for the whole install.
 pub(super) fn person_lock(owner: &str) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
@@ -161,12 +179,7 @@ fn install_blocking(
         node_trust: &state.engine.trust_store,
         kinds: &state.engine.kinds,
     })
-    .map_err(
-        |error| match ryeos_app::handler_error::extract_handler_error(&error) {
-            Some(handler) => handler,
-            None => HandlerError::BadRequest(format!("{error:#}")),
-        },
-    )?;
+    .map_err(staging_error)?;
 
     let canonical = staged
         .path
@@ -238,3 +251,20 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_io_failure_in_staging_is_an_internal_error_and_a_refusal_stays_a_refusal() {
+        let io = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::StorageFull))
+            .context("copy a file");
+        assert!(matches!(staging_error(io), HandlerError::Internal(_)));
+        let refused = anyhow::anyhow!("the bundle is not one a run resolves");
+        assert!(matches!(
+            staging_error(refused),
+            HandlerError::BadRequest(_)
+        ));
+    }
+}

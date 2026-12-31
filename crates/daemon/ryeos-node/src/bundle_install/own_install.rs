@@ -228,7 +228,7 @@ pub fn stage_own_bundle(install: &OwnInstall<'_>) -> Result<StagedOwnBundle> {
     let target = install.person_dir.join(install.name);
     if let Err(error) = fs::rename(&staging, &target) {
         let _ = fs::remove_dir_all(&staging);
-        bail!("place {}: {error}", target.display());
+        return Err(anyhow::Error::new(error).context(format!("place {}", target.display())));
     }
     Ok(StagedOwnBundle {
         path: target,
