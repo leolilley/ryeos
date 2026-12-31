@@ -8,7 +8,8 @@
 //! `session.turn` until the proof releases it with a file. The proof is the
 //! only caller: nothing in the daemon names this binary.
 //!
-//! The one argument is the directory the proof reads its gates from. For turn
+//! The first argument is the profile entry the daemon passes every worker; the
+//! second is the directory the proof reads its gates from. For turn
 //! `n` the worker creates `turn-<n>.started` there and answers once
 //! `turn-<n>.release` exists, so a held turn is a file handshake and never a
 //! sleep.
@@ -19,7 +20,7 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 /// The id the worker gives its one session.
@@ -91,9 +92,9 @@ fn channel() -> Result<fs::File> {
 
 fn main() -> Result<()> {
     let gates: PathBuf = std::env::args_os()
-        .nth(1)
+        .nth(2)
         .map(PathBuf::from)
-        .context("the gates directory is the first argument")?;
+        .context("the gates directory is the second argument, after the profile entry")?;
     let boot = std::env::var("RYEOS_SESSION_BOOT_IDENTITY")
         .context("RYEOS_SESSION_BOOT_IDENTITY is not set")?;
     let home = PathBuf::from(
@@ -161,7 +162,10 @@ fn main() -> Result<()> {
                 &request_id,
                 json!({"message": "cancelled"}),
             )?,
-            other => bail!("unexpected frame kind {other:?}"),
+            // A frame kind this worker does not act on is ignored, as the
+            // daemon's in-repo fixture ignores it; the kind goes to stderr so
+            // a thread's error text can name it.
+            other => eprintln!("live-session-worker: ignoring frame kind {other:?}"),
         }
     }
     Ok(())
