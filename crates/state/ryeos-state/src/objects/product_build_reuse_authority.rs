@@ -134,4 +134,35 @@ mod tests {
         let unreadable = |_: &str| -> Result<Value> { bail!("unreadable") };
         assert!(reuse_project_authority(&pinned("project-one", "a", None), &unreadable).is_err());
     }
+
+    #[test]
+    fn a_retained_head_keeps_its_project_name_hash_and_reads_its_expected_head_as_content() {
+        let authority = |generation: &str| {
+            let base = generation.repeat(64);
+            ExecutionProjectAuthority::pinned(
+                "remote-project".to_string(),
+                None,
+                base.clone(),
+                PinnedProjectRealization::Cow {
+                    terminal_publication: PinnedTerminalPublication::RetainCurrentHead {
+                        owner_component: format!("pid-v1-{}", "b".repeat(64)),
+                        // The hash of the head's name: it names the project, and
+                        // is the same on every launch of it.
+                        project_hash: "d".repeat(64),
+                        expected_hash: base,
+                    },
+                },
+                EnvironmentAuthority::None,
+                Vec::new(),
+            )
+            .unwrap()
+        };
+        let first = reuse_project_authority(&authority("a"), &content).unwrap();
+        let second = reuse_project_authority(&authority("b"), &content).unwrap();
+        assert_eq!(first, second);
+        let publication = &first["realization"]["terminal_publication"];
+        assert_eq!(publication["project_hash"], "d".repeat(64));
+        assert!(publication.get("expected_hash").is_none());
+        assert!(publication.get("expected_content").is_some());
+    }
 }
