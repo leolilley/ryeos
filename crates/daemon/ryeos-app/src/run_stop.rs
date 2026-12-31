@@ -6,8 +6,8 @@
 //! parked-run index row that event names. The run's chain is the record; the
 //! row is what the resume sweep reads. [`resume_ready`] is that sweep's step
 //! for one parked run whose successor is prepared: it judges the step's
-//! capabilities again and, when they hold, writes `run_resumed` and lets the
-//! row go so the successor may launch. A row whose `run_stopped` event cannot
+//! capabilities again and, when they hold, writes `run_resumed` once; the
+//! sweep launches the successor and only then lets the row go. A row whose `run_stopped` event cannot
 //! be found is a fault, never resumed.
 
 use anyhow::{Context, Result, anyhow};
@@ -36,10 +36,30 @@ impl StopReason {
     }
 }
 
+/// When a stopped run stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopWhen {
+    /// Before the refused step: the run is parked, indexed for the resume
+    /// sweep, and resumes at that step once its owner holds it again.
+    BeforeStep,
+    /// At once: the caller cancels the run; nothing resumes it.
+    Now,
+}
+
+impl StopWhen {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BeforeStep => "before_step",
+            Self::Now => "now",
+        }
+    }
+}
+
 /// The step a run is stopped before.
 #[derive(Debug, Clone, Copy)]
 pub struct StoppedStep<'a> {
     pub thread_id: &'a str,
+    pub when: StopWhen,
     pub item_ref: Option<&'a str>,
     /// What the step needs beyond the thread's own item.
     pub step_capabilities: &'a [String],
@@ -48,25 +68,53 @@ pub struct StoppedStep<'a> {
     pub message: &'a str,
 }
 
-/// Stop the run of `step.thread_id` before `step`: write `run_stopped` to its
-/// chain, then record the parked-run row naming it. A thread already stopped
-/// keeps its first stop, and the call returns it. The machine failing to
-/// record the stop is [`LaunchRefusal::Unavailable`], so the step fails
-/// closed rather than running.
+/// A recorded stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stopped {
+    /// The chain sequence of the thread's `run_stopped`.
+    pub stopped_event_chain_seq: i64,
+    /// The parked-run row, for a stop [`StopWhen::BeforeStep`].
+    pub wait: Option<RunAuthorityWait>,
+}
+
+/// The one stop of a running thread. It writes `run_stopped` to the thread's
+/// chain, naming `reason`, when it stops, what the step needed, the one
+/// check's code and the authority-log head seen. A stop
+/// [`StopWhen::BeforeStep`] then records the parked-run row naming that
+/// event; a stop [`StopWhen::Now`] records no row, since its caller cancels
+/// the run. A thread already stopped the same way keeps its first stop, and
+/// the call returns it. The machine failing to record the stop is
+/// [`LaunchRefusal::Unavailable`], so the step fails closed rather than
+/// running.
 pub fn stop_at_step(
     state: &AppState,
     step: StoppedStep<'_>,
     reason: StopReason,
-) -> Result<RunAuthorityWait, LaunchRefusal> {
+) -> Result<Stopped, LaunchRefusal> {
     stop(state, step, reason).map_err(|error| {
         LaunchRefusal::Unavailable(format!("record the stop of {}: {error:#}", step.thread_id))
     })
 }
 
-fn stop(state: &AppState, step: StoppedStep<'_>, reason: StopReason) -> Result<RunAuthorityWait> {
+fn stop(state: &AppState, step: StoppedStep<'_>, reason: StopReason) -> Result<Stopped> {
     let store = &state.state_store;
-    if let Some(wait) = store.run_authority_wait(step.thread_id)? {
-        return Ok(wait);
+    match step.when {
+        StopWhen::BeforeStep => {
+            if let Some(wait) = store.run_authority_wait(step.thread_id)? {
+                return Ok(Stopped {
+                    stopped_event_chain_seq: wait.stopped_event_chain_seq,
+                    wait: Some(wait),
+                });
+            }
+        }
+        StopWhen::Now => {
+            if let Some(stopped_event_chain_seq) = stopped_now(state, step.thread_id)? {
+                return Ok(Stopped {
+                    stopped_event_chain_seq,
+                    wait: None,
+                });
+            }
+        }
     }
     let thread = store
         .get_thread(step.thread_id)?
@@ -75,6 +123,7 @@ fn stop(state: &AppState, step: StoppedStep<'_>, reason: StopReason) -> Result<R
     let payload = json!({
         "schema": SCHEMA,
         "reason": reason.as_str(),
+        "when": step.when.as_str(),
         "capability": step.step_capabilities.first().map(String::as_str).or(step.item_ref),
         "item_ref": step.item_ref,
         "step_capabilities": step.step_capabilities,
@@ -90,6 +139,12 @@ fn stop(state: &AppState, step: StoppedStep<'_>, reason: StopReason) -> Result<R
         ryeos_state::event_types::RUN_STOPPED,
         payload,
     )?;
+    if step.when == StopWhen::Now {
+        return Ok(Stopped {
+            stopped_event_chain_seq,
+            wait: None,
+        });
+    }
     let wait = RunAuthorityWait {
         thread_id: step.thread_id.to_owned(),
         chain_root_id: thread.chain_root_id.clone(),
@@ -104,14 +159,93 @@ fn stop(state: &AppState, step: StoppedStep<'_>, reason: StopReason) -> Result<R
         successor_ready: false,
     };
     store.record_run_authority_wait(&wait)?;
-    Ok(wait)
+    Ok(Stopped {
+        stopped_event_chain_seq,
+        wait: Some(wait),
+    })
+}
+
+/// The chain sequence of `thread_id`'s own `run_stopped` at once, if any.
+fn stopped_now(state: &AppState, thread_id: &str) -> Result<Option<i64>> {
+    let Some(thread) = state.state_store.get_thread(thread_id)? else {
+        return Ok(None);
+    };
+    let wanted = [ryeos_state::event_types::RUN_STOPPED.to_owned()];
+    let page = state
+        .state_store
+        .replay_events_of_types(
+            &thread.chain_root_id,
+            Some(thread_id),
+            None,
+            200,
+            1 << 20,
+            Some(&wanted),
+        )
+        .context("read a run's stops")?;
+    Ok(page
+        .events
+        .iter()
+        .find(|event| event.payload["when"] == StopWhen::Now.as_str())
+        .map(|event| event.chain_seq))
+}
+
+/// One running thread its owner's grant no longer admits, stopped at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoppedNow {
+    pub thread_id: String,
+    pub refused_code: String,
+}
+
+/// Under the node's `at_once` policy, judge every running thread against
+/// its owner's live grant and stop each one it no longer admits: write its
+/// `run_stopped` [`StopWhen::Now`] and return it for the caller to cancel.
+/// Every running thread is judged, not only those of the key an act named,
+/// so a change that narrows many owners at once (a role or a policy edit)
+/// reaches each of them. Under `next_step`, or when the policy cannot be
+/// read, nothing is stopped here: a run stops at its next step instead. A
+/// thread the machine cannot judge is skipped and judged again next pass.
+pub fn runs_to_stop_at_once(state: &AppState) -> Result<Vec<StoppedNow>> {
+    use ryeos_node_runtime::node_policy::sections::authority_change::{
+        AuthorityChangePolicy, RunOnGrantNarrowing,
+    };
+    match state.node_policy.require::<AuthorityChangePolicy>() {
+        Ok(policy) if policy.run_on_grant_narrowing == RunOnGrantNarrowing::AtOnce => {}
+        _ => return Ok(Vec::new()),
+    }
+    let mut stopped = Vec::new();
+    for thread in state.state_store.list_threads_by_status(&["running"])? {
+        let refusal =
+            match judge_running_thread(state, &thread.thread_id, Some(&thread.item_ref), &[]) {
+                Ok(()) | Err(LaunchRefusal::Unavailable(_)) => continue,
+                Err(LaunchRefusal::Refused { code, message }) => (code, message),
+            };
+        stop_at_step(
+            state,
+            StoppedStep {
+                thread_id: &thread.thread_id,
+                when: StopWhen::Now,
+                item_ref: Some(&thread.item_ref),
+                step_capabilities: &[],
+                refused_code: refusal.0,
+                message: &refusal.1,
+            },
+            StopReason::OwnerGrantNarrowed,
+        )
+        .map_err(|refusal| anyhow!("{refusal}"))?;
+        stopped.push(StoppedNow {
+            thread_id: thread.thread_id,
+            refused_code: refusal.0.to_owned(),
+        });
+    }
+    Ok(stopped)
 }
 
 /// What one sweep pass did with one parked run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResumeOutcome {
-    /// The owner holds the step again: `run_resumed` is written and the row
-    /// is gone, so the successor may launch.
+    /// The owner holds the step again: `run_resumed` is written, once. The
+    /// caller launches the successor and only then lets the row go, so a
+    /// launch that fails leaves the run parked for the next pass.
     Resumed,
     /// The owner still lacks what the step needs, or the machine could not
     /// judge: the run stays parked.
@@ -144,6 +278,9 @@ pub fn resume_ready(state: &AppState, wait: &RunAuthorityWait) -> Result<ResumeO
             )));
         }
     }
+    if resume_recorded(state, wait)? {
+        return Ok(ResumeOutcome::Resumed);
+    }
     let (seen_log_seq, seen_log_hash) = seen_log_head(state)?;
     append_one(
         state,
@@ -160,10 +297,51 @@ pub fn resume_ready(state: &AppState, wait: &RunAuthorityWait) -> Result<ResumeO
             "seen_log_hash": seen_log_hash,
         }),
     )?;
-    state
-        .state_store
-        .clear_run_authority_wait(&wait.thread_id)?;
     Ok(ResumeOutcome::Resumed)
+}
+
+/// Whether the successor `wait` names already holds the `run_resumed` that
+/// ends its stop: a pass that wrote it and then could not launch is retried
+/// without writing it twice.
+fn resume_recorded(state: &AppState, wait: &RunAuthorityWait) -> Result<bool> {
+    let wanted = [ryeos_state::event_types::RUN_RESUMED.to_owned()];
+    let page = state
+        .state_store
+        .replay_events_of_types(
+            &wait.chain_root_id,
+            Some(&wait.thread_id),
+            Some(wait.stopped_event_chain_seq),
+            200,
+            1 << 20,
+            Some(&wanted),
+        )
+        .context("read a parked run's resume")?;
+    Ok(page.events.iter().any(|event| {
+        event.payload["stopped_event_chain_seq"].as_i64() == Some(wait.stopped_event_chain_seq)
+    }))
+}
+
+/// The launch gate's refusal codes that mean the owner's live grant no
+/// longer holds what the launch needs: the narrowings a parked run waits out.
+/// A parked run's continuation is refused with one of these when its
+/// successor is prepared, so the successor is recorded unprepared and waits
+/// too. Any other refusal (node policy, spend, project admission, a store
+/// that cannot be read) fails the continuation as it would any run.
+pub const GRANT_NARROWING_CODES: &[&str] = &[
+    "capability_missing",
+    "scope_outside",
+    "resource_outside",
+    "condition_unmet",
+    "launch_grant_missing",
+    "grant_expired",
+    "grant_ended",
+    "grant_revoked",
+];
+
+/// Whether a parked run's continuation refused with `code` waits for its
+/// owner rather than failing: only a grant narrowing does.
+pub fn continuation_waits_on_grant(code: &str) -> bool {
+    GRANT_NARROWING_CODES.contains(&code)
 }
 
 /// Whether the unlaunched successor `successor_thread_id` of

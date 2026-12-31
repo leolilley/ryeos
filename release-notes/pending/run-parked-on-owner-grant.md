@@ -5,3 +5,11 @@ Under the node policy setting `authority_change.run_on_grant_narrowing: next_ste
 Detector: none: a new table, created empty
 Operator steps:
 - None.
+
+## Under `at_once`, a running thread its owner's grant no longer admits is cancelled after the change
+
+Under `authority_change.run_on_grant_narrowing: at_once`, the default in every shipped profile, the daemon now stops a running thread as soon as its owner's grant no longer lets it run the thread's item. It does not wait for the thread's next act. Every live grant act wakes the recovery pass, and each pass judges every running thread against its owner's grant as it stands, so a change that narrows many owners at once reaches each of them. A thread no longer admitted gets a `run_stopped` event naming `when: now`, the reason `owner_grant_narrowed`, the one check's code and the authority-log head seen. It is then cancelled on the node's own authority. A cancel that fails is retried by the next pass. Under `next_step`, the same act wakes the pass so that a parked run whose owner holds its step again resumes promptly.
+
+Detector: none: no stored record changes
+Operator steps:
+- None.

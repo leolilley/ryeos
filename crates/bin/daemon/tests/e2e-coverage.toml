@@ -589,6 +589,8 @@ authority = true
 
 [tests.run_deadline_e2e]
 
+[tests.run_narrowing_e2e]
+
 [tests.runtime_e2e]
 paths = ["tests/support/rust_source_text.rs"]
 
@@ -698,6 +700,7 @@ paths = [
     "crates/bin/daemon/tests/graph_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/child_lineage_crash_e2e.rs",
+    "crates/bin/daemon/tests/detached_birth_refusal_e2e.rs",
     "crates/bin/daemon/tests/pending_removal_crash_e2e.rs",
     "crates/bin/daemon/tests/project_schedule_deploy_e2e.rs",
     "crates/bin/daemon/tests/supervision/**",

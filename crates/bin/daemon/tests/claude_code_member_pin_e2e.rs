@@ -503,10 +503,12 @@ async fn the_adapter_runs_the_admitted_bytes_and_planted_bytes_never_run() -> Re
         status.is_success(),
         "activation failed: {status} {activated:#}"
     );
-    let activation_id = activated
-        .pointer("/result/activation_id")
+    // Read by job: until the activation has a receipt, an activation id alone
+    // names nothing on this node, and the job is what shows it is under way.
+    let job_id = activated
+        .pointer("/result/job_id")
         .and_then(Value::as_str)
-        .context("activation named no id")?
+        .context("activation named no job")?
         .to_owned();
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
@@ -514,7 +516,7 @@ async fn the_adapter_runs_the_admitted_bytes_and_planted_bytes_never_run() -> Re
             .post_execute(
                 "service:external-content/activation",
                 project_path,
-                json!({ "activation_id": activation_id }),
+                json!({ "job_id": job_id }),
             )
             .await?;
         anyhow::ensure!(

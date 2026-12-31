@@ -119,6 +119,31 @@ pub(crate) async fn cancel_as_node_action(
     .await
 }
 
+/// What one at-once pass did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AtOnceReport {
+    pub cancelled: Vec<String>,
+    pub failed: Vec<(String, String)>,
+}
+
+/// Under the node's `at_once` policy, cancel every running thread its
+/// owner's grant no longer admits, each after its `run_stopped` is written
+/// (`ryeos_app::run_stop::runs_to_stop_at_once`). The node cancels on its own
+/// authority, as a revocation does. A cancel that fails is reported and the
+/// next recovery pass judges the thread again.
+pub async fn stop_runs_at_once(state: Arc<AppState>) -> Result<AtOnceReport> {
+    let mut report = AtOnceReport::default();
+    for stopped in ryeos_app::run_stop::runs_to_stop_at_once(&state)? {
+        match cancel_as_node_action(&stopped.thread_id, Arc::clone(&state)).await {
+            Ok(_) => report.cancelled.push(stopped.thread_id),
+            Err(error) => report
+                .failed
+                .push((stopped.thread_id, format!("{error:?}"))),
+        }
+    }
+    Ok(report)
+}
+
 /// Bound on waiting for a stopped descendant's launcher to settle its row
 /// before the cancel settles the row itself.
 const DESCENDANT_SETTLE_WAIT: Duration = Duration::from_secs(15);
