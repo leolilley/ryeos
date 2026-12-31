@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-24T03:09:39Z:d21b93af0d05df3ed2bf8183e74953380b52da5d9bd4d59b6bc8516bccc76888:ed25519.XLnbdDqwya+dyJ3/qSTZvhxPQQIjIF1eBBwiAriMr4INrUUfoRzwYxzGXCWoJx1rdrIT8BpUHlo4uMf4zQuIAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-30T23:00:39Z:f7a0afcf0449b87918a66189fe8fd8de6ff175db92f1305ead17e5441a434b11:ed25519.lb3TChFOKrS6REHfk86CeKSs41+GPjZ4z7PdrsGOMvYgWGsypWCh1Yrlp4XDfwBc7PYL1m5qI1fxasPO9bPECg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, scheduler, cron, scheduling]
 version: "1.0.0"
@@ -24,6 +24,7 @@ their exact capability grants.
 | `scheduler/list`       | `scheduler.list`      | List all registered schedules  |
 | `scheduler/deregister` | `scheduler.deregister`| Remove a schedule              |
 | `scheduler/pause`      | `scheduler.pause`     | Pause a schedule               |
+| `scheduler/run_now`    | `scheduler.run_now`   | Fire one occurrence now         |
 | `scheduler/resume`     | `scheduler.resume`    | Resume a paused schedule       |
 | `scheduler/reauthorize` | `scheduler.reauthorize` | Re-pin a schedule to the owner's current grant generation |
 | `scheduler/explain`     | `scheduler.explain`   | Explain schedule timing and policy |
@@ -57,6 +58,7 @@ ryeos scheduler list                # List all schedules
 ryeos scheduler deregister <id>     # Remove a schedule
 ryeos scheduler pause <id>          # Pause execution
 ryeos scheduler resume <id>         # Resume after pause
+ryeos scheduler run-now <id>        # Fire one occurrence now
 ryeos scheduler reauthorize <id>    # Re-pin to the current grant generation
 ryeos scheduler explain <id>        # Inspect timing and policy
 ryeos scheduler explain-fire <fire_id>  # One fire: why it exists, what happened, which thread
