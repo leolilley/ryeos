@@ -444,16 +444,18 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
                 |root| plant_mock_provider(root, &url, &fixture.publisher),
             )?;
             plant_vault_with_zen_key(state_path)?;
-            common::fast_fixture::write_authorized_key_with_own_scopes(
+            // B reaches only what it owns; the capability its graph declares
+            // is held at scope any, because a launch lends only those.
+            common::fast_fixture::write_member_key(
                 state_path,
                 &key_b_plant,
                 &fixture.node,
                 &[
                     "ryeos.execute.*",
-                    "ryeos.execute.directive.refused",
                     "ryeos.read.project.live",
                     "ryeos.write.project.live",
                 ],
+                &["ryeos.execute.directive.refused"],
             )?;
             Ok(())
         };
