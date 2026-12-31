@@ -153,7 +153,7 @@ async fn call_as_handler_tool(
                 "item_id": item_id,
                 "ref_bindings": {},
                 "product_selections": [],
-                "thread": "inline",
+                "thread": "detached",
             },
         }),
         state,
