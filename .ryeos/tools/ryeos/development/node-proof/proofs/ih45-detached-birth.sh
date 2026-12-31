@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T18:19:05Z:b87a644c7e4ff82ab80776e6eda873d70effb9c903562ed63b9d225b74039c74:ed25519.gCDh28v1vIQHiv8lFu918DmulAKgP8c0zBDkWhtlpOLFthzn5thW3da9L2Kv47exHBDU0dNaKJyIkRz/p6BrCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T19:11:16Z:6cc09cc6f1338e75757fc98069670c32147648871d7b17b2591d036170b69f3f:ed25519.7/QeK/pDb0dbqv9QVZZNL33oMlukAcddQASWAf8FYzn0f07KVp5rTWU+fJQ/OQRC0Yg2jDzDQ5cBmQwU8JE3CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -57,7 +57,7 @@ op() { RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos" "$@" </dev/null; }
 
 work="$(mktemp -d)"
 cleanup() {
-    rm -rf "$work"
+    rm -rf "$work" 2>/dev/null || sudo -n rm -rf "$work" 2>/dev/null || true
 }
 trap cleanup EXIT
 # shellcheck source=../lib/member.sh
@@ -203,8 +203,8 @@ pass "the hosted node runs the extra daemon build with the detached birth cut se
 # 1. Both identities launch; both births park at the cut.
 a_rc=0
 b_rc=0
-as_cli a execute graph:ih45/detach_parent --project "$proj_a" --async --no-stream >"$work/launch-a.out" 2>"$work/launch-a.err" || a_rc=$?
-as_cli b execute graph:ih45/detach_parent --project "$proj_b" --async --no-stream >"$work/launch-b.out" 2>"$work/launch-b.err" || b_rc=$?
+as_cli a execute graph:ih45/detach_parent --project "$proj_a" --async --no-stream --no-operator-vault >"$work/launch-a.out" 2>"$work/launch-a.err" || a_rc=$?
+as_cli b execute graph:ih45/detach_parent --project "$proj_b" --async --no-stream --no-operator-vault >"$work/launch-b.out" 2>"$work/launch-b.err" || b_rc=$?
 a_parent="$(thread_id_in "$work/launch-a.out")"
 b_parent="$(thread_id_in "$work/launch-b.out")"
 note "a launched $a_parent (exit $a_rc: $(tail -c 200 "$work/launch-a.err" | tr -d '\n')); b launched $b_parent (exit $b_rc: $(tail -c 200 "$work/launch-b.err" | tr -d '\n'))"
