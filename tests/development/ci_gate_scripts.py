@@ -3147,6 +3147,49 @@ class NodeHelpers(unittest.TestCase):
         self.assertIn("test-rm-node-table: ok", result.stdout)
 
 
+class NodeStartOverrides(unittest.TestCase):
+    """node-start.sh's two start inputs, NODE_START_DAEMON and
+    NODE_START_EXTRA_ENV, are for a hosted node only and shaped: each case is
+    refused before anything is started, so no node or privilege is needed."""
+
+    SCRIPT = TOP / ".ryeos/tools/ryeos/development/node-proof/lib/node-start.sh"
+
+    def run_start(self, mode: str, **env: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as work:
+            Path(work, "node-up.state").write_text(f"mode={mode}\nname=node-1\n")
+            return subprocess.run(
+                ["bash", str(self.SCRIPT), "--work", work, "--no-wait"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env={"PATH": "/usr/bin:/bin", **env},
+            )
+
+    def test_a_local_node_refuses_both_inputs(self) -> None:
+        for env in ({"NODE_START_DAEMON": "/bin/true"}, {"NODE_START_EXTRA_ENV": "A_B=c"}):
+            result = self.run_start("local", **env)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("are for a hosted node", result.stderr)
+
+    def test_a_hosted_node_refuses_a_daemon_that_is_not_an_absolute_executable(self) -> None:
+        for path in ("relative/ryeosd", "/nonexistent/ryeosd"):
+            result = self.run_start("hosted", NODE_START_DAEMON=path)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("NODE_START_DAEMON must be the absolute path", result.stderr)
+
+    def test_a_hosted_node_refuses_an_extra_env_that_sets_what_the_start_sets(self) -> None:
+        for name in ("PATH", "HOME", "RYEOS_APP_ROOT"):
+            result = self.run_start("hosted", NODE_START_EXTRA_ENV=f"{name}=/tmp/x")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(f"may not set {name}", result.stderr)
+
+    def test_a_hosted_node_refuses_an_extra_env_that_is_not_one_name_value_pair(self) -> None:
+        for pair in ("lower=x", "A=b c", "A=b;rm", "NOEQUALS", "A=1 B=2"):
+            result = self.run_start("hosted", NODE_START_EXTRA_ENV=pair)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("NODE_START_EXTRA_ENV must be one NAME=VALUE pair", result.stderr)
+
+
 class MockModelProvider(unittest.TestCase):
     """The mock model provider helper's offline test runs here, so CI runs it:
     its bundle and state file in --bundle-only mode, and its refusals of a
