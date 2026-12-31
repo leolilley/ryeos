@@ -9,8 +9,10 @@
 //!      session, before anything is held; the turn then completes and the
 //!      session answers another.
 //!   3. GC removes nothing the session's chain or pending state still uses:
-//!      the session's thread row survives the pass, no thread-runtime row or
-//!      terminal chain is deleted or retired, and the session still answers.
+//!      every stored object present before the pass survives it, an object
+//!      nothing references is deleted by it (so the check can see a deletion),
+//!      the session's thread row survives, no thread-runtime row or terminal
+//!      chain is deleted or retired, and the session still answers.
 //!   4. A turn that finishes while GC runs is never refused a write permit
 //!      because of GC: its answer succeeds and neither the answer nor the
 //!      daemon's log names a refused write permit.
@@ -149,6 +151,39 @@ async fn session_survives_gc(
     }
 }
 
+/// Every file under the node's object store, relative to it.
+fn stored_objects(root: &std::path::Path) -> std::collections::BTreeSet<std::path::PathBuf> {
+    fn walk(
+        base: &std::path::Path,
+        dir: &std::path::Path,
+        out: &mut std::collections::BTreeSet<std::path::PathBuf>,
+    ) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(base, &path, out);
+            } else if let Ok(relative) = path.strip_prefix(base) {
+                out.insert(relative.to_path_buf());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    walk(root, root, &mut out);
+    out
+}
+
+/// The objects present in `before` that `root` no longer holds.
+fn vanished_objects(
+    before: &std::collections::BTreeSet<std::path::PathBuf>,
+    root: &std::path::Path,
+) -> Vec<std::path::PathBuf> {
+    let after = stored_objects(root);
+    before.difference(&after).cloned().collect()
+}
+
 /// Whether text reports a write permit refused, as the daemon words it.
 fn names_a_refused_write_permit(text: &str) -> bool {
     text.contains("cannot acquire") && text.contains("write permit")
@@ -160,9 +195,37 @@ async fn gc_removes_nothing_the_live_session_uses() -> Result<()> {
     let project = tempfile::tempdir()?;
     let gates = Gates::new(gates_dir.path());
     let (daemon, chain_root_id) = start_session(gates_dir.path(), project.path()).await?;
+    let objects = daemon.state_path.join(".ryeos/state/objects");
+
+    // A first pass settles whatever garbage the fixture left; what is stored
+    // after it is what the session and the node use.
+    let (status, body) = gc(&daemon).await?;
+    assert!(status.is_success(), "gc refused: {status}: {body:#}");
+    let before = stored_objects(&objects);
+    assert!(
+        !before.is_empty(),
+        "no stored objects under {}",
+        objects.display()
+    );
+
+    // One object nothing references: the next pass must delete it, so a
+    // deletion is visible to this test.
+    let orphan_hash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let orphan = lillux::shard_path(&objects, "objects", orphan_hash, ".json");
+    std::fs::create_dir_all(orphan.parent().context("orphan shard has no parent")?)?;
+    std::fs::write(&orphan, br#"{"kind":"orphan"}"#)?;
 
     let (status, body) = gc(&daemon).await?;
     assert!(status.is_success(), "gc refused: {status}: {body:#}");
+    assert!(
+        !orphan.exists(),
+        "GC left the unreferenced object: {body:#}"
+    );
+    let vanished = vanished_objects(&before, &objects);
+    assert!(
+        vanished.is_empty(),
+        "GC deleted objects present before the pass: {vanished:?}"
+    );
     session_survives_gc(&daemon, &chain_root_id, &body)
         .await
         .map_err(anyhow::Error::msg)?;
@@ -175,6 +238,20 @@ async fn gc_removes_nothing_the_live_session_uses() -> Result<()> {
     );
     gates.release_all();
     Ok(())
+}
+
+#[test]
+fn the_object_check_sees_a_deleted_object() {
+    let root = tempfile::tempdir().expect("tempdir");
+    std::fs::write(root.path().join("kept"), b"1").expect("write");
+    std::fs::write(root.path().join("lost"), b"2").expect("write");
+    let before = stored_objects(root.path());
+    assert!(vanished_objects(&before, root.path()).is_empty());
+    std::fs::remove_file(root.path().join("lost")).expect("remove");
+    assert_eq!(
+        vanished_objects(&before, root.path()),
+        vec![std::path::PathBuf::from("lost")]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -223,7 +300,14 @@ async fn a_turn_finishing_while_gc_runs_is_never_refused_a_write_permit() -> Res
     };
     let (held, during) = tokio::join!(held, during);
     let (held_status, held_body) = held?;
-    let (_, gc_body) = during?;
+    let (gc_status, gc_body) = during?;
+    // GC's own answer is a success or the typed refusal, never a server error.
+    assert!(
+        gc_status.is_success()
+            || (gc_status.is_client_error()
+                && gc_body.to_string().contains("gc_session_not_parked")),
+        "GC answered neither success nor the typed refusal: {gc_status}: {gc_body:#}"
+    );
     assert!(
         held_status.is_success(),
         "the finishing turn did not complete: {held_status}: {held_body:#}"
@@ -232,6 +316,10 @@ async fn a_turn_finishing_while_gc_runs_is_never_refused_a_write_permit() -> Res
         assert!(!names_a_refused_write_permit(&text), "{text}");
     }
     let log = daemon.drain_stderr_nonblocking().await;
+    assert!(
+        !log.trim().is_empty(),
+        "the daemon's log was not read or is empty, so it proves nothing"
+    );
     assert!(
         !log.lines().any(names_a_refused_write_permit),
         "the daemon log names a refused write permit"
