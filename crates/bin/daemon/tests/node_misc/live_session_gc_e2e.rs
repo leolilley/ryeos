@@ -39,9 +39,24 @@ async fn start_session(
     gates_dir: &std::path::Path,
     project: &std::path::Path,
 ) -> Result<(DaemonHarness, String)> {
+    start_session_with_park_wait(gates_dir, project, None).await
+}
+
+/// `park_wait_millis` replaces the short park wait the fixture plants.
+async fn start_session_with_park_wait(
+    gates_dir: &std::path::Path,
+    project: &std::path::Path,
+    park_wait_millis: Option<u64>,
+) -> Result<(DaemonHarness, String)> {
     let gates_for_plant = gates_dir.to_path_buf();
     let (mut daemon, _fixture) = DaemonHarness::start_fast_with(
-        move |state, _user, fixture| live_session::plant(state, fixture, &gates_for_plant),
+        move |state, _user, fixture| {
+            live_session::plant(state, fixture, &gates_for_plant)?;
+            match park_wait_millis {
+                Some(millis) => live_session::lengthen_gc_park(state, fixture, millis),
+                None => Ok(()),
+            }
+        },
         |_| {},
     )
     .await?;
@@ -349,7 +364,10 @@ async fn a_client_that_goes_away_ends_a_waiting_gc_and_the_log_records_the_reaso
     let gates_dir = tempfile::tempdir()?;
     let project = tempfile::tempdir()?;
     let gates = Gates::new(gates_dir.path());
-    let (mut daemon, chain_root_id) = start_session(gates_dir.path(), project.path()).await?;
+    // A wait of 20 s a try, long enough that only the client leaving ends it
+    // before the held turn does.
+    let (mut daemon, chain_root_id) =
+        start_session_with_park_wait(gates_dir.path(), project.path(), Some(20_000)).await?;
 
     let held = live_session::turn(&daemon, &chain_root_id, "held-turn");
     let during = async {

@@ -757,7 +757,7 @@ fn spawn_dispatch_launch_inner(
     // which settles the durable planning row; the caller sees the typed
     // `ShuttingDown` error through the task result, as for any launch error.
     let tasks = registration_state.state_tasks.clone();
-    let task = match tasks.spawn(crate::client_gone::carry(async move {
+    let task = match tasks.spawn(async move {
         let _planning_task_guard = planning_task_guard;
         drop(first_poll_timer);
         if let Some(timings) = launch_timings.as_ref() {
@@ -990,7 +990,7 @@ fn spawn_dispatch_launch_inner(
                 Err(LaunchSpawnError::Dispatch(e))
             }
         }
-    })) {
+    }) {
         Ok(task) => task,
         Err(_) => return refused_launch_task(LaunchSpawnError::ShuttingDown),
     };

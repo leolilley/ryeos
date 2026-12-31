@@ -120,10 +120,10 @@ impl AppStateTasksReservation {
         F::Output: Send + 'static,
     {
         let member = self.member;
-        let owned = async move {
+        let owned = crate::client_gone::carry(async move {
             let _member = member;
             future.await
-        };
+        });
         #[cfg(feature = "crash-qualification-test-support")]
         let owned = TRACKED.scope((), owned);
         tokio::spawn(owned)

@@ -6,11 +6,13 @@
 //! dispatcher scopes one flag around each handler and raises it when the
 //! request future is dropped (a closed connection, an interrupt, a client
 //! timeout), whatever the caller. Code that waits on behalf of the caller reads
-//! it with [`current`].
+//! it with [`current`]. Every task the state tracker spawns carries the flag of
+//! the request that spawned it, so it reaches the service however many tasks
+//! the request's work passes through.
 
 use std::future::Future;
 
-use ryeos_app::persistent_session::ParkCancel;
+use crate::persistent_session::ParkCancel;
 
 tokio::task_local! {
     static CLIENT_GONE: ParkCancel;
@@ -38,7 +40,6 @@ impl ClientGoneGuard {
 impl Drop for ClientGoneGuard {
     fn drop(&mut self) {
         if let Some(flag) = self.0.take() {
-            tracing::info!("request dropped before it was answered; raising the client-gone flag");
             flag.cancel();
         }
     }

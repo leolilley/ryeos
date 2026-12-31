@@ -372,8 +372,8 @@ async fn dispatch_route(
     // the caller (GC parking sessions) reads this flag and stops when the
     // request goes away.
     let client_gone = ryeos_app::persistent_session::ParkCancel::new();
-    let client_gone_guard = crate::client_gone::ClientGoneGuard::new(client_gone.clone());
-    let task = match tasks.spawn(crate::client_gone::scope(client_gone, async move {
+    let client_gone_guard = ryeos_app::client_gone::ClientGoneGuard::new(client_gone.clone());
+    let task = match tasks.spawn(ryeos_app::client_gone::scope(client_gone, async move {
         route_ref
             .response_mode
             .handle(&route_ref, route_dispatch_ctx)

@@ -14,7 +14,6 @@ extern crate self as ryeos_api;
 pub mod api_state;
 pub mod auth;
 pub(crate) mod authority_log_trim;
-pub mod client_gone;
 pub(crate) mod diff_side;
 pub mod handler_context;
 pub mod handler_error;
