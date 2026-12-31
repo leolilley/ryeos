@@ -440,7 +440,7 @@ async fn cancel_stops_at_once(
     let _ = std::fs::remove_file(release);
     let before = h.principal_events().await;
     let (runs_before, holds_before) = (
-        graph_runs(&before).len(),
+        graph_runs(&before),
         tool_threads(&before, "tool:runstop/hold"),
     );
     let launch = owner.launch(h, project);
@@ -449,12 +449,17 @@ async fn cancel_stops_at_once(
         Duration::from_secs(60),
         "the run to cancel holds at step 1",
         |events| {
-            graph_runs(events).len() > runs_before
+            graph_runs(events).len() > runs_before.len()
                 && tool_threads(events, "tool:runstop/hold") > holds_before
         },
     )
     .await;
-    let run = graph_runs(&running)[runs_before].clone();
+    // Events come chain by chain, not in launch order: the new run is the
+    // graph run that was not there before.
+    let run = graph_runs(&running)
+        .into_iter()
+        .find(|run| !runs_before.contains(run))
+        .expect("the new run");
 
     let stranger = Owner {
         key: Ed25519SigningKey::from_seed(&[0x3c; 32]),
