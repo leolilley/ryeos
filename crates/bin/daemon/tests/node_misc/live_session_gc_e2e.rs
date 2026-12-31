@@ -8,6 +8,15 @@
 //!   2. With a turn held in flight, `maintenance/gc` refuses typed, naming the
 //!      session, before anything is held; the turn then completes and the
 //!      session answers another.
+//!   3. GC removes nothing the session's chain or pending state still uses:
+//!      the session's thread row survives the pass, no thread-runtime row or
+//!      terminal chain is deleted or retired, and the session still answers.
+//!   4. A turn that finishes while GC runs is never refused a write permit
+//!      because of GC: its answer succeeds and neither the answer nor the
+//!      daemon's log names a refused write permit.
+//!
+//! Each of 3 and 4 has a twin that runs its check on a case where the check
+//! must fail, so the check can fail.
 
 use ryeosd::test_support as common;
 
@@ -112,4 +121,131 @@ async fn gc_refuses_typed_while_a_turn_is_held_and_the_turn_then_completes() -> 
     );
     gates.release_all();
     Ok(())
+}
+
+/// What GC left of the session: its thread row is there and running, and the
+/// pass deleted no thread-runtime row and retired no terminal chain.
+async fn session_survives_gc(
+    daemon: &DaemonHarness,
+    chain_root_id: &str,
+    gc_body: &Value,
+) -> Result<(), String> {
+    let result = &gc_body["result"];
+    for counter in [
+        "deleted_thread_runtime_rows",
+        "retired_terminal_chains",
+        "refused_fenced_chain_retirements",
+    ] {
+        let value = result[counter].as_u64();
+        if value != Some(0) {
+            return Err(format!("GC reported {counter} = {value:?}: {gc_body:#}"));
+        }
+    }
+    match daemon.get_thread(chain_root_id).await {
+        Ok(Some(thread)) if thread.to_string().contains("running") => Ok(()),
+        Ok(Some(thread)) => Err(format!("the session's thread is not running: {thread:#}")),
+        Ok(None) => Err(format!("the session's thread {chain_root_id} is gone")),
+        Err(error) => Err(format!("the session's thread could not be read: {error:#}")),
+    }
+}
+
+/// Whether text reports a write permit refused, as the daemon words it.
+fn names_a_refused_write_permit(text: &str) -> bool {
+    text.contains("cannot acquire") && text.contains("write permit")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gc_removes_nothing_the_live_session_uses() -> Result<()> {
+    let gates_dir = tempfile::tempdir()?;
+    let project = tempfile::tempdir()?;
+    let gates = Gates::new(gates_dir.path());
+    let (daemon, chain_root_id) = start_session(gates_dir.path(), project.path()).await?;
+
+    let (status, body) = gc(&daemon).await?;
+    assert!(status.is_success(), "gc refused: {status}: {body:#}");
+    session_survives_gc(&daemon, &chain_root_id, &body)
+        .await
+        .map_err(anyhow::Error::msg)?;
+
+    gates.release(1)?;
+    let (status, turn) = live_session::turn(&daemon, &chain_root_id, "after-gc").await?;
+    assert!(
+        status.is_success(),
+        "a turn after GC did not complete: {status}: {turn:#}"
+    );
+    gates.release_all();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reachability_check_fails_for_a_session_gc_did_remove() -> Result<()> {
+    let gates_dir = tempfile::tempdir()?;
+    let project = tempfile::tempdir()?;
+    let (daemon, chain_root_id) = start_session(gates_dir.path(), project.path()).await?;
+
+    // A thread that is not there fails the check, whatever GC reported.
+    let clean = json!({"result": {
+        "deleted_thread_runtime_rows": 0,
+        "retired_terminal_chains": 0,
+        "refused_fenced_chain_retirements": 0,
+    }});
+    let gone = session_survives_gc(&daemon, "T-not-a-session-thread", &clean).await;
+    assert!(gone.is_err(), "a missing thread passed the check");
+    // A pass that deleted a thread-runtime row fails it for the real session.
+    let removed = json!({"result": {
+        "deleted_thread_runtime_rows": 1,
+        "retired_terminal_chains": 0,
+        "refused_fenced_chain_retirements": 0,
+    }});
+    let deleted = session_survives_gc(&daemon, &chain_root_id, &removed).await;
+    assert!(deleted.is_err(), "a deleted runtime row passed the check");
+    // And the same check passes the live session when GC removed nothing.
+    session_survives_gc(&daemon, &chain_root_id, &clean)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_finishing_while_gc_runs_is_never_refused_a_write_permit() -> Result<()> {
+    let gates_dir = tempfile::tempdir()?;
+    let project = tempfile::tempdir()?;
+    let gates = Gates::new(gates_dir.path());
+    let (mut daemon, chain_root_id) = start_session(gates_dir.path(), project.path()).await?;
+
+    let held = live_session::turn(&daemon, &chain_root_id, "finishing-turn");
+    let during = async {
+        gates.wait_started(1, Duration::from_secs(60)).await?;
+        // The turn is let go and GC starts at once: GC either waits for it
+        // to end or refuses typed; neither may starve the turn's write.
+        gates.release(1)?;
+        gc(&daemon).await
+    };
+    let (held, during) = tokio::join!(held, during);
+    let (held_status, held_body) = held?;
+    let (_, gc_body) = during?;
+    assert!(
+        held_status.is_success(),
+        "the finishing turn did not complete: {held_status}: {held_body:#}"
+    );
+    for text in [held_body.to_string(), gc_body.to_string()] {
+        assert!(!names_a_refused_write_permit(&text), "{text}");
+    }
+    let log = daemon.drain_stderr_nonblocking().await;
+    assert!(
+        !log.lines().any(names_a_refused_write_permit),
+        "the daemon log names a refused write permit"
+    );
+    gates.release_all();
+    Ok(())
+}
+
+#[test]
+fn the_write_permit_check_fails_on_the_daemons_own_words() {
+    assert!(names_a_refused_write_permit(
+        "cannot acquire provider-publication write permit: the barrier is quiesced"
+    ));
+    assert!(!names_a_refused_write_permit(
+        "gc_session_not_parked: the session had a turn in flight"
+    ));
 }
