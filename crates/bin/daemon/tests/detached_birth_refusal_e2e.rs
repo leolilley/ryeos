@@ -143,7 +143,7 @@ config:
 async fn start_execute_request(
     harness: &DaemonHarness,
     project_path: &Path,
-) -> tokio::task::JoinHandle<Result<u16, String>> {
+) -> tokio::task::JoinHandle<Result<(u16, String), String>> {
     let key = harness.user_key.clone().expect("operator key");
     start_execute_request_as(harness, &key, project_path).await
 }
@@ -153,7 +153,7 @@ async fn start_execute_request_as(
     harness: &DaemonHarness,
     key: &Ed25519SigningKey,
     project_path: &Path,
-) -> tokio::task::JoinHandle<Result<u16, String>> {
+) -> tokio::task::JoinHandle<Result<(u16, String), String>> {
     let url = format!("http://{}/execute", harness.bind);
     let body = json!({
         "item_ref": "graph:detach_parent",
@@ -191,7 +191,10 @@ async fn start_execute_request_as(
             request = request.header(name, value);
         }
         let response = request.send().await.map_err(|error| error.to_string())?;
-        Ok(response.status().as_u16())
+        let status = response.status().as_u16();
+        let body = response.text().await.unwrap_or_default();
+        eprintln!("an execute request ended with {status}: {body}");
+        Ok((status, body))
     })
 }
 
@@ -315,7 +318,14 @@ const PROJECT_A: &str = "birth-refusal-a";
 const PROJECT_B: &str = "birth-refusal-b";
 
 /// Wait until the daemon has announced the parked boundary `count` times.
-async fn wait_for_cuts(harness: &DaemonHarness, count: usize) {
+async fn wait_for_cuts(
+    harness: &DaemonHarness,
+    count: usize,
+    requests: &[(
+        &str,
+        &tokio::task::JoinHandle<Result<(u16, String), String>>,
+    )],
+) {
     let marker = format!(
         "{}detached_birth:{CUT}",
         ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
@@ -329,6 +339,14 @@ async fn wait_for_cuts(harness: &DaemonHarness, count: usize) {
             .count();
         if reached >= count {
             return;
+        }
+        // A request that ended before the cut was refused or failed: say how.
+        for (who, request) in requests {
+            assert!(
+                !request.is_finished(),
+                "{who}'s request ended before its detached birth reached the cut \
+                 ({reached} of {count} reached it)"
+            );
         }
         assert!(
             Instant::now() < deadline,
@@ -467,7 +485,7 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
 
     let request_a = start_execute_request_as(&harness, &key_a, project_a.path()).await;
     let request_b = start_execute_request_as(&harness, &key_b, project_b.path()).await;
-    wait_for_cuts(&harness, 2).await;
+    wait_for_cuts(&harness, 2, &[("A", &request_a), ("B", &request_b)]).await;
     let parent_a = thread_ids_of(&harness, &key_a).await;
     let parent_b = thread_ids_of(&harness, &key_b).await;
     assert_eq!(
