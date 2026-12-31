@@ -135,6 +135,11 @@ fn main() -> Result<()> {
                 let answer = match frame["body"]["route_id"].as_str() {
                     Some("credential.login.start") => json!({
                         "response": {"result": {"type": "fixtureLogin", "loginId": LOGIN_ID}},
+                        "session_observations": [{
+                            "kind": "credential_enrollment_started",
+                            "login_id": LOGIN_ID,
+                            "ttl_seconds": 900,
+                        }],
                         "result_retention": "ephemeral",
                     }),
                     Some("credential.account.read") => json!({
@@ -142,10 +147,18 @@ fn main() -> Result<()> {
                             "type": "fixture",
                             "email": "fixture@example.test",
                         }}},
+                        "session_observations": [{
+                            "kind": "credential_enrollment_observed",
+                            "account": {"type": "fixture", "email": "fixture@example.test"},
+                        }],
                         "result_retention": "ephemeral",
                     }),
                     Some("credential.login.cancel") => json!({
                         "response": {"result": {"cancelled": true}},
+                        "session_observations": [{
+                            "kind": "credential_enrollment_cancelled",
+                            "login_id": LOGIN_ID,
+                        }],
                         "result_retention": "ephemeral",
                     }),
                     _ => json!({
