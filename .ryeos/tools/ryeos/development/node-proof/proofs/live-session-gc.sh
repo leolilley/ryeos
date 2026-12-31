@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T00:11:59Z:7154065c41fb11ace4bba005ff70a667b20869f0566421f64dbc799623cff8d4:ed25519.4R2nXg9TnLlDXVLNWJJtEVM2pnyiHsvwt8S5vueZHLWCIvERiWAfj6VSDtcx0GhZkEMmjGlnP6LwaWEodkXDDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T01:00:47Z:7c57c450bacd4e4c52cf7b3fc9b4abc83f143dec604c9bbc53f8a87f868af302:ed25519.spE5e+EZQy0r4wsMdxsXOEvBEBBCkEVFraic7RR27mub1cmLQVSeKVu4oNy9G18FhjjSuSoPDsbC7O1dGudGBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -523,7 +523,8 @@ fi
 # ---------------------------------------------------------------------------
 profile_id=live-session-profile
 on_ok credential-profile create "$profile_id" --activation '{"kind":"ceremony"}'
-on_ok execute "worker_execution:$bundle/login" --project "$project" --async --no-stream --credential-profile-id "$profile_id"
+note "login launch: projectless (--no-project), as the shipped login opens; the dedicated session needs the daemon-made workspace a projectless launch gets"
+on_ok execute "worker_execution:$bundle/login" --no-project --async --no-stream --credential-profile-id "$profile_id"
 login_chain="$(jfield thread_id chain_root_id)"
 [[ -n "$login_chain" ]] || die "the login launch named no thread: $(head -c 800 "$work/out")"
 note "login session thread: $login_chain"
@@ -596,7 +597,8 @@ on_ok credential-profile get "$profile_id"
 # ---------------------------------------------------------------------------
 # 2. The persistent session, with one turn held.
 # ---------------------------------------------------------------------------
-on_ok execute "worker_execution:$bundle/session" --project "$project" --async --no-stream --credential-profile-id "$profile_id"
+note "session launch: --pin-project; the session item requires a pinned copy-on-write workspace"
+on_ok execute "worker_execution:$bundle/session" --project "$project" --pin-project --async --no-stream --credential-profile-id "$profile_id"
 chain="$(jfield thread_id chain_root_id)"
 [[ -n "$chain" ]] || die "the session launch named no thread: $(head -c 800 "$work/out")"
 note "session thread: $chain"
