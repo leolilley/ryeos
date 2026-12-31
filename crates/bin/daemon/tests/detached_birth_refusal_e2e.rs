@@ -529,10 +529,15 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
         "{report:#?}"
     );
     let refused_child = report.reservations[0].child_thread_id.clone();
-    let a_ids = thread_ids_of(&harness, &key_a).await;
-    assert!(
-        !a_ids.contains(&refused_child),
-        "the refused child is A's: {report:#?}"
+    // The listed reservation is B's parent's: the report names the thread
+    // that made the detach, and that is B's parent, not A's.
+    assert_eq!(
+        report.reservations[0].parent_thread_id, parent_b[0],
+        "the reservation belongs to B's parent: {report:#?}"
+    );
+    assert_ne!(
+        report.reservations[0].parent_thread_id, parent_a[0],
+        "{report:#?}"
     );
     assert!(
         harness
@@ -544,7 +549,7 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
         "the refused child was born"
     );
 
-    // B's parent ends with the code, read by B; A cannot read it at all.
+    // B's parent ends failed with the typed refusal, read by B.
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let (status, body) = service_as(
@@ -555,15 +560,22 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
         )
         .await;
         assert!(status.is_success(), "B reads its parent: {status} {body:#}");
-        if body.to_string().contains(REFUSAL) {
+        if body.pointer("/result/thread/status") == Some(&json!("failed")) {
+            assert_eq!(
+                body.pointer("/result/result/error/code"),
+                Some(&json!(REFUSAL)),
+                "B's parent ends with the typed refusal: {body:#}"
+            );
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "B's parent never carried {REFUSAL}: {body:#}"
+            "B's parent never ended failed: {body:#}"
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+
+    // A reads B's parent as it reads a thread that does not exist.
     let (status, body) = service_as(
         &harness,
         &key_a,
@@ -571,10 +583,23 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
         json!({"thread_id": parent_b[0]}),
     )
     .await;
-    assert!(
-        status.is_client_error() || body.pointer("/result").is_none_or(|r| r.is_null()),
-        "A read B's parent: {status} {body:#}"
+    let (absent_status, absent_body) = service_as(
+        &harness,
+        &key_a,
+        "service:threads/get",
+        json!({"thread_id": "T-absent"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::NOT_FOUND, "{body:#}");
+    assert_eq!(
+        (
+            status,
+            body.to_string().replace(parent_b[0].as_str(), "T-absent")
+        ),
+        (absent_status, absent_body.to_string()),
+        "A's read of B's parent is the answer on a thread that does not exist"
     );
+    assert!(body.to_string().contains("not_found"), "{body:#}");
     let a_reads = everything_read_by(&harness, &key_a).await;
     assert!(
         !a_reads.contains(REFUSAL),
