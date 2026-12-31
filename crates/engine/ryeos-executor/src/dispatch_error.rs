@@ -110,6 +110,10 @@ pub enum DispatchError {
     /// etc.). The variant name carries the diagnostic context.
     #[error("{reason}")]
     CapabilityRejected { reason: String },
+    /// A webhook handler's directive run has no owner to run under. `code` is
+    /// one of the stable codes of `ryeos_app::route_handler_owner`.
+    #[error("{code}: {message}")]
+    HandlerDirectiveRefused { code: String, message: String },
     /// A launch declares a node requirement this node's signed capability
     /// report does not meet, or cannot be judged against. The refusal keeps
     /// its own code and, for an unmet requirement, every unmet entry as data.
@@ -648,6 +652,7 @@ impl DispatchError {
             | Self::ServiceCapDenied { .. }
             | Self::ServiceRefused { .. }
             | Self::MissingCap { .. }
+            | Self::HandlerDirectiveRefused { .. }
             | Self::LaunchPolicyForbidden { .. } => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::ServiceNotInstalled { .. }
@@ -770,6 +775,7 @@ impl DispatchError {
             Self::AliasChainTooLong { .. } => "alias_chain_too_long",
             Self::SchemaMisconfigured { .. } => "schema_misconfigured",
             Self::CapabilityRejected { .. } => "capability_rejected",
+            Self::HandlerDirectiveRefused { code, .. } => code.as_str(),
             Self::NodeRequirementRefused(refused) => refused.code.as_str(),
             Self::StreamingNotImplemented => "streaming_not_implemented",
             Self::ShuttingDown => "daemon_shutting_down",

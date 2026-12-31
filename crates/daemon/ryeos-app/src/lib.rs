@@ -129,6 +129,7 @@ pub mod retained_operator_owners;
 pub mod retention_exclusion;
 pub mod root_fresh_act;
 pub mod route_diagnostics;
+pub mod route_handler_owner;
 pub mod route_handler_principal;
 pub mod run_deadline;
 pub mod run_live_authority;
