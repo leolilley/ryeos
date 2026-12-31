@@ -135,6 +135,10 @@ pub struct ExecutionContext {
     /// key), never by what kind of client holds it. Every construction names
     /// it; there is no default.
     pub disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass,
+    /// The exact directive refs a signed handler route lets its tool ask the
+    /// daemon to run. Only the handler route's own launch sets it; every
+    /// other context carries none.
+    pub handler_dispatch_refs: Vec<String>,
 }
 
 impl ExecutionContext {

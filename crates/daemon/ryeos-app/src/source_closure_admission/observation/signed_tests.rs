@@ -190,7 +190,7 @@ external_content:
             .map(|root| (root, ryeos_engine::resolution::TrustClass::TrustedBundle))
             .collect::<Vec<_>>();
         let protocols =
-            ryeos_engine::protocols::ProtocolRegistry::load_base(&protocol_roots, &trust)?;
+            ryeos_engine::protocols::ProtocolRegistry::load_base(&protocol_roots, &trust, &kinds)?;
         let registered = ["core", "knowledge", "directive", "graph", "fixture"]
             .into_iter()
             .zip(roots.iter().cloned())

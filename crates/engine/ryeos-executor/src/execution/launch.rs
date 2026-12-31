@@ -7011,6 +7011,7 @@ async fn condition_workspace_output_authority(
         requested_call: None,
         // Preparing a launch contract resolves and verifies; no handler runs.
         disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Public,
+        handler_dispatch_refs: Vec::new(),
     };
     let prepared = crate::dispatch::prepare_admitted_launch_contract(
         &crate::dispatch::LaunchContractApplicability::ManagedEnvelope {

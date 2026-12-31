@@ -70,6 +70,8 @@ pub async fn handle(
     // Batch-load fire counts
     let fire_counts = load_fire_counts(&schedule_ids, |id| db.count_fires(id, None))?;
 
+    let manual_fires = load_fire_counts(&schedule_ids, |id| db.count_manual_fires(id))?;
+
     let now = lillux::time::timestamp_millis();
     let schedules: Vec<Value> = specs
         .iter()
@@ -94,6 +96,7 @@ pub async fn handle(
                 "lateness_grace_secs": spec.lateness_grace_secs,
                 "signer_fingerprint": spec.signer_fingerprint,
                 "execution": spec.execution,
+                "node": spec.execution.authority.node(),
                 "last_scheduled_at": plan.last_scheduled_at,
                 "last_reserved_at": last_fire.map(|f| f.reserved_at),
                 "last_dispatched_at": last_fire.and_then(|f| f.dispatched_at),
@@ -112,6 +115,7 @@ pub async fn handle(
                 "decision_reason": plan.decision_reason,
                 "lifetime_exhausted": plan.lifetime_exhausted,
                 "total_fires": total_fires,
+                "manual_fires": manual_fires.get(&spec.schedule_id).copied().unwrap_or(0),
             })
         })
         .collect();

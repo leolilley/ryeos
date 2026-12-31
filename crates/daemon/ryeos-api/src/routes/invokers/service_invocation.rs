@@ -112,6 +112,7 @@ impl CompiledRouteInvocation for CompiledServiceInvocation {
                 &inv_ctx.state,
                 &route_handler_context(inv_ctx.principal.as_ref()),
             ),
+            handler_dispatch_refs: Vec::new(),
         };
         let handler_context = route_handler_context(inv_ctx.principal.as_ref());
         let verified = ryeos_executor::executor::resolve_and_verify(

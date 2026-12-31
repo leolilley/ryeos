@@ -285,6 +285,7 @@ pub mod test_support {
                 validate_only: false,
             },
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+            handler_dispatch_refs: Vec::new(),
             requested_call: None,
         };
         let verified = crate::executor::resolve_and_verify(

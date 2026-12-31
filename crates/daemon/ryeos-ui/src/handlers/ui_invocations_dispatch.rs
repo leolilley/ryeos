@@ -1839,6 +1839,7 @@ pub(crate) fn prepare_item_ref(
         plan_ctx,
         requested_call: None,
         disclosure_class: ryeos_app::operator_authority::disclosure_class_for(state, ctx),
+        handler_dispatch_refs: Vec::new(),
     };
 
     Ok(PreparedInvocation {

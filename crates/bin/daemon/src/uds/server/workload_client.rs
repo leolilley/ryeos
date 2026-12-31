@@ -536,6 +536,7 @@ fn present_admitted_executions(
         // A validate-only presentation of what a worker may launch; no
         // handler runs.
         disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Public,
+        handler_dispatch_refs: Vec::new(),
         plan_ctx: PlanContext {
             logical_project: provenance.signer_project(),
             requested_by: EffectivePrincipal::Local(Principal {

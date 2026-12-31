@@ -74,6 +74,8 @@ pub struct CompiledHandlerMode {
     execution_scopes: Vec<String>,
     /// The signed route's `source_config.authority.operator_vault`.
     declares_operator_vault: bool,
+    /// The directive refs the signed route lets its tool ask the daemon to run.
+    dispatch_refs: Vec<String>,
     invoker: Arc<CompiledDispatchInvoker>,
 }
 
@@ -98,6 +100,10 @@ struct HandlerAuthorityConfig {
     /// declared `required_secrets` can be delivered from it.
     #[serde(default)]
     operator_vault: bool,
+    /// Exact `directive:` refs the handler's tool may ask the daemon to run
+    /// through its callback channel.
+    #[serde(default)]
+    dispatch: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -304,6 +310,8 @@ impl ResponseMode for HandlerMode {
             handler_execute_scope(source_ref, &raw.id)?,
             declares_operator_vault,
         );
+        let dispatch_refs =
+            super::handler_dispatch::dispatch_refs(&config.authority.dispatch, &raw.id)?;
 
         Ok(Arc::new(CompiledHandlerMode {
             source_ref: source_ref.to_string(),
@@ -315,6 +323,7 @@ impl ResponseMode for HandlerMode {
             route_handler,
             execution_scopes: execution_scopes.clone(),
             declares_operator_vault,
+            dispatch_refs,
             invoker: Arc::new(CompiledDispatchInvoker {
                 item_ref: source_ref.to_string(),
                 authority: DispatchAuthority::FixedPrincipal {
@@ -522,6 +531,7 @@ impl CompiledHandlerMode {
                     subject: pinned_subject,
                     workspace,
                     environment,
+                    dispatch_refs: self.dispatch_refs.clone(),
                 },
             )
             .await?;
@@ -1222,6 +1232,38 @@ mod tests {
                 panic!("handler mode must not use caller authority")
             }
         }
+    }
+
+    #[test]
+    fn a_route_declaring_directives_lends_its_principal_no_scope_for_them() {
+        let compile = |source_config: Value| {
+            let compiled = HandlerMode
+                .compile(&raw_handler_route(source_config))
+                .unwrap();
+            let handler = compiled
+                .as_any()
+                .downcast_ref::<CompiledHandlerMode>()
+                .unwrap();
+            (
+                handler.execution_scopes.clone(),
+                handler.dispatch_refs.clone(),
+            )
+        };
+        let (none_scopes, none_refs) = compile(json!({"authority": {}}));
+        assert!(none_refs.is_empty());
+        let (scopes, refs) = compile(json!({"authority": {"dispatch": ["directive:mail/triage"]}}));
+        assert_eq!(refs, vec!["directive:mail/triage".to_string()]);
+        assert_eq!(
+            scopes, none_scopes,
+            "a declared ref lends the principal no scope"
+        );
+        assert!(
+            HandlerMode
+                .compile(&raw_handler_route(
+                    json!({"authority": {"dispatch": ["directive:mail/*"]}})
+                ))
+                .is_err()
+        );
     }
 
     #[test]

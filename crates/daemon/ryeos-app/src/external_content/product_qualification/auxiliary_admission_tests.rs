@@ -896,7 +896,7 @@ product_qualification_policy:
             )
         })
         .collect::<Vec<_>>();
-    let protocols = ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged, &trust)?;
+    let protocols = ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged, &trust, &kinds)?;
     let validators = ryeos_engine::effective_validators::EffectiveValidatorRegistry::from_kinds(
         &kinds,
         &handlers,

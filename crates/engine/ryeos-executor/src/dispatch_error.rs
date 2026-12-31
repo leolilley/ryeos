@@ -123,6 +123,10 @@ pub enum DispatchError {
     ShuttingDown,
     #[error("project source error: {0}")]
     ProjectSource(String),
+    /// The person's own bundles could not join the launch: the registrations
+    /// cannot be read (503) or a bundle has a node bundle's name (409).
+    #[error("{code}: {detail}")]
+    OwnBundles { code: &'static str, detail: String },
     // ── operator-fixable failures (not 500) ───────────────────────
     /// Service handler not found in the in-process handler registry.
     /// The kind schema declared `InProcessHandler { Services }` but
@@ -656,8 +660,14 @@ impl DispatchError {
             Self::NotRootExecutable { .. } | Self::StreamingNotImplemented => {
                 StatusCode::NOT_IMPLEMENTED
             }
+            Self::OwnBundles { code, .. }
+                if *code == ryeos_node_runtime::own_bundle_registrations::OWN_BUNDLE_REGISTRATIONS_UNREADABLE =>
+            {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             // State-conflict: push-first, checkout race, etc.
-            Self::ProjectSource(_)
+            Self::OwnBundles { .. }
+            | Self::ProjectSource(_)
             | Self::ProjectSourcePushFirst(_)
             | Self::AmbiguousItemFormats { .. }
             | Self::ReservedNamespaceShadow { .. }
@@ -774,6 +784,7 @@ impl DispatchError {
             Self::StreamingNotImplemented => "streaming_not_implemented",
             Self::ShuttingDown => "daemon_shutting_down",
             Self::ProjectSource(_) => "project_source",
+            Self::OwnBundles { code, .. } => code,
             Self::ServiceHandlerMissing { .. } => "service_handler_missing",
             Self::ServiceCapDenied { .. } => "service_cap_denied",
             Self::AuthorityUnavailable { .. } => "authority_unavailable",
@@ -994,6 +1005,22 @@ pub(crate) fn capability_rejected(step: &str, cause: &dyn std::fmt::Display) -> 
 mod tests {
     use super::*;
     use axum::http::StatusCode;
+
+    #[test]
+    fn a_refused_own_bundle_launch_carries_its_code_as_a_field_with_its_status() {
+        let unreadable = DispatchError::OwnBundles {
+            code: "own_bundle_registrations_unreadable",
+            detail: "x".to_owned(),
+        };
+        assert_eq!(unreadable.code(), "own_bundle_registrations_unreadable");
+        assert_eq!(unreadable.http_status(), StatusCode::SERVICE_UNAVAILABLE);
+        let shadowed = DispatchError::OwnBundles {
+            code: "own_bundle_shadowed",
+            detail: "x".to_owned(),
+        };
+        assert_eq!(shadowed.code(), "own_bundle_shadowed");
+        assert_eq!(shadowed.http_status(), StatusCode::CONFLICT);
+    }
 
     #[test]
     fn an_ambiguous_config_root_keeps_its_code_and_other_errors_stay_internal() {

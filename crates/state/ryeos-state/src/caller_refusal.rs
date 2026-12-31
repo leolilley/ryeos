@@ -70,6 +70,22 @@ impl CallerRefusal {
     }
 }
 
+/// A project root is no longer admitted to the key that launched the work: a
+/// resume, or a detached child whose reservation stored this refusal.
+pub const RESUME_PROJECT_NOT_ADMITTED: CallerRefusal = CallerRefusal {
+    code: "resume_project_not_admitted",
+    class: RefusalClass::Conflict,
+    message: "the project root is no longer admitted to the key that launched it",
+};
+
+/// A detached child cannot be born because its parent can no longer admit a
+/// child; the reservation stored this refusal.
+pub const PARENT_CANNOT_ADMIT_CHILD: CallerRefusal = CallerRefusal {
+    code: "parent_cannot_admit_child",
+    class: RefusalClass::Conflict,
+    message: "the parent could no longer admit the detached child",
+};
+
 /// The node's vault holds a name its policy blocks.
 pub const VAULT_STORE_REFUSED: CallerRefusal = CallerRefusal {
     code: "vault_store_refused",
@@ -317,6 +333,8 @@ pub const ALL: &[CallerRefusal] = &[
     EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED,
     REMOTE_OWNER_UNREPORTED,
     BUDGET_EXHAUSTED,
+    RESUME_PROJECT_NOT_ADMITTED,
+    PARENT_CANNOT_ADMIT_CHILD,
 ];
 
 #[cfg(test)]

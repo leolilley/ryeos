@@ -1229,3 +1229,104 @@ async fn node_fire_count(h: &DaemonHarness, schedule_id: &str) -> usize {
         .as_array()
         .map_or(0, Vec::len)
 }
+
+// ── Run now, judged at the schedule's owner ───────────────────────────────
+
+/// A schedule that does not come due while a test runs.
+fn idle_doctor_registration(
+    h: &DaemonHarness,
+    schedule_id: &str,
+    project: &std::path::Path,
+) -> Value {
+    let mut registration = doctor_registration(h, schedule_id, project);
+    registration["expression"] = json!("3600");
+    registration
+}
+
+fn scopes_with_run_now() -> Vec<&'static str> {
+    let mut scopes = OWNER_SCOPES.to_vec();
+    scopes.push("ryeos.execute.service.scheduler/run_now");
+    scopes
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_now_is_refused_by_the_gate_to_a_key_without_its_capability() {
+    let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start Core+Scheduling daemon");
+    let owner = SecondPrincipal::new();
+    // The owner holds other scheduler capabilities, not run_now's.
+    owner.grant(&h, OWNER_SCOPES).await;
+    let project = doctor_project(&h);
+    h.register_checkout_for_key(&owner.key, &project, "authority-schedule-project")
+        .expect("register the owner's checkout");
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/register",
+            idle_doctor_registration(&h, "run-now-gated", &project),
+        )
+        .await;
+    result(status, &body, "owner registers the schedule");
+
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/run_now",
+            json!({"schedule_id": "run-now-gated"}),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body:#}");
+    assert!(
+        body.to_string().contains("missing_required_capability"),
+        "the gate names the missing capability: {body:#}"
+    );
+    // Nothing was fired.
+    assert_eq!(fire_count(&h, &owner, "run-now-gated").await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_now_judges_the_registering_identitys_grant_as_it_stands() {
+    let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start Core+Scheduling daemon");
+    let owner = SecondPrincipal::new();
+    owner.grant(&h, &scopes_with_run_now()).await;
+    let project = doctor_project(&h);
+    h.register_checkout_for_key(&owner.key, &project, "authority-schedule-project")
+        .expect("register the owner's checkout");
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/register",
+            idle_doctor_registration(&h, "run-now-narrowed", &project),
+        )
+        .await;
+    result(status, &body, "owner registers the schedule");
+
+    // A new grant generation: the schedule's pinned generation is no longer
+    // the current one, so its authority cannot hold at a fire. A grant
+    // records its creation to the second, so wait out the second.
+    owner.revoke(&h);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    owner.grant(&h, &scopes_with_run_now()).await;
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/run_now",
+            json!({"schedule_id": "run-now-narrowed"}),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{body:#}");
+    assert!(
+        body.to_string().contains("authority_changed"),
+        "the refusal carries the outcome a timed fire records: {body:#}"
+    );
+    // Nothing was claimed, and the schedule was not paused.
+    assert_eq!(fire_count(&h, &owner, "run-now-narrowed").await, 0);
+    let explained = explain_as(&h, &owner, "run-now-narrowed", |e| {
+        e.get("enabled").is_some()
+    })
+    .await;
+    assert_eq!(explained["enabled"], true, "{explained:#}");
+}

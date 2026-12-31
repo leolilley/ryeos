@@ -1152,6 +1152,9 @@ pub(crate) fn map_project_source_error(
             DispatchError::ProjectSourceCheckoutFailed(detail)
         }
         project_source::ProjectSourceError::Other(detail) => DispatchError::ProjectSource(detail),
+        project_source::ProjectSourceError::OwnBundles { code, detail } => {
+            DispatchError::OwnBundles { code, detail }
+        }
         error @ (project_source::ProjectSourceError::AiOnlyBaseNotMutable { .. }
         | project_source::ProjectSourceError::SnapshotNotCurrentHead { .. }) => {
             DispatchError::ProjectSource(error.to_string())
@@ -2374,6 +2377,7 @@ async fn admit_execution_with_publication(
         plan_ctx,
         requested_call: request.call().cloned(),
         disclosure_class: ryeos_app::operator_authority::disclosure_class_for(&state, &principal),
+        handler_dispatch_refs: Vec::new(),
     };
 
     ryeos_app::command_invocation::normalize_selected_parameters(
@@ -2463,6 +2467,7 @@ async fn admit_execution_with_publication(
             plan_ctx: exec_ctx.plan_ctx.clone(),
             requested_call: exec_ctx.requested_call.clone(),
             disclosure_class: exec_ctx.disclosure_class,
+            handler_dispatch_refs: Vec::new(),
         };
         let preflight_state = state.clone();
         let preflight_timings = launch_timings.clone();
@@ -4598,6 +4603,12 @@ mod tests {
             checkout,
             ryeos_executor::dispatch_error::DispatchError::ProjectSourceCheckoutFailed(_)
         ));
+
+        let own = map_project_source_error(project_source::ProjectSourceError::OwnBundles {
+            code: "own_bundle_shadowed",
+            detail: "x".to_string(),
+        });
+        assert_eq!(own.code(), "own_bundle_shadowed");
     }
 
     fn make_raw(auth: &str, body: RawRequestBody) -> RawRouteSpec {

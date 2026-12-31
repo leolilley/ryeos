@@ -498,7 +498,12 @@ impl ParserBootstrap {
             .collect();
 
         Ok(Self {
-            directory: parser_kind.directory.clone(),
+            directory: kinds
+                .boot_directory("parser")
+                .ok_or_else(|| EngineError::SchemaLoaderError {
+                    reason: "parser kind schema not registered".into(),
+                })?
+                .to_owned(),
             extensions,
             signature,
         })

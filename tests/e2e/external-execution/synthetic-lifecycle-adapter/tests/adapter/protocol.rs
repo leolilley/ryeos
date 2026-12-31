@@ -322,7 +322,8 @@ fn live_bundle_engine(
     )
     .unwrap();
     let protocols =
-        ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged_roots, &trust).unwrap();
+        ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged_roots, &trust, &kinds)
+            .unwrap();
     let launch_preparers = ryeos_engine::launch_preparers::LaunchPreparerRegistry::from_runtimes(
         &runtimes,
         &handlers,
@@ -2031,6 +2032,7 @@ async fn try_execute_recorded_service(
             validate_only: false,
         },
         disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+        handler_dispatch_refs: Vec::new(),
         requested_call: None,
     };
     let verified = ryeos_executor::executor::resolve_and_verify(
@@ -2147,6 +2149,7 @@ fn dispatch_pinned_public_worker(
                     engine: request_engine,
                     plan_ctx,
                     disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+                    handler_dispatch_refs: Vec::new(),
                     requested_call: None,
                 };
                 let handler_context =
@@ -5079,6 +5082,7 @@ async fn run_production_tls_candidate(
             engine: state.engine.clone(),
             plan_ctx,
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+            handler_dispatch_refs: Vec::new(),
             requested_call: None,
         };
         let dispatch_state = state.clone();

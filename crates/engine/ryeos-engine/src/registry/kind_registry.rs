@@ -2617,6 +2617,18 @@ pub struct KindRegistry {
     schema_content_hashes: HashMap<String, String>,
     schema_evidence: HashMap<String, KindSchemaEvidence>,
     fingerprint: String,
+    /// Kinds a boot registry builder has walked through
+    /// [`Self::boot_directory`]. Clones share it, so the registry the engine
+    /// keeps carries what the builders claimed.
+    boot_claimed: std::sync::Arc<BootClaims>,
+}
+
+/// The kinds boot registry builders claimed, and whether the last builder has
+/// run. Until it is sealed the claims are incomplete and answer nothing.
+#[derive(Debug, Default)]
+struct BootClaims {
+    claimed: std::sync::Mutex<BTreeSet<String>>,
+    sealed: std::sync::atomic::AtomicBool,
 }
 
 impl KindRegistry {
@@ -2627,6 +2639,7 @@ impl KindRegistry {
             schema_content_hashes: HashMap::new(),
             schema_evidence: HashMap::new(),
             fingerprint: "empty".to_owned(),
+            boot_claimed: Default::default(),
         }
     }
 
@@ -2700,7 +2713,73 @@ impl KindRegistry {
             schema_content_hashes,
             schema_evidence,
             fingerprint,
+            boot_claimed: Default::default(),
         })
+    }
+
+    /// The directory under `.ryeos/` a node registry built once at boot walks
+    /// for `kind`, read from the kind's signed schema. Asking for it is the
+    /// builder's claim on the kind: a builder cannot walk the directory
+    /// without claiming the kind, so the claim and the walk cannot drift. The
+    /// kind registry itself reads the kinds directory before any schema
+    /// exists and is the one root that claims nothing. After the claims are
+    /// sealed a kind no builder claimed cannot be claimed (`None`).
+    pub fn boot_directory(&self, kind: &str) -> Option<&str> {
+        let schema = self.schemas.get(kind)?;
+        let mut claimed = self
+            .boot_claimed
+            .claimed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.boot_claims_sealed() && !claimed.contains(kind) {
+            return None;
+        }
+        claimed.insert(kind.to_owned());
+        Some(schema.directory.as_str())
+    }
+
+    /// Record that the last boot builder has run, so the claims are complete.
+    /// Clones share the seal.
+    pub fn seal_boot_claims(&self) {
+        self.boot_claimed
+            .sealed
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the claims are complete. A registry no node build has sealed
+    /// (a preflight, inspect or sign registry, a fresh one) answers no
+    /// question about which kinds a run resolves.
+    pub fn boot_claims_sealed(&self) -> bool {
+        self.boot_claimed
+            .sealed
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Whether items of `kind` are read by a run's own resolution and by
+    /// nothing the node builds at boot or runs inside its process: no boot
+    /// builder claimed the kind, and its signed execution contract does not
+    /// end in an in-process registry. False for an unknown kind and for a
+    /// registry whose claims are not sealed.
+    pub fn kind_is_run_resolved(&self, kind: &str) -> bool {
+        if !self.boot_claims_sealed() {
+            return false;
+        }
+        let Some(schema) = self.schemas.get(kind) else {
+            return false;
+        };
+        let claimed = self
+            .boot_claimed
+            .claimed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(kind);
+        let in_process = schema.execution().is_some_and(|execution| {
+            matches!(
+                execution.terminator.as_ref(),
+                Some(TerminatorDecl::InProcess { .. })
+            )
+        });
+        !claimed && !in_process
     }
 
     /// Get the full schema for a kind.
@@ -5455,6 +5534,66 @@ formats:
 
         assert_eq!(selected, ["daemon_operation"]);
         assert!(!registry.contains("service"));
+    }
+
+    /// A kind is run-resolved when no boot builder claimed it and its signed
+    /// execution contract does not end in the node's own process.
+    #[test]
+    fn a_kind_no_builder_claims_and_that_runs_outside_the_node_is_run_resolved() {
+        let tmp = tempdir();
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+        write_tool_schema(&tmp, &sk);
+        let in_process = "\
+location:
+  directory: daemon-operations
+execution:
+  terminator:
+    kind: in_process
+    registry: services
+formats:
+  - extensions: [\".yaml\"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: \"#\"
+";
+        sign_and_write_schema(&tmp, "daemon_operation", in_process, &sk);
+        let registry = KindRegistry::load_base(std::slice::from_ref(&tmp), &ts).unwrap();
+
+        // Until the last builder has run the claims answer nothing.
+        assert!(!registry.boot_claims_sealed());
+        assert!(!registry.kind_is_run_resolved("tool"));
+        registry.seal_boot_claims();
+        assert!(registry.boot_claims_sealed());
+
+        // Nothing builds `tool` at boot and it runs in a child process.
+        assert!(registry.kind_is_run_resolved("tool"));
+        // The signed terminator, not a name, keeps an in-process kind out.
+        assert!(!registry.kind_is_run_resolved("daemon_operation"));
+        // An unknown kind is not run-resolved.
+        assert!(!registry.kind_is_run_resolved("never_registered"));
+        assert_eq!(registry.boot_directory("never_registered"), None);
+    }
+
+    /// A boot builder walking a kind's directory claims it, the directory is
+    /// the schema's, and the claim is shared by clones.
+    #[test]
+    fn a_builder_walking_a_kind_directory_claims_the_kind_and_the_seal_closes_claiming() {
+        let tmp = tempdir();
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+        write_tool_schema(&tmp, &sk);
+        write_directive_schema(&tmp, &sk);
+        let registry = KindRegistry::load_base(std::slice::from_ref(&tmp), &ts).unwrap();
+        assert_eq!(registry.boot_directory("tool"), Some("tools"));
+        registry.seal_boot_claims();
+        let engine_copy = registry.clone();
+        assert!(!engine_copy.kind_is_run_resolved("tool"));
+        assert!(engine_copy.kind_is_run_resolved("directive"));
+        // Sealed: a kind nobody claimed cannot be claimed afterwards, and a
+        // claimed one is still walked.
+        assert_eq!(engine_copy.boot_directory("directive"), None);
+        assert_eq!(engine_copy.boot_directory("tool"), Some("tools"));
     }
 
     #[test]
