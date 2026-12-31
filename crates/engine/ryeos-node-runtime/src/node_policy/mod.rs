@@ -387,6 +387,15 @@ pub fn shipped_bundle_staging_record() -> Arc<dyn ErasedNodePolicy> {
     })
 }
 
+/// The shipped `own_bundles` policy record (4 GiB node-wide).
+#[cfg(any(test, feature = "test-support"))]
+pub fn shipped_own_bundles_record() -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::own_bundles::OwnBundlesPolicy {
+        schema: 1,
+        max_node_bytes: 4 * 1024 * 1024 * 1024,
+    })
+}
+
 /// The shipped `publication_lane` policy record. Test snapshots include it
 /// wherever a publication-lane bundle is staged or applied.
 #[cfg(any(test, feature = "test-support"))]
