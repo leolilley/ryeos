@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T14:59:51Z:793fc6ca5ed75082239381127d98dd2c70b9f2e354ed9623c5a1020a80e7a24d:ed25519.5VkD7xAIohJlHOY7bfdGbRfiHfAHURdWL+h2TkRR8NQjWq+RhTYar00UIVKLOCiW9uT1VkJmj+7kwbJNDlygDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T15:58:03Z:4ea2da1665c0ec127ca9ac533058cb31172e495bac1a011992e418bed1f0ef4f:ed25519.Ju7N4G7TaD3gNAddMnIkKxOk4Q8uq2UJhDntimFnL8QoGsRQ1PfPkXVfDM3Av9mziuEh+e9zjhsz+sVRzVCeBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -75,7 +75,7 @@ execution_protocol: "protocol:ryeos/core/opaque"
 effects: live
 config:
   command: /bin/sh
-  args: ['-c', 'i=0; while [ ! -f "$release" ] && [ \$i -lt 1500 ]; do sleep 0.2; i=\$((i+1)); done; echo run-narrowing-one']
+  args: ['-c', ': >"$gate/started"; i=0; while [ ! -f "$release" ] && [ \$i -lt 1500 ]; do sleep 0.2; i=\$((i+1)); done; echo run-narrowing-one']
 YAML
 for step in two three; do
     cat >"$project/.ryeos/tools/runstop/$step.yaml" <<YAML
@@ -360,6 +360,7 @@ fi
 # 4. next_step.
 note "b granted for 60 s: $(grant_direct b 60 | cut -c1-200)"
 granted_at=$SECONDS
+rm -f "$gate/started"
 run="$(launch next-step b "$work/project-b")"
 note "next_step launch: $run $(tail -c 200 "$work/next-step.err" | tr -d '\n')"
 if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$run"; then
@@ -397,6 +398,11 @@ if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$run"; then
         fi
     else
         fail_check "4. next_step: no run_stopped: $(chain "$run" | cut -c1-200 | tail -n 12 | tr '\n' '|')"
+        show "$run"
+        child="$(chain "$run" | awk '$2 == "child_thread_spawned"' | grep -o '"child_thread_id": "[^"]*"' | head -1 | cut -d'"' -f4)"
+        [[ -f "$gate/started" ]] && note "  step 1 saw the gate folder (started marker present)" || note "  step 1 never wrote the gate folder's started marker: the release is not visible to it"
+        note "  step 1 thread $child status $(status_of "$child"): $(as_key operator threads/get "$(json_of thread_id "$child")" | cut -c1-600)"
+        note "  node log on the run: $(grep -E "${run#T-}|${child#T-}|refus|denied|grant_expired|parked|resume" "$work/node.log" | cut -c1-300 | tail -n 25 | tr '\n' '|')"
         renew_b
     fi
 else
