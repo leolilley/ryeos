@@ -66,6 +66,19 @@ config: {command: /bin/true, args: [], timeout_secs: 1}
 config_schema: {type: object, properties: {}, additionalProperties: false}
 "#,
         )?;
+        // A directive a handler route's tool may ask the daemon to run.
+        let directive =
+            |body: &str| lillux::signature::sign_content(body, &key, "<!--", Some("-->"));
+        for name in ["check", "other"] {
+            let path = bundle.join(format!(".ryeos/directives/evaluator-fixture/{name}.md"));
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::write(
+                path,
+                directive(
+                    "---\ndescription: \"Fixture directive a handler tool may run.\"\nversion: \"1.0.0\"\nmodel:\n  tier: cheap\neffects: recorded\nlimits:\n  turns: 1\n  tokens: 64\n  spend_usd: \"0.01\"\ncontinuation: false\n---\n\nReply OK.\n",
+                ),
+            )?;
+        }
         // A second tool that also states the workspace access a bounded
         // thread's ceiling judges (`effects: live`, read-only workspace).
         write(

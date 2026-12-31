@@ -12726,6 +12726,9 @@ mod ceiling_preflight_tests;
 #[path = "dedicated_sessions/evaluator_contract_tests.rs"]
 mod evaluator_contract_tests;
 #[cfg(test)]
+#[path = "dedicated_sessions/handler_directive_owner_tests.rs"]
+mod handler_directive_owner_tests;
+#[cfg(test)]
 #[path = "dedicated_sessions/publication_target_tests.rs"]
 mod publication_target_tests;
 #[cfg(test)]
