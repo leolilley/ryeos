@@ -805,17 +805,17 @@ const STOP_SITES: &[(&str, &str, &str)] = &[
         "admission",
     ),
     (
-        "app:state_store/stop_facts.rs",
+        "app:state_store/stop_facts/requests.rs",
         "record_merged_stop_locked",
         "stop",
     ),
     (
-        "app:state_store/stop_facts.rs",
+        "app:state_store/stop_facts/requests.rs",
         "request_thread_stop_recorded",
         "stop",
     ),
     (
-        "app:state_store/stop_facts.rs",
+        "app:state_store/stop_facts/requests.rs",
         "stop_window_is_open",
         "admission",
     ),
