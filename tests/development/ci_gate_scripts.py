@@ -3177,6 +3177,12 @@ class NodeStartOverrides(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("NODE_START_DAEMON must be the absolute path", result.stderr)
 
+    def test_a_hosted_node_refuses_an_extra_env_that_sets_what_the_start_sets(self) -> None:
+        for name in ("PATH", "HOME", "RYEOS_APP_ROOT"):
+            result = self.run_start("hosted", NODE_START_EXTRA_ENV=f"{name}=/tmp/x")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(f"may not set {name}", result.stderr)
+
     def test_a_hosted_node_refuses_an_extra_env_that_is_not_one_name_value_pair(self) -> None:
         for pair in ("lower=x", "A=b c", "A=b;rm", "NOEQUALS", "A=1 B=2"):
             result = self.run_start("hosted", NODE_START_EXTRA_ENV=pair)
