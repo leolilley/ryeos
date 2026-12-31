@@ -8971,6 +8971,15 @@ impl StateDb {
         queries::get_thread(&self.projection, thread_id)
     }
 
+    /// The result-retaining copy-on-write threads that hold `snapshot_hash`
+    /// as their base or result, read from the projection only.
+    pub fn retained_snapshot_holders(
+        &self,
+        snapshot_hash: &str,
+    ) -> anyhow::Result<Vec<crate::retained_snapshot_holders::RetainedSnapshotHolder>> {
+        crate::retained_snapshot_holders::retained_snapshot_holders(&self.projection, snapshot_hash)
+    }
+
     pub fn latest_state_anchor_event(
         &self,
         thread_id: &str,
