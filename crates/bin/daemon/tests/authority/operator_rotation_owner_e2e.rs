@@ -9,14 +9,19 @@
 //! installed new key), and the node starts again. The new key K2 launches a
 //! thread T2. The tests prove, through the daemon, that:
 //!
-//! 1. K2 reads and lists T1 and T2: the node judges both threads' stored
-//!    owner to be K2's identity, and a thread's `requested_by` is the
-//!    fingerprint of the key that launched it;
-//! 2. a member of another principal reads neither as anything but a thread
-//!    that does not exist;
-//! 3. K1, retired by the rotation, is refused;
+//! 1. a thread's `requested_by` is the fingerprint of the key that launched
+//!    it;
+//! 2. K1, retired by the rotation, is refused as an unauthorized caller;
+//! 3. a member of another principal reads neither thread as anything but a
+//!    thread that does not exist;
 //! 4. in the node's registry both fingerprints resolve to one identity id,
-//!    which has the identity-id form and is not a fingerprint.
+//!    which has the identity-id form and is not a fingerprint;
+//! 5. with the node stopped again, the owner stored on T1 and on T2 is that
+//!    one identity id, read from the node's own store.
+//!
+//! The operator reads and lists every identity's threads, so K2's reads of
+//! T1 and T2 show the operator's reach, not who owns them: the stored owner
+//! is read from the store.
 //!
 //! The rotation is run in process because this harness holds no installed
 //! command binary beside the daemon.
@@ -243,15 +248,16 @@ async fn a_threads_owner_is_the_same_identity_before_and_after_the_operators_key
         "T2 names K2 as its requester: {second:#}"
     );
 
-    // The node judges both threads' stored owner to be K2's identity: the
-    // owner-scoped list returns both.
+    // The operator's reach, not an owner proof: the operator lists every
+    // identity's threads.
     let listed = listed_ids(&h, &k2).await;
     assert!(
         listed.contains(&t1) && listed.contains(&t2),
         "K2 lists both threads: {listed:?}"
     );
 
-    // A stranger reads neither, as it reads a thread that does not exist.
+    // The stranger's isolation: it reads neither, as it reads a thread that
+    // does not exist.
     let (absent_status, absent_body) = get_as(&h, &q, ABSENT_THREAD).await;
     for thread in [&t1, &t2] {
         let (status, body) = get_as(&h, &q, thread).await;
@@ -273,9 +279,10 @@ async fn a_threads_owner_is_the_same_identity_before_and_after_the_operators_key
 
     // The retired key is refused.
     let (status, body) = get_as(&h, &k1, &t1).await;
-    assert!(
-        status.is_client_error(),
-        "the retired key is refused: {status} {body:#}"
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("unauthorized")),
+        "the retired key is refused as unauthorized: {body:#}"
     );
 
     // In the registry both fingerprints are one identity, and it is an
@@ -294,5 +301,29 @@ async fn a_threads_owner_is_the_same_identity_before_and_after_the_operators_key
         !owner.to_string().starts_with("fp:"),
         "the owner is an identity id: {owner}"
     );
+
+    // The owner stored on each thread, read from the stopped node's store:
+    // the same identity id for both, equal to the registry's, and not a
+    // fingerprint.
     h.kill_daemon().await.expect("stop daemon");
+    let store = common::open_stopped_node_store(&h.state_path).expect("open the stopped store");
+    let stored_owner = |thread: &str| {
+        store
+            .thread_owner(thread, thread)
+            .expect("read the thread's owner")
+            .unwrap_or_else(|| panic!("{thread} stores no owner"))
+    };
+    let (first_owner, second_owner) = (stored_owner(&t1), stored_owner(&t2));
+    assert_eq!(
+        first_owner, second_owner,
+        "one stored owner on both threads"
+    );
+    assert_eq!(
+        first_owner, owner,
+        "the stored owner is the registry's identity"
+    );
+    assert!(
+        !first_owner.to_string().starts_with("fp:"),
+        "the stored owner is an identity id, not a fingerprint: {first_owner}"
+    );
 }
