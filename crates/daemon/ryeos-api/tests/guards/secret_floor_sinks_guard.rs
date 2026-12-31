@@ -111,6 +111,10 @@ const SERVES_NOTHING_THE_FLOOR_COULD_MATCH: &[(&str, &str)] = &[
         "auth verifier for an occurrence's guest: produces a principal, serves no record",
     ),
     (
+        "crates/daemon/ryeos-api/src/routes/response_modes/handler_dispatch.rs",
+        "checks a route's declared directive refs at compile; serves no record",
+    ),
+    (
         "crates/daemon/ryeos-ui/src/invokers/mod.rs",
         "declares the UI invoker modules; serves nothing",
     ),
