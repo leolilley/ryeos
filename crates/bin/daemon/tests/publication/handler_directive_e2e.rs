@@ -68,9 +68,11 @@ fn tool(name: &str) -> String {
          executor_id: \"@subprocess\"\n\
          execution_protocol: \"protocol:ryeos/core/tool_callback\"\n\
          description: \"asks the daemon to run a directive\"\n\
-         config:\n  command: {}\n  input_data: {}\n  timeout_secs: 60\n\
+         config:\n  command: /bin/sh\n  args: {}\n  input_data: {}\n  timeout_secs: 60\n\
          requires:\n  capabilities:\n    manifest:\n      runtime_authority: {{}}\n",
-        serde_json::to_string(PROBE_BINARY).unwrap(),
+        // A node runs a command only from the live project or the system
+        // runtime surface, so the shell starts the probe.
+        json!(["-c", "exec \"$1\"", "sh", PROBE_BINARY]),
         serde_json::to_string(&request.to_string()).unwrap(),
     )
 }
