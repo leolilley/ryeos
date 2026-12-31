@@ -63,6 +63,10 @@ on:
         description: Space-separated cargo packages built beside the node binaries, with the proof's own profile (for example ryeos-chat-stub); their binaries are in NODE_PROOF_BIN_DIR. Empty builds nothing extra
         type: string
         default: ""
+      ryeosd_extra_features:
+        description: Comma-separated ryeosd cargo features (for example crash-qualification-test-support) of a second daemon build, named ryeosd-extra beside the ordinary one and exported as NODE_PROOF_RYEOSD_EXTRA; the nodes still run the ordinary daemon. Empty builds nothing extra; refused with ci_run
+        type: string
+        default: ""
 
 # The inputs, read in one place: every step uses these.
 env:
@@ -77,6 +81,7 @@ env:
   NODE_PROOF_NODE_MEMORY_BYTES: ${{ inputs.node_memory_bytes }}
   NODE_PROOF_CONTROLLER_RESERVE_BYTES: ${{ inputs.controller_reserve_bytes }}
   NODE_PROOF_EXTRA_PACKAGES: ${{ inputs.extra_packages }}
+  NODE_PROOF_RYEOSD_EXTRA_FEATURES: ${{ inputs.ryeosd_extra_features }}
   NODE_PROOF_CI_RUN: ${{ inputs.ci_run }}
 
 permissions:
@@ -117,7 +122,12 @@ jobs:
             # build is refused and not quietly dropped.
             [[ -z "$NODE_PROOF_EXTRA_PACKAGES" ]] || { echo "::error::ci_run installs a finished build: extra_packages must be empty (ship them with the build's extra_bins)"; exit 1; }
             [[ "$NODE_PROOF_BUILD" == release ]] || { echo "::error::ci_run installs a release build: build must be release"; exit 1; }
+            [[ -z "$NODE_PROOF_RYEOSD_EXTRA_FEATURES" ]] || { echo "::error::ci_run installs a finished build: ryeosd_extra_features must be empty"; exit 1; }
           fi
+          [[ -z "$NODE_PROOF_RYEOSD_EXTRA_FEATURES" || "$NODE_PROOF_RYEOSD_EXTRA_FEATURES" =~ ^[a-z0-9][a-z0-9_-]*(,[a-z0-9][a-z0-9_-]*)*$ ]] || {
+            echo "::error::ryeosd_extra_features must be cargo feature names separated by commas, none starting with a dash"
+            exit 1
+          }
           [[ "$NODE_PROOF_HOST_CLASS" =~ ^[a-z0-9_]+$ ]] || { echo "::error::host_class must match ^[a-z0-9_]+$"; exit 1; }
           read -ra extra_pkgs <<<"$NODE_PROOF_EXTRA_PACKAGES"
           for pkg in "${extra_pkgs[@]}"; do
@@ -211,6 +221,25 @@ jobs:
             echo "NODE_PROOF_CI_COMMIT=$commit"
           } >> "$GITHUB_ENV"
           echo "- CI build: run \`$run_id\`, commit \`$commit\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the second, named daemon
+        # Optional, for a proof that needs a daemon compiled with features the
+        # distribution does not carry (a crash-qualification cut, say). Built
+        # before the ordinary daemon and copied to its own name, so the nodes
+        # still run the ordinary one and the proof reaches this one only through
+        # NODE_PROOF_RYEOSD_EXTRA. Nothing runs here when the input is empty.
+        if: ${{ env.NODE_PROOF_RYEOSD_EXTRA_FEATURES != '' && env.NODE_PROOF_CI_RUN == '' }}
+        run: |
+          case "$NODE_PROOF_BUILD" in
+            debug) profile_args=() ;;
+            release) profile_args=(--release) ;;
+            *) echo "::error::build must be debug or release"; exit 1 ;;
+          esac
+          cargo build --locked "${profile_args[@]}" --no-default-features -p ryeosd --bin ryeosd \
+            --features "model-provider-setup,scheduling,$NODE_PROOF_RYEOSD_EXTRA_FEATURES"
+          cp -p "$PWD/target/$NODE_PROOF_BUILD/ryeosd" "$PWD/target/$NODE_PROOF_BUILD/ryeosd-extra"
+          echo "NODE_PROOF_RYEOSD_EXTRA=$PWD/target/$NODE_PROOF_BUILD/ryeosd-extra" >> "$GITHUB_ENV"
+          echo "- Second daemon: \`ryeosd-extra\` with features \`$NODE_PROOF_RYEOSD_EXTRA_FEATURES\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build the standard distribution's binaries
         if: ${{ env.NODE_PROOF_CI_RUN == '' }}
@@ -315,6 +344,18 @@ jobs:
             } >> "$GITHUB_ENV"
             echo "$line"
           done
+
+      - name: Show that the nodes run the ordinary daemon and the second one differs
+        if: ${{ env.NODE_PROOF_RYEOSD_EXTRA_FEATURES != '' && env.NODE_PROOF_CI_RUN == '' }}
+        run: |
+          [[ -x "$NODE_PROOF_RYEOSD_EXTRA" ]] || { echo "::error::the second daemon is not built at $NODE_PROOF_RYEOSD_EXTRA"; exit 1; }
+          ordinary="$(sha256sum "$NODE_PROOF_RYEOSD_BIN" | cut -d' ' -f1)"
+          extra="$(sha256sum "$NODE_PROOF_RYEOSD_EXTRA" | cut -d' ' -f1)"
+          echo "nodes run:     $NODE_PROOF_RYEOSD_BIN  sha256 $ordinary"
+          echo "second daemon: $NODE_PROOF_RYEOSD_EXTRA  sha256 $extra"
+          [[ "$ordinary" != "$extra" ]] || { echo "::error::the nodes run the second daemon: the two binaries are the same"; exit 1; }
+          [[ "$NODE_PROOF_RYEOSD_BIN" != "$NODE_PROOF_RYEOSD_EXTRA" ]] || { echo "::error::the nodes' daemon path is the second daemon's"; exit 1; }
+          echo "- Nodes run \`$ordinary\`; second daemon \`$extra\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run the proof
         env:
