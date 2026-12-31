@@ -89,6 +89,8 @@ pub enum StopRequestOrigin {
     ParentEnd,
     /// The node revoked the grant the thread ran under.
     GrantRevoked,
+    /// The node stopped the run at once because its owner's grant narrowed.
+    GrantNarrowed,
     /// Another node decision: recovery, or a request whose owner went away.
     NodeAction,
 }
@@ -101,6 +103,7 @@ impl StopRequestOrigin {
             Self::Inherited => "inherited",
             Self::ParentEnd => "parent_end",
             Self::GrantRevoked => "grant_revoked",
+            Self::GrantNarrowed => "grant_narrowed",
             Self::NodeAction => "node_action",
         }
     }
@@ -114,6 +117,7 @@ impl StopRequestOrigin {
             | Self::Cascade
             | Self::Inherited
             | Self::GrantRevoked
+            | Self::GrantNarrowed
             | Self::NodeAction => StopOrigin::Explicit,
         }
     }
@@ -430,7 +434,6 @@ fn gather_unresolved_effects(g: &Inner, thread_id: &str) -> Result<Vec<NewEventR
     }
     Ok(facts)
 }
-
 
 mod requests;
 mod termination;

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-19T12:37:06Z:8b29d1e9cfb52b3f5b7122cf366515169b1ea64895054ac37cc0c72f5e66747b:ed25519.R3Wgt1TIthWbhrVo+jZVTrmN28diRzKENyWDbQ3up2zY50Y5fCXSPehfeEwlq3PDH9yr32KstKCi2aDQoEYJCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-31T23:32:03Z:ac369c7595648dd4223d925a2982b17faee2e7afcab18605e5f19c61d958e7e1:ed25519.0MlOc2/tcpz7h5d5oFwSmZA0rke+9hGMHSH8rZKnBUnqArgaJb2MdYKnGziCy7FpqJw3jR/sfVHdLN9zBh1IAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"

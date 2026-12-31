@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:02Z:84dd8eb506aedc3cb8fac00dfc2da77e57f1ef0f222600ab2acd461ef509160f:ed25519.b3BWBEmO/x5DdDrv/ax9mKC08836ZQYFE4ocCLLWp1I12244jPnSvvSqufa+Ur8MRQSUHJnacnHTtAOdiYG2DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-31T23:32:03Z:e2572d015005ce5395de5f0b6ded0fb1186929755947aad56b4a1e4c7ecf780c:ed25519.phRxRJLV+rLlv6lBh5CnWgYvDxpXnGsA5pYtxTIcV3NKnTxSyx8oYWgpMLem9P/kBT7xIRwW9mUMNvY1s8wMCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, commands, threads]

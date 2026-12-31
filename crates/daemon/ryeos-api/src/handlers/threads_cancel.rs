@@ -108,13 +108,16 @@ pub async fn handle(
     cancel_loaded_thread(req, thread, state, request).await
 }
 
-/// Cancel a thread on the node's own authority, with no ownership check: the
-/// caller is an operator action (a grant revocation) that has already decided
-/// the thread must stop. The stop is recorded as asked by the node. Everything
-/// else is `threads.cancel` exactly.
+/// Cancel a thread as the node's own act, with no ownership check: the
+/// caller is a node act (a grant revocation, a grant narrowing) that has
+/// already decided the thread must stop. The stop is recorded as the node's,
+/// with `origin` and a `reason` naming that act. Everything else is
+/// `threads.cancel` exactly.
 pub(crate) async fn cancel_as_node_action(
     thread_id: &str,
     state: Arc<AppState>,
+    origin: StopRequestOrigin,
+    reason: String,
 ) -> Result<Value, HandlerError> {
     let thread = state
         .state_store
@@ -123,9 +126,10 @@ pub(crate) async fn cancel_as_node_action(
         .ok_or(HandlerError::NotFound)?;
     let request = StopRequest::new(
         StopIntent::Cancel,
-        StopRequestOrigin::GrantRevoked,
+        origin,
         StopRequester::Node(state.identity.principal_id()),
-    );
+    )
+    .with_reason(Some(reason));
     cancel_loaded_thread(
         Request {
             thread_id: thread_id.to_owned(),
@@ -153,7 +157,18 @@ pub struct AtOnceReport {
 pub async fn stop_runs_at_once(state: Arc<AppState>) -> Result<AtOnceReport> {
     let mut report = AtOnceReport::default();
     for stopped in ryeos_app::run_stop::runs_to_stop_at_once(&state)? {
-        match cancel_as_node_action(&stopped.thread_id, Arc::clone(&state)).await {
+        let reason = format!(
+            "the owner's grant narrowed ({}); follows run_stopped at chain sequence {}",
+            stopped.refused_code, stopped.stopped_event_chain_seq
+        );
+        match cancel_as_node_action(
+            &stopped.thread_id,
+            Arc::clone(&state),
+            StopRequestOrigin::GrantNarrowed,
+            reason,
+        )
+        .await
+        {
             Ok(_) => report.cancelled.push(stopped.thread_id),
             Err(error) => report
                 .failed
