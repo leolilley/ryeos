@@ -51,6 +51,13 @@ fn route(name: &str) -> String {
     )
 }
 
+/// The occurrence a route's tool asks for, as the daemon's lowercase digest
+/// form.
+fn operation_id(name: &str) -> String {
+    let digit = if name == "first" { '1' } else { '2' };
+    std::iter::repeat_n(digit, 64).collect()
+}
+
 /// The route's fixed tool: it asks for one detached run of the declared
 /// directive and prints what the daemon answered.
 fn tool(name: &str) -> String {
@@ -59,7 +66,7 @@ fn tool(name: &str) -> String {
         "params": {
             "item_id": DIRECTIVE,
             "thread": "detached",
-            "operation_id": format!("a27-{name}"),
+            "operation_id": operation_id(name),
             "params": {},
         },
     });
