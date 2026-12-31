@@ -11,6 +11,7 @@
 #     ./scripts/gate.sh --refresh-bundles --no-tests
 #     ./scripts/gate.sh --refresh-bundles --crash-qualification-only
 #     ./scripts/gate.sh --refresh-bundles --skip-crash-qualification
+#     ./scripts/gate.sh --list-crash-binaries   # print the test binaries the crash phases run, one a line
 #     ./scripts/gate.sh --bundle-set core --refresh-bundles
 #
 # CI-only split of the gate into one build and many shards (see
@@ -59,6 +60,31 @@ gate_info() {
 gate_fail() {
     if [[ "$gate_tty" == 1 ]]; then ryeos_term_fail "$*"; else printf 'gate: %s\n' "$*" >&2; fi
 }
+
+# The crash-qualification phases and the test binaries each one runs. The table
+# sits above the custody scan so `--list-crash-binaries` can print it without
+# any work: the CI e2e shard planner asks for it to learn which binaries the
+# crash chain runs, instead of parsing this file.
+crash_phases="directive compaction handoff schedule-deploy reset-scheduler child-lineage pending-removal supervision"
+crash_phase_test() {
+    case "$1" in
+        directive) echo directive_crash_recovery_e2e ;;
+        compaction) echo directive_compaction_crash_e2e ;;
+        handoff) echo handoff_crash_recovery_e2e ;;
+        schedule-deploy) echo project_schedule_deploy_e2e ;;
+        reset-scheduler) echo execution_history_reset_scheduler_e2e ;;
+        child-lineage) echo child_lineage_crash_e2e detached_birth_refusal_e2e ;;
+        pending-removal) echo pending_removal_crash_e2e ;;
+        supervision) echo supervision ;;
+        *) return 1 ;;
+    esac
+}
+if [[ "${1:-}" == "--list-crash-binaries" && $# -eq 1 ]]; then
+    for phase in $crash_phases; do
+        crash_phase_test "$phase"
+    done | tr ' ' '\n'
+    exit 0
+fi
 
 # The custody token ban is a text scan: it runs before any build, whatever
 # the options, so a banned token fails fast.
@@ -356,23 +382,9 @@ gate_unpack_extras() {
 # One serial crash-qualification phase. Each phase is one or more test binaries
 # run on one test thread; in the archive modes each runs in its own job.
 crash_features="scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support"
-crash_phase_test() {
-    case "$1" in
-        directive) echo directive_crash_recovery_e2e ;;
-        compaction) echo directive_compaction_crash_e2e ;;
-        handoff) echo handoff_crash_recovery_e2e ;;
-        schedule-deploy) echo project_schedule_deploy_e2e ;;
-        reset-scheduler) echo execution_history_reset_scheduler_e2e ;;
-        child-lineage) echo child_lineage_crash_e2e detached_birth_refusal_e2e ;;
-        pending-removal) echo pending_removal_crash_e2e ;;
-        supervision) echo supervision ;;
-        *) return 1 ;;
-    esac
-}
-
 if [[ -n "$crash_archive" ]]; then
     crash_tests=()
-    for phase in directive compaction handoff schedule-deploy reset-scheduler child-lineage pending-removal supervision; do
+    for phase in $crash_phases; do
         for crash_binary in $(crash_phase_test "$phase"); do
             crash_tests+=(--test "$crash_binary")
         done
