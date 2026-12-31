@@ -1155,6 +1155,14 @@ pub(crate) fn map_project_source_error(
         project_source::ProjectSourceError::OwnBundles { code, detail } => {
             DispatchError::OwnBundles { code, detail }
         }
+        error @ project_source::ProjectSourceError::PinnedSnapshotNotReachable => {
+            DispatchError::LaunchPolicyForbidden {
+                code: ryeos_executor::execution::snapshot_reach::PINNED_SNAPSHOT_NOT_REACHABLE
+                    .to_owned(),
+                message: error.to_string(),
+                binding: None,
+            }
+        }
         error @ (project_source::ProjectSourceError::AiOnlyBaseNotMutable { .. }
         | project_source::ProjectSourceError::SnapshotNotCurrentHead { .. }) => {
             DispatchError::ProjectSource(error.to_string())

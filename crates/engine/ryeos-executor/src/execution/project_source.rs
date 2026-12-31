@@ -54,6 +54,12 @@ pub enum ProjectSourceError {
         snapshot_hash: String,
         head: String,
     },
+    /// The caller cannot reach the pinned snapshot, or it does not exist. One
+    /// answer for both, with no hash in the text, so it is no existence oracle.
+    #[error(
+        "pinned_snapshot_not_reachable: the pinned snapshot is not reachable from the caller's own authority"
+    )]
+    PinnedSnapshotNotReachable,
     /// Anything else that goes wrong while resolving the project
     /// source — internal state-store errors, manifest parsing failures,
     /// etc. Mapped to HTTP 500 by the API layer.
