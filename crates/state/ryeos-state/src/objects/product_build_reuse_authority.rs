@@ -1,0 +1,137 @@
+//! The project authority as a product-build reuse digest reads it: what the
+//! project contains, not which generation of it the launch was given.
+//!
+//! A pinned execution is given a fresh snapshot generation on every launch, and
+//! a generation's own hash covers its creation time and parents. Hashing the
+//! generation would make an unchanged project a new subject each launch, so a
+//! recorded build would never be found again. Each generation hash is replaced
+//! by the content the generation stands for. Everything else the authority
+//! says (project identity, signer project, environment, caps, realization
+//! mode) stays exactly as admitted.
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+
+use super::ExecutionProjectAuthority;
+
+/// The content a project snapshot generation stands for.
+pub fn snapshot_content_identity(project_tree_hash: &str, effective_policy_hash: &str) -> Value {
+    json!({
+        "project_tree_hash": project_tree_hash,
+        "effective_policy_hash": effective_policy_hash,
+    })
+}
+
+/// The authority with each snapshot generation hash replaced by its content.
+/// `content` reads one generation's content; when it cannot, this fails and
+/// nothing else is hashed in its place.
+pub fn reuse_project_authority(
+    authority: &ExecutionProjectAuthority,
+    content: &dyn Fn(&str) -> Result<Value>,
+) -> Result<Value> {
+    let mut value = serde_json::to_value(authority)?;
+    let ExecutionProjectAuthority::PinnedGeneration { .. } = authority else {
+        return Ok(value);
+    };
+    let object = value
+        .as_object_mut()
+        .context("a pinned project authority is an object")?;
+    for (generation, projected) in [
+        ("base_snapshot_hash", "base_snapshot_content"),
+        ("snapshot_hash", "snapshot_content"),
+    ] {
+        let hash = match object.remove(generation) {
+            Some(Value::String(hash)) => hash,
+            _ => bail!("a pinned project authority names no `{generation}`"),
+        };
+        object.insert(projected.to_string(), content(&hash)?);
+    }
+    // A head the terminal publication expects is a generation as well.
+    if let Some(publication) = object
+        .get_mut("realization")
+        .and_then(|realization| realization.get_mut("terminal_publication"))
+        .and_then(Value::as_object_mut)
+        && let Some(Value::String(expected)) = publication.remove("expected_hash")
+    {
+        publication.insert("expected_content".to_string(), content(&expected)?);
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::objects::{
+        EnvironmentAuthority, PinnedProjectRealization, PinnedTerminalPublication,
+    };
+
+    fn pinned(
+        project: &str,
+        generation: &str,
+        expected: Option<&str>,
+    ) -> ExecutionProjectAuthority {
+        let terminal_publication = match expected {
+            Some(head) => PinnedTerminalPublication::AdvanceHead {
+                head_ref: "head:main".into(),
+                expected_hash: head.repeat(64),
+            },
+            None => PinnedTerminalPublication::Discard,
+        };
+        ExecutionProjectAuthority::pinned(
+            project.to_string(),
+            None,
+            generation.repeat(64),
+            PinnedProjectRealization::Cow {
+                terminal_publication,
+            },
+            EnvironmentAuthority::None,
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    /// Generation `a` and `b` hold one tree, `c` another.
+    fn content(hash: &str) -> Result<Value> {
+        let tree = if hash.starts_with('c') { "2" } else { "1" };
+        Ok(snapshot_content_identity(&tree.repeat(64), &"9".repeat(64)))
+    }
+
+    #[test]
+    fn two_generations_of_one_project_with_equal_content_read_the_same() {
+        let first = reuse_project_authority(&pinned("project-one", "a", None), &content).unwrap();
+        let second = reuse_project_authority(&pinned("project-one", "b", None), &content).unwrap();
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn a_changed_tree_reads_differently() {
+        let before = reuse_project_authority(&pinned("project-one", "a", None), &content).unwrap();
+        let after = reuse_project_authority(&pinned("project-one", "c", None), &content).unwrap();
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn two_projects_with_equal_content_never_read_the_same() {
+        let one = reuse_project_authority(&pinned("project-one", "a", None), &content).unwrap();
+        let two = reuse_project_authority(&pinned("project-two", "a", None), &content).unwrap();
+        assert_ne!(one, two);
+    }
+
+    #[test]
+    fn an_expected_head_is_read_as_content_too() {
+        let one =
+            reuse_project_authority(&pinned("project-one", "a", Some("a")), &content).unwrap();
+        let two =
+            reuse_project_authority(&pinned("project-one", "b", Some("b")), &content).unwrap();
+        assert_eq!(one, two);
+        let moved =
+            reuse_project_authority(&pinned("project-one", "a", Some("c")), &content).unwrap();
+        assert_ne!(one, moved);
+    }
+
+    #[test]
+    fn an_unreadable_generation_fails_and_nothing_takes_its_place() {
+        let unreadable = |_: &str| -> Result<Value> { bail!("unreadable") };
+        assert!(reuse_project_authority(&pinned("project-one", "a", None), &unreadable).is_err());
+    }
+}
