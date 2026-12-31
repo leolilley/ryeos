@@ -294,7 +294,7 @@ fn the_child_of_a_declared_directive_is_admitted_with_the_installers_key() {
             .validate(&params.thread_auth_token, &params.thread_id)
             .unwrap();
         assert_eq!(thread_auth.acting_principal, HANDLER_PRINCIPAL);
-        let (thread_auth, caps) =
+        let (thread_auth, caps, owner) =
             ryeos_executor::execution::runtime_dispatch::own_declared_directive_run(
                 state,
                 &params.action.item_id,
@@ -305,6 +305,11 @@ fn the_child_of_a_declared_directive_is_admitted_with_the_installers_key() {
             .unwrap();
         assert_eq!(thread_auth.acting_principal, format!("fp:{key}"));
         assert_eq!(caps, vec![execute.to_owned()]);
+        // The run is its own root, owned by the identity that installed the
+        // bundle (the one the granted key acts for), not by the handler's
+        // chain.
+        let installer = state.engine.trust_store.owner_for(&key).unwrap().principal;
+        assert_eq!(owner, Some(installer));
 
         // The child's exact preflight, and the launch judgement it would face
         // as a child of the handler's thread.

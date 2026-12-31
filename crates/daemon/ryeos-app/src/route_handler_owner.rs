@@ -35,6 +35,8 @@ impl std::error::Error for HandlerDirectiveRefusal {}
 pub struct OwnedDirectiveRun {
     pub acting_key: String,
     pub capabilities: Vec<String>,
+    /// The installer: the identity the run's own root is stamped with.
+    pub owner: PrincipalId,
 }
 
 /// The identity that installed `bundle`, from the node-signed admission
@@ -89,6 +91,7 @@ pub fn own_declared_directive(
     Ok(OwnedDirectiveRun {
         acting_key: format!("fp:{key}"),
         capabilities,
+        owner: installer,
     })
 }
 

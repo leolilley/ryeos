@@ -701,7 +701,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         cap.effective_caps.clone()
     };
 
-    let (thread_auth, dispatch_caps) = own_declared_directive_run(
+    let (thread_auth, dispatch_caps, directive_owner) = own_declared_directive_run(
         state,
         &params.action.item_id,
         cap.item_ref.as_deref(),
@@ -931,6 +931,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         workload_workspace_access,
         lifecycle_authority,
         detached_admission,
+        directive_owner,
     )
     .await;
     drop(caller_thread);
@@ -1611,15 +1612,23 @@ fn validate_hook_identity_authority(
 /// A handler route's tool names a directive its signed route declared: the run
 /// belongs to the identity that installed the route's bundle, judged by that
 /// identity's live grant, and is admitted as one of that identity's keys with
-/// exactly the capability to run the directive. Any other callback is
-/// returned as it came.
+/// exactly the capability to run the directive. The third value is that
+/// identity, which owns the run's own root; any other callback is returned as
+/// it came, with no owner.
 pub fn own_declared_directive_run(
     state: &AppState,
     item_id: &str,
     root_item_ref: Option<&str>,
     thread_auth: ThreadAuthState,
     dispatch_caps: Vec<String>,
-) -> std::result::Result<(ThreadAuthState, Vec<String>), crate::dispatch_error::DispatchError> {
+) -> std::result::Result<
+    (
+        ThreadAuthState,
+        Vec<String>,
+        Option<ryeos_state::principal_id::PrincipalId>,
+    ),
+    crate::dispatch_error::DispatchError,
+> {
     let owned = ryeos_app::route_handler_owner::admit_declared_directive(
         state,
         item_id,
@@ -1633,11 +1642,11 @@ pub fn own_declared_directive_run(
         },
     )?;
     let Some(owned) = owned else {
-        return Ok((thread_auth, dispatch_caps));
+        return Ok((thread_auth, dispatch_caps, None));
     };
     let mut thread_auth = thread_auth;
     thread_auth.acting_principal = owned.acting_key;
-    Ok((thread_auth, owned.capabilities))
+    Ok((thread_auth, owned.capabilities, Some(owned.owner)))
 }
 
 /// V5.5 P2: enforce the callback's composed `effective_caps` against
@@ -1752,6 +1761,7 @@ async fn handle_execute(
     workload_workspace_access: Option<ryeos_engine::kind_registry::WorkspaceAccess>,
     lifecycle_authority: ryeos_state::objects::ExecutionLifecycleAuthority,
     detached_admission: Option<DetachedGrantAdmission>,
+    directive_owner: Option<ryeos_state::principal_id::PrincipalId>,
 ) -> Result<Value> {
     let action_digest = ryeos_runtime::callback::dispatch_action_digest(&params.action)?;
     let prepared_workspace_operation = workload_workspace_access
@@ -1832,6 +1842,7 @@ async fn handle_execute(
                 anyhow::anyhow!("detached callback action has no reserved request authority")
             })?,
             detached_workload.as_ref(),
+            directive_owner,
         )
         .await
         .map_err(|error| classify_detached_runtime_action_error(state, operation_id, error))?;
