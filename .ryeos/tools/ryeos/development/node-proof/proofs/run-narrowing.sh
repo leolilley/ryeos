@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T13:24:26Z:f52404ad0afc68100e50c564709490cd27594eff4c0a7a24a8d1f61f0dd1f602:ed25519.VfUI2XAq7lwyYI+BMlNd/FC7xudUe56BGXpGTitfVE0RoZ//xo3IXlRg3+I+SOj+TtcWiNqFDMRSlYEGUyt9Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T14:13:35Z:1cc23b90b4363c301c6f67ed5c209134c927875950fac3dae5dc4395b49f6467:ed25519.cJKwvK+zMEKmx2Qw3WfFNRlmhawMLkgfSGc27d9BMrD4gny5HJ4g7dDsbpgOXuROFLUd0xw3u1Voa8GYn5V4Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -8,10 +8,13 @@
 # setting of `authority_change.run_on_grant_narrowing`. `owner` holds a
 # three-step graph's launch capabilities through role `member`; step 1 is a
 # tool that waits for a release file, so the grant can be narrowed while step
-# 1 runs. The operator narrows it the way a running node allows: an
-# `identity/end-grant` act ends the grant now (role `member` names no leaver
-# role, so it then holds nothing), and withdrawing the end (`none`) restores
-# it.
+# 1 runs. A running node narrows a grant by an act, and the proof uses two:
+# under at_once the operator's `identity/end-grant` ends `owner`'s grant now
+# (role `member` names no leaver role, so it then holds nothing; an ended
+# grant is never changed again); under next_step key `b` holds the same
+# capabilities directly in a grant that expires a minute after it is made,
+# and the operator's `identity/renew-key` act restores it. Key `c`, with an
+# unchanging grant, runs the at_once cancel.
 #   1. at_once (the shipped setting): the run stops now, step 1 still
 #      unreleased, and is cancelled; its chain records `run_stopped` with
 #      reason owner_grant_narrowed and when now; step 2 never starts.
@@ -21,7 +24,7 @@
 #   4. next_step: narrowed while step 1 runs, step 1 finishes and the run
 #      stops before step 2 (`run_stopped` when before_step, naming step 2's
 #      tool); its segment settles continued, not failed; step 2 does not start
-#      while the grant is ended. Once the end is withdrawn the run resumes
+#      while b's grant has expired. Once it is renewed the run resumes
 #      at step 2 (`run_resumed` once) and completes, each step run once.
 #   5. under next_step, the same cancel answers as in 2.
 #
@@ -142,6 +145,8 @@ launches="ryeos.execute.graph.runstop_flow,$step_one,$step_two,$step_three,ryeos
 # proof narrows.
 make_key owner
 make_key stranger
+make_key b
+make_key c
 MEMBER_ROLE_NO_HOST_LIMITS=1 member_role "$launches,$services"
 # A role a token is minted for must be in the node's authority log.
 stopped true || { note "FAIL logging role member"; exit 1; }
@@ -151,29 +156,55 @@ op authorize-client --custody file --public-key "$(public_key_b64 stranger)" \
     --scopes "ryeos.execute.service.threads/list" --label run-narrowing-stranger \
     >"$work/stranger.grant.json" 2>"$work/stranger.grant.err" \
     || { note "FAIL grant for stranger: $(tail -c 400 "$work/stranger.grant.err")"; exit 1; }
-owner_pid="$(python3 -I - "$owner_fp" <<'PY'
+fp_of_key() { openssl pkey -in "$work/$1.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | sha256sum | cut -c1-64; }
+pid_of() {
+    python3 -I - "$1" <<'PY'
 import hashlib, json, sys
 fp = sys.argv[1].removeprefix("fp:")
 solo = json.dumps({"key_fingerprint": fp, "kind": "key", "schema": "ryeos/principal-inception/v1"}, separators=(",", ":"))
 print("pid:v1:" + hashlib.sha256(solo.encode()).hexdigest())
 PY
-)"
+}
+b_fp="$(fp_of_key b)"
+c_fp="$(fp_of_key c)"
+# Each key runs its own registered copy of the project.
+cp -a "$project" "$work/project-b"
+cp -a "$project" "$work/project-c"
 register_project() {
-    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" project register "$project" --owner "$owner_pid" \
-        --app-root "$app_root" --json >"$work/register.out" 2>"$work/register.err" </dev/null
+    local who dir
+    for who in owner b c; do
+        case "$who" in
+            owner) dir="$project" fp="$owner_fp" ;;
+            *) dir="$work/project-$who" fp="$(fp_of_key "$who")" ;;
+        esac
+        RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" project register "$dir" --name "run-narrowing-$who" \
+            --owner "$(pid_of "$fp")" --app-root "$app_root" --json \
+            >>"$work/register.out" 2>>"$work/register.err" </dev/null || return 1
+    done
+}
+# grant_direct NAME LIFETIME_SECS: the operator grants NAME the launch
+# capabilities and services directly, for LIFETIME_SECS.
+grant_direct() {
+    as_key operator identity/authorize-key "$(python3 -I -c '
+import json, sys
+print(json.dumps({"public_key": "ed25519:" + sys.argv[1], "label": "run-narrowing-" + sys.argv[2],
+                  "scopes": sys.argv[3].split(","), "custody": "file", "lifetime_secs": int(sys.argv[4])}))
+' "$(public_key_b64 "$1")" "$1" "$launches,$services" "$2")"
 }
 if stopped register_project; then
-    note "project registered to owner's identity $owner_pid"
+    note "projects registered to owner, b and c"
 else
     note "FAIL registering the project: $(tail -c 400 "$work/register.err")"
     exit 1
 fi
 
-end_grant() { # ENDS_AT: the operator's end-grant act on owner's grant
-    as_key operator identity/end-grant "$(json_of fingerprint "${owner_fp#fp:}" ends_at "$1")"
+note "c granted: $(grant_direct c 3600 | cut -c1-200)"
+end_owner_grant() {
+    note "owner's grant ended now: $(as_key operator identity/end-grant "$(json_of fingerprint "${owner_fp#fp:}" ends_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" | cut -c1-300)"
 }
-narrow() { note "owner's grant ended now: $(end_grant "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | cut -c1-300)"; }
-restore() { note "owner's grant end withdrawn: $(end_grant none | cut -c1-300)"; }
+renew_b() {
+    note "b's grant renewed: $(as_key operator identity/renew-key "$(python3 -I -c 'import json,sys; print(json.dumps({"fingerprint": sys.argv[1], "lifetime_secs": 3600}))' "$b_fp")" | cut -c1-300)"
+}
 
 thread_id_in() { # FILE: the first thread_id in a JSON answer
     python3 -I - "$1" <<'PY'
@@ -241,19 +272,19 @@ holding() { [[ "$(spawned "$1" hold)" -ge 1 ]]; }
 status_is() { [[ "$(status_of "$1")" == "$2" ]]; }
 chain_has() { chain "$1" | grep -q " $2 "; }
 
-launch() { # OUT: launch the graph as owner, in the background; prints its thread id
+launch() { # OUT KEY PROJECT: launch the graph as KEY, in the background; prints its thread id
     rm -f "$release"
-    RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/owner.pem" timeout 300 "$ryeos" \
-        execute graph:runstop_flow --project "$project" --async --no-stream \
+    RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/$2.pem" timeout 300 "$ryeos" \
+        execute graph:runstop_flow --project "$3" --async --no-stream \
         >"$work/$1.out" 2>"$work/$1.err" </dev/null || true
     thread_id_in "$work/$1.out"
 }
 
-# cancel_at_once LABEL: a held run, a stranger's refused cancel, the
+# cancel_at_once LABEL KEY PROJECT: KEY's held run, a stranger's refused cancel, the
 # operator's cancel stopping it at once.
-cancel_at_once() {
+cancel_at_once() { # LABEL KEY PROJECT
     local label="$1" run answer
-    run="$(launch "cancel-$label")"
+    run="$(launch "cancel-$label" "$2" "$3")"
     [[ -n "$run" ]] || { fail_check "$label: the launch gave no thread id: $(tail -c 300 "$work/cancel-$label.err")"; return; }
     wait_for 90 "$label: step 1 held" holding "$run" || { fail_check "$label: step 1 never started"; show "$run"; return; }
     answer="$(as_key stranger threads/cancel "$(json_of thread_id "$run")")"
@@ -276,10 +307,10 @@ policy="$app_root/.ryeos/node/policies/authority_change.yaml"
 setting="$(grep -v '^# ryeos:signed:' "$policy" | python3 -I -c 'import sys, yaml; print(yaml.safe_load(sys.stdin).get("run_on_grant_narrowing"))')"
 note "shipped run_on_grant_narrowing: $setting"
 [[ "$setting" == at_once ]] || fail_check "the shipped setting is $setting, not at_once"
-run="$(launch at-once)"
+run="$(launch at-once owner "$project")"
 note "at_once launch: $run $(tail -c 200 "$work/at-once.err" | tr -d '\n')"
 if [[ -n "$run" ]] && wait_for 90 "at_once: step 1 held" holding "$run"; then
-    narrow
+    end_owner_grant
     # The end-grant act wakes a recovery pass, which judges every running run.
     if wait_for 200 "at_once: cancelled" status_is "$run" cancelled && [[ ! -f "$release" ]]; then
         stop="$(chain "$run" | awk '$2 == "run_stopped"' | head -1)"
@@ -294,14 +325,13 @@ if [[ -n "$run" ]] && wait_for 90 "at_once: step 1 held" holding "$run"; then
     fi
     [[ "$(spawned "$run" two)" == 0 ]] && pass "1. at_once: step 2 never started" \
         || fail_check "1. at_once: step 2 started"
-    restore
 else
     fail_check "1. at_once: the run never held at step 1: $(tail -c 300 "$work/at-once.err")"
     [[ -z "$run" ]] || show "$run"
 fi
 
 # 2. cancel under at_once.
-cancel_at_once "2. at_once cancel"
+cancel_at_once "2. at_once cancel" c "$work/project-c"
 
 # 3. next_step, applied the way an operator applies a policy section.
 grep -v '^# ryeos:signed:' "$policy" | python3 -I -c '
@@ -322,10 +352,14 @@ else
 fi
 
 # 4. next_step.
-run="$(launch next-step)"
+note "b granted for 60 s: $(grant_direct b 60 | cut -c1-200)"
+granted_at=$SECONDS
+run="$(launch next-step b "$work/project-b")"
 note "next_step launch: $run $(tail -c 200 "$work/next-step.err" | tr -d '\n')"
 if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$run"; then
-    narrow
+    # b's grant expires while step 1 runs; then step 1 is released.
+    while ((SECONDS < granted_at + 65)); do sleep 1; done
+    note "b's grant has expired"
     : >"$release"
     if wait_for 90 "next_step: run_stopped" chain_has "$run" run_stopped; then
         stop="$(chain "$run" | awk '$2 == "run_stopped"' | head -1)"
@@ -338,10 +372,10 @@ if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$run"; then
         segment="$(status_of "$run")"
         [[ "$segment" == continued ]] && pass "4. next_step: the stopped segment settled continued" \
             || fail_check "4. next_step: the stopped segment is $segment, not continued"
-        [[ "$(spawned "$run" two)" == 0 ]] && pass "4. next_step: step 2 does not start while the grant is ended" \
-            || fail_check "4. next_step: step 2 started while the grant was ended"
-        restore
-        # Withdrawing the end wakes a recovery pass, whose resume sweep resumes it.
+        [[ "$(spawned "$run" two)" == 0 ]] && pass "4. next_step: step 2 does not start while b's grant has expired" \
+            || fail_check "4. next_step: step 2 started while b's grant had expired"
+        renew_b
+        # The renewal wakes a recovery pass, whose resume sweep resumes it.
         if wait_for 300 "next_step: completed" chain_has "$run" graph_completed; then
             events="$(chain "$run")"
             resumed="$(printf '%s\n' "$events" | awk '$2 == "run_resumed"' | wc -l)"
@@ -353,11 +387,11 @@ if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$run"; then
                 fail_check "4. next_step: resume or step counts are wrong"
             fi
         else
-            fail_check "4. next_step: the run did not complete after the end was withdrawn: $(chain "$run" | cut -c1-200 | tail -n 12 | tr '\n' '|')"
+            fail_check "4. next_step: the run did not complete after b's grant was renewed: $(chain "$run" | cut -c1-200 | tail -n 12 | tr '\n' '|')"
         fi
     else
         fail_check "4. next_step: no run_stopped: $(chain "$run" | cut -c1-200 | tail -n 12 | tr '\n' '|')"
-        restore
+        renew_b
     fi
 else
     fail_check "4. next_step: the run never held at step 1: $(tail -c 300 "$work/next-step.err")"
@@ -365,7 +399,7 @@ else
 fi
 
 # 5. cancel under next_step.
-cancel_at_once "5. next_step cancel"
+cancel_at_once "5. next_step cancel" b "$work/project-b"
 
 if ((failed)); then
     note "run narrowing proof FAILED"
