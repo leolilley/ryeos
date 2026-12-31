@@ -117,7 +117,7 @@ fn grant(state: &ryeos_app::state::AppState, signer: &Ed25519SigningKey, scope: 
         identity,
         label: "own-bundles-test".to_owned(),
         roles: vec![ROLE.to_owned()],
-        capabilities: vec![capability("bundle/install"), capability("bundle/remove")],
+        capabilities: vec![capability(INSTALL), capability(REMOVE)],
         conditions: Vec::new(),
     };
     write_grant(state, signer, &content, UNTIL);
@@ -157,7 +157,7 @@ fn plant() -> Own {
     state.engine = std::sync::Arc::new(engine);
     let (a, b, any) = (key(0xf1), key(0xf2), key(0xf3));
     ryeos_api::test_support::start_authority_log(&state);
-    let body = "capabilities:\n  - name: ryeos.execute.service.bundle/install\n    scope: own\n    pass_on: false\nlimits:\n  own_bundles_max_count: 4\n  own_bundles_max_bytes: 1048576\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
+    let body = "capabilities:\n  - name: ryeos.execute.service.bundle/install-own\n    scope: own\n    pass_on: false\nlimits:\n  own_bundles_max_count: 4\n  own_bundles_max_bytes: 1048576\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
     ryeos_api::test_support::plant_node_role(
         &state,
         ROLE,

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-31T06:41:08Z:f036d2da3c4748414b9ed50fe58687f9a877fda6d555b48bc923fa17572e6e1a:ed25519.c4l3D0u8VBM+77N1xwgiqHmUsdujKt+n/HQfJZn0l6ZiUd6STCcb6ZwDjnkdjw2HoiqtTKcyF2T08M9u1n5uAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T11:16:03Z:b797e271655dbff2bbd88bc601831040d77bd2ce746ac2c91ecf5124f7084f06:ed25519.aDw7DvhqVMlNIkj6gm+GyuvpdLgEsj173VlzK/YJJLxoEu4VmMm1cq0d+Llc0ZpzzWMfMfW33Bpyh76b5NvsAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.install-own
 owner:
@@ -7,7 +7,7 @@ owner:
 non_owner_refusal: not_found
 issues_authority: false
 requires_fresh_act: true
-required_caps: ["ryeos.execute.service.bundle/install"]
+required_caps: ["ryeos.execute.service.bundle/install-own"]
 schema:
   name: string
   staged_digest: string

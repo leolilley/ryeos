@@ -30,7 +30,7 @@ use crate::owner_filter::OwnerFilter;
 use crate::registry::ServiceDescriptor;
 
 /// The capability the removal is judged by.
-pub const OWN_BUNDLE_REMOVE_CAPABILITY: &str = "ryeos.execute.service.bundle/remove";
+pub const OWN_BUNDLE_REMOVE_CAPABILITY: &str = "ryeos.execute.service.bundle/remove-own";
 
 /// The kind of the log entry an own removal writes.
 pub const OWN_BUNDLE_REMOVE_KIND: &str = "own_bundle_remove";

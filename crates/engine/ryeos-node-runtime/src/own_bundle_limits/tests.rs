@@ -1,6 +1,6 @@
 use super::*;
 
-const INSTALL: &str = "ryeos.execute.service.bundle/install";
+const INSTALL: &str = "ryeos.execute.service.bundle/install-own";
 
 fn role(name: &str, capability: &str, scope: &str, limits: &[(&str, u64)]) -> Role {
     let limits = if limits.is_empty() {

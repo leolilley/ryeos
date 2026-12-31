@@ -25,7 +25,7 @@ use crate::state::AppState;
 
 /// What the own-space install is judged on: the capability of the install
 /// service, at the scope the person's grant holds it.
-pub const OWN_SPACE_INSTALL_CAPABILITY: &str = "ryeos.execute.service.bundle/install";
+pub const OWN_SPACE_INSTALL_CAPABILITY: &str = "ryeos.execute.service.bundle/install-own";
 
 /// The typed code for an item that only a lapsed own bundle supplied.
 pub const OWN_BUNDLE_ADMISSION_LAPSED: &str = "own_bundle_admission_lapsed";
