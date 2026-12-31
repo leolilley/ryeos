@@ -111,20 +111,16 @@ params = json.loads(raw) if raw.strip() else {{}}
     Ok(())
 }
 
-/// Step 1 waits for `release` (bounded), so the test narrows the grant while
-/// it runs; steps 2 and 3 answer at once.
-fn plant_three_step_graph(
-    project_dir: &Path,
-    signer: &Ed25519SigningKey,
-    release: &Path,
-) -> anyhow::Result<()> {
+/// Step 1 waits (bounded) for `release-step-one` in the project root, so the
+/// test narrows the grant while it runs; steps 2 and 3 answer at once. The
+/// file is found through the project path the tool is given, since a step's
+/// parameters may not name a path inside the project.
+fn plant_three_step_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     plant_tool(
         project_dir,
         signer,
         "hold",
-        r#"release = params.get("release") or os.path.join(
-    sys.argv[sys.argv.index("--project-path") + 1], "release-step-one"
-)
+        r#"release = os.path.join(sys.argv[sys.argv.index("--project-path") + 1], "release-step-one")
 deadline = time.time() + 90
 while not os.path.exists(release) and time.time() < deadline:
     time.sleep(0.1)
@@ -160,8 +156,7 @@ config:
       action:
         item_id: "tool:runstop/hold"
         ref_bindings: {{}}
-        params:
-          release: {release:?}
+        params: {{}}
       next:
         type: unconditional
         to: two
@@ -183,8 +178,7 @@ config:
         to: done
     done:
       node_type: return
-"#,
-        release = release.to_str().unwrap()
+"#
     );
     let signed = lillux::signature::sign_content(&body, signer, "#", None);
     std::fs::write(graphs_dir.join("runstop_flow.yaml"), signed)?;
@@ -363,8 +357,7 @@ async fn run_narrowing_a_three_step_run_stops_before_step_two_and_resumes_there(
 
     let project = tempfile::tempdir().expect("project tempdir");
     let release = project.path().join("release-step-one");
-    plant_three_step_graph(project.path(), &fixture.publisher, &release)
-        .expect("plant the three-step graph");
+    plant_three_step_graph(project.path(), &fixture.publisher).expect("plant the three-step graph");
 
     let owner = Owner {
         key: Ed25519SigningKey::from_seed(&[0x3b; 32]),
