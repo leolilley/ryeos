@@ -81,7 +81,17 @@ pub async fn park_for_gc<P: SessionParker>(
     wait_millis: u64,
     attempts: u32,
 ) -> Result<ParkedForGc<P>> {
-    let cancel = ParkCancel::new();
+    park_for_gc_until(parker, wait_millis, attempts, ParkCancel::new()).await
+}
+
+/// [`park_for_gc`] that also stops when `cancel` is raised, for a caller whose
+/// request has its own flag.
+pub async fn park_for_gc_until<P: SessionParker>(
+    parker: Arc<P>,
+    wait_millis: u64,
+    attempts: u32,
+    cancel: ParkCancel,
+) -> Result<ParkedForGc<P>> {
     let outcome = {
         let _stop_on_drop = CancelOnDrop(cancel.clone());
         let blocking_cancel = cancel.clone();
@@ -143,10 +153,11 @@ pub async fn park_live_sessions(
     let policy = state
         .node_policy
         .require::<ryeos_scheduler_contract::NodeMaintenancePolicy>()?;
-    park_for_gc(
+    park_for_gc_until(
         Arc::new((*state.persistent_sessions).clone()),
         policy.gc_park_wait_millis,
         policy.gc_park_retries,
+        crate::client_gone::current().unwrap_or_default(),
     )
     .await
 }
