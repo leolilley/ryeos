@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-30T23:30:19Z:bf6a2e55508887d9b3158354877d088151bd9afceea8ef9c4ae81bac57134fdb:ed25519.QUi0NF6tTuImzN3v0gnJj6m4puzB4wqJTQYOEbiLGanHGjvhWjO1Jj74Yi/XnnXMIv/u06U0pen2b9pM/ksEBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T00:11:59Z:7154065c41fb11ace4bba005ff70a667b20869f0566421f64dbc799623cff8d4:ed25519.4R2nXg9TnLlDXVLNWJJtEVM2pnyiHsvwt8S5vueZHLWCIvERiWAfj6VSDtcx0GhZkEMmjGlnP6LwaWEodkXDDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -532,7 +532,26 @@ note "login session thread: $login_chain"
 thread_state() { # THREAD: the thread's detail as the node reports it
     note "thread $1 as the node reports it:"
     on execute service:threads/get --no-project --no-stream --input "{\"thread_id\":\"$1\",\"include\":[\"inspect\"],\"event_limit\":40}"
-    head -c 6000 "$work/out" | tee -a "$transcript"
+    # The result and error come first: the thread's long event list follows
+    # and must not cut them off.
+    python3 -I - "$work/out" <<'PY' | head -c 6000 | tee -a "$transcript"
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1]))
+except Exception as error:
+    print("unreadable:", error)
+    sys.exit(0)
+thread = doc.get("thread", doc) if isinstance(doc, dict) else {}
+for key in ("status", "result", "error", "error_message", "failure", "outcome"):
+    if isinstance(thread, dict) and key in thread:
+        print(key, "=", json.dumps(thread[key])[:1500])
+for key, value in (doc.items() if isinstance(doc, dict) else []):
+    if key != "thread" and key != "events":
+        print(key, "=", json.dumps(value)[:1500])
+events = (thread.get("events") if isinstance(thread, dict) else None) or doc.get("events") or []
+for event in events[-12:]:
+    print("event", event.get("event_id"), event.get("event_type"), json.dumps(event.get("payload"))[:600])
+PY
     tail -c 800 "$work/err" | tee -a "$transcript"
     # The worker's own error is in the thread's final text above; a worker that
     # never started leaves its reason as a warning in the node's own log.
