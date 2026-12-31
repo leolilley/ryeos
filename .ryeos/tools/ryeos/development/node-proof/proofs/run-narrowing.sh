@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T15:58:03Z:4ea2da1665c0ec127ca9ac533058cb31172e495bac1a011992e418bed1f0ef4f:ed25519.Ju7N4G7TaD3gNAddMnIkKxOk4Q8uq2UJhDntimFnL8QoGsRQ1PfPkXVfDM3Av9mziuEh+e9zjhsz+sVRzVCeBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T16:56:26Z:a11b45c1b047152d6f215a3a75596c91ff69a248b9732f70120330bf21497106:ed25519.mmuGpKL/x+FhogOO6Qu15byXsVujEiuOMiYf1VE/UlloyIFFTeuJZHv8/8Jf3JefqUNefqXCkVNrtKtNr9r3DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -7,16 +7,16 @@
 # A run whose owner's grant narrows while it runs, on a real node, under each
 # setting of `authority_change.run_on_grant_narrowing`. `owner` holds a
 # three-step graph's launch capabilities through role `member`; step 1 is a
-# tool that waits for a release file, so the grant can be narrowed while step
-# 1 runs. A running node narrows a grant by an act, and the proof uses two:
+# tool that sleeps for four minutes, so the grant can be narrowed while step
+# 1 runs (a tool runs sandboxed and sees no file the proof could write). A running node narrows a grant by an act, and the proof uses two:
 # under at_once the operator's `identity/end-grant` ends `owner`'s grant now
 # (role `member` names no leaver role, so it then holds nothing; an ended
 # grant is never changed again); under next_step key `b` holds the same
 # capabilities directly in a grant that expires a minute after it is made,
 # and the operator's `identity/renew-key` act restores it. Key `c`, with an
 # unchanging grant, runs the at_once cancel.
-#   1. at_once (the shipped setting): the run stops now, step 1 still
-#      unreleased, and is cancelled; its chain records `run_stopped` with
+#   1. at_once (the shipped setting): the run stops now, before step 1
+#      finishes, and is cancelled; its chain records `run_stopped` with
 #      reason owner_grant_narrowed and when now; step 2 never starts.
 #   2. under at_once, a key without the cancel capability is refused naming
 #      it, and the operator's cancel stops a held run at once.
@@ -60,11 +60,6 @@ note "run narrowing: a run whose owner's grant narrows, under at_once and next_s
 note "commit: $(git -C "$repo" rev-parse HEAD); run: ${GITHUB_RUN_ID:-local}/${GITHUB_RUN_ATTEMPT:-1}"
 note "node: $app_root"
 
-# The release file lies outside the project: step 1 runs on the project, and
-# a launch's parameters may not name a path inside it.
-gate="$work/gate"
-release="$gate/release"
-install -d "$gate"
 
 project="$work/project"
 install -d "$project/.ryeos/tools/runstop" "$project/.ryeos/graphs"
@@ -75,7 +70,7 @@ execution_protocol: "protocol:ryeos/core/opaque"
 effects: live
 config:
   command: /bin/sh
-  args: ['-c', ': >"$gate/started"; i=0; while [ ! -f "$release" ] && [ \$i -lt 1500 ]; do sleep 0.2; i=\$((i+1)); done; echo run-narrowing-one']
+  args: ['-c', 'sleep 240; echo run-narrowing-one']
 YAML
 for step in two three; do
     cat >"$project/.ryeos/tools/runstop/$step.yaml" <<YAML
@@ -279,7 +274,6 @@ status_is() { [[ "$(status_of "$1")" == "$2" ]]; }
 chain_has() { chain "$1" | grep -q " $2 "; }
 
 launch() { # OUT KEY PROJECT: launch the graph as KEY, in the background; prints its thread id
-    rm -f "$release"
     RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/$2.pem" timeout 300 "$ryeos" \
         execute graph:runstop_flow --project "$3" --async --no-stream \
         >"$work/$1.out" 2>"$work/$1.err" </dev/null || true
@@ -301,8 +295,8 @@ cancel_at_once() { # LABEL KEY PROJECT
     fi
     answer="$(as_key operator threads/cancel "$(json_of thread_id "$run")")"
     note "$label: operator cancel: ${answer:0:240}"
-    if wait_for 60 "$label: cancelled" status_is "$run" cancelled && [[ ! -f "$release" ]]; then
-        pass "$label: the operator's cancel stopped run $run at once, step 1 still unreleased"
+    if wait_for 60 "$label: cancelled" status_is "$run" cancelled; then
+        pass "$label: the operator's cancel stopped run $run at once, before step 1 finished"
     else
         fail_check "$label: run $run status $(status_of "$run") after the operator's cancel"
     fi
@@ -318,10 +312,10 @@ note "at_once launch: $run $(tail -c 200 "$work/at-once.err" | tr -d '\n')"
 if [[ -n "$run" ]] && wait_for 90 "at_once: step 1 held" holding "$run"; then
     end_owner_grant
     # The end-grant act wakes a recovery pass, which judges every running run.
-    if wait_for 200 "at_once: cancelled" status_is "$run" cancelled && [[ ! -f "$release" ]]; then
+    if wait_for 200 "at_once: cancelled" status_is "$run" cancelled; then
         stop="$(chain "$run" | awk '$2 == "run_stopped"' | head -1)"
         if [[ "$stop" == *'"reason": "owner_grant_narrowed"'* && "$stop" == *'"when": "now"'* ]]; then
-            pass "1. at_once: run $run stopped now and was cancelled, step 1 unreleased: ${stop:0:300}"
+            pass "1. at_once: run $run stopped now and was cancelled, before step 1 finished: ${stop:0:300}"
         else
             fail_check "1. at_once: run $run cancelled but its run_stopped is: ${stop:-none}"
         fi
@@ -360,15 +354,13 @@ fi
 # 4. next_step.
 note "b granted for 60 s: $(grant_direct b 60 | cut -c1-200)"
 granted_at=$SECONDS
-rm -f "$gate/started"
 run="$(launch next-step b "$work/project-b")"
 note "next_step launch: $run $(tail -c 200 "$work/next-step.err" | tr -d '\n')"
 if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$run"; then
-    # b's grant expires while step 1 runs; then step 1 is released.
+    # b's grant expires while step 1 runs; then step 1 finishes.
     while ((SECONDS < granted_at + 65)); do sleep 1; done
     note "b's grant has expired"
-    : >"$release"
-    if wait_for 90 "next_step: run_stopped" chain_has "$run" run_stopped; then
+    if wait_for 260 "next_step: run_stopped" chain_has "$run" run_stopped; then
         stop="$(chain "$run" | awk '$2 == "run_stopped"' | head -1)"
         if [[ "$stop" == *'"reason": "owner_grant_narrowed"'* && "$stop" == *'"when": "before_step"'* && "$stop" == *"$step_two"* ]]; then
             pass "4. next_step: step 1 finished and the run stopped before step 2: ${stop:0:300}"
@@ -400,7 +392,6 @@ if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$run"; then
         fail_check "4. next_step: no run_stopped: $(chain "$run" | cut -c1-200 | tail -n 12 | tr '\n' '|')"
         show "$run"
         child="$(chain "$run" | awk '$2 == "child_thread_spawned"' | grep -o '"child_thread_id": "[^"]*"' | head -1 | cut -d'"' -f4)"
-        [[ -f "$gate/started" ]] && note "  step 1 saw the gate folder (started marker present)" || note "  step 1 never wrote the gate folder's started marker: the release is not visible to it"
         note "  step 1 thread $child status $(status_of "$child"): $(as_key operator threads/get "$(json_of thread_id "$child")" | cut -c1-600)"
         note "  node log on the run: $(grep -E "${run#T-}|${child#T-}|refus|denied|grant_expired|parked|resume" "$work/node.log" | cut -c1-300 | tail -n 25 | tr '\n' '|')"
         renew_b
