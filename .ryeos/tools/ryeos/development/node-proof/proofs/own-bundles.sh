@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T21:41:52Z:e14ec1cf6db04cc48ccdeb76ee36831aa5b240bff2049281cd7a69b59f61e72a:ed25519.HrVITxbdyqqvVWF/sCKQYx/XYPptpjxChpMpHgljMq6byqePrYAza4QAoGoh1JmF9RcThx2Mc8evVEgYP9HCBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T22:16:11Z:03457836d0042cfce73f7b7489a4c6c75ccaa33cc9209de64abbc03fd4686cf0:ed25519.REK5zyq1cYLE00GtIg6msjsR382IwgBJLGhq93hby5QbZ0CfLdI1kWrHg2/7rPGJdBziQEw5x3Q6teVhDyceBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -161,7 +161,7 @@ version=1.0.0
 registry=np-own-registry
 bdir="$work/bundles/$bundle"
 mkdir -p "$bdir/.ryeos/tools/np"
-printf 'name: %s\nversion: %s\nprovides_kinds: []\nrequires_kinds: []\n' "$bundle" "$version" >"$bdir/.ryeos/manifest.yaml"
+printf 'name: %s\nversion: %s\nprovides_kinds: []\nrequires_kinds:\n- tool\nuses_kinds: []\n' "$bundle" "$version" >"$bdir/.ryeos/manifest.yaml"
 cat >"$bdir/.ryeos/tools/np/own-tool.yaml" <<'YAML'
 category: np
 executor_id: "@subprocess"
