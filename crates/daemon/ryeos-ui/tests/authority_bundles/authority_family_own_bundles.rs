@@ -127,9 +127,27 @@ fn plant() -> Own {
     let Planted {
         _tmp,
         _owner,
-        state,
+        mut state,
         ..
     } = planted_node();
+    // The node's own space is the engine's node-config root, and the engine
+    // trusts the roles the node signs there.
+    let mut engine = (*state.engine)
+        .clone()
+        .with_node_config_root(state.config.app_root.clone());
+    engine.trust_store = engine
+        .trust_store
+        .with_added_signer(
+            state.identity.verifying_key(),
+            "test-support: node",
+            ryeos_engine::trust::SignerScope {
+                spaces: vec![ryeos_engine::trust::SignerSpace::Node],
+                kinds: vec!["*".to_string()],
+                projects: Vec::new(),
+            },
+        )
+        .unwrap();
+    state.engine = std::sync::Arc::new(engine);
     let (a, b, any) = (key(0xf1), key(0xf2), key(0xf3));
     ryeos_api::test_support::start_authority_log(&state);
     let body = "capabilities:\n  - name: ryeos.execute.service.bundle/install\n    scope: own\n    pass_on: false\nlimits:\n  own_bundles_max_count: 4\n  own_bundles_max_bytes: 1048576\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
