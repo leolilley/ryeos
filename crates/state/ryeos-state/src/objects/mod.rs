@@ -51,6 +51,7 @@ pub mod persistent_session_capsule;
 pub mod placement_runtime_seed;
 pub mod placement_transfer_manifest;
 pub mod portable_state_tree;
+pub mod product_build_reuse_authority;
 pub mod project_file;
 pub mod project_snapshot;
 pub mod project_snapshot_policy;

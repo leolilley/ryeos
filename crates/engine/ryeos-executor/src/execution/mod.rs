@@ -39,6 +39,7 @@ pub mod persistent_session;
 pub(crate) mod prepared_content_identity;
 pub(crate) mod prepared_launch_cache;
 pub(crate) mod process_attachment;
+pub(crate) mod product_build_subject;
 pub mod project_source;
 pub mod runner;
 pub mod runtime_dispatch;
