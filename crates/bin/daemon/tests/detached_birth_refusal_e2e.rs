@@ -394,14 +394,24 @@ async fn service_as(
     )
 }
 
-/// The ids of the threads `key` lists.
-async fn thread_ids_of(harness: &DaemonHarness, key: &Ed25519SigningKey) -> Vec<String> {
+/// The rows of the threads `key` lists.
+async fn thread_rows_of(
+    harness: &DaemonHarness,
+    key: &Ed25519SigningKey,
+) -> Vec<serde_json::Value> {
     let (status, body) =
         service_as(harness, key, "service:threads/list", json!({"limit": 200})).await;
     assert!(status.is_success(), "threads/list: {status} {body:#}");
     body.pointer("/result/rows")
         .and_then(serde_json::Value::as_array)
         .unwrap_or_else(|| panic!("threads/list answered no rows: {body:#}"))
+        .clone()
+}
+
+/// The ids of the threads `key` lists.
+async fn thread_ids_of(harness: &DaemonHarness, key: &Ed25519SigningKey) -> Vec<String> {
+    thread_rows_of(harness, key)
+        .await
         .iter()
         .map(|row| row["thread_id"].as_str().expect("row thread_id").to_owned())
         .collect()
@@ -432,8 +442,11 @@ async fn everything_read_by(harness: &DaemonHarness, key: &Ed25519SigningKey) ->
 async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identitys_child_is_born() {
     let mock = MockProvider::start(Vec::new()).await;
     let url = mock.base_url.clone();
+    // Both identities are members, so neither reads the other's threads the
+    // way the node operator would.
+    let key_a = Ed25519SigningKey::from_seed(&[0x64_u8; 32]);
     let key_b = Ed25519SigningKey::from_seed(&[0x63_u8; 32]);
-    let key_b_plant = key_b.clone();
+    let member_keys = [key_a.clone(), key_b.clone()];
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
             register_workflow_bundles(state_path, fixture)?;
@@ -444,19 +457,21 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
                 |root| plant_mock_provider(root, &url, &fixture.publisher),
             )?;
             plant_vault_with_zen_key(state_path)?;
-            // B reaches only what it owns; the capability its graph declares
-            // is held at scope any, because a launch lends only those.
-            common::fast_fixture::write_member_key(
-                state_path,
-                &key_b_plant,
-                &fixture.node,
-                &[
-                    "ryeos.execute.*",
-                    "ryeos.read.project.live",
-                    "ryeos.write.project.live",
-                ],
-                &["ryeos.execute.directive.refused"],
-            )?;
+            // A member reaches only what it owns; the capability its graph
+            // declares is held at scope any, because a launch lends only those.
+            for member in &member_keys {
+                common::fast_fixture::write_member_key(
+                    state_path,
+                    member,
+                    &fixture.node,
+                    &[
+                        "ryeos.execute.*",
+                        "ryeos.read.project.live",
+                        "ryeos.write.project.live",
+                    ],
+                    &["ryeos.execute.directive.refused"],
+                )?;
+            }
             Ok(())
         };
     let (mut harness, fixture) = DaemonHarness::start_fast_with(plant, |command| {
@@ -464,7 +479,6 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
     })
     .await
     .expect("start daemon");
-    let key_a = harness.user_key.clone().expect("operator key");
 
     let mut projects = Vec::new();
     for (key, name) in [(&key_a, PROJECT_A), (&key_b, PROJECT_B)] {
@@ -495,6 +509,13 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
     wait_for_cuts(&harness, 2, &[("A", &request_a), ("B", &request_b)]).await;
     let parent_a = thread_ids_of(&harness, &key_a).await;
     let parent_b = thread_ids_of(&harness, &key_b).await;
+    if (parent_a.len(), parent_b.len()) != (1, 1) {
+        eprintln!(
+            "A lists: {:#?}\nB lists: {:#?}",
+            thread_rows_of(&harness, &key_a).await,
+            thread_rows_of(&harness, &key_b).await
+        );
+    }
     assert_eq!(
         (parent_a.len(), parent_b.len()),
         (1, 1),
