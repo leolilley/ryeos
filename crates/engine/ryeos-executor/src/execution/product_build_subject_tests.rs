@@ -35,6 +35,14 @@ fn product_build_key_commits_source_content_parameters_and_partition() {
         original,
         digest(&producer, &content("2"), &partition, &replay).unwrap()
     );
+    // The same tree under another effective policy is a different subject: a
+    // key that left the policy out would hand back an answer built under the
+    // old one.
+    let other_policy = snapshot_content_identity(&"1".repeat(64), &"8".repeat(64));
+    assert_ne!(
+        original,
+        digest(&producer, &other_policy, &partition, &replay).unwrap()
+    );
     // The producer's own generation hash is not in the subject: only what it
     // stands for is.
     let mut regenerated = producer.clone();

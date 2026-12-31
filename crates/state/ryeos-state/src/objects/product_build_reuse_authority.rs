@@ -98,10 +98,15 @@ mod tests {
         .unwrap()
     }
 
-    /// Generation `a` and `b` hold one tree, `c` another.
+    /// Generation `a` and `b` hold one tree and policy, `c` another tree, and
+    /// `d` the first tree under another policy.
     fn content(hash: &str) -> Result<Value> {
         let tree = if hash.starts_with('c') { "2" } else { "1" };
-        Ok(snapshot_content_identity(&tree.repeat(64), &"9".repeat(64)))
+        let policy = if hash.starts_with('d') { "8" } else { "9" };
+        Ok(snapshot_content_identity(
+            &tree.repeat(64),
+            &policy.repeat(64),
+        ))
     }
 
     #[test]
@@ -115,6 +120,13 @@ mod tests {
     fn a_changed_tree_reads_differently() {
         let before = reuse_project_authority(&pinned("project-one", "a", None), &content).unwrap();
         let after = reuse_project_authority(&pinned("project-one", "c", None), &content).unwrap();
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn a_changed_policy_reads_differently() {
+        let before = reuse_project_authority(&pinned("project-one", "a", None), &content).unwrap();
+        let after = reuse_project_authority(&pinned("project-one", "d", None), &content).unwrap();
         assert_ne!(before, after);
     }
 

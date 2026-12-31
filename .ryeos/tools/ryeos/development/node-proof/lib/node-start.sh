@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:19Z:a2aaea1287bec5bc99b7be407dc4e8196b0cda1dc65b482c7edaf03b3389c695:ed25519.yajC4hYDb30PVNePe5l9AajZ5PXBljJK+m4xE4fTR9BoMqUmPYxqLQnCdgmZhi0d/CkuMIR10lp0/oNQ6l98Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T18:14:09Z:1e4b5a8c011f3ba5770b94e5a1b37769817070d12949b1dba45a6a54903da12e:ed25519.YhUjNtj2hZbC7jmaGFMv8fVr9F/ixns06tKA4rDf5dEFz56QFcXfVGb/8SfameX7GWE4LjLeQYcmvcnyeVgpBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -11,6 +11,16 @@
 # user, pid, mount and cgroup namespace with an identity map, inside the node's
 # own cgroup) with a cleared environment and records the wrapper's pid in the
 # state file. node-up.sh calls it with --no-wait for the first start.
+#
+# Two inputs, both environment variables, both empty by default, both for a
+# hosted node only (a local node is started by its host service, whose launch
+# no caller shapes) and both refused on a local one:
+#   NODE_START_DAEMON     absolute path of the daemon binary the enclosure
+#                         launches in place of the installed ryeosd (a proof of
+#                         a case a differently built daemon exposes);
+#   NODE_START_EXTRA_ENV  one NAME=VALUE pair added to the enclosure's cleared
+#                         environment for this one start.
+# Every other start is the installed daemon with the cleared environment.
 #
 # Usage: node-start.sh --work DIR [--no-wait]
 
@@ -36,6 +46,28 @@ source "$work/node-up.state"
 NODE_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 node_home="$work/home"
 
+daemon_override="${NODE_START_DAEMON:-}"
+extra_env="${NODE_START_EXTRA_ENV:-}"
+if [[ -n "$daemon_override" || -n "$extra_env" ]]; then
+    [[ "$mode" == hosted ]] || {
+        printf 'node-start: refused: NODE_START_DAEMON and NODE_START_EXTRA_ENV are for a hosted node; %s is %s\n' "$name" "$mode" >&2
+        exit 2
+    }
+fi
+if [[ -n "$daemon_override" ]]; then
+    [[ "$daemon_override" == /* && -f "$daemon_override" && -x "$daemon_override" ]] || {
+        printf 'node-start: refused: NODE_START_DAEMON must be the absolute path of an executable file\n' >&2
+        exit 2
+    }
+    ryeosd_bin="$daemon_override"
+fi
+if [[ -n "$extra_env" ]]; then
+    [[ "$extra_env" =~ ^[A-Z][A-Z0-9_]*=[A-Za-z0-9_.:/-]*$ ]] || {
+        printf 'node-start: refused: NODE_START_EXTRA_ENV must be one NAME=VALUE pair (upper-case name, value of letters, digits and _ . : / -)\n' >&2
+        exit 2
+    }
+fi
+
 if [[ "$mode" == hosted ]]; then
     [[ -z "$wrapper_pid" ]] || ! sudo -n kill -0 "$wrapper_pid" 2>/dev/null || {
         printf 'node-start: refused: the enclosure of %s is still running (pid %s)\n' "$name" "$wrapper_pid" >&2
@@ -57,7 +89,7 @@ if [[ "$mode" == hosted ]]; then
     # mount is read-only, as a container's is: a limit the node could write is
     # no limit (its floor refuses one), and a hosted node configures no
     # per-execution scopes.
-    sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=$app_root" sh -c '
+    sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=$app_root" ${extra_env:+"$extra_env"} sh -c '
         umask 022
         echo $$ > "$1/cgroup.procs"
         echo $$ > "$2"
