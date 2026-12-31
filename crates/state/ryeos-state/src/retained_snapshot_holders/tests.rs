@@ -23,7 +23,17 @@ fn project(
     authority: ExecutionProjectAuthority,
     owner: Option<&str>,
 ) {
-    let snapshot = ThreadSnapshotBuilder::new(
+    project_with_result(db, thread_id, authority, owner, true);
+}
+
+fn project_with_result(
+    db: &crate::test_support::TestProjection,
+    thread_id: &str,
+    authority: ExecutionProjectAuthority,
+    owner: Option<&str>,
+    has_result: bool,
+) {
+    let builder = ThreadSnapshotBuilder::new(
         thread_id,
         "T-root",
         "directive",
@@ -32,9 +42,12 @@ fn project(
     )
     .project_authority(authority)
     .project_root(Some(std::path::PathBuf::from("/work/project")))
-    .base_project_snapshot_hash("a".repeat(64))
-    .result_project_snapshot_hash("b".repeat(64))
-    .build();
+    .base_project_snapshot_hash("a".repeat(64));
+    let snapshot = if has_result {
+        builder.result_project_snapshot_hash("b".repeat(64)).build()
+    } else {
+        builder.build()
+    };
     project_thread_snapshot(db, &snapshot, "T-root").unwrap();
     db.with_sql(|connection| {
         connection.execute(
@@ -109,4 +122,24 @@ fn a_thread_owned_by_no_identity_has_no_owner() {
     let holders = retained_snapshot_holders(&db, &"a".repeat(64)).unwrap();
     assert_eq!(holders.len(), 1);
     assert_eq!(holders[0].owner, None);
+}
+
+#[test]
+fn a_running_run_holds_its_base_before_it_has_a_result() {
+    let db = crate::test_support::TestProjection::open();
+    project_with_result(
+        &db,
+        "T-running",
+        pinned(retain()),
+        Some("pid:v1:owner"),
+        false,
+    );
+    let base = retained_snapshot_holders(&db, &"a".repeat(64)).unwrap();
+    assert_eq!(base.len(), 1);
+    assert_eq!(base[0].thread_id, "T-running");
+    assert!(
+        retained_snapshot_holders(&db, &"b".repeat(64))
+            .unwrap()
+            .is_empty()
+    );
 }

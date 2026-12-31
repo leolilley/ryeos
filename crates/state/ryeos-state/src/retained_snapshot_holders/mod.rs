@@ -23,9 +23,11 @@ pub struct RetainedSnapshotHolder {
 }
 
 /// The copy-on-write, result-retaining threads whose base or result snapshot
-/// is `snapshot_hash`. A thread that discards its result, a read-only one and
-/// a live one never appear. The answer is read from the projection alone and
-/// never from the content store, so a hash no row names is "held by no one".
+/// is `snapshot_hash`. A thread that discards its result and a read-only one
+/// never appear. A running thread does, from the moment its base is set, so
+/// its base is reachable before it has a result. The answer is read from the
+/// projection alone and never from the content store, so a hash no row names
+/// is "held by no one".
 pub fn retained_snapshot_holders(
     db: &ProjectionDb,
     snapshot_hash: &str,
