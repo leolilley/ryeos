@@ -46,14 +46,22 @@ pub fn reuse_project_authority(
         };
         object.insert(projected.to_string(), content(&hash)?);
     }
-    // A head the terminal publication expects is a generation as well.
+    // A publication that advances a head writes beyond the build's result and
+    // has no reusable identity: the callers refuse it before they get here, and
+    // this refuses it too, so an expected head that no capsule edge keeps is
+    // never read. A retained head's expected head is the admitted base
+    // generation (its validation requires that), which the capsule keeps.
     if let Some(publication) = object
         .get_mut("realization")
         .and_then(|realization| realization.get_mut("terminal_publication"))
         .and_then(Value::as_object_mut)
-        && let Some(Value::String(expected)) = publication.remove("expected_hash")
     {
-        publication.insert("expected_content".to_string(), content(&expected)?);
+        if publication.get("kind").and_then(Value::as_str) == Some("advance_head") {
+            bail!("a build that advances a head has no reusable identity");
+        }
+        if let Some(Value::String(expected)) = publication.remove("expected_hash") {
+            publication.insert("expected_content".to_string(), content(&expected)?);
+        }
     }
     Ok(value)
 }
@@ -118,15 +126,13 @@ mod tests {
     }
 
     #[test]
-    fn an_expected_head_is_read_as_content_too() {
-        let one =
-            reuse_project_authority(&pinned("project-one", "a", Some("a")), &content).unwrap();
-        let two =
-            reuse_project_authority(&pinned("project-one", "b", Some("b")), &content).unwrap();
-        assert_eq!(one, two);
-        let moved =
-            reuse_project_authority(&pinned("project-one", "a", Some("c")), &content).unwrap();
-        assert_ne!(one, moved);
+    fn a_publication_that_advances_a_head_has_no_reusable_identity() {
+        let refused =
+            reuse_project_authority(&pinned("project-one", "a", Some("a")), &content).unwrap_err();
+        assert!(
+            refused.to_string().contains("advances a head"),
+            "{refused:#}"
+        );
     }
 
     #[test]
