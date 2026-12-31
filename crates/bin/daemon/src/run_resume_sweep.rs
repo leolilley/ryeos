@@ -5,8 +5,9 @@
 //! thread that has since continued moves to its successor, and one whose
 //! thread settled any other way goes. A wait on a prepared, unlaunched
 //! successor is judged again with the refused step's own capabilities: when
-//! the owner holds them, `run_resumed` is written, the wait goes and the
-//! successor launches; otherwise it stays parked. A wait whose `run_stopped`
+//! the owner holds them, `run_resumed` is written, the successor launches
+//! and only then does the wait go, so a failed launch is retried by the next
+//! pass; otherwise it stays parked. A wait whose `run_stopped`
 //! its chain does not hold is a fault: the successor is settled as failed
 //! with that reason, never launched.
 
@@ -69,6 +70,32 @@ fn sweep_one(
                 &wait.thread_id,
             )
             .map_err(anyhow::Error::new)?;
+            use ryeos_executor::execution::launch::RecoveryLaunchOutcome;
+            // The wait goes only once a launcher owns the successor: this
+            // pass's own claim, now in its launch task, or a claim another
+            // launcher already holds. A claim refused (the daemon is closing),
+            // or a failure above, keeps the wait, so the next pass, or the
+            // next start's sweep, launches it. A launch task that fails after
+            // taking the claim releases it with no wait left, so the
+            // successor is then an ordinary stranded machine successor, and
+            // the same periodic pass's live reconcile
+            // (`reconcile::reconcile_live_threads`) launches it.
+            let owned = matches!(
+                outcome,
+                RecoveryLaunchOutcome::Enqueued | RecoveryLaunchOutcome::Skipped("already_claimed")
+            );
+            if !owned {
+                tracing::info!(
+                    thread_id = %wait.thread_id,
+                    ?outcome,
+                    "parked run resumed but not launched; the next pass retries"
+                );
+                report.still_waiting += 1;
+                return Ok(());
+            }
+            state
+                .state_store
+                .clear_run_authority_wait(&wait.thread_id)?;
             tracing::info!(
                 thread_id = %wait.thread_id,
                 stopped_thread_id = %wait.stopped_thread_id,
@@ -101,3 +128,7 @@ fn sweep_one(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "run_resume_sweep_tests.rs"]
+mod tests;

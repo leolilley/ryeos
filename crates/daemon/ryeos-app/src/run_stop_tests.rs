@@ -106,12 +106,19 @@ fn run_narrowing_a_run_still_missing_step_twos_capability_stays_parked() {
         resume_ready(&state, &ready[0]).unwrap(),
         ResumeOutcome::Resumed
     );
+    // The row stays until the sweep has launched the successor: a launch
+    // that fails leaves the run parked, and the retry writes no second
+    // resume.
     assert!(
         state
             .state_store
             .run_authority_wait(SUCCESSOR)
             .unwrap()
-            .is_none()
+            .is_some()
+    );
+    assert_eq!(
+        resume_ready(&state, &ready[0]).unwrap(),
+        ResumeOutcome::Resumed
     );
     let resumed = events_of(&state, ryeos_state::event_types::RUN_RESUMED);
     assert_eq!(resumed.len(), 1);

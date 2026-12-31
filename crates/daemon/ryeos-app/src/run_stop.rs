@@ -6,8 +6,8 @@
 //! parked-run index row that event names. The run's chain is the record; the
 //! row is what the resume sweep reads. [`resume_ready`] is that sweep's step
 //! for one parked run whose successor is prepared: it judges the step's
-//! capabilities again and, when they hold, writes `run_resumed` and lets the
-//! row go so the successor may launch. A row whose `run_stopped` event cannot
+//! capabilities again and, when they hold, writes `run_resumed` once; the
+//! sweep launches the successor and only then lets the row go. A row whose `run_stopped` event cannot
 //! be found is a fault, never resumed.
 
 use anyhow::{Context, Result, anyhow};
@@ -110,8 +110,9 @@ fn stop(state: &AppState, step: StoppedStep<'_>, reason: StopReason) -> Result<R
 /// What one sweep pass did with one parked run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResumeOutcome {
-    /// The owner holds the step again: `run_resumed` is written and the row
-    /// is gone, so the successor may launch.
+    /// The owner holds the step again: `run_resumed` is written, once. The
+    /// caller launches the successor and only then lets the row go, so a
+    /// launch that fails leaves the run parked for the next pass.
     Resumed,
     /// The owner still lacks what the step needs, or the machine could not
     /// judge: the run stays parked.
@@ -144,6 +145,9 @@ pub fn resume_ready(state: &AppState, wait: &RunAuthorityWait) -> Result<ResumeO
             )));
         }
     }
+    if resume_recorded(state, wait)? {
+        return Ok(ResumeOutcome::Resumed);
+    }
     let (seen_log_seq, seen_log_hash) = seen_log_head(state)?;
     append_one(
         state,
@@ -160,10 +164,28 @@ pub fn resume_ready(state: &AppState, wait: &RunAuthorityWait) -> Result<ResumeO
             "seen_log_hash": seen_log_hash,
         }),
     )?;
-    state
-        .state_store
-        .clear_run_authority_wait(&wait.thread_id)?;
     Ok(ResumeOutcome::Resumed)
+}
+
+/// Whether the successor `wait` names already holds the `run_resumed` that
+/// ends its stop: a pass that wrote it and then could not launch is retried
+/// without writing it twice.
+fn resume_recorded(state: &AppState, wait: &RunAuthorityWait) -> Result<bool> {
+    let wanted = [ryeos_state::event_types::RUN_RESUMED.to_owned()];
+    let page = state
+        .state_store
+        .replay_events_of_types(
+            &wait.chain_root_id,
+            Some(&wait.thread_id),
+            Some(wait.stopped_event_chain_seq),
+            200,
+            1 << 20,
+            Some(&wanted),
+        )
+        .context("read a parked run's resume")?;
+    Ok(page.events.iter().any(|event| {
+        event.payload["stopped_event_chain_seq"].as_i64() == Some(wait.stopped_event_chain_seq)
+    }))
 }
 
 /// Whether the unlaunched successor `successor_thread_id` of

@@ -2531,7 +2531,7 @@ fn handle_get_facets(params: &serde_json::Value, state: &AppState) -> Result<ser
 mod rust_source_text;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #[test]
     fn a_delegate_read_is_unrestricted_and_not_a_chain_read() {
         assert!(is_unrestricted_runtime_read_method("runtime.get_delegate"));
@@ -2872,7 +2872,7 @@ mod tests {
     /// Build a minimal AppState for UDS dispatch tests. The Store owner sits
     /// between the directory and the application so destructuring drops the
     /// application before the Store closes; it stays on the building thread.
-    pub(super) fn setup_app_state() -> (TempDir, ryeos_app::test_support::TestStateStore, AppState)
+    pub(crate) fn setup_app_state() -> (TempDir, ryeos_app::test_support::TestStateStore, AppState)
     {
         let tmpdir = TempDir::new().unwrap();
         let runtime_db_path =
@@ -3111,7 +3111,7 @@ mod tests {
     /// A test key whose own identity owns the threads it requests.
     const OWNER_KEY: &str = "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57";
 
-    fn make_create_params(thread_id: &str, chain_root_id: &str) -> ThreadCreateParams {
+    pub(crate) fn make_create_params(thread_id: &str, chain_root_id: &str) -> ThreadCreateParams {
         let captured_history_policy = (thread_id == chain_root_id).then(|| {
             let hash = "a".repeat(64);
             ryeos_state::objects::CapturedThreadHistoryPolicy {
@@ -3195,7 +3195,7 @@ mod tests {
     /// A key the node holds a live grant for, at scope any over every
     /// capability, so the threads it requests pass the owner's live
     /// judgement that each acting callback makes first.
-    fn granted_runner_key(state: &AppState) -> String {
+    pub(crate) fn granted_runner_key(state: &AppState) -> String {
         use base64::Engine as _;
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x5a; 32]);
         let verifying_key = key.public_key();
@@ -3217,6 +3217,8 @@ mod tests {
                         "ryeos.execute.tool.example-bundle/send".to_owned(),
                         // The step the wildcard dispatch case starts.
                         "ryeos.execute.directive.ryeos/agent/core/base".to_owned(),
+                        // The fixture threads' own item.
+                        "ryeos.execute.directive.test/directive".to_owned(),
                     ],
                 ),
                 "2026-01-01T00:00:00Z",
