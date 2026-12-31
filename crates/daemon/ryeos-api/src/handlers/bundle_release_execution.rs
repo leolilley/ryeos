@@ -624,6 +624,7 @@ pub(crate) async fn execute_pinned_graph(
         plan_ctx,
         requested_call: None,
         disclosure_class: ryeos_app::operator_authority::disclosure_class_for(&state, &context),
+        handler_dispatch_refs: Vec::new(),
     };
     let acting_principal = context.fingerprint.clone();
     // The run record names the pre-minted root thread before the launch's

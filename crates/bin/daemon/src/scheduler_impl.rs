@@ -677,6 +677,7 @@ impl AppSchedulerContext {
                 &self.0,
                 &handler_context,
             ),
+            handler_dispatch_refs: Vec::new(),
         };
         let project_binding = ryeos_app::thread_lifecycle::AdmittedProjectBinding::from_provenance(
             &exec_ctx.engine,

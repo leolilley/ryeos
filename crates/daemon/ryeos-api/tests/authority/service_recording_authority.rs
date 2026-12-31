@@ -153,6 +153,7 @@ async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
             validate_only: false,
         },
         disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+        handler_dispatch_refs: Vec::new(),
         requested_call: None,
     };
 

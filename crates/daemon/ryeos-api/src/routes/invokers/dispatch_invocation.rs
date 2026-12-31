@@ -139,6 +139,9 @@ pub(crate) struct FixedPrincipalConfinement {
     /// The project environment the route admitted: the operator vault only
     /// when the signed route declares it and its signed manifest allows it.
     pub environment: ryeos_app::execution_policy::LocalLiveEnvironment,
+    /// The directive refs the signed route lets the item's tool ask the
+    /// daemon to run.
+    pub dispatch_refs: Vec<String>,
 }
 
 /// A dispatch whose input, authority, project and (for a fixed principal)
@@ -544,6 +547,9 @@ impl CompiledDispatchInvoker {
                     ryeos_node_runtime::disclosure::DisclosureClass::Principal
                 }
             },
+            handler_dispatch_refs: confinement
+                .map(|confined| confined.dispatch_refs.clone())
+                .unwrap_or_default(),
         };
 
         let (root_admission, root_dispatch_evidence) = match confinement {

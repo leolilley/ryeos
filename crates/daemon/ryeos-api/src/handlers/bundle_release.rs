@@ -2670,6 +2670,7 @@ async fn run_release_graph(
             plan_ctx,
             requested_call: None,
             disclosure_class: ryeos_app::operator_authority::disclosure_class_for(&state, &context),
+            handler_dispatch_refs: Vec::new(),
         };
         let parameters = launch.parameters;
         let acting_principal = context.fingerprint.clone();
