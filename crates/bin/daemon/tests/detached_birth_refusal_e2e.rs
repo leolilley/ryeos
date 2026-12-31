@@ -1,3 +1,4 @@
+// Scratch proof of the e2e shard planner on a crash-only change; not for merge.
 //! A detached child whose birth is cut after its reservation is sealed, and
 //! whose project root then changes, is refused by startup reconcile with a
 //! stored code.
