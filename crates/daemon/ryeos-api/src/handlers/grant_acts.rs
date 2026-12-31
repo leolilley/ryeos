@@ -234,6 +234,13 @@ pub(super) fn run(
     }
     .apply_each(admission, acts)
     .map_err(refusal)
+    .inspect(|_| {
+        // A committed act may narrow or restore what running owners hold:
+        // the recovery pass judges every running thread again (stopping it
+        // at once under `at_once`) and every parked run (resuming it once
+        // its owner holds its step).
+        ryeos_app::recovery_nudge::nudge();
+    })
 }
 
 /// A refusal of the applier, as the handler answers it.

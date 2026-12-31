@@ -586,6 +586,8 @@ authority = true
 
 [tests.run_deadline_e2e]
 
+[tests.run_narrowing_e2e]
+
 [tests.runtime_e2e]
 paths = ["tests/support/rust_source_text.rs"]
 

@@ -10979,13 +10979,16 @@ pub async fn prepare_externally_restored_machine_successor_launch(
     .await
 }
 
-async fn prepare_machine_successor_launch_with_bootstrap(
+/// The launch metadata a machine successor of `source_thread_id` starts
+/// from: the source's continuation seed with its sealed capsule bound to the
+/// continuation invocation. Preparation builds on it; a parked run's
+/// successor is recorded with it alone.
+fn machine_successor_seed(
     state: &AppState,
-    successor_thread_id: &str,
     resume: &ryeos_app::launch_metadata::ResumeContext,
     source_thread_id: &str,
     bootstrap: ryeos_app::launch_metadata::ContinuationRuntimeBootstrap,
-) -> Result<PreparedMachineSuccessorLaunch, BuildAndLaunchError> {
+) -> anyhow::Result<ryeos_app::launch_metadata::RuntimeLaunchMetadata> {
     let source_metadata = state
         .state_store
         .get_launch_metadata(source_thread_id)?
@@ -10995,11 +10998,39 @@ async fn prepare_machine_successor_launch_with_bootstrap(
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("source {source_thread_id} has no admitted launch capsule"))?
         .for_continuation_invocation(resume)?;
-    let successor_metadata = source_metadata
+    Ok(source_metadata
         .continuation_successor_seed(resume.clone())
         .with_continuation_source(source_thread_id)
         .with_continuation_runtime_bootstrap(bootstrap)
-        .with_sealed_root_request(sealed);
+        .with_sealed_root_request(sealed))
+}
+
+/// The launch metadata of a parked run's machine successor, recorded
+/// without preparing it. Preparing a successor admits it against the owner's
+/// live grant, which a parked run's owner no longer holds; nothing launches
+/// from this row until the resume sweep prepares it, through the full launch
+/// gate, once the owner holds the refused step again.
+pub fn parked_machine_successor_metadata(
+    state: &AppState,
+    resume: &ryeos_app::launch_metadata::ResumeContext,
+    source_thread_id: &str,
+) -> anyhow::Result<ryeos_app::launch_metadata::RuntimeLaunchMetadata> {
+    machine_successor_seed(
+        state,
+        resume,
+        source_thread_id,
+        ryeos_app::launch_metadata::ContinuationRuntimeBootstrap::PredecessorNativeCheckpoint,
+    )
+}
+
+async fn prepare_machine_successor_launch_with_bootstrap(
+    state: &AppState,
+    successor_thread_id: &str,
+    resume: &ryeos_app::launch_metadata::ResumeContext,
+    source_thread_id: &str,
+    bootstrap: ryeos_app::launch_metadata::ContinuationRuntimeBootstrap,
+) -> Result<PreparedMachineSuccessorLaunch, BuildAndLaunchError> {
+    let successor_metadata = machine_successor_seed(state, resume, source_thread_id, bootstrap)?;
     // Preparation re-admits the successor from its sealed capsule: the
     // resolution closure, launch policy and realization state it carries
     // across awaits make this the largest future on the continuation path.

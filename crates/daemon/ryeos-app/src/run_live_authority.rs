@@ -15,7 +15,7 @@
 
 use crate::callback_token::CallbackCapability;
 use crate::launch_authority::{LaunchInputs, LaunchRefusal, admit_launch};
-use crate::run_stop::{StopReason, StoppedStep, stop_at_step};
+use crate::run_stop::{StopReason, StopWhen, StoppedStep, stop_at_step};
 use crate::state::AppState;
 
 /// The callback methods whose bodies judge a thread's minted capabilities,
@@ -87,6 +87,7 @@ fn judge_and_stop(
                 state,
                 StoppedStep {
                     thread_id,
+                    when: StopWhen::BeforeStep,
                     item_ref,
                     step_capabilities,
                     refused_code: code,
