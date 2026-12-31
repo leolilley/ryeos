@@ -146,7 +146,7 @@ fn read_one(
             verified.path().display()
         );
     }
-    if raw.installed_under_grant_digest.len() != 64
+    if raw.installed_under_grant_digest.len() != lillux::HASH_HEX_LEN
         || !raw
             .installed_under_grant_digest
             .bytes()

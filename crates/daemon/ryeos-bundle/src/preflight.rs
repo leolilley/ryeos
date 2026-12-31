@@ -2202,6 +2202,29 @@ mod tests {
         }
 
         fn add_test_parser_kind_schema(&self) {
+            // The handler registry reads its directory from the `handler`
+            // kind's own schema, so a fixture that loads handlers declares
+            // that kind too, read with the same fixed parser.
+            self.add_signed_kind_schema(
+                "handler",
+                &format!(
+                    r##"location:
+  directory: handlers
+formats:
+  - extensions: [".yaml", ".yml"]
+    parser: parser:test/fixed/fixed
+    signature:
+      prefix: "#"
+effective_trust:
+  include_references: false
+resolution: []
+composer: {IDENTITY_COMPOSER}
+composed_value_contract:
+  root_type: mapping
+  required: {{}}
+"##
+                ),
+            );
             self.add_signed_kind_schema(
                 "parser",
                 &format!(
@@ -3270,7 +3293,7 @@ allow_loopback_http: true
         layout.add_fixed_parser_handler(parsed_value);
         layout.write_signed_item("items/demo.yaml", "name: demo\n");
         layout.write_signed_manifest(
-            "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - mykind\n  - parser\nrequires_kinds: []\nuses_kinds: []\n",
+            "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - handler\n  - mykind\n  - parser\nrequires_kinds: []\nuses_kinds: []\n",
         );
     }
 
@@ -3475,7 +3498,7 @@ optional: {}
         layout.add_fixed_parser_handler(parsed_value);
         layout.write_signed_item("items/demo.yaml", "name: demo\n");
         layout.write_signed_manifest(
-            "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - mykind\n  - parser\nrequires_kinds: []\nuses_kinds: []\n",
+            "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - handler\n  - mykind\n  - parser\nrequires_kinds: []\nuses_kinds: []\n",
         );
     }
 
