@@ -1842,7 +1842,9 @@ async fn handle_execute(
                 anyhow::anyhow!("detached callback action has no reserved request authority")
             })?,
             detached_workload.as_ref(),
-            directive_owner,
+            directive_owner
+                .as_ref()
+                .map(|owner| (owner.clone(), dispatch_caps.as_slice())),
         )
         .await
         .map_err(|error| classify_detached_runtime_action_error(state, operation_id, error))?;

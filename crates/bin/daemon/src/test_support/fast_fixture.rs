@@ -1907,6 +1907,31 @@ pub fn admit_fixture_bundle(
     node: &Ed25519SigningKey,
 ) -> Result<()> {
     let installer = format!("pid:v1:{}", "ab".repeat(32)).parse()?;
+    admit_fixture_bundle_installed_by(state_path, bundle_name, bundle_root, node, installer)
+}
+
+/// Like [`admit_fixture_bundle`], with the record naming the identity that
+/// `installer_key` acts for as the installer.
+pub fn admit_fixture_bundle_as_key(
+    state_path: &Path,
+    bundle_name: &str,
+    bundle_root: &Path,
+    node: &Ed25519SigningKey,
+    installer_key: &Ed25519SigningKey,
+) -> Result<()> {
+    let installer = solo_identity(&lillux::signature::compute_fingerprint(
+        &installer_key.public_key(),
+    ))?;
+    admit_fixture_bundle_installed_by(state_path, bundle_name, bundle_root, node, installer)
+}
+
+fn admit_fixture_bundle_installed_by(
+    state_path: &Path,
+    bundle_name: &str,
+    bundle_root: &Path,
+    node: &Ed25519SigningKey,
+    installer: ryeos_node_runtime::identity::PrincipalId,
+) -> Result<()> {
     let act = ryeos_node_runtime::bundle_admission::admission_act(
         state_path,
         node,
