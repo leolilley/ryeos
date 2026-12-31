@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T01:00:47Z:7c57c450bacd4e4c52cf7b3fc9b4abc83f143dec604c9bbc53f8a87f868af302:ed25519.spE5e+EZQy0r4wsMdxsXOEvBEBBCkEVFraic7RR27mub1cmLQVSeKVu4oNy9G18FhjjSuSoPDsbC7O1dGudGBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T01:42:03Z:b3ca6c951435ad0866a28a7beb0b6a336a8384f0e71c838af0c766965c21923b:ed25519.70qVBVh1XnVKej8Jq4sO+In8PxxfRmha3AIYeGJof6Oq1tvgdhf0lNDoqw3GZXul8mmCTP/+v+cWbuLbXiorAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -475,7 +475,7 @@ PY
 session_command() {
     local chain="$1" key="$2" route="$3" input="${4:-{\}}" attempt
     for attempt in $(seq 1 60); do
-        on worker session command "$chain" "$key" "$route" --input "$input"
+        on worker session command "$chain" "$key" "$route" --input "{\"payload\":$input}"
         ((rc == 0)) && return 0
         sleep 2
     done
@@ -606,7 +606,7 @@ session_command "$chain" start session.start || die "the session never accepted 
 pass "2. the live session is up on the test-only worker (session.start answered)"
 turn_input="{\"session_id\":\"$session_id\"}"
 (
-    RYEOS_APP_ROOT="$root" timeout 280 "$ryeos" worker session command "$chain" turn-1 session.turn --input "$turn_input" \
+    RYEOS_APP_ROOT="$root" timeout 280 "$ryeos" worker session command "$chain" turn-1 session.turn --input "{\"payload\":$turn_input}" \
         >"$work/turn1.out" 2>"$work/turn1.err" </dev/null
     echo $? >"$work/turn1.rc"
 ) &
