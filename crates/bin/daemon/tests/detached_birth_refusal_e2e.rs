@@ -316,6 +316,8 @@ async fn a_sealed_unborn_detached_child_whose_root_was_replaced_is_refused_and_r
 
 const PROJECT_A: &str = "birth-refusal-a";
 const PROJECT_B: &str = "birth-refusal-b";
+/// A well-formed thread id no node holds.
+const ABSENT_THREAD: &str = "T-00000000-0000-4000-8000-000000000000";
 
 /// Wait until the daemon has announced the parked boundary `count` times.
 async fn wait_for_cuts(
@@ -534,8 +536,8 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
         .expect("move B's project directory aside");
     std::fs::create_dir(project_b.path()).expect("create a new directory at the same path");
     // The new directory is a project of the same name, so only its identity
-    // differs: the parent's own resume reaches the identity comparison
-    // instead of failing earlier on a root with no `.ryeos` directory.
+    // differs: the parent's own resume is refused for that, not earlier for
+    // a root with no `.ryeos` directory.
     std::fs::create_dir_all(project_b.path().join(".ryeos")).expect("new project .ryeos");
     std::fs::write(
         project_b.path().join(".ryeos/manifest.yaml"),
@@ -616,13 +618,10 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
         .await;
         assert!(status.is_success(), "B reads its parent: {status} {body:#}");
         if body.pointer("/result/thread/status") == Some(&json!("failed")) {
+            // The member's read of a settled thread carries the typed
+            // outcome code, and no error object.
             assert_eq!(
-                body.pointer("/result/result/error/stage"),
-                Some(&json!("resume_project_admission")),
-                "B's parent ends at the resume identity comparison: {body:#}"
-            );
-            assert_eq!(
-                body.pointer("/result/result/error/code"),
+                body.pointer("/result/result/outcome_code"),
                 Some(&json!(REFUSAL)),
                 "B's parent ends with the typed refusal: {body:#}"
             );
@@ -647,14 +646,15 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
         &harness,
         &key_a,
         "service:threads/get",
-        json!({"thread_id": "T-absent"}),
+        json!({"thread_id": ABSENT_THREAD}),
     )
     .await;
     assert_eq!(status, reqwest::StatusCode::NOT_FOUND, "{body:#}");
     assert_eq!(
         (
             status,
-            body.to_string().replace(parent_b[0].as_str(), "T-absent")
+            body.to_string()
+                .replace(parent_b[0].as_str(), ABSENT_THREAD)
         ),
         (absent_status, absent_body.to_string()),
         "A's read of B's parent is the answer on a thread that does not exist"
