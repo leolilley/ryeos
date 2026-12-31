@@ -46,12 +46,23 @@ fn install<'a>(
     limits: OwnInstallLimits,
     node_names: &'a [String],
 ) -> anyhow::Result<StagedOwnBundle> {
+    // What the person's registrations hold: every directory placed so far.
+    let registered: Vec<String> = std::fs::read_dir(&node.person)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+                .filter(|name| !name.starts_with('.'))
+                .collect()
+        })
+        .unwrap_or_default();
     stage_own_bundle(&OwnInstall {
         name,
         source,
         person_dir: &node.person,
         all_people_dir: &node.people,
         node_bundle_names: node_names,
+        registered_names: &registered,
         limits,
         node_trust: &node.trust,
         kinds: &node.kinds,
@@ -188,4 +199,29 @@ fn a_discarded_install_leaves_the_directory_as_it_was() {
     let staged = install(&node, "mine", source.path(), BIG, &[]).unwrap();
     discard_staged(&staged);
     assert!(!node.person.join("mine").exists());
+}
+
+#[test]
+fn what_an_unfinished_install_left_behind_is_swept_before_the_next() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    let orphan = node.person.join("orphan");
+    std::fs::create_dir_all(&orphan).unwrap();
+    std::fs::write(orphan.join("x"), vec![0u8; 100]).unwrap();
+    std::fs::write(node.person.join("stray-file"), "x").unwrap();
+    let staged = stage_own_bundle(&OwnInstall {
+        name: "mine",
+        source: source.path(),
+        person_dir: &node.person,
+        all_people_dir: &node.people,
+        node_bundle_names: &[],
+        registered_names: &[],
+        limits: BIG,
+        node_trust: &node.trust,
+        kinds: &node.kinds,
+    })
+    .unwrap();
+    assert!(staged.path.exists());
+    assert!(!orphan.exists());
+    assert!(!node.person.join("stray-file").exists());
 }

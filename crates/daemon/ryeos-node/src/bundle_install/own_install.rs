@@ -58,6 +58,10 @@ pub struct OwnInstall<'a> {
     pub all_people_dir: &'a Path,
     /// The names of the bundles the node holds.
     pub node_bundle_names: &'a [String],
+    /// The names of the person's registered own bundles. A directory in the
+    /// person's own directory that is not one of these was left by an install
+    /// that did not finish; it is swept before the new one is staged.
+    pub registered_names: &'a [String],
     pub limits: OwnInstallLimits,
     pub node_trust: &'a TrustStore,
     /// The registry the node's boot builders walked and sealed.
@@ -125,23 +129,31 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn own_names(person_dir: &Path) -> Result<Vec<String>> {
-    let mut names = Vec::new();
+/// Remove what an install that did not finish left in the person's
+/// directory: every entry that is not a registered bundle.
+fn sweep_unregistered(person_dir: &Path, registered: &[String]) -> Result<()> {
     let entries = match fs::read_dir(person_dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(names),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error).with_context(|| format!("read {}", person_dir.display())),
     };
     for entry in entries {
         let entry = entry?;
-        if let Some(name) = entry.file_name().to_str()
-            && !name.starts_with('.')
-            && entry.file_type()?.is_dir()
-        {
-            names.push(name.to_owned());
+        let kept = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| registered.iter().any(|held| held == name));
+        if !kept {
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            }
+            .with_context(|| format!("sweep {}", path.display()))?;
         }
     }
-    Ok(names)
+    Ok(())
 }
 
 /// Run every check an own install can fail before it is recorded, and leave
@@ -149,7 +161,8 @@ fn own_names(person_dir: &Path) -> Result<Vec<String>> {
 /// the whole call and for the act that records the install.
 pub fn stage_own_bundle(install: &OwnInstall<'_>) -> Result<StagedOwnBundle> {
     validate_name(install.name)?;
-    let held = own_names(install.person_dir)?;
+    sweep_unregistered(install.person_dir, install.registered_names)?;
+    let held = install.registered_names;
     if install
         .node_bundle_names
         .iter()
