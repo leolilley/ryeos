@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T16:56:26Z:a11b45c1b047152d6f215a3a75596c91ff69a248b9732f70120330bf21497106:ed25519.mmuGpKL/x+FhogOO6Qu15byXsVujEiuOMiYf1VE/UlloyIFFTeuJZHv8/8Jf3JefqUNefqXCkVNrtKtNr9r3DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T17:57:10Z:73381b29846aa89801cf984424aa45997747632343fdc29fbaab66110328a6dc:ed25519.cRNii7DpqET63VlnHRyo5IkWmUm1PVsdyog4cqSlAsPVJU+ISbOPQSSKVIV4ceddn3pX2X6D5A16bSGwWWucCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -22,8 +22,8 @@
 #      it, and the operator's cancel stops a held run at once.
 #   3. `ryeos node policy-apply authority_change` sets next_step.
 #   4. next_step: narrowed while step 1 runs, step 1 finishes and the run
-#      stops before step 2 (`run_stopped` when before_step, naming step 2's
-#      tool); its segment settles continued, not failed; step 2 does not start
+#      stops before step 2 (`run_stopped` when before_step, refused
+#      grant_expired); its segment settles continued, not failed; step 2 does not start
 #      while b's grant has expired. Once it is renewed the run resumes
 #      at step 2 (`run_resumed` once) and completes, each step run once.
 #   5. under next_step, the same cancel answers as in 2.
@@ -362,10 +362,13 @@ if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$run"; then
     note "b's grant has expired"
     if wait_for 260 "next_step: run_stopped" chain_has "$run" run_stopped; then
         stop="$(chain "$run" | awk '$2 == "run_stopped"' | head -1)"
-        if [[ "$stop" == *'"reason": "owner_grant_narrowed"'* && "$stop" == *'"when": "before_step"'* && "$stop" == *"$step_two"* ]]; then
-            pass "4. next_step: step 1 finished and the run stopped before step 2: ${stop:0:300}"
+        # The whole grant has expired, so the first act the run makes after
+        # step 1 is refused on the run's own item; the stop is before step 2
+        # whichever act that is, and step 2 does not start (checked below).
+        if [[ "$stop" == *'"reason": "owner_grant_narrowed"'* && "$stop" == *'"when": "before_step"'* && "$stop" == *'"refused_code": "grant_expired"'* ]]; then
+            pass "4. next_step: step 1 finished and the run stopped before step 2: ${stop:0:900}"
         else
-            fail_check "4. next_step: run_stopped is ${stop:0:400}"
+            fail_check "4. next_step: run_stopped is ${stop:0:900}"
         fi
         sleep 10
         segment="$(status_of "$run")"
