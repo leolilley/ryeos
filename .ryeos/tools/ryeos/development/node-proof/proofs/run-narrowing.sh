@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T12:20:46Z:2ccf57b9df9622e7b37ccd426a9657233f15e38c8043e419bc997efb7fd5e075:ed25519.qqB/GEhvAH+FguLtHP2L96aMMM7RL7O00lGvHG1+UPg8sn9i4If62SyVY1T3ruqoo410c2uMI6AV2wYQegq5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T13:24:26Z:f52404ad0afc68100e50c564709490cd27594eff4c0a7a24a8d1f61f0dd1f602:ed25519.VfUI2XAq7lwyYI+BMlNd/FC7xudUe56BGXpGTitfVE0RoZ//xo3IXlRg3+I+SOj+TtcWiNqFDMRSlYEGUyt9Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -201,10 +201,10 @@ status_of() { # THREAD: its status as the operator reads it
         "$(as_key operator threads/get "$(json_of thread_id "$1")")" 2>/dev/null || true
 }
 
-# chain THREAD: the event types (and the payload fields this proof reads) of
-# THREAD's chain, one per line: "<thread> <type> <json payload>".
+# chain ROOT: the events of the chain rooted at ROOT (every segment of the
+# run), one per line: "<thread> <type> <json payload>".
 chain() {
-    as_key operator events/replay "$(python3 -I -c 'import json,sys; print(json.dumps({"thread_id": sys.argv[1], "limit": 500}))' "$1")" \
+    as_key operator events/chain_replay "$(python3 -I -c 'import json,sys; print(json.dumps({"chain_root_id": sys.argv[1], "limit": 500}))' "$1")" \
         | python3 -I -c '
 import json, sys
 status, _, body = sys.stdin.read().partition(" ")
@@ -217,19 +217,13 @@ for event in events:
 '
 }
 
-# tool_threads TOOL: how many threads the operator lists for TOOL.
-tool_threads() {
-    as_key operator threads/list '{"limit": 200}' | python3 -I -c '
-import json, sys
-status, _, body = sys.stdin.read().partition(" ")
-want = sys.argv[1]
-try:
-    data = json.loads(body) if status == "200" else {}
-except Exception:
-    data = {}
-rows = data.get("threads") or data.get("items") or []
-print(sum(1 for row in rows if row.get("item_ref") == want))
-' "$1"
+# spawned RUN TOOL: how many step threads for TOOL the run's chain spawned.
+spawned() {
+    chain "$1" | awk '$2 == "child_thread_spawned"' | grep -c "runstop/$2" || true
+}
+# show RUN: the run's status and its chain's last events, for a failure.
+show() {
+    note "  run $1 status $(status_of "$1"); chain tail: $(chain "$1" | cut -c1-220 | tail -n 10 | tr '\n' '|')"
 }
 
 wait_for() { # SECONDS LABEL COMMAND...: poll COMMAND until it succeeds
@@ -243,7 +237,7 @@ wait_for() { # SECONDS LABEL COMMAND...: poll COMMAND until it succeeds
     return 1
 }
 
-holding() { [[ "$(tool_threads tool:runstop/hold)" -gt "$1" ]]; }
+holding() { [[ "$(spawned "$1" hold)" -ge 1 ]]; }
 status_is() { [[ "$(status_of "$1")" == "$2" ]]; }
 chain_has() { chain "$1" | grep -q " $2 "; }
 
@@ -258,11 +252,10 @@ launch() { # OUT: launch the graph as owner, in the background; prints its threa
 # cancel_at_once LABEL: a held run, a stranger's refused cancel, the
 # operator's cancel stopping it at once.
 cancel_at_once() {
-    local label="$1" holds run answer
-    holds="$(tool_threads tool:runstop/hold)"
+    local label="$1" run answer
     run="$(launch "cancel-$label")"
     [[ -n "$run" ]] || { fail_check "$label: the launch gave no thread id: $(tail -c 300 "$work/cancel-$label.err")"; return; }
-    wait_for 90 "$label: step 1 held" holding "$holds" || { fail_check "$label: step 1 never started"; return; }
+    wait_for 90 "$label: step 1 held" holding "$run" || { fail_check "$label: step 1 never started"; show "$run"; return; }
     answer="$(as_key stranger threads/cancel "$(json_of thread_id "$run")")"
     if [[ "${answer%% *}" == 403 && "$answer" == *threads/cancel* ]]; then
         pass "$label: a key without the cancel capability is refused naming it: ${answer:0:240}"
@@ -283,10 +276,9 @@ policy="$app_root/.ryeos/node/policies/authority_change.yaml"
 setting="$(grep -v '^# ryeos:signed:' "$policy" | python3 -I -c 'import sys, yaml; print(yaml.safe_load(sys.stdin).get("run_on_grant_narrowing"))')"
 note "shipped run_on_grant_narrowing: $setting"
 [[ "$setting" == at_once ]] || fail_check "the shipped setting is $setting, not at_once"
-holds="$(tool_threads tool:runstop/hold)"
 run="$(launch at-once)"
 note "at_once launch: $run $(tail -c 200 "$work/at-once.err" | tr -d '\n')"
-if [[ -n "$run" ]] && wait_for 90 "at_once: step 1 held" holding "$holds"; then
+if [[ -n "$run" ]] && wait_for 90 "at_once: step 1 held" holding "$run"; then
     narrow
     # The end-grant act wakes a recovery pass, which judges every running run.
     if wait_for 200 "at_once: cancelled" status_is "$run" cancelled && [[ ! -f "$release" ]]; then
@@ -297,13 +289,15 @@ if [[ -n "$run" ]] && wait_for 90 "at_once: step 1 held" holding "$holds"; then
             fail_check "1. at_once: run $run cancelled but its run_stopped is: ${stop:-none}"
         fi
     else
-        fail_check "1. at_once: run $run status $(status_of "$run")"
+        fail_check "1. at_once: run $run was not cancelled at once"
+        show "$run"
     fi
-    [[ "$(tool_threads tool:runstop/two)" == 0 ]] && pass "1. at_once: step 2 never started" \
+    [[ "$(spawned "$run" two)" == 0 ]] && pass "1. at_once: step 2 never started" \
         || fail_check "1. at_once: step 2 started"
     restore
 else
     fail_check "1. at_once: the run never held at step 1: $(tail -c 300 "$work/at-once.err")"
+    [[ -z "$run" ]] || show "$run"
 fi
 
 # 2. cancel under at_once.
@@ -328,11 +322,9 @@ else
 fi
 
 # 4. next_step.
-holds="$(tool_threads tool:runstop/hold)"
-twos="$(tool_threads tool:runstop/two)"
 run="$(launch next-step)"
 note "next_step launch: $run $(tail -c 200 "$work/next-step.err" | tr -d '\n')"
-if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$holds"; then
+if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$run"; then
     narrow
     : >"$release"
     if wait_for 90 "next_step: run_stopped" chain_has "$run" run_stopped; then
@@ -346,7 +338,7 @@ if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$holds"; the
         segment="$(status_of "$run")"
         [[ "$segment" == continued ]] && pass "4. next_step: the stopped segment settled continued" \
             || fail_check "4. next_step: the stopped segment is $segment, not continued"
-        [[ "$(tool_threads tool:runstop/two)" == "$twos" ]] && pass "4. next_step: step 2 does not start while the grant is ended" \
+        [[ "$(spawned "$run" two)" == 0 ]] && pass "4. next_step: step 2 does not start while the grant is ended" \
             || fail_check "4. next_step: step 2 started while the grant was ended"
         restore
         # Withdrawing the end wakes a recovery pass, whose resume sweep resumes it.
@@ -369,6 +361,7 @@ if [[ -n "$run" ]] && wait_for 90 "next_step: step 1 held" holding "$holds"; the
     fi
 else
     fail_check "4. next_step: the run never held at step 1: $(tail -c 300 "$work/next-step.err")"
+    [[ -z "$run" ]] || show "$run"
 fi
 
 # 5. cancel under next_step.
