@@ -273,6 +273,17 @@ fn count(events: &[(String, String, Value)], event_type: &str) -> usize {
     events.iter().filter(|(_, ty, _)| ty == event_type).count()
 }
 
+/// Threads created for `tool`: a step's own thread exists while it runs, but
+/// the walker writes `graph_step_started` only when it commits the step.
+fn tool_threads(events: &[(String, String, Value)], tool: &str) -> usize {
+    events
+        .iter()
+        .filter(|(_, ty, payload)| {
+            ty == "thread_created" && payload.get("item_ref").and_then(Value::as_str) == Some(tool)
+        })
+        .count()
+}
+
 fn step_started(events: &[(String, String, Value)], node: &str) -> usize {
     events
         .iter()
@@ -370,7 +381,7 @@ async fn run_narrowing_a_three_step_run_stops_before_step_two_and_resumes_there(
         &mut h,
         Duration::from_secs(60),
         "step 1 started",
-        |events| step_started(events, "hold") == 1,
+        |events| tool_threads(events, "tool:runstop/hold") == 1,
     )
     .await;
 
@@ -396,6 +407,11 @@ async fn run_narrowing_a_three_step_run_stops_before_step_two_and_resumes_there(
     tokio::time::sleep(Duration::from_secs(3)).await;
     let waiting = h.principal_events().await;
     assert_eq!(step_started(&waiting, "two"), 0, "{waiting:#?}");
+    assert_eq!(
+        tool_threads(&waiting, "tool:runstop/two"),
+        0,
+        "{waiting:#?}"
+    );
     assert_eq!(count(&waiting, "graph_completed"), 0, "{waiting:#?}");
     assert_eq!(count(&waiting, "run_resumed"), 0, "{waiting:#?}");
 
