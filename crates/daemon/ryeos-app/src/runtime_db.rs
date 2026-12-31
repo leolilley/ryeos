@@ -13,6 +13,8 @@ pub mod external_execution;
 mod inspection_cleanup;
 pub use inspection_cleanup::MAX_INSPECTION_COPY_GROUP_PHYSICAL_REGISTRATIONS;
 pub(crate) use inspection_cleanup::{InspectionCopyCleanup, InspectionCopyDisposal};
+mod run_authority_wait;
+pub use run_authority_wait::RunAuthorityWait;
 mod thread_failure_reason;
 #[cfg(test)]
 mod thread_failure_reason_guard_tests;
@@ -1074,6 +1076,7 @@ pub struct RuntimeThreadHistoryDiscardReport {
     pub runtime_action_intents: usize,
     pub recovery_waits: usize,
     pub thread_failure_reasons: usize,
+    pub run_authority_waits: usize,
     pub thread_launch_claims: usize,
     pub thread_launch_epochs: usize,
     pub execution_workspaces: usize,
@@ -1098,6 +1101,7 @@ impl RuntimeThreadHistoryDiscardReport {
             self.runtime_action_intents,
             self.recovery_waits,
             self.thread_failure_reasons,
+            self.run_authority_waits,
             self.thread_launch_claims,
             self.thread_launch_epochs,
             self.execution_workspaces,
@@ -2255,6 +2259,25 @@ CREATE INDEX IF NOT EXISTS idx_thread_runtime_workspace_view
 CREATE TABLE IF NOT EXISTS thread_failure_reason (
     thread_id TEXT PRIMARY KEY,
     failure_diagnostics TEXT NOT NULL
+);
+
+-- A run parked before a step its owner's grant no longer holds: the index the
+-- resume sweep reads. The run's chain holds the record (`run_stopped` before
+-- this row, `run_resumed` when it goes); a row whose stop event is missing is a
+-- fault, never resumed. Keyed by the thread that holds the wait: the refused
+-- thread, then its unlaunched successor once it continues.
+CREATE TABLE IF NOT EXISTS run_authority_wait (
+    thread_id TEXT PRIMARY KEY,
+    chain_root_id TEXT NOT NULL,
+    stopped_thread_id TEXT NOT NULL,
+    stopped_event_chain_seq INTEGER NOT NULL,
+    item_ref TEXT,
+    step_capabilities TEXT NOT NULL,
+    refused_code TEXT NOT NULL,
+    stopped_at_ms INTEGER NOT NULL,
+    seen_log_seq INTEGER,
+    seen_log_hash TEXT,
+    successor_ready INTEGER NOT NULL DEFAULT 0
 );
 
 -- One serialized allocation index over every exact resource-bearing process
@@ -5582,6 +5605,78 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                     sqlite_schema::ColumnSpec {
                         name: "failure_diagnostics",
                         col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                ],
+            },
+            sqlite_schema::TableSpec {
+                name: "run_authority_wait",
+                class: sqlite_schema::StoreClass::Work,
+                columns: &[
+                    sqlite_schema::ColumnSpec {
+                        name: "thread_id",
+                        col_type: "TEXT",
+                        pk: true,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "chain_root_id",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "stopped_thread_id",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "stopped_event_chain_seq",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "item_ref",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "step_capabilities",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "refused_code",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "stopped_at_ms",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "seen_log_seq",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "seen_log_hash",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "successor_ready",
+                        col_type: "INTEGER",
                         pk: false,
                         not_null: true,
                     },
@@ -17473,6 +17568,7 @@ impl RuntimeDb {
                     runtime_action_intents: count(connection, "runtime_action_intent")?,
                     recovery_waits: count(connection, "thread_recovery_wait")?,
                     thread_failure_reasons: count(connection, "thread_failure_reason")?,
+                    run_authority_waits: count(connection, "run_authority_wait")?,
                     thread_launch_claims: count(connection, "thread_launch_claim")?,
                     thread_launch_epochs: count(connection, "thread_launch_epoch")?,
                     execution_workspaces: count(connection, "execution_workspace")?,
@@ -17509,6 +17605,7 @@ impl RuntimeDb {
                 runtime_action_intents: conn.execute("DELETE FROM runtime_action_intent", [])?,
                 recovery_waits: conn.execute("DELETE FROM thread_recovery_wait", [])?,
                 thread_failure_reasons: conn.execute("DELETE FROM thread_failure_reason", [])?,
+                run_authority_waits: conn.execute("DELETE FROM run_authority_wait", [])?,
                 thread_runtime: conn.execute("DELETE FROM thread_runtime", [])?,
             };
             conn.execute(
@@ -20510,6 +20607,10 @@ impl RuntimeDb {
                     )?;
                     deleted += conn.execute(
                         "DELETE FROM thread_failure_reason WHERE thread_id=?1",
+                        params![&thread_id],
+                    )?;
+                    deleted += conn.execute(
+                        "DELETE FROM run_authority_wait WHERE thread_id=?1",
                         params![&thread_id],
                     )?;
                     deleted += conn.execute(

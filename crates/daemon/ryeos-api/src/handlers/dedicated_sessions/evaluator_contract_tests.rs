@@ -181,7 +181,8 @@ config:
             .iter()
             .map(|root| (root.clone(), TrustClass::TrustedBundle))
             .collect::<Vec<_>>();
-        let protocols = ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged, &trust)?;
+        let protocols =
+            ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged, &trust, &kinds)?;
         let runtimes = ryeos_engine::runtime_registry::RuntimeRegistry::build_from_bundles(
             &tagged, &trust, &kinds,
         )?;

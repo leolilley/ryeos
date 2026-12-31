@@ -370,7 +370,7 @@ pub(super) fn sign_bundle_items_with_trust_in_place(
             ryeos_engine::resolution::TrustClass::TrustedBundle,
         ));
     }
-    let handlers = HandlerRegistry::load_base_for_authoring(&handler_roots, &trust_store)
+    let handlers = HandlerRegistry::load_base_for_authoring(&handler_roots, &trust_store, &kinds)
         .context("load handler descriptors")?;
     let parser_dispatcher = ParserDispatcher::new(parser_tools, Arc::new(handlers));
 

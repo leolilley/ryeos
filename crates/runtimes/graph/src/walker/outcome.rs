@@ -524,6 +524,12 @@ pub(super) enum StepOutcome {
     RecoveryRequired {
         error: String,
     },
+    /// The daemon parked the run before this node: its owner's grant no
+    /// longer holds what the node's action needs. The walker exits without
+    /// committing the node and cuts a continuation whose first step is it.
+    AuthorityWait {
+        error: String,
+    },
     ActionOk(Box<ActionOkOutcome>),
     LeafSoftError(LeafSoftErrorOutcome),
     DispatchHardError(DispatchHardErrorOutcome),

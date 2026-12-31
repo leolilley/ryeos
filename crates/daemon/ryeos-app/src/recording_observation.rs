@@ -107,6 +107,8 @@ pub const EXCLUDED_EVENT_TYPES: &[(&str, &str)] = &[
     ("attention_acknowledged", RECORD),
     ("act_queued", RECORD),
     ("act_outcome", RECORD),
+    ("run_stopped", RECORD),
+    ("run_resumed", RECORD),
     ("milestone", RECORD),
     ("graph_started", GRAPH_LIFECYCLE),
     ("graph_completed", GRAPH_LIFECYCLE),

@@ -50,6 +50,42 @@ pub(super) fn create_params(thread_id: &str, site: &str) -> ThreadCreateParams {
     }
 }
 
+/// A key the node holds a live grant for, holding the thread's own item and
+/// `item_id`, so a running thread acting for it passes the owner's live
+/// judgement every dispatch makes before the child preflight.
+fn granted_caller(state: &AppState, item_id: &str) -> String {
+    use base64::Engine as _;
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x6c; 32]);
+    let verifying_key = key.public_key();
+    let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
+    let (kind, name) = item_id.split_once(':').unwrap();
+    std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
+    let grant = state
+        .config
+        .authorized_keys_dir
+        .join(format!("{fingerprint}.toml"));
+    if grant.exists() {
+        std::fs::remove_file(&grant).unwrap();
+    }
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint,
+        &base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes()),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "runner",
+            &[
+                "ryeos.execute.directive.test/directive".to_owned(),
+                format!("ryeos.execute.{kind}.{name}"),
+            ],
+        ),
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .unwrap();
+    format!("fp:{fingerprint}")
+}
+
 pub(super) fn resume_context(site: &str) -> ryeos_app::launch_metadata::ResumeContext {
     resume_context_under(
         site,
@@ -162,10 +198,9 @@ async fn call_item_under(
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
     }
-    state
-        .threads
-        .create_thread_for_test(&create_params(thread_id, state.threads.site_id()))
-        .unwrap();
+    let mut params = create_params(thread_id, state.threads.site_id());
+    params.requested_by = Some(granted_caller(state, item_id));
+    state.threads.create_thread_for_test(&params).unwrap();
     state.threads.mark_running(thread_id).unwrap();
     // The callback's parent carries the sealed lifecycle authority a real
     // launch records; the handler reads it before it judges the callee.

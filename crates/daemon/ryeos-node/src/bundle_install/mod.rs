@@ -10,6 +10,9 @@ pub mod install;
 #[cfg(test)]
 mod install_tests;
 pub mod lane_update;
+pub mod own_space;
+#[cfg(test)]
+mod own_space_tests;
 pub mod plan;
 pub mod replace;
 pub mod request;

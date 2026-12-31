@@ -89,6 +89,10 @@ pub(crate) mod follow_keys {
 /// is exhausted. For logs only — the substrate keys off the thread lineage, not
 /// this string.
 const SEGMENT_CONTINUATION_REASON: &str = "graph segment step budget exhausted";
+/// Breadcrumb for a continuation cut because the daemon parked the run
+/// before a node (its owner's grant no longer holds what the node needs).
+/// For logs only: the daemon decides the park from its own record.
+const AUTHORITY_WAIT_CONTINUATION_REASON: &str = "graph run waits on its owner's capability";
 
 // ── F3 advanced path: StepOutcome + commit_step ─────────────────
 //
@@ -792,6 +796,7 @@ impl Walker {
         // ⇒ run until a terminal node or `max_steps`.
         let segment_limit = cfg.segment_steps.unwrap_or(u32::MAX);
         let mut steps_this_segment: u32 = 0;
+        let mut continuation_reason = SEGMENT_CONTINUATION_REASON;
         while step < cfg.max_steps && steps_this_segment < segment_limit {
             // Cooperative control: between every node, drain any operator commands
             // (cancel/kill/…) queued for this thread and settle each, then fall
@@ -877,6 +882,14 @@ impl Walker {
                     retry_attempt,
                 })
                 .await;
+
+            // Parked by the daemon before this node: leave it uncommitted, so
+            // the checkpoint still points here, and cut a continuation below.
+            if let StepOutcome::AuthorityWait { error } = &outcome {
+                tracing::info!(%error, node = %current, "graph run waits on its owner's capability");
+                continuation_reason = AUTHORITY_WAIT_CONTINUATION_REASON;
+                break;
+            }
 
             if let StepOutcome::RecoveryRequired { error } = &outcome {
                 tracing::warn!(%error, "graph requires same-thread native recovery");
@@ -1025,7 +1038,7 @@ impl Walker {
         );
         if let Err(e) = self
             .client
-            .request_continuation(Some(SEGMENT_CONTINUATION_REASON), completion)
+            .request_continuation(Some(continuation_reason), completion)
             .await
         {
             let outcome = StepOutcome::Terminal(TerminalOutcome {

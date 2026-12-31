@@ -28,7 +28,9 @@ pub use result_outcome::{
     ThreadResultOutcome, classify_result_payload, completed_fire_outcome,
     fire_outcome_for_terminal, fire_status_for_thread_status, thread_status_is_terminal,
 };
-pub use types::{FireRecord, PendingFire, ReloadSignal, ScheduleSpecRecord};
+pub use types::{
+    FireRecord, PendingFire, ReloadSignal, RunNowOutcome, RunNowRequest, ScheduleSpecRecord,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduledDispatchReceipt {
@@ -160,6 +162,18 @@ pub trait SchedulerContext: Send + Sync + 'static {
         thread_id: &str,
     ) -> impl std::future::Future<Output = Result<ScheduledProjectBinding>> + Send;
 
+    /// Check, without claiming anything, that this schedule's retained
+    /// authority still holds. A manual "run now" calls it before it claims a
+    /// fire, so an authority that cannot hold is refused with no fire row and
+    /// no auto-pause. The default accepts; the daemon revalidates the retained
+    /// delegation and the execution policy.
+    fn precheck_scheduled_authority(
+        &self,
+        _spec: &ScheduleSpecRecord,
+    ) -> impl std::future::Future<Output = Result<()>> + Send {
+        async { Ok(()) }
+    }
+
     /// Pause one schedule by itself, through the same signed pause write an
     /// operator's `scheduler.pause` uses, recording `reason` in the signed
     /// source. The implementation takes the scheduler mutation gate, so the
@@ -265,6 +279,10 @@ impl<T: SchedulerContext> SchedulerContext for Arc<T> {
         (**self)
             .bind_scheduled_project_authority(spec, fire, thread_id)
             .await
+    }
+
+    async fn precheck_scheduled_authority(&self, spec: &ScheduleSpecRecord) -> Result<()> {
+        (**self).precheck_scheduled_authority(spec).await
     }
 
     async fn auto_pause_schedule(

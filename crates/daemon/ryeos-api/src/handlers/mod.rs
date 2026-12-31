@@ -173,6 +173,8 @@ pub mod scheduler_register;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
+pub mod scheduler_run_now;
+#[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub mod self_enrol;
 mod self_enrol_act;
@@ -515,6 +517,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     scheduler_next_fires::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_pause::DESCRIPTOR,
+    #[cfg(feature = "scheduling")]
+    scheduler_run_now::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_resume::DESCRIPTOR,
     #[cfg(feature = "scheduling")]

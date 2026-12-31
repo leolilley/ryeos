@@ -131,6 +131,16 @@ event_types! {
     /// once: a node crash after the outcome is written and before the runtime
     /// folds the input loses the input, and the record still says delivered.
     ACT_OUTCOME = "act_outcome";
+    /// Daemon-authored when a running thread's act is refused because its
+    /// owner's grant no longer holds what the step needs and the node's policy
+    /// parks the run before that step: what the step needed, the one check's
+    /// code and the authority-log head the daemon saw. Written before the
+    /// parked-run index row it names.
+    RUN_STOPPED = "run_stopped";
+    /// Daemon-authored on the stopped thread's chain when its parked run
+    /// resumes: the `run_stopped` it ends, the successor launched and the
+    /// authority-log head the daemon saw when it judged the step again.
+    RUN_RESUMED = "run_resumed";
 
     /// Generic domain-event channel: one engine event carrying a namespaced
     /// `kind` plus a free `payload`, emitted by the runtime on behalf of a
