@@ -147,6 +147,17 @@ fn plant() -> Own {
             },
         )
         .unwrap();
+    // The node's bundles are registered by name, as an installed node's are.
+    let registered: Vec<_> = engine
+        .bundle_roots
+        .iter()
+        .map(|root| ryeos_engine::item_resolution::RegisteredBundleRoot {
+            name: root.file_name().unwrap().to_string_lossy().into_owned(),
+            canonical_root: root.clone(),
+            owned_namespaces: Vec::new(),
+        })
+        .collect();
+    let engine = engine.with_registered_bundle_roots(registered);
     // The node's own roles are read against its authority log.
     let engine = engine.with_node_role_record(std::sync::Arc::new(
         ryeos_node_runtime::authority_log::node_roles::LoggedNodeRoles::new(
