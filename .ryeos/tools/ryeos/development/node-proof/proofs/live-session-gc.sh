@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T02:29:06Z:acdaf04597b2395c460e9605aa7adbb10a40fa560028105f9bfaaa131fe4755f:ed25519.sxmFOCJTa5tXnNK1M8u/hvhLHtkhsSYCBtAW640NnYRA2pRczTyNNS/Jdq00olmFOL6cjt4fRXOgbqiMHm0nDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T03:10:58Z:25cfabaeb6f3dc5164a7c63401a6e8c40a20175bd18ba173ef54e9509259e504:ed25519.biM+pcU0CGJ5zghhbO7fwgFSzgKIjCad+ETm4RhctyaJUIDC1mPTxdC84mZX+xJn8GJ5xTO8NcIjCFlq30N/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -598,8 +598,9 @@ note "login start: $(head -c 400 "$work/out")"
 session_command "$login_chain" login-account credential.account.read || die "the account read never answered: $(tail -c 1000 "$work/err")"
 note "account read: $(head -c 400 "$work/out")"
 # The shipped order: the login execution ends before its account is confirmed,
-# since a login still attached holds the profile.
-on_ok worker session terminate "$login_chain" completed
+# since a login still attached holds the profile. The shipped device login ends it
+# `cancelled`; `completed` needs a completed-command fence a login never has.
+on_ok worker session terminate "$login_chain" cancelled
 for attempt in $(seq 1 60); do
     status="$(thread_status "$login_chain")"
     case "$status" in completed|failed|cancelled|killed|timed_out) break;; esac
