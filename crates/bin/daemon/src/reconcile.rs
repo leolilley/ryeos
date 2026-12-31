@@ -2551,6 +2551,20 @@ async fn reconcile_active_threads_inner(
                     Err(err) => return Err(err),
                 }
                 if is_machine_successor(thread, &src) {
+                    // A run parked before a step its owner's grant no longer
+                    // holds is launched by the resume sweep alone, once the
+                    // step is judged again.
+                    if ryeos_app::run_stop::successor_is_parked(
+                        state,
+                        upstream_id,
+                        &thread.thread_id,
+                    )? {
+                        tracing::info!(
+                            thread_id = %thread.thread_id,
+                            "parked run successor — leaving it to the resume sweep"
+                        );
+                        continue;
+                    }
                     // Autonomous continuation is always-on, bounded by the
                     // chain-depth cap enforced at create time (an unbounded
                     // chain can no longer form), so reconcile recovers a

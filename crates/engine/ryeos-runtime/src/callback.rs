@@ -162,6 +162,11 @@ impl DelegateRead {
 }
 
 pub const RUNTIME_ACTION_OUTCOME_UNKNOWN_CODE: &str = "runtime_action_outcome_unknown";
+/// The code the daemon refuses a running thread's act with when the owner's
+/// grant no longer holds what the act needs and the node's policy parks the
+/// run before that step. A runtime that gets it settles `continued` without
+/// committing the step, so the run resumes at the refused step.
+pub const RUN_WAITING_ON_CAPABILITY_CODE: &str = "run_waiting_on_capability";
 pub const RUNTIME_ACTION_RESULT_UNAVAILABLE_CODE: &str = "runtime_action_result_unavailable";
 
 impl CallbackError {
@@ -174,6 +179,12 @@ impl CallbackError {
             // failure, reissuing is unsafe.
             Self::Transport(_) => false,
         }
+    }
+
+    /// The daemon parked the run before this act's step: its owner's grant no
+    /// longer holds what the step needs.
+    pub fn run_waiting_on_capability(&self) -> bool {
+        matches!(self, Self::ActionFailed { code, .. } if code == RUN_WAITING_ON_CAPABILITY_CODE)
     }
 
     /// The request may have crossed the daemon's action boundary, but the

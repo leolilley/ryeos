@@ -744,7 +744,11 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
         "runtime.request_continuation" => {
             let (result, prepared) =
                 Box::pin(handle_request_continuation(&clean_params, state)).await?;
-            spawn_machine_continuation_launch(state, &result, prepared);
+            if continuation_is_parked(state, &clean_params, &result) {
+                drop(prepared);
+            } else {
+                spawn_machine_continuation_launch(state, &result, prepared);
+            }
             Ok(result)
         }
         "runtime.publish_artifact" => handle_publish_artifact(&clean_params, state),
@@ -1648,6 +1652,45 @@ fn handle_get_delegate(
 /// The prepared carrier already owns the launch claim reserved before the
 /// successor became visible, so queue latency cannot expose an unshielded
 /// `created` row to live reconciliation.
+/// Whether the successor a continuation just created is a parked run: its
+/// source was stopped before a step its owner's grant no longer holds. The
+/// wait moves to the successor, which stays unlaunched until the resume sweep
+/// judges the step again. A wait that cannot be read or moved keeps the
+/// successor unlaunched too; the sweep moves it and owns the launch.
+fn continuation_is_parked(
+    state: &AppState,
+    params: &serde_json::Value,
+    result: &serde_json::Value,
+) -> bool {
+    let (Some(source), Some(successor)) = (
+        params.get("thread_id").and_then(|v| v.as_str()),
+        result.get("successor_thread_id").and_then(|v| v.as_str()),
+    ) else {
+        return false;
+    };
+    match ryeos_app::run_stop::successor_is_parked(state, source, successor) {
+        Ok(parked) => {
+            if parked {
+                tracing::info!(
+                    source_thread_id = %source,
+                    successor_thread_id = %successor,
+                    "machine continuation: run parked before a step its owner's grant no longer holds"
+                );
+            }
+            parked
+        }
+        Err(error) => {
+            tracing::error!(
+                source_thread_id = %source,
+                successor_thread_id = %successor,
+                error = %format!("{error:#}"),
+                "machine continuation: could not read the source's run authority wait; leaving the successor to the resume sweep"
+            );
+            true
+        }
+    }
+}
+
 fn spawn_machine_continuation_launch(
     state: &AppState,
     result: &serde_json::Value,
@@ -3172,6 +3215,8 @@ mod tests {
                     &[
                         "ryeos.execute.tool.example-bundle/oauth/connect".to_owned(),
                         "ryeos.execute.tool.example-bundle/send".to_owned(),
+                        // The step the wildcard dispatch case starts.
+                        "ryeos.execute.directive.ryeos/agent/core/base".to_owned(),
                     ],
                 ),
                 "2026-01-01T00:00:00Z",

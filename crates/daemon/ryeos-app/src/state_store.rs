@@ -126,6 +126,7 @@ mod seat_leases;
 mod thread_queries;
 use thread_queries::*;
 mod run_attention;
+mod run_authority_wait;
 pub use run_attention::{FailedRunAttention, RunOrigin};
 mod external_allocation;
 mod publications;

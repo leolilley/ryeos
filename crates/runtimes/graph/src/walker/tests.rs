@@ -81,6 +81,16 @@ impl ryeos_runtime::callback::RuntimeCallbackAPI for MockClient {
                 Err(CallbackError::Transport(anyhow::anyhow!(
                     "simulated transport loss after send"
                 )))
+            } else if result
+                .get("__waiting_on_capability_dispatch_error")
+                .is_some()
+            {
+                Err(CallbackError::ActionFailed {
+                    code: ryeos_runtime::callback::RUN_WAITING_ON_CAPABILITY_CODE.to_string(),
+                    message: "capability_missing: the launch needs `ryeos.execute.tool.test/two`"
+                        .to_string(),
+                    retryable: false,
+                })
             } else {
                 Ok(live_dispatch_response(result))
             }
@@ -1858,6 +1868,50 @@ config:
     assert_eq!(result.status, GraphRunStatus::Continued, "got: {result:?}");
     assert!(!result.success);
     assert_eq!(result.steps, 1, "one step ran before the segment cut");
+}
+
+#[tokio::test]
+async fn run_narrowing_a_parked_step_is_left_uncommitted_and_the_run_continues() {
+    // Step 1 runs; the daemon parks the run before step 2 because the owner's
+    // grant no longer holds step 2's capability. The walker commits nothing
+    // for step 2 and settles `continued`, so the successor's first step is
+    // step 2 (the checkpoint step 1's commit wrote points there).
+    let yaml = r#"
+version: "1.0.0"
+category: test
+config:
+  start: one
+  max_steps: 10
+  nodes:
+    one:
+      action: {item_id: "tool:test/one", ref_bindings: {}}
+      next: {type: unconditional, to: two}
+    two:
+      action: {item_id: "tool:test/two", ref_bindings: {}}
+      next: {type: unconditional, to: three}
+    three:
+      action: {item_id: "tool:test/three", ref_bindings: {}}
+      next: {type: unconditional, to: done}
+    done:
+      node_type: return
+      output: {ok: true}
+"#;
+    let graph = make_graph(yaml);
+    let w = make_walker(
+        graph,
+        vec![
+            json!({}),
+            json!({"__waiting_on_capability_dispatch_error": true}),
+        ],
+    );
+    let result = w.execute(json!({}), None).await;
+    assert_eq!(result.status, GraphRunStatus::Continued, "got: {result:?}");
+    assert!(!result.success);
+    assert_eq!(result.steps, 1, "only step 1 committed before the park");
+    assert!(
+        result.error.is_none(),
+        "a park is not a failure: {result:?}"
+    );
 }
 
 #[test]

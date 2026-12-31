@@ -719,6 +719,33 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         )?;
     }
 
+    // The step this act starts needs the called item's own capability, and
+    // the owner's grant as it stands now must still hold it: a grant
+    // narrowed below it since launch stops the run before this step.
+    let step_capability = callback_required_capability(
+        &params.action.item_id,
+        &child_provenance.request_engine().kinds,
+    )?;
+    ryeos_app::run_live_authority::judge_running_step(
+        state,
+        &cap,
+        std::slice::from_ref(&step_capability),
+    )
+    .map_err(|refusal| match refusal {
+        ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+            crate::dispatch_error::DispatchError::LaunchPolicyForbidden {
+                code: code.to_owned(),
+                message,
+                binding: None,
+            }
+        }
+        ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
+            crate::dispatch_error::DispatchError::Internal(anyhow::anyhow!(
+                "launch authority unavailable: {reason}"
+            ))
+        }
+    })?;
+
     // A child that declares host authority is judged before its exact
     // preflight seals a root admission: the node lane, the operator's grant
     // (origin graph_child, through this caller thread) and the operator as
@@ -1606,19 +1633,7 @@ pub(crate) fn enforce_callback_caps(
     authorizer: &ryeos_runtime::authorizer::Authorizer,
     kinds: &ryeos_engine::kind_registry::KindRegistry,
 ) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
-    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(item_id).map_err(|error| {
-        crate::dispatch_error::DispatchError::InvalidRef(item_id.to_string(), error.to_string())
-    })?;
-    let required = kinds
-        .get(&canonical.kind)
-        .and_then(|schema| schema.inventory_policy.admission.as_ref())
-        .map(|admission| admission.required_capability(&canonical))
-        .ok_or_else(
-            || crate::dispatch_error::DispatchError::SchemaMisconfigured {
-                kind: canonical.kind.clone(),
-                detail: "kind has no signed execution-capability projection".to_owned(),
-            },
-        )?;
+    let required = callback_required_capability(item_id, kinds)?;
 
     if effective_caps.is_empty() {
         return Err(crate::dispatch_error::DispatchError::MissingCap { required });
@@ -1635,6 +1650,27 @@ pub(crate) fn enforce_callback_caps(
         return Err(crate::dispatch_error::DispatchError::MissingCap { required });
     }
     Ok(())
+}
+
+/// The execute capability a thread needs to call `item_id`, from its kind's
+/// signed execution-capability projection.
+pub(crate) fn callback_required_capability(
+    item_id: &str,
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+) -> std::result::Result<String, crate::dispatch_error::DispatchError> {
+    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(item_id).map_err(|error| {
+        crate::dispatch_error::DispatchError::InvalidRef(item_id.to_string(), error.to_string())
+    })?;
+    kinds
+        .get(&canonical.kind)
+        .and_then(|schema| schema.inventory_policy.admission.as_ref())
+        .map(|admission| admission.required_capability(&canonical))
+        .ok_or_else(
+            || crate::dispatch_error::DispatchError::SchemaMisconfigured {
+                kind: canonical.kind.clone(),
+                detail: "kind has no signed execution-capability projection".to_owned(),
+            },
+        )
 }
 
 /// Judge a ref binding a follow child names, by the same check as

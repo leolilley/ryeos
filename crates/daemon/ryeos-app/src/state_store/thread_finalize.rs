@@ -939,6 +939,15 @@ impl StateStore {
                 "failed to settle the terminal child's link; reconcile will retry"
             );
         }
+        // A parked run that settles, cancelled or otherwise, lets its wait
+        // go. Logged only; the resume sweep clears what this misses.
+        if let Err(error) = g.runtime_db.clear_run_authority_wait(thread_id) {
+            tracing::warn!(
+                thread_id = %thread_id,
+                error = %error,
+                "failed to clear the settled thread's run authority wait; the sweep will retry"
+            );
+        }
 
         Ok((
             persisted_from_append(&result, &events_to_append)?,
