@@ -197,7 +197,9 @@ pub struct StoppedNow {
 }
 
 /// Under the node's `at_once` policy, judge every running thread against
-/// its owner's live grant and stop each one it no longer admits: write its
+/// its owner's live grant, with every capability the run was admitted with
+/// (its item and its admitted effective capabilities, as the launch gate
+/// judged them), and stop each one it no longer admits: write its
 /// `run_stopped` [`StopWhen::Now`] and return it for the caller to cancel.
 /// Every running thread is judged, not only those of the key an act named,
 /// so a change that narrows many owners at once (a role or a policy edit)
@@ -214,8 +216,15 @@ pub fn runs_to_stop_at_once(state: &AppState) -> Result<Vec<StoppedNow>> {
     }
     let mut stopped = Vec::new();
     for thread in state.state_store.list_threads_by_status(&["running"])? {
+        let admitted = state
+            .state_store
+            .get_launch_metadata(&thread.thread_id)?
+            .and_then(|metadata| metadata.resume_context)
+            .map(|resume| resume.effective_caps)
+            .unwrap_or_default();
         let refusal =
-            match judge_running_thread(state, &thread.thread_id, Some(&thread.item_ref), &[]) {
+            match judge_running_thread(state, &thread.thread_id, Some(&thread.item_ref), &admitted)
+            {
                 Ok(()) | Err(LaunchRefusal::Unavailable(_)) => continue,
                 Err(LaunchRefusal::Refused { code, message }) => (code, message),
             };
@@ -225,7 +234,7 @@ pub fn runs_to_stop_at_once(state: &AppState) -> Result<Vec<StoppedNow>> {
                 thread_id: &thread.thread_id,
                 when: StopWhen::Now,
                 item_ref: Some(&thread.item_ref),
-                step_capabilities: &[],
+                step_capabilities: &admitted,
                 refused_code: refusal.0,
                 message: &refusal.1,
             },

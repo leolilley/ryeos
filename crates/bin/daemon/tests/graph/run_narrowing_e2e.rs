@@ -234,6 +234,37 @@ impl Owner {
         );
     }
 
+    /// `service:threads/cancel` for `thread_id`, as this key.
+    async fn cancel(&self, h: &DaemonHarness, thread_id: &str) -> (reqwest::StatusCode, Value) {
+        let body = json!({
+            "item_ref": "service:threads/cancel",
+            "ref_bindings": {},
+            "project_path": null,
+            "parameters": {"thread_id": thread_id},
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ),
+        });
+        let bytes = serde_json::to_vec(&body).expect("encode the cancel");
+        let headers = common::build_signed_headers_for_bytes(
+            &self.key,
+            h.node_key.as_ref().expect("fast fixture node key"),
+            "POST",
+            "/execute",
+            &bytes,
+        );
+        let mut request = reqwest::Client::new()
+            .post(format!("http://{}/execute", h.bind))
+            .header("content-type", "application/json")
+            .body(bytes);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let response = request.send().await.expect("send the cancel");
+        let status = response.status();
+        (status, response.json().await.unwrap_or(Value::Null))
+    }
+
     /// Launch `item_ref` in `project` as this key, in the background: the
     /// first segment's answer is not what the test judges.
     fn launch(&self, h: &DaemonHarness, project: &Path) -> tokio::task::JoinHandle<()> {
@@ -287,6 +318,26 @@ fn tool_threads(events: &[(String, String, Value)], tool: &str) -> usize {
         .filter(|(_, ty, payload)| {
             ty == "thread_created" && payload.get("item_ref").and_then(Value::as_str) == Some(tool)
         })
+        .count()
+}
+
+/// The graph run threads in `events`, in the order they were created.
+fn graph_runs(events: &[(String, String, Value)]) -> Vec<String> {
+    events
+        .iter()
+        .filter(|(_, ty, payload)| {
+            ty == "thread_created"
+                && payload.get("kind").and_then(Value::as_str) == Some("graph_run")
+        })
+        .map(|(thread, _, _)| thread.clone())
+        .collect()
+}
+
+/// Events of `event_type` on `thread`.
+fn count_on(events: &[(String, String, Value)], thread: &str, event_type: &str) -> usize {
+    events
+        .iter()
+        .filter(|(id, ty, _)| id == thread && ty == event_type)
         .count()
 }
 
@@ -354,15 +405,19 @@ async fn poll(
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn run_narrowing_a_three_step_run_stops_before_step_two_and_resumes_there() {
-    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-        register_workflow_bundles(state_path, fixture)?;
-        plant_vault_with_zen_key(state_path)?;
-        plant_next_step_policy(state_path, fixture)?;
-        Ok(())
-    };
-    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
+/// A daemon with the workflow bundles, under `next_step` or the shipped
+/// `at_once`.
+async fn start_daemon(next_step: bool) -> (DaemonHarness, FastFixture) {
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            plant_vault_with_zen_key(state_path)?;
+            if next_step {
+                plant_next_step_policy(state_path, fixture)?;
+            }
+            Ok(())
+        };
+    DaemonHarness::start_fast_with(plant, |cmd| {
         cmd.env(
             "RUST_LOG",
             std::env::var("RUST_LOG")
@@ -370,7 +425,78 @@ async fn run_narrowing_a_three_step_run_stops_before_step_two_and_resumes_there(
         );
     })
     .await
-    .expect("start daemon with the workflow bundles and next_step");
+    .expect("start daemon with the workflow bundles")
+}
+
+/// The cancel capability stops a running run at once, whatever the setting,
+/// and a caller without it is refused. A fresh run is launched here, held at
+/// step 1, and cancelled.
+async fn cancel_stops_at_once(
+    h: &mut DaemonHarness,
+    owner: &Owner,
+    project: &Path,
+    release: &Path,
+) {
+    let _ = std::fs::remove_file(release);
+    let before = h.principal_events().await;
+    let (runs_before, holds_before) = (
+        graph_runs(&before),
+        tool_threads(&before, "tool:runstop/hold"),
+    );
+    let launch = owner.launch(h, project);
+    let running = poll(
+        h,
+        Duration::from_secs(60),
+        "the run to cancel holds at step 1",
+        |events| {
+            graph_runs(events).len() > runs_before.len()
+                && tool_threads(events, "tool:runstop/hold") > holds_before
+        },
+    )
+    .await;
+    // Events come chain by chain, not in launch order: the new run is the
+    // graph run that was not there before.
+    let run = graph_runs(&running)
+        .into_iter()
+        .find(|run| !runs_before.contains(run))
+        .expect("the new run");
+
+    let stranger = Owner {
+        key: Ed25519SigningKey::from_seed(&[0x3c; 32]),
+    };
+    stranger
+        .grant(h, &["ryeos.execute.service.threads/list"])
+        .await;
+    let (status, body) = stranger.cancel(h, &run).await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body:#}");
+    assert!(
+        body.to_string()
+            .contains("ryeos.execute.service.threads/cancel"),
+        "the refusal names the cancel capability: {body:#}"
+    );
+
+    let (status, body) = h
+        .post_execute("service:threads/cancel", ".", json!({"thread_id": run}))
+        .await
+        .expect("post the operator's cancel");
+    assert!(status.is_success(), "cancel: {status} {body:#}");
+    let cancelled = poll(h, Duration::from_secs(60), "the cancelled run", |events| {
+        count_on(events, &run, "thread_cancelled") == 1
+    })
+    .await;
+    launch.abort();
+    // Step 1 was never released: the cancel did not wait for a step to end.
+    assert!(!release.exists());
+    assert_eq!(
+        count_on(&cancelled, &run, "graph_completed"),
+        0,
+        "{cancelled:#?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_narrowing_a_three_step_run_stops_before_step_two_and_resumes_there() {
+    let (mut h, fixture) = start_daemon(true).await;
 
     let project = tempfile::tempdir().expect("project tempdir");
     let gate = tempfile::tempdir().expect("release tempdir");
@@ -427,6 +553,35 @@ async fn run_narrowing_a_three_step_run_stops_before_step_two_and_resumes_there(
     assert_eq!(count(&waiting, "thread_continued"), 1, "{waiting:#?}");
     assert_eq!(count(&waiting, "run_resumed"), 0, "{waiting:#?}");
 
+    // Another grant act wakes a recovery pass: its reconcile leaves the
+    // parked successor, which no prepared launch backs, to the resume sweep,
+    // and step 2 still does not start.
+    let bystander = Owner {
+        key: Ed25519SigningKey::from_seed(&[0x3d; 32]),
+    };
+    bystander
+        .grant(&h, &["ryeos.execute.service.threads/list"])
+        .await;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !h
+        .stderr_so_far()
+        .contains("parked run successor — leaving it to the resume sweep")
+    {
+        assert!(
+            Instant::now() < deadline,
+            "no recovery pass left the parked successor alone:\n{}",
+            h.stderr_so_far()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let after_pass = h.principal_events().await;
+    assert_eq!(
+        tool_threads(&after_pass, "tool:runstop/two"),
+        0,
+        "{after_pass:#?}"
+    );
+    assert_eq!(count(&after_pass, "run_resumed"), 0, "{after_pass:#?}");
+
     // The tool is granted again: the run resumes at step 2 and completes.
     owner.grant(&h, &owner_scopes(true)).await;
     let finished = poll(
@@ -453,4 +608,60 @@ async fn run_narrowing_a_three_step_run_stops_before_step_two_and_resumes_there(
         1,
         "step 3 ran once: {finished:#?}"
     );
+
+    // Under next_step too, the cancel capability stops a run at once.
+    cancel_stops_at_once(&mut h, &owner, project.path(), &release).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_narrowing_under_at_once_stops_a_three_step_run_at_once() {
+    let (mut h, fixture) = start_daemon(false).await;
+    let project = tempfile::tempdir().expect("project tempdir");
+    let gate = tempfile::tempdir().expect("release tempdir");
+    let release = gate.path().join("release-step-one");
+    plant_three_step_graph(project.path(), &fixture.publisher, &release)
+        .expect("plant the three-step graph");
+    let owner = Owner {
+        key: Ed25519SigningKey::from_seed(&[0x3b; 32]),
+    };
+    owner.grant(&h, &owner_scopes(true)).await;
+    let launch = owner.launch(&h, project.path());
+    let running = poll(
+        &mut h,
+        Duration::from_secs(60),
+        "step 1 started",
+        |events| tool_threads(events, "tool:runstop/hold") == 1,
+    )
+    .await;
+    let run = graph_runs(&running)[0].clone();
+
+    // Narrowed while step 1 runs: under at_once the run stops now, with step
+    // 1 still unreleased, and is cancelled.
+    owner.grant(&h, &owner_scopes(false)).await;
+    let stopped = poll(
+        &mut h,
+        Duration::from_secs(150),
+        "the run stopped at once",
+        |events| count_on(events, &run, "thread_cancelled") == 1,
+    )
+    .await;
+    launch.abort();
+    assert!(!release.exists());
+    let stop = stopped
+        .iter()
+        .find(|(id, ty, _)| id == &run && ty == "run_stopped")
+        .map(|(_, _, payload)| payload.clone())
+        .unwrap_or_else(|| panic!("no run_stopped on {run}: {stopped:#?}"));
+    assert_eq!(stop["reason"], "owner_grant_narrowed", "{stop:#}");
+    assert_eq!(stop["when"], "now", "{stop:#}");
+    assert_eq!(
+        tool_threads(&stopped, "tool:runstop/two"),
+        0,
+        "{stopped:#?}"
+    );
+    assert_eq!(count(&stopped, "run_resumed"), 0, "{stopped:#?}");
+
+    // Under at_once the cancel capability stops a run at once as well.
+    owner.grant(&h, &owner_scopes(true)).await;
+    cancel_stops_at_once(&mut h, &owner, project.path(), &release).await;
 }
