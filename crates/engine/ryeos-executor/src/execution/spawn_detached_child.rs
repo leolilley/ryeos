@@ -68,8 +68,15 @@ pub(crate) async fn spawn_detached_child(
     operation_id: &str,
     request_hash: &str,
     workload: Option<&DetachedWorkloadAdmission<'_>>,
-    run_owner: Option<ryeos_state::principal_id::PrincipalId>,
+    owned_run: Option<(ryeos_state::principal_id::PrincipalId, &[String])>,
 ) -> Result<Value> {
+    // A run a handler route declared is judged as its installer holds it: the
+    // child is requested with, and bounded by, exactly the capabilities that
+    // identity's run was admitted with, not the calling tool's own.
+    let (run_owner, child_caps): (_, &[String]) = match owned_run {
+        Some((owner, caps)) => (Some(owner), caps),
+        None => (None, cap.effective_caps.as_slice()),
+    };
     let parent_thread_id = cap.thread_id.clone();
     // A parent that keeps running (it holds a workload-client grant) hands the
     // child its workspace as captured data input with the program resolved
@@ -471,10 +478,10 @@ pub(crate) async fn spawn_detached_child(
     // records via `parent_execution_context`, not a shared chain root.
     let requested_by = EffectivePrincipal::Local(Principal {
         fingerprint: thread_auth.acting_principal.clone(),
-        scopes: cap.effective_caps.clone(),
+        scopes: child_caps.to_vec(),
     });
     let child_handler_context = thread_auth.narrowed_handler_context(
-        cap.effective_caps.clone(),
+        child_caps.to_vec(),
         &parent.current_site_id,
         &parent.origin_site_id,
     )?;
@@ -590,7 +597,7 @@ pub(crate) async fn spawn_detached_child(
         scheduled_fire,
         effective_caps: Vec::new(),
         parent_delegation_caps: Some(
-            cap.effective_caps
+            child_caps
                 .iter()
                 .cloned()
                 .collect::<std::collections::BTreeSet<_>>()

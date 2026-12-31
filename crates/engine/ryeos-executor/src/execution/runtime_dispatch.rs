@@ -1629,7 +1629,6 @@ pub fn own_declared_directive_run(
     ),
     crate::dispatch_error::DispatchError,
 > {
-    tracing::warn!(item_id, ?dispatch_caps, ?root_item_ref, "A27DIAG");
     let owned = ryeos_app::route_handler_owner::admit_declared_directive(
         state,
         item_id,
@@ -1843,7 +1842,9 @@ async fn handle_execute(
                 anyhow::anyhow!("detached callback action has no reserved request authority")
             })?,
             detached_workload.as_ref(),
-            directive_owner,
+            directive_owner
+                .as_ref()
+                .map(|owner| (owner.clone(), dispatch_caps.as_slice())),
         )
         .await
         .map_err(|error| classify_detached_runtime_action_error(state, operation_id, error))?;
