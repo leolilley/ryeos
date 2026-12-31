@@ -533,6 +533,15 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
     std::fs::rename(project_b.path(), aside.path().join("original"))
         .expect("move B's project directory aside");
     std::fs::create_dir(project_b.path()).expect("create a new directory at the same path");
+    // The new directory is a project of the same name, so only its identity
+    // differs: the parent's own resume reaches the identity comparison
+    // instead of failing earlier on a root with no `.ryeos` directory.
+    std::fs::create_dir_all(project_b.path().join(".ryeos")).expect("new project .ryeos");
+    std::fs::write(
+        project_b.path().join(".ryeos/manifest.yaml"),
+        format!("name: {PROJECT_B}\n"),
+    )
+    .expect("new project manifest");
     harness
         .respawn_with(|command| {
             command.env_remove(ryeos_app::env_contract::DETACHED_BIRTH_TEST_CUT_ENV);
@@ -607,6 +616,11 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
         .await;
         assert!(status.is_success(), "B reads its parent: {status} {body:#}");
         if body.pointer("/result/thread/status") == Some(&json!("failed")) {
+            assert_eq!(
+                body.pointer("/result/result/error/stage"),
+                Some(&json!("resume_project_admission")),
+                "B's parent ends at the resume identity comparison: {body:#}"
+            );
             assert_eq!(
                 body.pointer("/result/result/error/code"),
                 Some(&json!(REFUSAL)),
