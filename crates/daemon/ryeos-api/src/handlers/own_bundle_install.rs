@@ -19,7 +19,7 @@ use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node::bundle_install::own_install::{
     OwnInstall, OwnInstallLimits, StagedOwnBundle, discard_staged, stage_own_bundle,
 };
-use ryeos_node_runtime::act_applier::{Act, Admission, FileWrite};
+use ryeos_node_runtime::act_applier::{Act, FileWrite};
 use ryeos_node_runtime::node_policy::sections::own_bundles::OwnBundlesPolicy;
 use ryeos_node_runtime::own_bundle_limits::{OwnBundleLimits, own_bundle_limits};
 use ryeos_node_runtime::own_bundle_registrations::{
@@ -218,7 +218,7 @@ fn install_blocking(
         }),
         writes: vec![FileWrite::put(target, signed, None)],
     };
-    if let Err(error) = super::grant_acts::run(state, Admission::Gated, vec![act]) {
+    if let Err(error) = super::grant_acts::apply_acts(state, ctx, vec![act]) {
         // Nothing recorded the install: take the files back out.
         discard_staged(&staged);
         return Err(error);

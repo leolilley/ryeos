@@ -194,7 +194,7 @@ fn actor_of(ctx: &HandlerContext) -> Result<PrincipalId, HandlerError> {
 }
 
 /// Judge the caller once, then apply `acts` in order.
-fn apply_acts(
+pub(super) fn apply_acts(
     state: &AppState,
     ctx: &HandlerContext,
     acts: Vec<Act>,

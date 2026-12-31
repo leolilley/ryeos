@@ -16,7 +16,7 @@ use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::own_bundle_engine::node_signer_trust;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
-use ryeos_node_runtime::act_applier::{Act, Admission, FileWrite};
+use ryeos_node_runtime::act_applier::{Act, FileWrite};
 use ryeos_node_runtime::own_bundle_registrations::{
     OWN_BUNDLE_REGISTRATIONS_DIR, OWN_BUNDLES_DIR, principal_directory_name,
     read_own_bundle_registrations,
@@ -115,7 +115,7 @@ fn remove_blocking(
         act: json!({ "service": "bundle/remove-own", "name": req.name }),
         writes: vec![FileWrite::remove(registration, held_digest)],
     };
-    super::grant_acts::run(state, Admission::Gated, vec![act])?;
+    super::grant_acts::apply_acts(state, ctx, vec![act])?;
 
     // The registration is gone: the directory is no longer anyone's.
     let bundle_dir = app_root
