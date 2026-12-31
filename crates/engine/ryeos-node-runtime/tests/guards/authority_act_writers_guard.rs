@@ -26,7 +26,12 @@ const WRITER_CALLS: &[&str] = &[
 /// A file's product text: the file up to its inline test module, which
 /// plants grants for its tests and writes nothing a node runs.
 fn product_text(path: &Path) -> String {
-    without_test_modules(&std::fs::read_to_string(path).unwrap_or_default())
+    // A test module other test files reach (`pub(crate) mod tests`) is a
+    // test module all the same.
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .replace("#[cfg(test)]\npub(crate) mod ", "#[cfg(test)]\nmod ");
+    without_test_modules(&text)
 }
 
 /// `text` with each inline `#[cfg(test)] mod <name> { ... }` removed,
