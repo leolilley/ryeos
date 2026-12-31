@@ -18,6 +18,7 @@ mod items_list_read_e2e;
 mod no_key_roles_e2e;
 mod node_locality_e2e;
 mod offline_operation_delivery_e2e;
+mod operator_rotation_owner_e2e;
 mod operator_service_graph_caller_e2e;
 mod product_transport_large_content_e2e;
 mod qualification_testimony_transport_e2e;

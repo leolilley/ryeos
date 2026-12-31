@@ -480,6 +480,9 @@ authority = true
 
 [tests.node_descriptor_e2e]
 
+[tests.operator_rotation_owner_e2e]
+authority = true
+
 [tests.operator_service_graph_caller_e2e]
 authority = true
 
