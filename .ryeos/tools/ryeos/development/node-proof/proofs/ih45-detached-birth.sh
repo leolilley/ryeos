@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T19:11:16Z:6cc09cc6f1338e75757fc98069670c32147648871d7b17b2591d036170b69f3f:ed25519.7/QeK/pDb0dbqv9QVZZNL33oMlukAcddQASWAf8FYzn0f07KVp5rTWU+fJQ/OQRC0Yg2jDzDQ5cBmQwU8JE3CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T20:13:15Z:35ec768fc83d875f0fd3818e74a39ff4a97ba975e4fc79e9c9bda27af28677a1:ed25519.fsjm1FxreeThdTY050ZcN9H0yHSMZ4xnwQfV7/JkypDdqzrg4NqTktVtgz3TR8ncFk3K1S63s5130yX0LGu4Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -102,6 +102,7 @@ config:
       detach: true
       action:
         item_id: "graph:ih45/child"
+        ref_bindings: {}
         params: {}
       next: {type: unconditional, to: done}
     done:
@@ -213,7 +214,11 @@ note "a launched $a_parent (exit $a_rc: $(tail -c 200 "$work/launch-a.err" | tr 
 marker='ryeos-test-crash-cut-reached detached_birth:sealed_unborn'
 deadline=$((SECONDS + 120))
 while (($(grep -c "$marker" "$crash_log" || true) < 2)); do
-    ((SECONDS < deadline)) || { fail_check "only $(grep -c "$marker" "$crash_log" || true) of 2 detached births reached the cut: $(tail -n 20 "$crash_log")"; exit 1; }
+    ((SECONDS < deadline)) || {
+        fail_check "only $(grep -c "$marker" "$crash_log" || true) of 2 detached births reached the cut"
+        for t in "$a_parent" "$b_parent"; do note "thread $t as its launcher reads it: $(as_key "$([[ $t == "$a_parent" ]] && echo a || echo b)" threads/get "$(json_of thread_id "$t")" | cut -c1-1500)"; done
+        exit 1
+    }
     sleep 1
 done
 pass "both detached births reached the cut (the sealed reservation exists, no child does)"
