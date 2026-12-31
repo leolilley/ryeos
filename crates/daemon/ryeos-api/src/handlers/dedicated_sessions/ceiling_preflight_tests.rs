@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 const TOOL: &str = "tool:evaluator-fixture/declared";
 const THREAD: &str = "T-ceilinged-preflight";
 
-fn create_params(thread_id: &str, site: &str) -> ThreadCreateParams {
+pub(super) fn create_params(thread_id: &str, site: &str) -> ThreadCreateParams {
     let hash = "a".repeat(64);
     ThreadCreateParams {
         run_owner: Some(ryeos_app::state_store::fixture_owner()),
@@ -50,7 +50,7 @@ fn create_params(thread_id: &str, site: &str) -> ThreadCreateParams {
     }
 }
 
-fn resume_context(site: &str) -> ryeos_app::launch_metadata::ResumeContext {
+pub(super) fn resume_context(site: &str) -> ryeos_app::launch_metadata::ResumeContext {
     resume_context_under(
         site,
         ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
@@ -97,7 +97,7 @@ fn resume_context_under(
     }
 }
 
-fn provenance(
+pub(super) fn provenance(
     state: &AppState,
     path: &std::path::Path,
 ) -> ryeos_app::execution_provenance::ExecutionProvenance {
