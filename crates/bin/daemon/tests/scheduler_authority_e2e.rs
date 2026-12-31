@@ -1305,7 +1305,10 @@ async fn run_now_judges_the_registering_identitys_grant_as_it_stands() {
     result(status, &body, "owner registers the schedule");
 
     // A new grant generation: the schedule's pinned generation is no longer
-    // the current one, so its authority cannot hold at a fire.
+    // the current one, so its authority cannot hold at a fire. A grant
+    // records its creation to the second, so wait out the second.
+    owner.revoke(&h);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
     owner.grant(&h, &scopes_with_run_now()).await;
     let (status, body) = owner
         .exec(
@@ -1316,7 +1319,7 @@ async fn run_now_judges_the_registering_identitys_grant_as_it_stands() {
         .await;
     assert_eq!(status, reqwest::StatusCode::CONFLICT, "{body:#}");
     assert!(
-        body.to_string().contains("authority_revoked"),
+        body.to_string().contains("authority_changed"),
         "the refusal carries the outcome a timed fire records: {body:#}"
     );
     // Nothing was claimed, and the schedule was not paused.
