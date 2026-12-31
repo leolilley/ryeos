@@ -66,6 +66,25 @@ fn with_empty_launch_contract(body: &str, serves: &str) -> String {
 /// by parser tests so the post-parse `RuntimeServesUnknownKind` /
 /// `RuntimeServesKindNoExecution` cross-checks (ε.2) accept the
 /// fixture runtime YAMLs that all serve `directive`.
+/// The runtime registry reads its directory from the `runtime` kind's own
+/// schema, so a fixture's kind registry carries that schema too: the shipped
+/// one, signed by the fixture's key.
+fn write_runtime_kind_schema(bundle_root: &Path) {
+    let runtime_kind_dir = bundle_root.join(".ryeos/node/engine/kinds/runtime");
+    fs::create_dir_all(&runtime_kind_dir).unwrap();
+    let shipped =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../../bundles/core/.ryeos/node/engine/kinds/runtime/runtime.kind-schema.yaml",
+        ))
+        .unwrap();
+    let runtime_schema = lillux::signature::strip_signature_lines(&shipped);
+    fs::write(
+        runtime_kind_dir.join("runtime.kind-schema.yaml"),
+        lillux::signature::sign_content(&runtime_schema, &signing_key(), "#", None),
+    )
+    .unwrap();
+}
+
 fn directive_kind_registry(bundle_root: &Path) -> KindRegistry {
     let kinds_dir = bundle_root.join(".ryeos/node/engine/kinds/directive");
     fs::create_dir_all(&kinds_dir).unwrap();
@@ -101,6 +120,7 @@ metadata:
 "##;
     let signed = lillux::signature::sign_content(schema_body, &signing_key(), "#", None);
     fs::write(kinds_dir.join("directive.kind-schema.yaml"), signed).unwrap();
+    write_runtime_kind_schema(bundle_root);
     let kinds_search = bundle_root.join(".ryeos/node/engine/kinds");
     KindRegistry::load_base(&[kinds_search], &trust_store()).unwrap()
 }
@@ -714,6 +734,7 @@ metadata:
     let fp = compute_fingerprint(&vk);
     let signed = lillux::signature::sign_content(schema_body, &sk, "#", None);
     fs::write(kinds_dir.join("fake_kind.kind-schema.yaml"), signed).unwrap();
+    write_runtime_kind_schema(&bundle);
 
     // Trust the test signing key for kind-schema loading.
     let kinds_ts = TrustStore::from_signers(vec![TrustedSigner {
@@ -786,6 +807,7 @@ metadata:
     let fp = compute_fingerprint(&vk);
     let signed = lillux::signature::sign_content(schema_body, &sk, "#", None);
     fs::write(kinds_dir.join("no_exec_kind.kind-schema.yaml"), signed).unwrap();
+    write_runtime_kind_schema(&bundle);
 
     let kinds_ts = TrustStore::from_signers(vec![TrustedSigner {
         fingerprint: fp,
