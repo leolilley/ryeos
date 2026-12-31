@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-26T23:17:07Z:d05ae3a109743cd8b7606f95f2366f59e88c96320ead6786b3bb7772155f422c:9kCMtGua7ZQYoG59JVmMUVKd6AgXg5eEIjFU5ZkUo//+5oI0IhUxiRT37Km864NhQ6CLwK9usO6ckHxh1WAZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:16Z:d05ae3a109743cd8b7606f95f2366f59e88c96320ead6786b3bb7772155f422c:ed25519.5Kh+/91no5AU+Hkt2+/7MPvQl+P2xn92LoQ9k4SkkbLSS4Hcg/CCCFeiEtn0ZIkJZlv7Zb7DAz62upkKoBR+Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/authoring-environment-production
 #   version: "1.0.0"

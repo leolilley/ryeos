@@ -20,23 +20,37 @@
 //! where the node signs. A remote signer authorizes an operation; it never
 //! signs what the operation produces. Receipts are signed with the node key.
 
+mod act;
+pub mod applied_update;
 pub mod apply;
+mod bundle_admission;
 pub mod bundle_apply;
+pub mod bundle_apply_plan;
+pub mod bundle_set_update_op;
 pub mod contract;
 pub mod deliver;
 mod envelope;
 pub mod facts;
 pub mod handlers;
 pub mod host;
+pub mod limits;
+pub mod log_repair;
+pub mod node_rename;
+#[cfg(test)]
+mod node_rename_tests;
+pub mod node_space_edit;
 pub mod seed;
 pub mod sign;
 mod store;
 pub mod table;
+#[cfg(feature = "test-support")]
+pub mod test_stop;
 
+pub use act::{StartSettle, settle_authority_acts};
 pub use apply::{
     ApplyOptions, ApplyReport, LocalApplied, LocalDraft, ReceiptsRead, StopReason, apply_local,
-    apply_pending_offline_operations, apply_with_options, read_facts, read_ledger,
-    read_node_fingerprint, read_receipts,
+    apply_local_judged, apply_pending_offline_operations, apply_with_options, read_facts,
+    read_ledger, read_node_fingerprint, read_receipts,
 };
 pub use envelope::{WildcardGrant, authorized_keys_dir, local_operator};
 pub use host::{

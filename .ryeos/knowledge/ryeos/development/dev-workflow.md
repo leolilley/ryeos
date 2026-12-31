@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:489c19ab087edbaaa420b4dfbafd4f516ba6d5b61036009885d12c4b5c6939b3:T5vBUNl8KJ51WPgAygcV0YSEQTul5J9/SP9xpDgdFTnFzkPZ/vt4ZqltgIafxnQ7lsR8rcXqPgDSEDvgZwoDBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-21T13:54:44Z:42c5687b27907c45fa98425600d293cb1af7b5a220f157b93fd9716621abfa38:ed25519.D6rTM1dLhlKseIvFWp664f+D9moETP7wikJFWAK6wL/nvhrLRzq5UJsbm6wx7t5eeyZ/siKVjyzHqj13f6FmAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "dev-workflow"
@@ -82,7 +82,7 @@ Full confidence:
 | Core bundle | `bundles/core/.ryeos/` |
 | Workflow bundles | `bundles/{knowledge,directive,graph}/.ryeos/` |
 | Documentation bundle | `bundles/ryeos-docs/.ryeos/` |
-| Dev publisher key | `.dev-keys/PUBLISHER_DEV.pem` |
+| Dev publisher key | `signing.md`, section `## Dev key` |
 | Main runbook | `.ryeos/knowledge/ryeos/development/build-and-test.md` |
 
 ## Git/derived state

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:17:39Z:cd0203e90a85b1e52726df784f52a53a8a4579b225c72a9aed21cef7319049a3:fUOm6HDRFR0jPlZ2755Iq+t8mcBfN6ZJjTCNN3V+OTK/YLhrqFFZrkTlfMMu+exVqks1JQKqeOYgj2mnJK+sAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:57Z:cd0203e90a85b1e52726df784f52a53a8a4579b225c72a9aed21cef7319049a3:ed25519.oM72K3a5/xs0kxBqhaFxS43eF9UKMXGzvoSYdIw2JQQq/a1UhIqULWGOJjuypJ4ui7e/6mPmyaJ4jwJMYJJtAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/engine
 tags: [engine, resolution, canonical-refs, spaces, bundles]

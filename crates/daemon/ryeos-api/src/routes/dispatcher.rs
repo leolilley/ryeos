@@ -12,8 +12,9 @@ use crate::routes::invocation::{
     InvocationCheck, RouteInvocationContext, RouteInvocationOutput, RouteInvocationResult,
 };
 use crate::routes::limits::RouteLimiter;
+use crate::routes::response_modes;
 use ryeos_node_runtime::node_policy::sections::client_address::{
-    ClientAddressPolicy, ClientAddressUnresolved,
+    ClientAddressPolicy, ClientAddressUnresolved, SourceAddress,
 };
 
 /// All values of a header, joined with a comma as the list syntax allows.
@@ -81,6 +82,18 @@ pub async fn route_dispatcher(State(api_state): State<ApiState>, request: Reques
 /// state remains lazy until the compiled route contract is known.
 pub async fn route_dispatcher_from_ingress(
     State(api_state): State<ApiState>,
+    request: Request,
+    ingress_started_at: Instant,
+) -> Response {
+    let origin = response_modes::cors_policy::request_origin(request.headers());
+    let app = api_state.app.clone();
+    let mut response = dispatch_route(State(api_state), request, ingress_started_at).await;
+    response_modes::cors_policy::finish(&app, origin.as_deref(), &mut response);
+    response
+}
+
+async fn dispatch_route(
+    State(api_state): State<ApiState>,
     mut request: Request,
     ingress_started_at: Instant,
 ) -> Response {
@@ -117,6 +130,14 @@ pub async fn route_dispatcher_from_ingress(
             // path: a route may carry a one-time secret in a path segment, and
             // an unmatched request has no template to redact it by.
             let allowed = table.allowed_methods_for_path(&path);
+            if let Some(answer) = response_modes::cors_policy::preflight(
+                &app_state,
+                &method,
+                request.headers(),
+                &allowed,
+            ) {
+                return answer;
+            }
             if !allowed.is_empty() {
                 let allow = allowed
                     .iter()
@@ -172,15 +193,38 @@ pub async fn route_dispatcher_from_ingress(
             })
     });
 
-    // A public route takes its own permit first, held until its response
-    // body has been sent or dropped (released by `charge` below).
-    let public_permit = if route.raw_response.public {
-        match api_state.public_routes.admit(&route.id) {
-            Ok(permit) => Some(permit),
+    // The socket peer exists only for requests served over TCP. A request
+    // without one has no resolvable source and stays unresolved.
+    let socket_peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0);
+
+    // A keyless route is counted against its source address before anything
+    // else is spent on the request, then takes its permits, held until its
+    // response body has been sent or dropped (released by `charge` below). A
+    // keyless request with no resolvable source is refused, never counted
+    // against a shared bucket or let through free.
+    let keyless_source = if route.raw_response.auth == "none" {
+        match resolve_source(&app_state, socket_peer, request.headers()) {
+            Ok(Some(source)) => Some(source),
+            Ok(None) => return unresolved_response("no network peer"),
             Err(refused) => return refused,
         }
     } else {
         None
+    };
+    let public_permit = match keyless_source {
+        Some(SourceAddress::Network(address)) => {
+            match api_state
+                .public_routes
+                .admit(&route.id, address, std::time::Instant::now())
+            {
+                Ok(permit) => Some(permit),
+                Err(refused) => return refused,
+            }
+        }
+        None => None,
     };
 
     let _permit = match route.semaphore.clone().try_acquire_owned() {
@@ -207,13 +251,6 @@ pub async fn route_dispatcher_from_ingress(
         return resp;
     }
 
-    // The socket peer exists only for requests served over TCP. A request
-    // without one has no resolvable source and stays unresolved.
-    let socket_peer = request
-        .extensions()
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .map(|info| info.0);
-
     let (parts, body) = request.into_parts();
 
     let body_bytes = match limiter.read_bounded_body(body).await {
@@ -237,6 +274,7 @@ pub async fn route_dispatcher_from_ingress(
         state: app_state.clone(),
         publication: publication.clone(),
         webhook_dedupe: webhook_dedupe.clone(),
+        arrival: crate::auth::RequestArrival::of(&parts.extensions),
     };
 
     // Invoke auth invoker through the central contract enforcement layer.
@@ -268,44 +306,22 @@ pub async fn route_dispatcher_from_ingress(
     // Resolved after authentication so no verifier can set it, and only from
     // the node's loaded policy: a forwarding header is read solely when the
     // socket peer is a configured trusted proxy.
-    let source_address = match app_state.node_policy.require::<ClientAddressPolicy>() {
-        Ok(policy) => {
-            let header_value = join_header_values(&parts.headers, policy.header_name());
-            match socket_peer
-                .map(|peer| policy.resolve_source(peer, header_value.as_deref()))
-                .transpose()
-            {
-                Ok(source) => source,
-                // A trusted proxy that sends no usable forwarding header is
-                // refused: its own address is never taken as the client's.
-                Err(unresolved) => {
-                    tracing::warn!(
-                        reason = unresolved.reason(),
-                        "client address unresolved; request refused"
-                    );
-                    return crate::route_error::RouteDispatchError::Structured {
-                        code: ClientAddressUnresolved::CODE.to_owned(),
-                        status: StatusCode::BAD_REQUEST.as_u16(),
-                        body: serde_json::json!({
-                            "code": ClientAddressUnresolved::CODE,
-                            "error": unresolved.reason(),
-                        }),
-                        thread_id: None,
-                    }
-                    .into_response();
-                }
-            }
-        }
-        Err(error) => {
-            tracing::error!(%error, "client address policy unavailable");
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                axum::Json(serde_json::json!({"error": "client address policy unavailable"})),
-            )
-                .into_response();
-        }
+    let source_address = match keyless_source {
+        Some(source) => Some(source),
+        None => match resolve_source(&app_state, socket_peer, &parts.headers) {
+            Ok(source) => source,
+            Err(refused) => return refused,
+        },
     };
     principal.source_address = source_address;
+    // A keyless route lends only what the live no-key role holds; the
+    // principal's scopes are that role, read for this request.
+    if let Err(error) = crate::routes::route_authority::require_lending_within_no_key_role(
+        &route.raw_response,
+        &principal,
+    ) {
+        return error.into_response();
+    }
     // A route with no human caller lends its principal the authority its
     // signed declaration states, once its bundle's signed manifest backs it.
     if let Err(error) =
@@ -314,6 +330,12 @@ pub async fn route_dispatcher_from_ingress(
         if let Some(timings) = launch_timings.as_ref() {
             timings.emit("route_authority_refused");
         }
+        return error.into_response();
+    }
+    // A route that reaches no service names what its caller must hold.
+    if let Err(error) =
+        crate::routes::route_caps::require_route_caps(&app_state.authorizer, &route, &principal)
+    {
         return error.into_response();
     }
     if let Some(timings) = launch_timings.as_ref() {
@@ -346,12 +368,17 @@ pub async fn route_dispatcher_from_ingress(
     // The handler holds the application state, so it runs in the tracker
     // shutdown joins; a daemon that is shutting down refuses it before the
     // handler runs.
-    let task = match tasks.spawn(async move {
+    // The handler outlives a dropped request, but work that only waits for
+    // the caller (GC parking sessions) reads this flag and stops when the
+    // request goes away.
+    let client_gone = ryeos_app::persistent_session::ParkCancel::new();
+    let client_gone_guard = ryeos_app::client_gone::ClientGoneGuard::new(client_gone.clone());
+    let task = match tasks.spawn(ryeos_app::client_gone::scope(client_gone, async move {
         route_ref
             .response_mode
             .handle(&route_ref, route_dispatch_ctx)
             .await
-    }) {
+    })) {
         Ok(task) => task,
         Err(_) => {
             return crate::route_error::RouteDispatchError::ServiceUnavailable {
@@ -369,6 +396,7 @@ pub async fn route_dispatcher_from_ingress(
     // contract instead; accepted execution uses that to return its durable
     // root handoff before the HTTP response can finish.
     let response = await_handler_response(task, limiter.timeout).await;
+    client_gone_guard.answered();
     match public_permit {
         Some(permit) => api_state.public_routes.charge(
             &route.id,
@@ -378,6 +406,55 @@ pub async fn route_dispatcher_from_ingress(
             lillux::time::timestamp_millis(),
         ),
         None => response,
+    }
+}
+
+/// The 400 for a request whose client address cannot be resolved.
+fn unresolved_response(reason: &str) -> Response {
+    crate::route_error::RouteDispatchError::Structured {
+        code: ClientAddressUnresolved::CODE.to_owned(),
+        status: StatusCode::BAD_REQUEST.as_u16(),
+        body: serde_json::json!({
+            "code": ClientAddressUnresolved::CODE,
+            "error": reason,
+        }),
+        thread_id: None,
+    }
+    .into_response()
+}
+
+/// The request's source address from the node's loaded policy: a forwarding
+/// header is read solely when the socket peer is a configured trusted proxy.
+/// `Ok(None)` is a request with no socket peer; `Err` is the answer to send.
+fn resolve_source(
+    app_state: &ryeos_app::state::AppState,
+    socket_peer: Option<std::net::SocketAddr>,
+    headers: &axum::http::HeaderMap,
+) -> Result<Option<SourceAddress>, Response> {
+    match app_state.node_policy.require::<ClientAddressPolicy>() {
+        Ok(policy) => {
+            let header_value = join_header_values(headers, policy.header_name());
+            socket_peer
+                .map(|peer| policy.resolve_source(peer, header_value.as_deref()))
+                .transpose()
+                // A trusted proxy that sends no usable forwarding header is
+                // refused: its own address is never taken as the client's.
+                .map_err(|unresolved| {
+                    tracing::warn!(
+                        reason = unresolved.reason(),
+                        "client address unresolved; request refused"
+                    );
+                    unresolved_response(unresolved.reason())
+                })
+        }
+        Err(error) => {
+            tracing::error!(%error, "client address policy unavailable");
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({"error": "client address policy unavailable"})),
+            )
+                .into_response())
+        }
     }
 }
 

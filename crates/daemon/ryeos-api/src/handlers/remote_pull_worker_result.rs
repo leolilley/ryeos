@@ -182,13 +182,19 @@ impl PullIntent {
     }
 
     /// The sealed local head, which must be the delegator's own: the
-    /// delegator key must speak for the head's owner on this node now.
+    /// identity the delegator key acts for on this node now is the head's
+    /// owner. This decides whose head is written, not who may call.
     fn delegator_local_head(
         &self,
         state: &AppState,
     ) -> Result<ryeos_state::project_identity::ProjectHeadKey> {
         let head = self.local_head()?;
-        if !ryeos_app::project_owner::speaks_for(state, &self.delegator_fingerprint, head.owner()) {
+        let owns = ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            &self.delegator_fingerprint,
+        )
+        .is_ok_and(|identity| &identity == head.owner());
+        if !owns {
             bail!("hosted worker-result pull local head is not the delegator's own");
         }
         Ok(head)
@@ -266,8 +272,10 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     let delegator_fingerprint = crate::remote::client::delegator_fingerprint(&ctx)?;
     let (local_project_path, remote, target_project_path, project_name, remote_owner) =
         resolve_initial_route(&state, &req.remote, &req.project)?;
-    let delegator_owner =
-        ryeos_app::project_owner::owner_principal(&state, &delegator_fingerprint)?;
+    let delegator_owner = ryeos_app::handler_context::acting_identity_of_key(
+        &state.engine.trust_store,
+        &delegator_fingerprint,
+    )?;
     let local_head_ref =
         ryeos_state::project_identity::ProjectHeadKey::owned_by(&delegator_owner, &project_name)
             .ref_path();
@@ -339,6 +347,7 @@ async fn execute_operation(
             ]);
             match state.state_store.with_state_db(|db| {
                 db.create_sync_job(&NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: OPERATION_TYPE.to_owned(),
                     operation: operation.to_value()?,
@@ -540,7 +549,7 @@ pub(crate) async fn query_candidate_result_with_client(
     source_site_id: &str,
     expected_owner_principal: &str,
     expected_target_site_id: &str,
-    target_signing_key: &lillux::crypto::VerifyingKey,
+    target_signing_key: &lillux::crypto::PublicKey,
 ) -> Result<HostedCandidateResultResponse> {
     let request = HostedCandidateResultRequest {
         chain_root_id: chain_root_id.to_owned(),
@@ -904,8 +913,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/pull-worker-result",
     endpoint: "remote.pull-worker-result",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/pull-worker-result"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -919,7 +927,7 @@ mod tests {
     use base64::Engine as _;
 
     fn intent() -> PullIntent {
-        let key = lillux::crypto::SigningKey::from_bytes(&[17_u8; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17_u8; 32]).public_key();
         let fingerprint = lillux::crypto::fingerprint(&key);
         PullIntent {
             schema: INTENT_SCHEMA.to_owned(),
@@ -930,7 +938,7 @@ mod tests {
             target_principal_id: format!("fp:{fingerprint}"),
             target_signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
             ),
             local_project_path: "/source/project".to_owned(),
             target_project_path: "/target/project".to_owned(),

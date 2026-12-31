@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pre-RyeOS public-registry transport boundary.
+"""Pre-ryeos public-registry transport boundary.
 
 Seeds the exact public index records and opaque locked crate archives needed
 before import/binding and offline Cargo. Selection, checksum validation and
@@ -58,7 +58,7 @@ class Fetcher:
         # proxies, accepts HTTPS only and does not follow redirects. Its byte
         # limit bounds captured output; the independent process deadline also
         # covers slow-drip reads and resolver/connect stalls. This is not a
-        # worker transport or a new RyeOS process owner.
+        # worker transport or a new ryeos process owner.
         result = subprocess.run([
             "curl", "--disable", "--silent", "--show-error", "--fail",
             "--proto", "=https", "--noproxy", "*", "--max-redirs", "0",

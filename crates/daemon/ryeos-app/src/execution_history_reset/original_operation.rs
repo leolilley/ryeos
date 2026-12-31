@@ -68,7 +68,14 @@ pub(super) fn fixture_signed_operation(identity: &NodeIdentity, operation_id: &s
         }),
     };
     let body = lillux::canonical_json(&serde_json::to_value(&record).unwrap()).unwrap();
-    lillux::signature::sign_content(&body, identity.signing_key(), "#", None).into_bytes()
+    lillux::signature::sign_content_for(
+        lillux::signature::envelope::LineDomain::Evidence,
+        &body,
+        identity.signing_key(),
+        "#",
+        None,
+    )
+    .into_bytes()
 }
 
 /// The name `name` still holds the inode `pin` was opened on.
@@ -119,6 +126,8 @@ pub(super) fn require_own_operation_file(
     let header = header.context("staged reset operation is unsigned")?;
     ensure!(
         lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Evidence,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
@@ -404,6 +413,8 @@ impl OriginalOperation {
         let header = header.context("original reset operation is unsigned")?;
         ensure!(
             lillux::signature::is_valid_signature_for(
+                lillux::signature::envelope::LineDomain::Evidence,
+                &header.timestamp,
                 &header.content_hash,
                 &header.signature_b64,
                 &header.signer_fingerprint,
@@ -523,8 +534,14 @@ impl OriginalOperation {
             scheduler_sources: sources,
         };
         let body = lillux::canonical_json(&serde_json::to_value(&record)?)?;
-        let signed =
-            lillux::signature::sign_content(&body, identity.signing_key(), "#", None).into_bytes();
+        let signed = lillux::signature::sign_content_for(
+            lillux::signature::envelope::LineDomain::Evidence,
+            &body,
+            identity.signing_key(),
+            "#",
+            None,
+        )
+        .into_bytes();
         ensure!(
             signed.len() <= MAX_BYTES,
             "original signed reset operation exceeds its byte bound"

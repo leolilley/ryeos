@@ -142,16 +142,18 @@ pub(crate) async fn run(
     let initial_target = initial_tokens.map(|tokens| tokens.join(" "));
     // Node features (cache, discovery, status, effective metadata) run only
     // for an explicitly selected node; otherwise the install's list is used.
-    let mut entries = local_entries();
+    let mut entries = local_entries(help);
     match app_root {
         Some(app_root) => entries.extend(
             crate::help::read_cached_descriptor_rows(app_root)
                 .into_iter()
+                .filter(|row| !names_package_command(help, &row.tokens))
                 .map(HelpEntry::Cached),
         ),
         None => entries.extend(
             crate::help::descriptor_rows_from_commands(&help.commands)
                 .into_iter()
+                .filter(|row| !names_package_command(help, &row.tokens))
                 .map(|row| HelpEntry::Installed(Box::new(row))),
         ),
     }
@@ -163,18 +165,14 @@ pub(crate) async fn run(
     let mut node_status = match (app_root, &help.source) {
         (Some(_), _) => "checking".to_string(),
         (None, crate::help_source::HelpSource::Installed(_)) => "no node selected".to_string(),
-        (None, crate::help_source::HelpSource::BuiltinOnly) => {
-            "no node selected; built-in commands only".to_string()
-        }
+        (None, _) => "no node selected; built-in commands only".to_string(),
     };
     let mut verification_status = match (app_root, &help.source) {
         (Some(_), _) => "verifying commands".to_string(),
         (None, crate::help_source::HelpSource::Installed(_)) => {
             "verified installed commands".to_string()
         }
-        (None, crate::help_source::HelpSource::BuiltinOnly) => {
-            crate::help_source::NO_INSTALL_NOTE.to_string()
-        }
+        (None, source) => source.note().unwrap_or_default(),
     };
     let mut snapshot = None;
     let mut view = View::Index;
@@ -264,8 +262,13 @@ pub(crate) async fn run(
                     Ok(Ok(discovery)) => {
                         verification_status = "verified command surface".to_string();
                         snapshot = Some(discovery.snapshot);
-                        let mut entries = local_entries();
-                        entries.extend(discovery.entries);
+                        let mut entries = local_entries(help);
+                        entries.extend(
+                            discovery
+                                .entries
+                                .into_iter()
+                                .filter(|entry| !names_package_command(help, entry.tokens())),
+                        );
                         list.replace_items(to_list_items(entries));
                         let target = detail
                             .as_ref()
@@ -312,6 +315,7 @@ pub(crate) async fn run(
                     Ok(Err(error)) => {
                         verification_status = format!("descriptor warning: {error:#}");
                         discard_unverified_cache(
+                            help,
                             &mut list,
                             &filter,
                             &mut view,
@@ -322,6 +326,7 @@ pub(crate) async fn run(
                     Err(error) => {
                         verification_status = format!("descriptor task failed: {error}");
                         discard_unverified_cache(
+                            help,
                             &mut list,
                             &filter,
                             &mut view,
@@ -369,6 +374,7 @@ pub(crate) async fn run(
             Event::Terminate => {
                 return Err(CliError::Local {
                     detail: "interactive help terminated by signal".to_string(),
+                    fix: crate::error::fix::TERMINAL.into(),
                 })
             }
             Event::Key(key) => {
@@ -471,6 +477,7 @@ pub(crate) async fn run(
 }
 
 fn discard_unverified_cache(
+    help: &crate::help_source::HelpCommands,
     list: &mut ListState<HelpEntry>,
     filter: &TextInput,
     view: &mut View,
@@ -478,7 +485,7 @@ fn discard_unverified_cache(
     resolution_task: &mut Option<ResolutionTask>,
 ) {
     let filter_value = filter.value().to_string();
-    list.replace_items(to_list_items(local_entries()));
+    list.replace_items(to_list_items(local_entries(help)));
     list.set_filter(&filter_value);
     if detail
         .as_ref()
@@ -831,6 +838,14 @@ fn descriptor_detail(entry: &HelpEntry) -> String {
         output.push_str(&format!("node     {}\n", availability_label(availability)));
     }
     if let Some(help) = &command.help
+        && !help.options.is_empty()
+    {
+        output.push_str("\nOPTIONS\n");
+        for option in &help.options {
+            output.push_str(&format!("{}  {}\n", option.flag, option.summary));
+        }
+    }
+    if let Some(help) = &command.help
         && !help.examples.is_empty()
     {
         output.push_str("\nEXAMPLES\n");
@@ -852,45 +867,13 @@ fn descriptor_detail(entry: &HelpEntry) -> String {
 
 fn local_detail(tokens: &str, description: &str) -> String {
     let (usage, options) = match tokens {
-        "init" => (
-            "ryeos init [--non-interactive | --json] [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>] [--source <DIR>] [--trust-file <FILE>]... [--node-profile <NAME> --host-class <NAME>]",
-            "--non-interactive  run without onboarding prompts\n--json             emit the structured report\n--app-root <DIR>   application root\n--bind <ADDR>      persisted daemon TCP endpoint\n--uds-path <PATH>  persisted local lifecycle endpoint\n--source <DIR>     packaged bundle source\n--trust-file <FILE> additional publisher trust document (repeatable)\n--node-profile <NAME> publisher-signed source-root init profile; required on fresh nodes\n--host-class <NAME>   kind of host the node runs on (local, local_unconfined, hosted); local enforces the sandbox, local_unconfined is the explicit opt-out; required with --node-profile",
-        ),
-        "setup" => (
-            "ryeos setup [--app-root <DIR>]",
-            "--app-root <DIR>  application root",
-        ),
-        "identity" => (
-            "ryeos identity [--json] [--app-root <DIR>]",
-            "--json            emit structured identity data\n--app-root <DIR>  application root",
-        ),
-        "start" => (
-            "ryeos start [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
-            "--app-root <DIR>  application root\n--bind <ADDR>      persist the stopped node's TCP endpoint before launch\n--uds-path <PATH>  persist the stopped node's lifecycle endpoint before launch",
-        ),
-        "stop" => (
-            "ryeos stop [--force] [--app-root <DIR>]",
-            "--force           force stop after graceful shutdown fails\n--app-root <DIR>  application root",
-        ),
         "node status" => (
             "ryeos node status [--json] [--app-root <DIR>]",
             "--json            emit structured status\n--app-root <DIR>  application root",
         ),
-        "node host setup" => (
-            "ryeos node host setup --confirm --node-memory-bytes <SIZE> --node-processes <N> --controller-reserve-bytes <SIZE> --controller-oom-score-adj <SCORE> [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
-            "--confirm         confirm administrator-owned host-service provisioning\n--node-memory-bytes <SIZE>  required: memory ceiling, in bytes or with a unit (8GiB)\n--node-processes <N>        required: task ceiling\n--controller-reserve-bytes <SIZE>  required: memory kept for the daemon inside the ceiling\n--controller-oom-score-adj <SCORE> required: the daemon's oom_score_adj, -999 to -1 (recipes use -500)\n--app-root <DIR>  existing initialized application root\n--bind <ADDR>      replace the stopped node's persisted TCP endpoint\n--uds-path <PATH>  replace the stopped node's persisted lifecycle endpoint",
-        ),
         "node host retire" => (
             "ryeos node host retire --confirm [--app-root <DIR> | --orphaned]",
             "--confirm         confirm removing the administrator-owned host association\n--app-root <DIR>  application root of the stopped node whose service to retire\n--orphaned        retire every node service whose app root no longer exists",
-        ),
-        "external-content product publish" => (
-            "ryeos external-content product publish <producer-ref> <product-name> [--activation <config-ref>] [--from-thread <thread-id>] [--push-to <remote>] [--json]",
-            "--activation <ref>   activate the recipe online first\n--from-thread <id>   resume from a completed producer thread\n--push-to <remote>   push the admitted product\n--json               emit the final result as JSON",
-        ),
-        "codex login device" => (
-            "ryeos codex login device <profile-id> [--create] [--trusted] [--yes] [--json]",
-            "--create   create the profile first\n--trusted  open the login on an explicitly trusted process-group node\n--yes      confirm the observed account without asking\n--json     emit the final result as JSON",
         ),
         "node doctor" => (
             "ryeos node doctor [--json] [--no-bundles] [--app-root <DIR>]",
@@ -920,9 +903,17 @@ fn local_detail(tokens: &str, description: &str) -> String {
             "ryeos node reset replay-indexes --confirm [--app-root <DIR>]",
             "--confirm         confirm replay-index retirement\n--app-root <DIR>  application root",
         ),
+        "node rename" => (
+            "ryeos node rename <NAME> [--app-root <DIR>]",
+            "<NAME>            the new name: 1 to 32 lowercase letters, digits or hyphens, starting with a letter; public to anyone who can reach the node\n--app-root <DIR>  application root",
+        ),
         "node reset external-content-bindings" => (
             "ryeos node reset external-content-bindings [--dry-run | --confirm] [--app-root <DIR>]",
             "--dry-run         report without mutation\n--confirm         confirm binding retirement\n--app-root <DIR>  application root",
+        ),
+        "node reset bundle-events" => (
+            "ryeos node reset bundle-events [--dry-run | --confirm] [--app-root <DIR>]",
+            "--dry-run         report without mutation\n--confirm         confirm the older chains are retired\n--app-root <DIR>  application root",
         ),
         "node large-objects purge-quarantine" => (
             "ryeos node large-objects purge-quarantine [--dry-run | --confirm] [--app-root <DIR>]",
@@ -992,16 +983,35 @@ fn resolution_detail(result: &ResolutionResult) -> String {
     }
 }
 
-fn local_entries() -> Vec<HelpEntry> {
-    crate::lifecycle_commands::local_command_descriptors()
-        .iter()
-        .filter(|descriptor| descriptor.tokens != ["help", "--all"])
-        .map(|descriptor| HelpEntry::Local {
-            tokens: descriptor.tokens.join(" "),
-            description: descriptor.summary.to_string(),
-            category: descriptor.category.to_string(),
-        })
-        .collect()
+/// The installed package's verified items that resolve
+/// from it, and one line for each refused item, naming its refusal.
+fn local_entries(help: &crate::help_source::HelpCommands) -> Vec<HelpEntry> {
+    let mut entries = Vec::new();
+    let package = crate::help::package_commands(help)
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    entries.extend(
+        crate::help::descriptor_rows_from_commands(&package)
+            .into_iter()
+            .map(|row| HelpEntry::Installed(Box::new(row))),
+    );
+    entries.extend(
+        crate::help::refused_lines(help)
+            .into_iter()
+            .map(|(name, code)| HelpEntry::Local {
+                tokens: name,
+                description: code,
+                category: "refused".to_string(),
+            }),
+    );
+    entries
+}
+
+/// Whether a listed spelling is one the installed package answers for.
+fn names_package_command(help: &crate::help_source::HelpCommands, tokens: &str) -> bool {
+    let tokens = tokens.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    crate::help::names_package_command(help, &tokens)
 }
 
 fn to_list_items(entries: Vec<HelpEntry>) -> Vec<ListItem<HelpEntry>> {

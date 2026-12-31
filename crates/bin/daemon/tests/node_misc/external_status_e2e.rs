@@ -88,6 +88,10 @@ async fn status_and_doctor_name_a_held_profile_lock() {
                 activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
                 profile_id: "personal",
                 owner_principal: operator,
+                owner_identity:
+                    &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap(),
                 home_id: "status-e2e-home",
             })
             .unwrap();

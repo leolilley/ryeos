@@ -88,7 +88,7 @@ fn installable_refs(
     items.into_iter().collect()
 }
 
-/// Future-proof schema-driven inventory for bundle graphs. The current RyeOS
+/// Future-proof schema-driven inventory for bundle graphs. The current ryeos
 /// bundles may contain no graph definitions, but any graph added under the
 /// live graph kind's directory/extensions is automatically resolved, verified,
 /// composed, strictly loaded, and expression-compiled by this gate.

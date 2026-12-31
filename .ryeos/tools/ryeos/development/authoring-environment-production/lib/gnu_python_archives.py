@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-26T23:17:07Z:f7c145f3256f9d83e46e35177a26df7eb4e6e6ad1967f588fa4227ec0dd95c06:/p9+leICQBM853xWJcaU6k+knkDebpU0LsSAFArwRe9HhNHz856wzLuuxRmY4iJpSt+jCrt3IyUCgTs9DgA9Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:15Z:f7c145f3256f9d83e46e35177a26df7eb4e6e6ad1967f588fa4227ec0dd95c06:ed25519.oJzewqWkPHKnDI4n6XAHwOQsWgEfbUggV0GvTCJALAJP+oGEAsebx2fc8ZiZspLh/qawoPvIUptaQukpVo8TAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Finite GNU Python archive selection into a caller-owned private directory.
 
 No acquisition, interpreter execution, manifest publication, or host discovery.

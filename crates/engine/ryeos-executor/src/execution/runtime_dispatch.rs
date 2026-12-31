@@ -7,16 +7,17 @@ use ryeos_runtime::authorizer::AuthorizationPolicy;
 use ryeos_app::callback_token::ThreadAuthState;
 use ryeos_app::state::AppState;
 
+/// The wire params of one `runtime.dispatch_action` call.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DispatchActionParams {
-    callback_token: String,
-    thread_id: String,
-    thread_auth_token: String,
+pub struct DispatchActionParams {
+    pub callback_token: String,
+    pub thread_id: String,
+    pub thread_auth_token: String,
     // Use the shared callback wire type directly — no local duplicate — so the
     // action payload (incl. its `call` block) can't drift from the runtime
     // side of the wire.
-    action: ryeos_runtime::callback::ActionPayload,
+    pub action: ryeos_runtime::callback::ActionPayload,
     #[serde(default)]
     hook_dispatch: Option<ryeos_runtime::callback::HookDispatchIdentity>,
     #[serde(default)]
@@ -285,6 +286,20 @@ fn selected_effect_authorization(
     Ok(Some(authorization))
 }
 
+/// The caller an inline callback's child is admitted as: the calling thread's
+/// acting principal, lending exactly the capabilities the callback may dispatch
+/// with. Root admission judges the child's declared capabilities against these
+/// scopes, so a child never holds authority its calling thread lacks.
+fn callback_caller(
+    acting_principal: &str,
+    dispatch_caps: &[String],
+) -> ryeos_engine::contracts::EffectivePrincipal {
+    ryeos_engine::contracts::EffectivePrincipal::Local(ryeos_engine::contracts::Principal {
+        fingerprint: acting_principal.to_owned(),
+        scopes: dispatch_caps.to_vec(),
+    })
+}
+
 fn callback_execution_context(
     params: &DispatchActionParams,
     state: &AppState,
@@ -298,7 +313,7 @@ fn callback_execution_context(
     crate::executor::ExecutionContext,
     Option<ryeos_app::handler_context::HandlerContext>,
 )> {
-    use ryeos_engine::contracts::{EffectivePrincipal, PlanContext, ProjectContext};
+    use ryeos_engine::contracts::{PlanContext, ProjectContext};
 
     let callback_subject_authority = child_provenance.subject_resolution_authority();
     let callback_project_context = if matches!(
@@ -332,10 +347,7 @@ fn callback_execution_context(
         // checkout is temporary, so a project-scoped signer is matched on the
         // logical project, as for every direct launch.
         logical_project: child_provenance.signer_project(),
-        requested_by: EffectivePrincipal::Local(ryeos_engine::contracts::Principal {
-            fingerprint: thread_auth.acting_principal.clone(),
-            scopes: dispatch_caps.to_vec(),
-        }),
+        requested_by: callback_caller(&thread_auth.acting_principal, dispatch_caps),
         project_context: callback_project_context,
         subject_resolution_authority: callback_subject_authority,
         current_site_id: current_site_id.to_string(),
@@ -362,11 +374,13 @@ fn callback_execution_context(
         crate::executor::ExecutionContext {
             principal_fingerprint: thread_auth.acting_principal.clone(),
             caller_scopes: dispatch_caps.to_vec(),
+            caller_grant: None,
             // Use the parent's per-request engine — never the daemon engine.
             engine: child_provenance.request_engine().clone(),
             plan_ctx,
             requested_call: params.action.call.clone(),
             disclosure_class,
+            handler_dispatch_refs: Vec::new(),
         },
         handler_context,
     ))
@@ -377,7 +391,7 @@ fn callback_execution_context(
 /// with the execution context it was judged under. Inline and detached calls
 /// are judged by this one function, so a detached child's declared
 /// projections are computed exactly as an inline call's are.
-fn callback_root_preflight(
+pub fn callback_root_preflight(
     params: &DispatchActionParams,
     state: &AppState,
     thread_auth: &ThreadAuthState,
@@ -581,7 +595,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         .callback_tokens
         .validate_token_and_thread(&params.callback_token, &params.thread_id)?;
     cap.runtime_method_surface
-        .authorize(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)?;
+        .permits_runtime_method(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)?;
     refuse_unjudged_route_under_ceiling(&cap.thread_ceiling, &params)?;
     if let Some(grant) = cap.workload_client_grant.as_ref() {
         if params.hook_dispatch.is_some() || params.effect_dispatch.is_some() {
@@ -687,6 +701,13 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         cap.effective_caps.clone()
     };
 
+    let (thread_auth, dispatch_caps, directive_owner) = own_declared_directive_run(
+        state,
+        &params.action.item_id,
+        cap.item_ref.as_deref(),
+        thread_auth,
+        dispatch_caps,
+    )?;
     // Authority is selected before capability evaluation. Ordinary callbacks
     // use the root program's grants; hook callbacks use only the exact hook
     // source's captured grants and can never borrow root authority.
@@ -704,6 +725,33 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
             &child_provenance.request_engine().kinds,
         )?;
     }
+
+    // The step this act starts needs the called item's own capability, and
+    // the owner's grant as it stands now must still hold it: a grant
+    // narrowed below it since launch stops the run before this step.
+    let step_capability = callback_required_capability(
+        &params.action.item_id,
+        &child_provenance.request_engine().kinds,
+    )?;
+    ryeos_app::run_live_authority::judge_running_step(
+        state,
+        &cap,
+        std::slice::from_ref(&step_capability),
+    )
+    .map_err(|refusal| match refusal {
+        ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+            crate::dispatch_error::DispatchError::LaunchPolicyForbidden {
+                code: code.to_owned(),
+                message,
+                binding: None,
+            }
+        }
+        ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
+            crate::dispatch_error::DispatchError::Internal(anyhow::anyhow!(
+                "launch authority unavailable: {reason}"
+            ))
+        }
+    })?;
 
     // A child that declares host authority is judged before its exact
     // preflight seals a root admission: the node lane, the operator's grant
@@ -883,6 +931,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         workload_workspace_access,
         lifecycle_authority,
         detached_admission,
+        directive_owner,
     )
     .await;
     drop(caller_thread);
@@ -1560,20 +1609,88 @@ fn validate_hook_identity_authority(
     Ok(())
 }
 
+/// A handler route's tool names a directive its signed route declared: the run
+/// belongs to the identity that installed the route's bundle, judged by that
+/// identity's live grant, and is admitted as one of that identity's keys with
+/// exactly the capability to run the directive. The third value is that
+/// identity, which owns the run's own root; any other callback is returned as
+/// it came, with no owner.
+pub fn own_declared_directive_run(
+    state: &AppState,
+    item_id: &str,
+    root_item_ref: Option<&str>,
+    thread_auth: ThreadAuthState,
+    dispatch_caps: Vec<String>,
+) -> std::result::Result<
+    (
+        ThreadAuthState,
+        Vec<String>,
+        Option<ryeos_state::principal_id::PrincipalId>,
+    ),
+    crate::dispatch_error::DispatchError,
+> {
+    let owned = ryeos_app::route_handler_owner::admit_declared_directive(
+        state,
+        item_id,
+        root_item_ref,
+        &dispatch_caps,
+    )
+    .map_err(
+        |refusal| crate::dispatch_error::DispatchError::HandlerDirectiveRefused {
+            code: refusal.code.to_owned(),
+            message: refusal.message,
+        },
+    )?;
+    let Some(owned) = owned else {
+        return Ok((thread_auth, dispatch_caps, None));
+    };
+    let mut thread_auth = thread_auth;
+    thread_auth.acting_principal = owned.acting_key;
+    Ok((thread_auth, owned.capabilities, Some(owned.owner)))
+}
+
 /// V5.5 P2: enforce the callback's composed `effective_caps` against
 /// the requested item ref. Uses the unified `Authorizer` for wildcard
 /// and implication expansion. An empty cap-set is deny-all — the
 /// trust-boundary default for tokens minted without a composition step.
-fn enforce_callback_caps(
+/// The one check that a thread holds the execute capability of an item it
+/// calls, shared by an inline callback and a follow child's admission, so both
+/// refuse with the same typed `missing_cap` naming the capability.
+pub(crate) fn enforce_callback_caps(
     item_id: &str,
     effective_caps: &[String],
     authorizer: &ryeos_runtime::authorizer::Authorizer,
     kinds: &ryeos_engine::kind_registry::KindRegistry,
 ) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
+    let required = callback_required_capability(item_id, kinds)?;
+
+    if effective_caps.is_empty() {
+        return Err(crate::dispatch_error::DispatchError::MissingCap { required });
+    }
+
+    let policy = AuthorizationPolicy::require_all(&[&required]);
+    if authorizer
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(effective_caps),
+            &policy,
+        )
+        .is_err()
+    {
+        return Err(crate::dispatch_error::DispatchError::MissingCap { required });
+    }
+    Ok(())
+}
+
+/// The execute capability a thread needs to call `item_id`, from its kind's
+/// signed execution-capability projection.
+pub(crate) fn callback_required_capability(
+    item_id: &str,
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+) -> std::result::Result<String, crate::dispatch_error::DispatchError> {
     let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(item_id).map_err(|error| {
         crate::dispatch_error::DispatchError::InvalidRef(item_id.to_string(), error.to_string())
     })?;
-    let required = kinds
+    kinds
         .get(&canonical.kind)
         .and_then(|schema| schema.inventory_policy.admission.as_ref())
         .map(|admission| admission.required_capability(&canonical))
@@ -1582,17 +1699,40 @@ fn enforce_callback_caps(
                 kind: canonical.kind.clone(),
                 detail: "kind has no signed execution-capability projection".to_owned(),
             },
-        )?;
+        )
+}
 
-    if effective_caps.is_empty() {
-        return Err(crate::dispatch_error::DispatchError::MissingCap { required });
+/// Judge a ref binding a follow child names, by the same check as
+/// [`enforce_callback_caps`] when its kind has an execution projection. A
+/// binding of a kind with none (a config an `environment` binding names) is
+/// not executed; the runtime's signed ref-binding ceiling (kind, space, trust)
+/// admits it at launch, as it does for an inline call, which never judges
+/// bindings by execute authority.
+pub(crate) fn enforce_binding_caps(
+    binding_ref: &str,
+    effective_caps: &[String],
+    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
+    let canonical =
+        ryeos_engine::canonical_ref::CanonicalRef::parse(binding_ref).map_err(|error| {
+            crate::dispatch_error::DispatchError::InvalidRef(
+                binding_ref.to_string(),
+                error.to_string(),
+            )
+        })?;
+    // A kind the registry does not know cannot be classified, so it is refused
+    // rather than admitted; only a known kind with no projection is skipped.
+    let schema = kinds.get(&canonical.kind).ok_or_else(|| {
+        crate::dispatch_error::DispatchError::SchemaMisconfigured {
+            kind: canonical.kind.clone(),
+            detail: "kind is not in the kind registry".to_owned(),
+        }
+    })?;
+    if schema.inventory_policy.admission.is_none() {
+        return Ok(());
     }
-
-    let policy = AuthorizationPolicy::require_all(&[&required]);
-    if authorizer.authorize(effective_caps, &policy).is_err() {
-        return Err(crate::dispatch_error::DispatchError::MissingCap { required });
-    }
-    Ok(())
+    enforce_callback_caps(binding_ref, effective_caps, authorizer, kinds)
 }
 
 /// V5.4 P2.3 — callback dispatch unification.
@@ -1621,6 +1761,7 @@ async fn handle_execute(
     workload_workspace_access: Option<ryeos_engine::kind_registry::WorkspaceAccess>,
     lifecycle_authority: ryeos_state::objects::ExecutionLifecycleAuthority,
     detached_admission: Option<DetachedGrantAdmission>,
+    directive_owner: Option<ryeos_state::principal_id::PrincipalId>,
 ) -> Result<Value> {
     let action_digest = ryeos_runtime::callback::dispatch_action_digest(&params.action)?;
     let prepared_workspace_operation = workload_workspace_access
@@ -1701,6 +1842,9 @@ async fn handle_execute(
                 anyhow::anyhow!("detached callback action has no reserved request authority")
             })?,
             detached_workload.as_ref(),
+            directive_owner
+                .as_ref()
+                .map(|owner| (owner.clone(), dispatch_caps.as_slice())),
         )
         .await
         .map_err(|error| classify_detached_runtime_action_error(state, operation_id, error))?;
@@ -1869,29 +2013,6 @@ async fn handle_execute(
             )?,
         };
         if state.threads.get_thread(&child_thread_id)?.is_some() {
-            // The child outlived an earlier drive that may have crashed between
-            // linking it and recording its lineage event. The append is
-            // idempotent; a settled parent or a failed append must not fail
-            // the recovery of the child's result.
-            match state
-                .threads
-                .record_dispatch_child_lineage(&child_thread_id)
-            {
-                Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-                    ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-                )) => tracing::warn!(
-                    operation_id,
-                    child_thread_id,
-                    "parent settled before the retained child's lineage event was recovered"
-                ),
-                Ok(_) => {}
-                Err(error) => tracing::warn!(
-                    operation_id,
-                    child_thread_id,
-                    error = %error,
-                    "failed to recover the retained child's lineage event"
-                ),
-            }
             if prepared_workspace_operation.is_some() {
                 let retained = state
                     .state_store
@@ -2279,6 +2400,7 @@ async fn handle_execute(
         ref_bindings: params.action.ref_bindings.clone(),
         product_selections: params.action.product_selections.clone(),
         acting_principal: caller_principal_id.as_str(),
+        run_owner: None,
         project_path: project_path.as_path(),
         provenance: child_provenance,
         lifecycle_authority,
@@ -2291,7 +2413,10 @@ async fn handle_execute(
         initial_facets: Default::default(),
         root_admission: prepared_admission,
         root_dispatch_evidence: prepared_dispatch_evidence,
-        parent_execution_context: Some(parent_execution_context_from_capability(cap)),
+        parent_execution_context: Some(
+            parent_execution_context_from_capability(cap)
+                .with_hook_owned(params.hook_dispatch.is_some()),
+        ),
         effect_authority,
     };
 
@@ -2495,44 +2620,6 @@ async fn handle_execute(
                 error = %err,
                 "C0: content-hash mismatch during callback dispatch",
             );
-        }
-    }
-    // The daemon owns the parent's `child_thread_spawned` lineage event: a
-    // runtime may not append one. Launch sites record it as the child is
-    // linked; this is the one place that holds the retained action intent for
-    // every inline child, so a child born by a path with no launch-site record
-    // (a method or in-process service child) still gets its edge. The append
-    // is idempotent and never fails the caller's result. A failed write is
-    // only a warning here: a reader that needs the edge (qualification,
-    // collecting a child's result) must fail closed when the edge is missing
-    // and must never rebuild it from what a runtime claims about its own
-    // children.
-    if let Some(child_thread_id) = retained_runtime_action_child_id.as_deref()
-        && state.threads.get_thread(child_thread_id)?.is_some()
-    {
-        match state.threads.record_dispatch_child_lineage(child_thread_id) {
-            Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-                ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-            )) => tracing::warn!(
-                child_thread_id,
-                "parent settled before the dispatched child's lineage event was recorded"
-            ),
-            // Written now, or already written by a launch site: nothing owed.
-            Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-                ryeos_app::state_store::ChildLineageAppendOutcome::Appended
-                | ryeos_app::state_store::ChildLineageAppendOutcome::AlreadyPresent,
-            )) => {}
-            // This child holds a retained action intent, so an event is owed;
-            // `NotOwed` here means the intent row went missing.
-            Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::NotOwed) => tracing::warn!(
-                child_thread_id,
-                "the dispatched child has no retained action intent, so no lineage event was written"
-            ),
-            Err(error) => tracing::warn!(
-                child_thread_id,
-                error = %error,
-                "failed to record the dispatched child's lineage event"
-            ),
         }
     }
     match hook_ledger {
@@ -2883,12 +2970,15 @@ fn awaited_root_terminal_failure(
     status: &str,
     retained_error: &str,
 ) -> anyhow::Error {
-    let retained_error = ryeos_runtime::workload_client::bounded_error_message(retained_error);
+    // The producer's own error stays on its thread; the answer names the
+    // thread and its status.
+    tracing::warn!(thread_id, retained_error, "retained producer thread failed");
     anyhow::Error::new(crate::dispatch_error::DispatchError::SubprocessRunFailed {
         item_ref: item_ref.to_owned(),
-        detail: format!(
-            "retained producer thread {thread_id} ended with status {status}: {retained_error}"
-        ),
+        step: "producer".to_owned(),
+        detail: format!("retained producer thread {thread_id} ended with status {status}"),
+        thread_id: None,
+        cause: None,
     })
 }
 
@@ -3131,6 +3221,23 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn an_inline_child_is_admitted_against_the_callbacks_own_capabilities() {
+        let dispatch_caps = vec![
+            "ryeos.execute.tool.echo".to_owned(),
+            "ryeos.read.project.live".to_owned(),
+        ];
+        let caller = callback_caller("fp:parent", &dispatch_caps);
+        assert_eq!(
+            crate::execution::launch::principal_caller_scopes(&caller),
+            dispatch_caps.as_slice(),
+            "root admission of an inline child sees the callback's capabilities and no others"
+        );
+        // A thread with no capabilities lends none: nothing is added to them.
+        let none = callback_caller("fp:parent", &[]);
+        assert!(crate::execution::launch::principal_caller_scopes(&none).is_empty());
+    }
+
+    #[test]
     fn workload_grant_binds_owner_not_downgraded_child_publication() {
         use ryeos_state::objects::{
             EnvironmentAuthority, ExecutionProjectAuthority, PinnedProjectRealization,
@@ -3243,6 +3350,75 @@ pub(crate) mod tests {
         enforce_callback_caps(item_id, effective_caps, authorizer, &kinds)
     }
 
+    fn enforce_test_binding_caps(
+        item_id: &str,
+        effective_caps: &[String],
+        authorizer: &ryeos_runtime::authorizer::Authorizer,
+    ) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
+        let kinds = ryeos_engine::test_support::load_live_kind_registry();
+        enforce_binding_caps(item_id, effective_caps, authorizer, &kinds)
+    }
+
+    #[test]
+    fn a_directive_a_handler_route_did_not_declare_is_refused_missing_cap() {
+        let auth = test_auth();
+        // What the tool holds when its route declared one directive: the
+        // declaration is not the execute capability of anything.
+        let caps = vec![
+            ryeos_app::route_handler_principal::declared_dispatch_cap("directive:mail/triage"),
+            "ryeos.execute.tool.mail/hook".to_owned(),
+        ];
+        for item in ["directive:mail/other", "directive:mail/triage"] {
+            match enforce_test_callback_caps(item, &caps, &auth) {
+                Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
+                    assert_eq!(
+                        required,
+                        format!("ryeos.execute.{}", item.replace(':', "."))
+                    );
+                }
+                other => panic!("expected missing_cap for {item}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_binding_of_a_kind_with_no_execute_projection_is_left_to_the_runtime_ceiling() {
+        // A worker execution's `environment` binding names a config; the
+        // follow does not judge it by execute authority, even for a parent
+        // that holds no execute grant at all.
+        let auth = test_auth();
+        let none: Vec<String> = Vec::new();
+        enforce_test_binding_caps("config:example/environment", &none, &auth)
+            .expect("a config binding is admitted by the runtime's ceiling, not by execute");
+    }
+
+    #[test]
+    fn a_binding_of_a_kind_the_registry_does_not_know_is_refused_typed() {
+        let auth = test_auth();
+        let caps = vec!["ryeos.execute.*".to_owned()];
+        match enforce_test_binding_caps("nosuchkind:example/x", &caps, &auth) {
+            Err(crate::dispatch_error::DispatchError::SchemaMisconfigured { kind, .. }) => {
+                assert_eq!(kind, "nosuchkind");
+            }
+            other => panic!("expected a typed schema_misconfigured refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_binding_of_an_executable_kind_the_parent_cannot_execute_is_refused_missing_cap() {
+        let auth = test_auth();
+        let caps = vec!["ryeos.execute.tool.other".to_owned()];
+        match enforce_test_binding_caps("tool:example/bound", &caps, &auth) {
+            Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
+                assert_eq!(required, "ryeos.execute.tool.example/bound");
+            }
+            other => panic!("expected missing_cap, got {other:?}"),
+        }
+        let covering = vec!["ryeos.execute.tool.*".to_owned()];
+        enforce_test_binding_caps("tool:example/bound", &covering, &auth)
+            .expect("a covered executable binding is admitted");
+    }
+
     #[test]
     fn detached_callback_body_is_completed_with_strict_live_dispatch_evidence() {
         let action_digest = "a".repeat(64);
@@ -3301,7 +3477,10 @@ pub(crate) mod tests {
         .unwrap()
         .project;
         let provenance = ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-            project.path().canonicalize().unwrap(),
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(
+                &project.path().canonicalize().unwrap(),
+            )
+            .unwrap(),
             minimal_engine(),
             authority,
         )
@@ -3397,7 +3576,7 @@ pub(crate) mod tests {
         let hook = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_directive_occurrence("continuation"),
             hook_id: "audit".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Discard,
             context_contract: test_context_contract("event"),
             context_hash: "c".repeat(64),
@@ -3681,7 +3860,9 @@ pub(crate) mod tests {
             assert_eq!(dispatch.code(), "subprocess_run_failed");
             assert!(!dispatch.retryable());
             assert!(dispatch.to_string().contains(status));
-            assert!(dispatch.to_string().contains("fixture_failure"));
+            // The producer's own error stays on its thread.
+            assert!(dispatch.to_string().contains("T-producer"));
+            assert!(!dispatch.to_string().contains("fixture_failure"));
         }
 
         let oversized =
@@ -3964,6 +4145,7 @@ pub(crate) mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         }
     }
 
@@ -4217,7 +4399,7 @@ pub(crate) mod tests {
         let hook = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_directive_occurrence("continuation"),
             hook_id: "audit".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Discard,
             context_contract: test_context_contract("event"),
             context_hash: "c".repeat(64),
@@ -4260,7 +4442,7 @@ pub(crate) mod tests {
         let identity = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_graph_step_occurrence(),
             hook_id: "audit-hook".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Control,
             context_contract: test_context_contract("state"),
             context_hash: "c".repeat(64),
@@ -4306,11 +4488,11 @@ pub(crate) mod tests {
         assert_eq!(request_a, request_b);
         assert_eq!(
             seed_a.dispatch_key,
-            "e6e8222a29ca454c492dcce28a3bad0a8ea85b983f19d0f0e21908176d2445d6"
+            "a5630e261e4792dec7917890779c7ba850ae99be7c59a46a65bc167b9092fb60"
         );
         assert_eq!(
             request_a,
-            "3da7e8d71e799e25bcb6ac7c08862af25b71afdd693da62caf5671a76ead45fc"
+            "5dca1e8fb5aa77424bf7c5074d1a3c7707d727155a813788afd773e10cffb0a8"
         );
 
         let mut changed_action = action;
@@ -4391,7 +4573,7 @@ pub(crate) mod tests {
         let hook = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_directive_occurrence("after_step"),
             hook_id: "audit".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Discard,
             context_contract: test_context_contract("event"),
             context_hash: "c".repeat(64),
@@ -4399,7 +4581,7 @@ pub(crate) mod tests {
         let authorization = test_authorization(
             "directive",
             "after_step",
-            ryeos_runtime::hooks_loader::HookLayer::Operator,
+            ryeos_runtime::hooks_loader::HookLayer::Node,
             ryeos_runtime::hooks_loader::HookResultMode::Discard,
         );
         let action = ryeos_runtime::callback::ActionPayload {
@@ -4464,7 +4646,7 @@ pub(crate) mod tests {
         let hook = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_directive_occurrence("after_step"),
             hook_id: "audit".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Observation,
             context_contract: test_context_contract("event"),
             context_hash: "c".repeat(64),
@@ -4472,7 +4654,7 @@ pub(crate) mod tests {
         let admitted = test_authorization(
             "directive",
             "after_step",
-            ryeos_runtime::hooks_loader::HookLayer::Operator,
+            ryeos_runtime::hooks_loader::HookLayer::Node,
             ryeos_runtime::hooks_loader::HookResultMode::Observation,
         );
         assert!(select_hook_admission(&hook, std::slice::from_ref(&admitted)).is_ok());
@@ -4496,7 +4678,7 @@ pub(crate) mod tests {
         let hook = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_directive_occurrence("after_step"),
             hook_id: "audit".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Observation,
             context_contract: test_context_contract("event"),
             context_hash: "c".repeat(64),
@@ -4504,7 +4686,7 @@ pub(crate) mod tests {
         let admitted = test_authorization(
             "directive",
             "after_step",
-            ryeos_runtime::hooks_loader::HookLayer::Operator,
+            ryeos_runtime::hooks_loader::HookLayer::Node,
             ryeos_runtime::hooks_loader::HookResultMode::Observation,
         );
         let admitted_hooks = [admitted];

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-07-14T10:12:37Z:d7f7b69133dd01af735976c2a3e4a03b2a8b32e5392133156f2e9e60042145e7:221MagRK+KR4rfiPCVzlcL/Rd0vNkV5apoq93TK4wWeHRcnV6HTtgpep4DSoCaiRydVafJ18ZK58vtT1ZuCLAw==:64f806fe8f81efdecf5245e1b1941aeecfe3a56ff1826adc1214538ab69953ca -->
+<!-- ryeos:signed:2026-12-18T18:30:10Z:d7f7b69133dd01af735976c2a3e4a03b2a8b32e5392133156f2e9e60042145e7:ed25519.7QLdy+HFiOy1LDRHWMFM8P6daaqcCwrQsxemIBSaLXbaBPOS4Wj0Cl1eJ+r7Z6rZEehnByEHLfS1shNwUv7pCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Runtime vault advanced path
 
 Status: deferred advanced work.

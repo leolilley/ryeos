@@ -203,7 +203,7 @@ impl DaemonHarness {
     /// independently selected node identity.
     #[cfg(all(unix, feature = "handoff-test-support"))]
     pub async fn start_fast_with_node_key_and_handoff_crash_gate<S>(
-        node_key: SigningKey,
+        node_key: Ed25519SigningKey,
         plant: S,
         boundary: ryeos_app::worker_handoff::test_support::HandoffCrashBoundary,
     ) -> anyhow::Result<(Self, fast_fixture::FastFixture, HandoffCrashGate)>

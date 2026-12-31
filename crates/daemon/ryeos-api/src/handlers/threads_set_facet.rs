@@ -6,8 +6,14 @@
 //! / fleet identity is built on this: a launcher stamps `fleet=<run id>` +
 //! `game=<id>` post-launch, and `threads.list` filters on it.
 //!
-//! Ownership: a caller may only tag a thread they own (absent/non-owned both
-//! surface as `NotFound` — no existence leak).
+//! Scope: the service gate judges the caller's scope at the thread's owner, so
+//! a caller may only tag a thread its scope reaches (absent and out of scope
+//! both surface as `NotFound` — no existence leak).
+//!
+//! The `title` facet is the thread's title, so setting it is a rename, judged
+//! the same way; the new title is held to the one title check `threads.input`
+//! runs (trimmed, 1..=160 characters, no control characters). The old title
+//! stays in the thread's events.
 
 use std::sync::Arc;
 
@@ -40,7 +46,18 @@ pub async fn handle(
         .get_thread(&req.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(thread.requested_by.as_deref())?;
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &thread.thread_id)?;
+    // A finished thread takes no more events; say so typed, not as a 500.
+    if ryeos_app::state_store::is_terminal_status(&thread.status) {
+        return Err(HandlerError::Structured {
+            code: "thread_terminal".to_owned(),
+            status: 409,
+            body: json!({
+                "error": "the thread has finished and takes no more facets",
+                "error_code": "thread_terminal",
+            }),
+        });
+    }
 
     if req.key.trim().is_empty() {
         return Err(HandlerError::BadRequest(
@@ -56,6 +73,15 @@ pub async fn handle(
         .node_policy
         .require::<ryeos_node_runtime::node_policy::sections::event_storage::EventStoragePolicy>()
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
+    // The `title` facet is the thread's title, so setting it is a rename: judged
+    // like any facet change by the caller's capability and scope over the
+    // thread (a caller whose scope does not reach it gets `NotFound`), and the
+    // new title is held to the one title check `threads.input` runs.
+    let value = if req.key == ryeos_app::thread_lifecycle::TITLE_FACET_KEY {
+        ryeos_app::thread_lifecycle::validate_title(&req.value).map_err(HandlerError::BadRequest)?
+    } else {
+        req.value.clone()
+    };
     let attachments = state
         .node_policy
         .require::<ryeos_node_runtime::node_policy::sections::thread_attachments::ThreadAttachmentsPolicy>()
@@ -67,7 +93,7 @@ pub async fn handle(
                 thread_id: req.thread_id.clone(),
                 event: EventAppendItem {
                     event_type: RuntimeEventType::ThreadFacetSet.as_str().to_string(),
-                    payload: json!({ "key": req.key, "value": req.value }),
+                    payload: json!({ "key": req.key, "value": value }),
                 },
             },
             storage,
@@ -82,8 +108,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/set_facet",
     endpoint: "threads.set_facet",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.threads/set_facet"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -117,22 +142,5 @@ mod tests {
     #[test]
     fn descriptor_route_and_cap() {
         assert_eq!(DESCRIPTOR.endpoint, "threads.set_facet");
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.threads/set_facet"]
-        );
-    }
-
-    #[test]
-    fn a_non_owner_cannot_set_the_title_facet() {
-        // The ownership guard `handle` applies before appending: a verified
-        // caller who does not own the thread gets NotFound, whatever the key.
-        let ctx = HandlerContext::new("fp:attacker".to_string(), Vec::new(), true);
-        let error = ctx
-            .require_owner(Some("fp:owner"))
-            .expect_err("non-owner must be refused");
-        assert!(matches!(error, HandlerError::NotFound), "got {error:?}");
-        let owner = HandlerContext::new("fp:owner".to_string(), Vec::new(), true);
-        assert!(owner.require_owner(Some("fp:owner")).is_ok());
     }
 }

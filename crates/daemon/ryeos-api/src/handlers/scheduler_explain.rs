@@ -1,7 +1,8 @@
 //! `scheduler.explain` — explain a schedule's current planning state.
 //!
-//! Ownership check: callers can only explain schedules they own; the
-//! configured local operator may also explain node-owned schedules.
+//! The service gate judges the caller's capability scope at the schedule's
+//! owner: a scope-own caller explains its own schedules, a scope-any caller
+//! every schedule, node-owned ones included.
 
 use std::sync::Arc;
 
@@ -41,16 +42,8 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    // The configured local operator may also read node-owned schedules;
-    // everyone else only their own. Mutation handlers keep their owner check.
-    let sees_node_owned = super::scheduler_list::operator_sees_node_owned(state.as_ref(), &ctx);
-    if sees_node_owned
-        && super::scheduler_list::visible_to(&spec.execution.authority, &ctx.fingerprint, true)
-    {
-        // visible
-    } else {
-        ctx.require_owner(Some(spec.execution.principal_id()))?;
-    }
+    // The service gate judged the caller's scope at the schedule's owner.
+    crate::owner_filter::require_seat_owns(&ctx, &state.engine.trust_store, &spec.execution.owner)?;
 
     let last_fire = db
         .get_last_fire(&req.schedule_id)
@@ -174,7 +167,7 @@ fn authority_expires_at(
             })
             .and_then(|grant| match grant.expires_at {
                 GrantExpiry::At(secs) => Some(secs),
-                GrantExpiry::Never => None,
+                GrantExpiry::None => None,
             }),
         ryeos_scheduler_contract::ScheduleExecutionAuthority::Node { .. } => None,
     };
@@ -217,8 +210,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/explain",
     endpoint: "scheduler.explain",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

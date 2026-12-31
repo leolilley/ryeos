@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T10:04:31Z:4f0c2223d4d585d068c1a44fcb0100550ccd154a2ebc43019272a178fc41e122:2+AZDnP408vcU0xCWTssV2H5VX46t2KqaEOiwnmW2ZFrL0MpLbbLZhE/M9VMOjDE/Mkqvwx6i9KmaE/2cOdYDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:4f0c2223d4d585d068c1a44fcb0100550ccd154a2ebc43019272a178fc41e122:ed25519.TWrY8l0IMYwJJri+G4vWpPrUY4lm5wH4NQ2WtL/ndLIx+wLLDKV9dFmF4z/KxknhwS2aVuuN1jw2WXrSQU01CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/execution
 tags: [execution, products, external-content, authority]

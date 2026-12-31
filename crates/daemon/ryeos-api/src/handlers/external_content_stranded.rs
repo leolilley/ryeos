@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::handler_context::HandlerContext;
 use crate::registry::ServiceDescriptor;
-use ryeos_app::operator_external_content::stranded::{
+use ryeos_app::external_content::stranded::{
     HeadDeclarations, ProjectBinding, ProjectStanding, StrandedReport, active_project_bindings,
     classify, head_declarations, project_standings,
 };
@@ -98,8 +98,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/stranded",
     endpoint: "external-content.stranded",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/stranded"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await

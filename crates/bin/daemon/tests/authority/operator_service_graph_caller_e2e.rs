@@ -10,8 +10,9 @@
 //!
 //! - the operator's key runs the graph and its step succeeds;
 //! - a second key that is authorized for the graph, the service and the live
-//!   project, but is not the operator, runs the same graph and its step is
-//!   refused with an operator refusal.
+//!   project, but not the node-signature capability `remote/descriptor`
+//!   needs, is refused the run at launch: the graph declares that capability,
+//!   and a thread holds nothing its caller did not lend.
 
 use ryeosd::test_support as common;
 
@@ -22,7 +23,7 @@ use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ExecutionPolicy, ExecutionResponse, LIVE_PROJECT_READ_CAPABILITY, LIVE_PROJECT_WRITE_CAPABILITY,
 };
@@ -30,6 +31,9 @@ use serde_json::{Value, json};
 
 const SERVICE_CAP: &str = "ryeos.execute.service.remote/descriptor";
 const GRAPH_CAP: &str = "ryeos.execute.graph.operator_service_probe";
+/// The descriptor service has the node's key sign, so its step asks for the
+/// node-signature capability too; a graph passes on only what it declares.
+const NODE_SIGNATURE_CAP: &str = "ryeos.sign.node.outbound";
 
 /// Every refusal an operator-only handler can answer a non-operator with.
 const OPERATOR_REFUSAL_CODES: &[&str] = &[
@@ -37,6 +41,9 @@ const OPERATOR_REFUSAL_CODES: &[&str] = &[
     "operator_key_required",
     "operator_class_required",
     "operator_rejects_remote_node",
+    // A node-key remote service refuses a key without the node-signature
+    // capability.
+    "node_signature_not_granted",
 ];
 
 /// The sentences those refusals carry as context, for a step error that keeps
@@ -47,14 +54,15 @@ const OPERATOR_REFUSAL_SENTENCES: &[&str] = &[
     "a remote_principal is an operator only if its own key is the configured operator key or an active operator signer here",
     "action requires an authenticated admitted-operator class",
     "operator actions reject remote_node grants",
+    "this call has the node's key sign for you",
 ];
 
-fn second_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x37_u8; 32])
+fn second_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x37_u8; 32])
 }
 
 /// A graph whose one step calls `service:remote/descriptor`.
-fn plant_probe_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_probe_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = format!(
@@ -64,6 +72,7 @@ requires:
   capabilities:
     declared:
       - {SERVICE_CAP}
+      - {NODE_SIGNATURE_CAP}
 config:
   start: probe
   nodes:
@@ -127,7 +136,7 @@ async fn start_node() -> (DaemonHarness, FastFixture, tempfile::TempDir) {
 /// A signed POST to `path` as `key`.
 async fn post_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     path: &str,
     body: Value,
 ) -> (reqwest::StatusCode, Value) {
@@ -153,7 +162,7 @@ async fn post_as(
 /// Run `graph:operator_service_probe` in `project` as `key`.
 async fn run_graph_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     project: &Path,
 ) -> (reqwest::StatusCode, Value) {
     post_as(
@@ -176,7 +185,7 @@ async fn run_graph_as(
 
 /// Everything the run says about its step's failure: the whole response and
 /// the error each persisted node receipt carries, read as `key`.
-async fn step_failure_text(h: &DaemonHarness, key: &SigningKey, body: &Value) -> String {
+async fn step_failure_text(h: &DaemonHarness, key: &Ed25519SigningKey, body: &Value) -> String {
     let mut text = body.to_string();
     let Some(thread_id) = body.pointer("/thread/thread_id").and_then(Value::as_str) else {
         return text;
@@ -277,34 +286,27 @@ async fn an_operator_only_service_step_run_by_the_operator_succeeds() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_operator_only_service_step_run_by_a_non_operator_is_refused_as_a_non_operator() {
-    let (mut h, _fixture, project) = start_node().await;
+async fn a_key_without_the_node_signature_capability_cannot_run_the_step() {
+    let (h, _fixture, project) = start_node().await;
     let second = second_key();
 
+    // The graph declares the node-signature capability its step needs, and
+    // a thread never holds what its caller did not lend: the second key,
+    // authorized for the graph, the service and the live project but not
+    // that capability, is refused at launch, naming it.
     let (status, body) = run_graph_as(&h, &second, project.path()).await;
-    assert_eq!(
+    assert_ne!(
         status,
         reqwest::StatusCode::OK,
-        "the second key is authorized to run the graph, so the run is admitted and the step \
-         is what is refused: {body:#}"
+        "a key without the node-signature capability must not run the step: {body:#}"
     );
     assert_eq!(
-        body.pointer("/result/success").and_then(Value::as_bool),
-        Some(false),
-        "the non-operator's operator-only service step must fail: {body:#}"
-    );
-    // A non-operator never sees a failure's own text (its outcome is
-    // `handler_error`, with the reason withheld), so the refusal is read where
-    // the node records it: the daemon's own log of the withheld failure.
-    let mut text = step_failure_text(&h, &second, &body).await;
-    text.push('\n');
-    text.push_str(&h.drain_stderr_nonblocking().await);
-    assert!(
-        text.contains("handler_error"),
-        "the non-operator's step must end as a handler error: {text}"
+        body.get("code").and_then(Value::as_str),
+        Some("caller_capability_not_covered"),
+        "the launch is refused for the capability it does not hold: {body:#}"
     );
     assert!(
-        names_an_operator_refusal(&text),
-        "the step must be refused as a non-operator: {text}"
+        body.to_string().contains(NODE_SIGNATURE_CAP),
+        "the refusal names the node-signature capability: {body:#}"
     );
 }

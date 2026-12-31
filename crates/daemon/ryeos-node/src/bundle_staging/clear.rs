@@ -11,7 +11,7 @@
 
 use std::time::SystemTime;
 
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use serde::Serialize;
 
 use super::{STALE_TEMP_AGE, StagedBundle, StagingArea, StagingRefusal, TEMP_PREFIX};
@@ -65,14 +65,43 @@ pub struct Cleared {
     pub remnants: u64,
 }
 
+/// What one clear reaches: the stages the caller's scope covers, and whether
+/// the stage-less leftovers (crash remnants, stale temporary directories),
+/// which belong to no one, are covered.
+pub struct Reach<'a> {
+    pub stage: &'a dyn Fn(&StagedBundle) -> bool,
+    pub remnants: bool,
+}
+
 impl StagingArea {
-    /// Remove the stages `selector` names, under the area's exclusive lock.
-    /// Everything the selector names is checked before the first removal, so a
-    /// refused clear removes nothing.
+    /// [`Self::remove_matching_reaching`] over every stage and every remnant.
     pub fn remove_matching(
         &self,
         selector: &ClearSelector,
-        node_key: &VerifyingKey,
+        node_key: &PublicKey,
+    ) -> Result<Cleared, StagingRefusal> {
+        self.remove_matching_reaching(
+            selector,
+            node_key,
+            &Reach {
+                stage: &|_| true,
+                remnants: true,
+            },
+        )
+    }
+
+    /// Remove the stages `selector` names that `reach` covers, under the
+    /// area's exclusive lock. The `ApplyRefused` and `All` selectors take only
+    /// the stages `reach` covers (and `All` the remnants only when `reach`
+    /// covers them); a stage named by digest is removed as named, since the
+    /// service gate judged each one before this call. Everything the selector
+    /// names is checked before the first removal, so a refused clear removes
+    /// nothing, and the answer lists only the stages `reach` covers.
+    pub fn remove_matching_reaching(
+        &self,
+        selector: &ClearSelector,
+        node_key: &PublicKey,
+        reach: &Reach<'_>,
     ) -> Result<Cleared, StagingRefusal> {
         let digests = match selector {
             ClearSelector::Digests(digests) => {
@@ -125,13 +154,16 @@ impl StagingArea {
                 }
             }
             ClearSelector::ApplyRefused => {
-                doomed_stages.extend(held.iter().filter(|stage| stage.refusal.is_some()));
+                doomed_stages.extend(
+                    held.iter()
+                        .filter(|stage| stage.refusal.is_some() && (reach.stage)(stage)),
+                );
             }
             ClearSelector::All => {
-                doomed_stages.extend(held.iter());
+                doomed_stages.extend(held.iter().filter(|stage| (reach.stage)(stage)));
                 let now = SystemTime::now();
                 let entries = std::fs::read_dir(&self.root).map_err(StagingRefusal::store)?;
-                for entry in entries {
+                for entry in entries.filter(|_| reach.remnants) {
                     let entry = entry.map_err(StagingRefusal::store)?;
                     let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                         continue;
@@ -169,6 +201,7 @@ impl StagingArea {
         }
         cleared.kept = held
             .iter()
+            .filter(|stage| (reach.stage)(stage))
             .filter(|stage| {
                 !doomed_stages
                     .iter()
@@ -194,14 +227,14 @@ mod tests {
         DeclaredFacets, SOURCE_REMOTE, STAGING_SCHEMA, StagedSource, StagingCaps, StagingRecord,
         TreeFile, tree_digest,
     };
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use std::collections::BTreeMap;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn commit(area: &StagingArea, node: &SigningKey, name: &str, requester: &str) -> String {
+    fn commit(area: &StagingArea, node: &Ed25519SigningKey, name: &str, requester: &str) -> String {
         let digest = tree_digest(
             name,
             &[TreeFile {
@@ -225,6 +258,7 @@ mod tests {
                 index_sequence: None,
             },
             requested_by: requester.into(),
+            requested_by_identity: None,
             policy_generation: "4".repeat(64),
             declared: DeclaredFacets::default(),
             file_count: 1,
@@ -248,7 +282,7 @@ mod tests {
         found
     }
 
-    fn open() -> (tempfile::TempDir, StagingArea, SigningKey) {
+    fn open() -> (tempfile::TempDir, StagingArea, Ed25519SigningKey) {
         let dir = tempfile::tempdir().unwrap();
         let area = StagingArea::open(dir.path()).unwrap();
         (dir, area, key(1))
@@ -262,7 +296,7 @@ mod tests {
         let cleared = area
             .remove_matching(
                 &ClearSelector::Digests(vec![one.clone()]),
-                &node.verifying_key(),
+                &node.public_key(),
             )
             .unwrap();
         assert_eq!(cleared.removed.len(), 1);
@@ -282,7 +316,7 @@ mod tests {
         let refused = area
             .remove_matching(
                 &ClearSelector::Digests(vec![one.clone(), unknown]),
-                &node.verifying_key(),
+                &node.public_key(),
             )
             .unwrap_err();
         assert_eq!(refused.code(), "bundle_stage_not_found");
@@ -292,19 +326,19 @@ mod tests {
         let malformed = area
             .remove_matching(
                 &ClearSelector::Digests(vec!["not-a-digest".into()]),
-                &node.verifying_key(),
+                &node.public_key(),
             )
             .unwrap_err();
         assert_eq!(malformed.code(), "bundle_stage_invalid");
         let empty = area
-            .remove_matching(&ClearSelector::Digests(vec![]), &node.verifying_key())
+            .remove_matching(&ClearSelector::Digests(vec![]), &node.public_key())
             .unwrap_err();
         assert_eq!(empty.code(), "bundle_stage_invalid");
         let too_many: Vec<String> = (0..=MAX_CLEAR_DIGESTS)
             .map(|n| format!("{n:064x}"))
             .collect();
         assert!(
-            area.remove_matching(&ClearSelector::Digests(too_many), &node.verifying_key())
+            area.remove_matching(&ClearSelector::Digests(too_many), &node.public_key())
                 .is_err()
         );
     }
@@ -323,7 +357,7 @@ mod tests {
         )
         .unwrap();
         let cleared = area
-            .remove_matching(&ClearSelector::ApplyRefused, &node.verifying_key())
+            .remove_matching(&ClearSelector::ApplyRefused, &node.public_key())
             .unwrap();
         assert_eq!(cleared.removed.len(), 1);
         assert_eq!(cleared.removed[0].tree_digest, refused);
@@ -351,7 +385,7 @@ mod tests {
         let live = area.begin().unwrap();
 
         let cleared = area
-            .remove_matching(&ClearSelector::All, &node.verifying_key())
+            .remove_matching(&ClearSelector::All, &node.public_key())
             .unwrap();
         assert_eq!(cleared.removed.len(), 2);
         assert!(cleared.kept.is_empty());
@@ -367,17 +401,17 @@ mod tests {
         let caps = StagingCaps {
             max_node_bytes: 10,
             max_node_stages: 1,
-            max_key_bytes: 10,
-            max_key_stages: 1,
+            max_owner_bytes: 10,
+            max_owner_stages: 1,
         };
         let first = commit(&area, &node, "one", "aa");
         assert!(
-            area.check_admission(&caps, "aa", 1, &node.verifying_key())
+            area.check_admission(&caps, "aa", 1, &node.public_key())
                 .is_err()
         );
-        area.remove_matching(&ClearSelector::Digests(vec![first]), &node.verifying_key())
+        area.remove_matching(&ClearSelector::Digests(vec![first]), &node.public_key())
             .unwrap();
-        area.check_admission(&caps, "aa", 1, &node.verifying_key())
+        area.check_admission(&caps, "aa", 1, &node.public_key())
             .unwrap();
     }
 
@@ -395,13 +429,13 @@ mod tests {
             })
         };
         for _ in 0..6 {
-            area.remove_matching(&ClearSelector::All, &node.verifying_key())
+            area.remove_matching(&ClearSelector::All, &node.public_key())
                 .unwrap();
         }
         committer.join().unwrap();
-        let held = area.list(&node.verifying_key()).unwrap();
+        let held = area.list(&node.public_key()).unwrap();
         for stage in held {
-            area.read(&stage.record.tree_digest, &node.verifying_key())
+            area.read(&stage.record.tree_digest, &node.public_key())
                 .unwrap();
         }
     }

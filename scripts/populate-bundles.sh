@@ -161,21 +161,30 @@ sign_seed_yaml() {
 
   sed '/^# ryeos:signed:/d' "$file" > "$body_tmp"
   hash="$(sha256sum "$body_tmp" | cut -d' ' -f1)"
-  printf '%s' "$hash" > "$hash_tmp"
-  openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$hash_tmp" -out "$sig_tmp" 2>/dev/null
-  sig="$(base64_one_line < "$sig_tmp")"
-
-  # Idempotent: the signature covers the body hash only (the timestamp is
-  # envelope metadata), and ed25519 is deterministic, so an unchanged body
-  # yields the same hash:sig:fp tail. If the existing signature already matches,
-  # leave the file untouched — re-stamping a fresh timestamp would churn the
-  # committed seed files on every populate run for no content change.
-  if head -1 "$file" | grep -qF ":${hash}:${sig}:${PUBLISHER_FP}"; then
-    rm -f "$body_tmp" "$hash_tmp" "$sig_tmp"
-    return 0
-  fi
-
   timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # The signature covers the digest of a domain-framed payload that names the
+  # signed time, so a re-stamped file gets a fresh signature.
+  printf 'ryeos-item-line-v1\n%s\n%s\n%s\ned25519\n' "$timestamp" "$hash" "$PUBLISHER_FP" > "$hash_tmp"
+  sha256sum "$hash_tmp" | cut -d' ' -f1 | tr -d '\n' > "$hash_tmp.msg"
+  openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$hash_tmp.msg" -out "$sig_tmp" 2>/dev/null
+  rm -f "$hash_tmp.msg"
+  sig="ed25519.$(base64_one_line < "$sig_tmp")"
+
+  # Idempotent: if the file's own line already names this body, this signer
+  # and a signature that verifies for its own signed time, leave it untouched
+  # so a populate run does not churn the committed seed files.
+  existing_at="$(head -1 "$file" | sed -n "s/^# ryeos:signed:\(.*\):${hash}:ed25519\.[^:]*:${PUBLISHER_FP}\$/\1/p")"
+  if [[ -n "$existing_at" ]]; then
+    existing_sig="$(head -1 "$file" | sed -n "s/^# ryeos:signed:.*:${hash}:\(ed25519\.[^:]*\):${PUBLISHER_FP}\$/\1/p")"
+    printf 'ryeos-item-line-v1\n%s\n%s\n%s\ned25519\n' "$existing_at" "$hash" "$PUBLISHER_FP" > "$hash_tmp"
+    sha256sum "$hash_tmp" | cut -d' ' -f1 | tr -d '\n' > "$hash_tmp.msg"
+    openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$hash_tmp.msg" -out "$sig_tmp" 2>/dev/null
+    rm -f "$hash_tmp.msg"
+    if [[ "$existing_sig" == "ed25519.$(base64_one_line < "$sig_tmp")" ]]; then
+      rm -f "$body_tmp" "$hash_tmp" "$sig_tmp"
+      return 0
+    fi
+  fi
 
   {
     printf '# ryeos:signed:%s:%s:%s:%s\n' "$timestamp" "$hash" "$sig" "$PUBLISHER_FP"
@@ -292,8 +301,10 @@ OPENCODE="$ROOT/bundles/opencode"
 CLAUDE_CODE="$ROOT/bundles/claude-code"
 LOCAL_INFERENCE="$ROOT/bundles/local-inference"
 ENV_QUALIFICATION="$ROOT/bundles/environment-qualification"
+CLIENTS="$ROOT/bundles/clients"
 RELEASE_BUNDLE="$ROOT/bundles/bundle-release"
 BUNDLE_SOURCE="$ROOT/bundles/bundle-source"
+NODE_PROFILES="$ROOT/bundles/node-profiles"
 SOURCE_ROOT_AI="$ROOT/bundles/.ryeos"
 INIT_SEED="$SOURCE_ROOT_AI/node/init"
 PUBLISHER_PUBKEY_RAW_B64="$(publisher_pubkey_raw_b64)"
@@ -859,6 +870,7 @@ publish_bundle graph "$GRAPH" "signed manifests"
 publish_bundle directive "$DIRECTIVE" "signed manifests" "$KNOWLEDGE" "$GRAPH"
 publish_bundle ryeos-docs "$RYEOS_DOCS" "signed manifests" "$KNOWLEDGE"
 publish_bundle environment-qualification "$ENV_QUALIFICATION" "signed qualification policies"
+publish_bundle clients "$CLIENTS" "signed manifests"
 publish_bundle web "$WEB" "signed manifests"
 publish_bundle browser "$BROWSER" "signed manifests"
 publish_bundle ryeos-ui "$RYEOS_UI" "signed manifests" "$DIRECTIVE" "$GRAPH" "$KNOWLEDGE"
@@ -870,6 +882,18 @@ publish_bundle claude-code "$CLAUDE_CODE" "signed manifests" "$KNOWLEDGE"
 publish_bundle local-inference "$LOCAL_INFERENCE" "signed manifests" "$DIRECTIVE" "$GRAPH" "$KNOWLEDGE"
 publish_bundle bundle-release "$RELEASE_BUNDLE" "signed release-authoring contracts" "$GRAPH"
 publish_bundle bundle-source "$BUNDLE_SOURCE" "signed catalog authority contracts"
+
+# The shipped node init profiles travel in the set as data, copied from the one
+# authored source so there are never two files to keep. The copy is by content
+# only, so two publishes from one commit give one hash.
+if bundle_in_set node-profiles; then
+  rm -rf "$NODE_PROFILES/profiles"
+  mkdir -p "$NODE_PROFILES/profiles"
+  for _profile_file in "$INIT_SEED"/profiles/*.yaml; do
+    cp "$_profile_file" "$NODE_PROFILES/profiles/$(basename "$_profile_file")"
+  done
+  publish_bundle node-profiles "$NODE_PROFILES" "shipped node profiles"
+fi
 
 if [[ -s "$PAYLOAD_STAGE/shared-payloads.json" && "$(<"$PAYLOAD_STAGE/shared-payloads.json")" != "{}" ]]; then
   ryeos_term_update "verifying shared static payloads" "one build, one hash"

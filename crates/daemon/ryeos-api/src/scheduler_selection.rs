@@ -11,14 +11,16 @@ use anyhow::{Context, Result};
 /// participant. A node's composition selects the scheduler exactly when it
 /// installs at least one of them. The refs are literal so the selection can be
 /// read by a build that does not compile the handlers.
-const SCHEDULER_SERVICE_REFS: [&str; 9] = [
+const SCHEDULER_SERVICE_REFS: [&str; 11] = [
     "service:scheduler/register",
     "service:scheduler/deregister",
     "service:scheduler/explain",
     "service:scheduler/explain_fire",
     "service:scheduler/list",
     "service:scheduler/show_fires",
+    "service:scheduler/next_fires",
     "service:scheduler/pause",
+    "service:scheduler/run_now",
     "service:scheduler/resume",
     "service:scheduler/reauthorize",
 ];
@@ -311,7 +313,7 @@ mod tests {
     #[test]
     fn a_scheduler_service_signed_by_an_unknown_key_refuses_instead_of_deselecting() {
         ryeos_engine::skip_without_live_bundles!();
-        let unknown = lillux::crypto::SigningKey::from_bytes(&[0x5a; 32]);
+        let unknown = lillux::crypto::Ed25519SigningKey::from_seed(&[0x5a; 32]);
         let signed = lillux::signature::sign_content(&scheduler_list_body(), &unknown, "#", None);
         let root = root_with_scheduler_list(&signed);
         let engine = engine_over(&[root.path()]);

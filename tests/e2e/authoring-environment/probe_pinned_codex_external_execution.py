@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Credential-free pinned Codex routing diagnostic, not RyeOS qualification.
+"""Credential-free pinned Codex routing diagnostic, not ryeos qualification.
 
 Two disposable bwrap views give /workspace different contents. A loopback-only
 scripted Responses fixture drives actual pinned Codex tool dispatch into its
@@ -674,9 +674,9 @@ def main():
     parser.add_argument("--package", type=Path, required=True,
                         help="extracted exact authored Codex package; never ambient installed Codex")
     parser.add_argument("--selected-skills", action="store_true",
-                        help="diagnose optional selected-root routing; not permitted by the closed RyeOS profile")
+                        help="diagnose optional selected-root routing; not permitted by the closed ryeos profile")
     parser.add_argument("--managed-mcp", action="store_true",
-                        help="diagnose managed /etc/codex/requirements.toml denial; not an admitted RyeOS mount")
+                        help="diagnose managed /etc/codex/requirements.toml denial; not an admitted ryeos mount")
     args = parser.parse_args()
     try:
         result = run_probe(args.package.resolve(strict=True), selected_skills=args.selected_skills,

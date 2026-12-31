@@ -2,7 +2,7 @@
 name = "ryeos-http-egress"
 version = "0.1.0"
 edition = "2024"
-description = "HTTP client proxy settings for RyeOS: environment proxies, with loopback never proxied"
+description = "HTTP client proxy settings for ryeos: environment proxies, with loopback never proxied"
 license.workspace = true
 
 [features]

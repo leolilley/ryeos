@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::launch_preparation::PreparedRuntimeLaunch;
 use crate::dispatch_error::DispatchError;
 
-/// The admitted runtime contract does not let an operator rebind the name, or
+/// The admitted runtime contract does not let a continuation rebind the name, or
 /// the thread is of a kind that cannot be rebound at all.
 pub(crate) const REBIND_NOT_PERMITTED: &str = "ref_binding_rebind_not_permitted";
 /// The source thread cannot continue into a rebound invocation.
@@ -50,6 +50,17 @@ pub(crate) fn rebind_refusal(
         message: message.into(),
         binding: names.iter().next().cloned(),
     }
+}
+
+/// A refusal of the rebind whose cause is node text: the answer names the code
+/// only, and the cause goes to the node log.
+pub(crate) fn rebind_refused_by(
+    code: &str,
+    cause: &dyn std::fmt::Display,
+    names: &BTreeSet<String>,
+) -> DispatchError {
+    tracing::warn!(code, error = %cause, "rebind refused");
+    rebind_refusal(code, format!("the rebind was refused ({code})"), names)
 }
 
 /// What a rebound successor changed, for the daemon's audit of the rebind.

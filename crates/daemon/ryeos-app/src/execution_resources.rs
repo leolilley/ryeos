@@ -107,10 +107,9 @@ pub fn prepare_thread_scope_only(
     state
         .state_store
         .reserve_thread_process_scope(&reservation)?;
-    let scope = match state.isolation.allocate_process_scope(&allocation) {
+    let scope = match allocate_scope(state, &allocation, CapacityWaitSite::Blocking) {
         Ok(scope) => scope,
         Err(error) => {
-            let error = anyhow::Error::from(error);
             return Err(match allocation.discard_unlaunched() {
                 Ok(()) => match state
                     .state_store
@@ -150,7 +149,7 @@ pub fn prepare_thread_scope_only(
     }
     reservation.scope_recovery = Some(recovery);
     let scope = match state.isolation.job_scope_limits() {
-        Some(limits) => match limit_job_scope(scope, limits) {
+        Some(limits) => match limit_job_scope(state, scope, limits) {
             Ok(scope) => scope,
             Err(refusal) => {
                 // The bound scope never ran anything: terminate and clear it
@@ -242,6 +241,13 @@ pub const JOB_MEMORY_LIMIT_EXCEEDED: &str = "job_memory_limit_exceeded";
 /// be read; the exit-derived outcome then stands unchanged.
 pub const MEMORY_EVENTS_UNAVAILABLE: &str = "memory_events_unavailable";
 
+/// The reason recorded under [`MEMORY_EVENTS_UNAVAILABLE`] when the kernel
+/// killed in a job's scope for memory but the scope recorded no limit of its
+/// own. The runner at job end and the reconciler of a dead thread both record
+/// this one text.
+pub const UNBOUNDED_KILL_REASON: &str =
+    "the scope was killed for memory but recorded no limit of its own";
+
 /// Completion metadata key: the kernel killed in the job's scope for a limit
 /// that was not the job's own (an enclosing cgroup's, or a global OOM).
 pub const MEMORY_KILLED_BY_ENCLOSING_OOM: &str = "memory_killed_by_enclosing_oom";
@@ -287,10 +293,7 @@ pub fn apply_job_memory_outcome(
                     insert_metadata(
                         completion,
                         MEMORY_EVENTS_UNAVAILABLE,
-                        serde_json::Value::String(
-                            "the scope was killed for memory but recorded no limit of its own"
-                                .to_owned(),
-                        ),
+                        serde_json::Value::String(UNBOUNDED_KILL_REASON.to_owned()),
                     );
                     return;
                 }
@@ -335,15 +338,117 @@ pub fn require_job_scope(state: &crate::state::AppState, error: anyhow::Error) -
     })
 }
 
-/// Install the node's per-job limits on an unused scope (memory.max, swap 0,
-/// pids.max and the whole-scope OOM kill, each read back) before anything
-/// runs in it.
+/// The node's one queue of launches waiting for capacity. It hears every leaf
+/// Lillux removes, wherever in the node that happens.
+pub fn capacity_gate() -> &'static std::sync::Arc<lillux::CapacityGate> {
+    static GATE: std::sync::OnceLock<std::sync::Arc<lillux::CapacityGate>> =
+        std::sync::OnceLock::new();
+    GATE.get_or_init(lillux::CapacityGate::new)
+}
+
+/// The node is stopping: every launch waiting for capacity is refused at once.
+pub fn stop_capacity_waits() {
+    capacity_gate().stop();
+}
+
+/// Where a launch obtains its scope, as far as waiting for capacity goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapacityWaitSite {
+    /// The caller runs on a blocking thread, never on an async worker, so it
+    /// may hold that thread while the policy has it wait for a free leaf.
+    Blocking,
+    /// A caller not shown to run off the async runtime: the policy is read as
+    /// no wait, and a full delegation refuses the launch at once.
+    Immediate,
+}
+
+/// The refusal a launch ends with when it waited for capacity and was not
+/// admitted; its code is `launch_capacity_wait_ended`,
+/// `launch_capacity_wait_interrupted` or `launch_capacity_queue_full`.
+#[derive(Debug)]
+pub struct LaunchCapacityRefused(pub lillux::CapacityRefusal);
+
+impl std::fmt::Display for LaunchCapacityRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0.message())
+    }
+}
+
+impl std::error::Error for LaunchCapacityRefused {}
+
+/// Allocate a planned scope, waiting for a free leaf as the node's
+/// `process_scopes` policy says when the caller is on a blocking thread.
+pub fn allocate_scope(
+    state: &crate::state::AppState,
+    allocation: &lillux::ProcessScopeAllocation,
+    site: CapacityWaitSite,
+) -> anyhow::Result<lillux::ProcessScope> {
+    use lillux::{CapacityAttempt as Attempt, CapacityGateError as GateError};
+    use ryeos_engine::isolation::ScopeAllocationRefusal;
+    let policy = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::process_scopes::ProcessScopesPolicy>(
+    )?;
+    let wait = match site {
+        CapacityWaitSite::Blocking => {
+            lillux::CapacityWait::from_policy_seconds(policy.capacity_wait_seconds)
+        }
+        CapacityWaitSite::Immediate => lillux::CapacityWait::NotHere,
+    };
+    let timeout = state.isolation.process_scope_control_timeout()?;
+    capacity_gate()
+        .acquire(
+            wait,
+            policy.capacity_waiters_max,
+            || match state.isolation.allocate_process_scope_classified(allocation) {
+                Ok(scope) => Attempt::Got(scope),
+                Err(ScopeAllocationRefusal::NoCapacity(_)) => Attempt::Full,
+                Err(ScopeAllocationRefusal::Other(error)) => Attempt::Failed(error),
+            },
+            |scope| {
+                // A retry allocated a scope for a launch whose wait had ended:
+                // retire it so it does not hold the capacity being waited on.
+                if let Err(error) = scope.retire_unlaunched(timeout) {
+                    tracing::warn!(%error, "unclaimed scope was not retired; reconciliation retires it");
+                }
+            },
+        )
+        .map_err(|error| match error {
+            GateError::Refused(refusal) => anyhow::Error::new(LaunchCapacityRefused(refusal)),
+            GateError::Failed(error) => anyhow::Error::from(error),
+        })
+}
+
+/// What the node's `process_scopes` policy has a job's scope written with:
+/// whether the kernel kills the whole scope or only the allocating task at the
+/// ceiling, and the swap it may use.
+pub fn job_memory_policy(
+    state: &crate::state::AppState,
+) -> anyhow::Result<lillux::ProcessScopeMemoryPolicy> {
+    let policy = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::process_scopes::ProcessScopesPolicy>(
+    )?;
+    Ok(lillux::ProcessScopeMemoryPolicy {
+        oom_group_kill: policy.oom_group_kill,
+        swap_bytes: policy.swap_bytes,
+    })
+}
+
+/// Install the node's per-job limits on an unused scope (memory.max, the
+/// policy's swap, pids.max and the policy's out-of-memory kill scope, each
+/// read back) before anything runs in it.
 pub fn limit_job_scope(
+    state: &crate::state::AppState,
     scope: lillux::ProcessScope,
     limits: lillux::ProcessScopeResourceLimits,
 ) -> Result<lillux::ProcessScope, JobMemoryLimitUnavailable> {
+    let memory_policy = job_memory_policy(state).map_err(|error| JobMemoryLimitUnavailable {
+        limit_bytes: limits.maximum_memory_bytes,
+        reason: format!("{error:#}"),
+    })?;
     scope
-        .into_resource_limited(limits)
+        .into_resource_limited(limits, memory_policy)
         .map(lillux::ResourceLimitedProcessScope::into_process_scope)
         .map_err(|(_, reason)| JobMemoryLimitUnavailable {
             limit_bytes: limits.maximum_memory_bytes,
@@ -660,6 +765,7 @@ pub fn prepare_process_resource_scope(
     selected: &SelectedExecutionResources,
     owner_kind: &str,
     owner_coordinate: &str,
+    site: CapacityWaitSite,
 ) -> anyhow::Result<Option<PreparedProcessResourceScope>> {
     if selected.selections.is_empty() {
         return Ok(None);
@@ -689,10 +795,9 @@ pub fn prepare_process_resource_scope(
     state
         .state_store
         .reserve_process_resource_launch(&reservation)?;
-    let scope = match state.isolation.allocate_process_scope(&allocation) {
+    let scope = match allocate_scope(state, &allocation, site) {
         Ok(scope) => scope,
         Err(error) => {
-            let error = anyhow::Error::from(error);
             return Err(match allocation.discard_unlaunched() {
                 Ok(()) => match state
                     .state_store
@@ -732,7 +837,7 @@ pub fn prepare_process_resource_scope(
     }
     reservation.launch_authority.bind_local_scope(&recovery)?;
     let scope = match state.isolation.job_scope_limits() {
-        Some(limits) => match limit_job_scope(scope, limits) {
+        Some(limits) => match limit_job_scope(state, scope, limits) {
             Ok(scope) => scope,
             Err(refusal) => {
                 return Err(

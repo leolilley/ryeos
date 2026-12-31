@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T04:24:36Z:ea666de830b243b4239829d38fd312ad574f718cef03b7280f54a4c8ab7a1484:lO00ZVXWn43rpinBoJu2Zlyyz+3eFOVuqPcN9NVmQkr3X9l9Nc1wQyMB5ONKrFR/YT4WNmJuoSjsCFPrEio1AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:18Z:ea666de830b243b4239829d38fd312ad574f718cef03b7280f54a4c8ab7a1484:ed25519.mSmhJv9FoiwilDPnZ4afM/3ds+6U+uJD8DX48IrRSWqc7HUdt5WQZKjWpj7IiFGpm86X7GKukbFTjDPZiXrCBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/hosted-oci-runtime
 #   version: "1.0.0"

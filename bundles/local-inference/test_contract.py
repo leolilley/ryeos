@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Bundle-owned conformance tests for the local-inference fixture."""
+# The qwen3-0.6b routes tested here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
 
 from __future__ import annotations
 
@@ -125,6 +126,18 @@ class LocalInferenceContractTests(unittest.TestCase):
             for profile, path in PROVIDER_PATHS.items()
         }
         cls.release = json.loads(RELEASE_PATH.read_text(encoding="utf-8"))
+
+    def test_each_cpu_route_says_it_is_a_contract_fixture_and_offers_no_setup_tier(self) -> None:
+        sentence = (
+            "# Contract fixture only: a 0.6B CPU route that exercises the provider "
+            "contract; it is not a usable model."
+        )
+        for profile, path in PROVIDER_PATHS.items():
+            lines = path.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(lines[0].startswith("# ryeos:signed:"), profile)
+            # the sentence sits in the signed body, right under the signature line
+            self.assertEqual(lines[1], sentence, profile)
+            self.assertNotIn("setup_tiers", self.providers[profile], profile)
 
     def test_worker_kind_and_runtime_admit_the_reviewed_4b_product_ceiling(self) -> None:
         model_source = json.loads(

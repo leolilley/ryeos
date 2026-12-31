@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-26T12:42:31Z:55bec8e9e947f031f03ce6ceaf57905175ee2d0c81e859dfded8afa25d42656c:mNrtrQEWAz2nuJHEn/Kyyn5HJ5kXSfPk92o+HTEGD/qu5IFM9uXEhVbLh4/0ZtHpZkM6jvcy5zpDYUNKBe0bBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:38Z:55bec8e9e947f031f03ce6ceaf57905175ee2d0c81e859dfded8afa25d42656c:ed25519.fRSwRl3kJ+X4e5gP8ilaU7VPdocVJbOQ+Loiz8nJMItlOLFlJwIX0Ha3geAaoaBRjT4v9MBZd1Rp5T9X2ewWDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [worker, session, start]
 description: "Start a hosted worker session from the principal's pushed project HEAD and a signed portable environment: name the worker execution item, the credential profile and the environment; --current-head is required and --async is recommended"
 help:

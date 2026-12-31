@@ -1,11 +1,13 @@
-# ryeos:signed:2026-12-01T23:40:13Z:a7b4b0dc7803f28087af218d008463aa497436c961add703d74ac77b196bdd73:HzYzKgMkoS5o1OQy0V9SGWJpeGx0jKxwZEwGDzs+HQUjsBLgQgzRHIxPu8/hb1gXmRXq32qIGly10HEQaktiCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:39e22e01b21316e366b3eb7ee53ae78516d0896aba56b809ae65a7e04bca5f58:ed25519.zoRE+6LhwbS5NxhJIE/LFXC46jV130d7ooVwJ7t0FGjQvOTVfsTSbqr/w1Qbj0Zo7xMUJ6r6k+pzqj8tMMWADg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: session-attachment-revise
 version: "1.0.0"
 description: Recompile one presentation-owned non-root binding attachment from its own origin and publish its successor beside it.
 endpoint: ui.session.attachments.revise
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 # Lifecycle routes preserve the authenticated browser context directly.
 ui_dispatch: verified
 record_thread: false

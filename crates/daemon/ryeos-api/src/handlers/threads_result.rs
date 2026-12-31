@@ -1,12 +1,13 @@
-//! `threads.result` — the body a thread finished with, for the key that owns
-//! the thread.
+//! `threads.result` — the body a thread finished with, for a caller whose
+//! scope reaches the thread's owner.
 //!
 //! `threads.get` names the body only by its digest (`result_digest`), so a
 //! peer that is not the node's operator can bind to it without the body being
 //! free text in a thread read. This service returns the body itself: one
 //! declared content leaf, bounded by the item's `max_result_bytes` and refused
-//! when larger, never cut. A thread that is not the caller's answers exactly
-//! as a thread that does not exist.
+//! when larger, never cut. The service gate judges the caller's scope at
+//! the thread's owner; a thread outside it answers exactly as a thread that
+//! does not exist.
 
 use std::sync::Arc;
 
@@ -33,11 +34,11 @@ pub async fn handle(
         .threads
         .get_thread_view(&req.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
-    // Not found and not yours are one answer.
+    // Not found and out of scope are one answer.
     let Some(view) = view else {
         return Err(HandlerError::NotFound);
     };
-    ctx.require_owner(view.thread.requested_by.as_deref())?;
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &view.thread.thread_id)?;
     let record = state
         .threads
         .get_thread_result(&req.thread_id)
@@ -59,8 +60,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/result",
     endpoint: "threads.result",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub use high_water::{Admission, admit_index, high_water_path};
+pub use high_water::{Admission, admit_index, check_index, high_water_path};
 
 #[cfg(test)]
 mod tests;
@@ -190,11 +190,20 @@ fn strip_fingerprint(raw: &str) -> &str {
     raw.strip_prefix("fp:").unwrap_or(raw)
 }
 
-fn check_fingerprint(fingerprint: &str) -> Result<(), String> {
-    if lillux::valid_hash(fingerprint) {
-        Ok(())
-    } else {
-        Err("node_fingerprint must be 64 lowercase hex digits".to_owned())
+/// `typed_prefix` is `Some` when an operator typed the value, so the refusal
+/// can name the lowercased form; a stored record gets only the parser's reason.
+fn check_fingerprint(fingerprint: &str, typed_prefix: Option<&str>) -> Result<(), String> {
+    let reason = match typed_prefix {
+        Some(prefix) => crate::read_envelope::typed_fingerprint_refusal(fingerprint, prefix),
+        None => lillux::crypto::Fingerprint::parse(fingerprint)
+            .err()
+            .map(|error| error.to_string()),
+    };
+    match reason {
+        None => Ok(()),
+        Some(reason) => Err(format!(
+            "node_fingerprint must be 64 lowercase hex digits: {reason}"
+        )),
     }
 }
 
@@ -204,7 +213,7 @@ fn check_fingerprint(fingerprint: &str) -> Result<(), String> {
 /// already exist.
 pub fn write_registry_pin(
     app_root: &Path,
-    node_key: &lillux::crypto::SigningKey,
+    node_key: &lillux::crypto::Ed25519SigningKey,
     name: &str,
     url: &str,
     node_fingerprint: &str,
@@ -212,7 +221,12 @@ pub fn write_registry_pin(
     let path = registry_pin_path(app_root, name)?;
     check_url(url).map_err(RegistryError::PinInputInvalid)?;
     let fingerprint = strip_fingerprint(node_fingerprint);
-    check_fingerprint(fingerprint).map_err(RegistryError::PinInputInvalid)?;
+    let prefix = if fingerprint.len() == node_fingerprint.len() {
+        ""
+    } else {
+        "fp:"
+    };
+    check_fingerprint(fingerprint, Some(prefix)).map_err(RegistryError::PinInputInvalid)?;
     let record = RegistryPinRecord {
         schema: REGISTRY_PIN_SCHEMA.to_owned(),
         name: name.to_owned(),
@@ -334,7 +348,7 @@ pub fn list_registry_pins(app_root: &Path) -> Result<RegistryPinsReport, Registr
 /// [`list_registry_pins`] with the node's verifying key supplied.
 pub fn list_registry_pins_under(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<RegistryPinsReport, RegistryError> {
     let dir = registry_pins_dir(app_root);
     let entries = match std::fs::read_dir(&dir) {
@@ -430,7 +444,7 @@ pub fn load_registry_pin(app_root: &Path, name: &str) -> Result<RegistryPin, Reg
 pub fn load_registry_pin_under(
     app_root: &Path,
     name: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<RegistryPin, RegistryError> {
     let path = registry_pin_path(app_root, name)?;
     let bytes = lillux::read_optional_regular_file_bounded_no_follow(&path, MAX_REGISTRY_PIN_BYTES)
@@ -448,7 +462,7 @@ fn parse_registry_pin(
     path: &Path,
     bytes: &[u8],
     name: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<RegistryPin, RegistryError> {
     let invalid = |reason: String| RegistryError::PinInvalid {
         path: path.to_path_buf(),
@@ -471,7 +485,7 @@ fn parse_registry_pin(
         )));
     }
     check_url(&record.url).map_err(|reason| invalid(format!("has an unusable url: {reason}")))?;
-    check_fingerprint(&record.node_fingerprint).map_err(invalid)?;
+    check_fingerprint(&record.node_fingerprint, None).map_err(invalid)?;
     Ok(RegistryPin {
         name: record.name,
         url: record.url,

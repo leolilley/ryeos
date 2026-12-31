@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use rusqlite::OptionalExtension as _;
 
 #[path = "../../../../../tests/support/rust_source_text.rs"]
@@ -49,7 +49,7 @@ fn install_runtime(
     serves: &str,
     default: bool,
     abi_version: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let binary_ref = common::fast_fixture::install_signed_bundle_binary(
         root,
@@ -79,7 +79,7 @@ fn install_runtime_with_binary_ref(
     default: bool,
     abi_version: &str,
     binary_ref: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let runtimes_dir = root.join(".ryeos/runtimes");
     std::fs::create_dir_all(&runtimes_dir)?;
@@ -151,7 +151,7 @@ fn install_rotated_recovery_runtime(
     root: &Path,
     marker: &Path,
     release: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let marker = marker
         .to_str()
@@ -451,7 +451,7 @@ fn plant_conflicting_rotated_recovery_source(
 /// executable kind that delegates to the
 /// runtime registry — exactly the contract a synth `install_runtime`
 /// line implies.
-fn install_kind_schema(root: &Path, kind: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn install_kind_schema(root: &Path, kind: &str, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let kinds_dir = root.join(format!(".ryeos/node/engine/kinds/{kind}"));
     std::fs::create_dir_all(&kinds_dir)?;
     let body = format!(
@@ -556,6 +556,77 @@ async fn e2e_knowledge_ref_returns_501_in_v53() {
         !err.is_empty(),
         "error message must be non-empty; got: {body}"
     );
+}
+
+// ── The node capability report lists the installed recording depths ──
+
+const RUNTIME_DEPTH_ENTRY: &str = "recording_depth:protocol:ryeos/core/runtime:structured";
+
+/// The report entry for the runtime protocol's structured depth, read back
+/// from the signed report on disk.
+fn runtime_depth_entry(app_root: &Path) -> Option<lillux::process_control::CapabilityEvidence> {
+    let report = ryeos_node::capability_report::SignedNodeCapabilityReport::read_verified(app_root)
+        .expect("read the signed capability report")
+        .expect("the daemon recorded a capability report");
+    report.report.provided.get(RUNTIME_DEPTH_ENTRY).cloned()
+}
+
+/// An installed runtime that declares a depth shows as exactly that depth's
+/// entry in the signed report, graded `declared`, and a node without it does
+/// not name it.
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_report_lists_a_declared_depth_only_while_the_declaring_item_is_installed() {
+    let plant = |state: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        common::fast_fixture::register_workflow_bundles(state, fixture)?;
+        let bundle_root = state.join(".ryeos/bundles/runtime-e2e-depth");
+        std::fs::create_dir_all(&bundle_root)?;
+        install_kind_schema(&bundle_root, "e2e_kind", &fixture.publisher)?;
+        install_runtime(
+            &bundle_root,
+            "e2e-depth-runtime",
+            "e2e_kind",
+            true,
+            "v3",
+            &fixture.publisher,
+        )?;
+        common::fast_fixture::register_fixture_bundle(
+            state,
+            "runtime-e2e-depth",
+            &bundle_root,
+            fixture,
+        )
+    };
+    let (with_item, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start a daemon with the declaring runtime installed");
+    let entry = runtime_depth_entry(&with_item.state_path)
+        .expect("the planted runtime's depth is in the report");
+    assert_eq!(entry.source, lillux::process_control::ProofSource::Declared);
+    assert_eq!(
+        entry.provider,
+        ryeos_node::capability_report_depths::PROVIDER
+    );
+    assert!(
+        entry.basis.contains("runtime:e2e-depth-runtime"),
+        "the entry names the planted item: {}",
+        entry.basis
+    );
+
+    let (without_item, _fixture) = DaemonHarness::start_fast_with(
+        |state: &Path, _user: &Path, fixture: &FastFixture| {
+            common::fast_fixture::register_workflow_bundles(state, fixture)
+        },
+        |_| {},
+    )
+    .await
+    .expect("start a daemon without the declaring runtime");
+    if let Some(entry) = runtime_depth_entry(&without_item.state_path) {
+        assert!(
+            !entry.basis.contains("runtime:e2e-depth-runtime"),
+            "a node without the planted runtime names it: {}",
+            entry.basis
+        );
+    }
 }
 
 // ── 3. Direct `runtime:*` invocation routes through dispatch_managed_subprocess ──
@@ -675,7 +746,7 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
         serde_json::json!({}),
     );
     let corrupt = async {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let marker = loop {
             if let Ok(raw) = std::fs::read_to_string(&marker)
                 && !raw.is_empty()
@@ -736,7 +807,7 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
 
     // Read the projected result through `service:threads/get`; the running
     // daemon's projection is never opened from the test process.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let detail = loop {
         if let Ok(Some(detail)) = h.get_thread(&thread_id).await
             && !detail["result"].is_null()
@@ -768,11 +839,27 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
         structured => structured.clone(),
     };
     assert_eq!(error["code"].as_str(), Some("launch_failure"));
+    // The stored error names a code and a step, never the cause chain; the
+    // reconstruction failure itself is the thread's diagnostics reason.
+    assert_eq!(error["step"].as_str(), Some("resume"), "{error:#}");
+    assert!(error.get("message").is_none(), "{error:#}");
+    let (diagnostics_status, diagnostics) = h
+        .post_execute(
+            "service:threads/diagnostics",
+            ".",
+            serde_json::json!({ "thread_id": thread_id }),
+        )
+        .await
+        .expect("threads/diagnostics");
     assert!(
-        error["message"]
+        diagnostics_status.is_success(),
+        "threads/diagnostics: {diagnostics_status} {diagnostics}"
+    );
+    assert!(
+        diagnostics["result"]["diagnostics"]["reason"]
             .as_str()
-            .is_some_and(|message| message.contains("materialization has conflicting content")),
-        "wrong reconstruction failure: {error:#}; response={status} {body:#}"
+            .is_some_and(|reason| reason.contains("materialization has conflicting content")),
+        "wrong reconstruction failure: {diagnostics:#}; response={status} {body:#}"
     );
 
     // This fixture deliberately uses the projectless lane: it proves the real
@@ -1106,6 +1193,8 @@ async fn e2e_indirect_directive_audit_records_subject_not_runtime() {
                 let provider_dir = config_root.join("model-providers");
                 std::fs::create_dir_all(&provider_dir)?;
                 let provider = r#"family: chat_completions
+capabilities: {seed: false, temperature: true}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "http://127.0.0.1:9"

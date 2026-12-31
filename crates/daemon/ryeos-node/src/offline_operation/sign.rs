@@ -10,24 +10,75 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::contract::{
-    DEFAULT_REQUEST_LIFETIME_SECS, MAX_REQUEST_LIFETIME_SECS, REQUEST_SCHEMA, RequestBody,
-    SignedRequest,
-};
+use ryeos_node_runtime::offline_limits::OfflineLimits;
+
+use super::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
 use super::facts::MANDATORY_FACTS;
 use super::table::lookup;
 
-/// The grant a remote operator signs under.
+/// The grant a request is signed under: every request names its signer's.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteSigner {
+pub struct SignerGrant {
     /// Digest of the signer's grant file on the node.
     pub grant_digest: String,
-    /// The origin site the grant is bound to.
-    pub origin_site_id: String,
+    /// The origin site the grant is bound to. Present only for a request
+    /// signed for delivery from outside the node's own machine.
+    pub origin_site_id: Option<String>,
+}
+
+/// Facts that name no signer: read before signers were reported, or taken
+/// from a startup log.
+pub const FACTS_WITHOUT_SIGNER: &str = "offline_operation_facts_without_signer";
+/// Facts read for another key than the one signing.
+pub const FACTS_FOR_ANOTHER_SIGNER: &str = "offline_operation_facts_for_another_signer";
+/// The node holds no usable grant for the signing key.
+pub const SIGNER_UNGRANTED: &str = "offline_operation_signer_ungranted";
+
+/// The grant the signing key `fingerprint` holds on the node, from the facts
+/// `report` read for it, which every request names. A grant bound to an origin
+/// site names the site too. A key the node holds no usable grant for is
+/// refused with its code and cure before anything is signed; nothing is
+/// assumed, and the node's one check still judges the request.
+pub fn signer_authority(report: &Value, fingerprint: &str) -> Result<SignerGrant> {
+    let read_again = "read them again for this key: `ryeos node offline-operation facts --json \
+                      [--signing-key <key>]` on the node's machine, or `ryeos node \
+                      offline-operation facts --remote <name> --json` through your own node";
+    let Some(signer) = report.get("signer").filter(|value| value.is_object()) else {
+        bail!(
+            "{FACTS_WITHOUT_SIGNER}: the facts do not say what grant the signing key holds on the node; {read_again}"
+        );
+    };
+    let text = |field: &str| signer.get(field).and_then(Value::as_str);
+    if text("fingerprint") != Some(fingerprint) {
+        bail!(
+            "{FACTS_FOR_ANOTHER_SIGNER}: the facts were read for {}, but the signing key is {fingerprint}; {read_again}",
+            text("fingerprint").unwrap_or("no key")
+        );
+    }
+    let Some(grant_digest) = text("grant_digest") else {
+        // The free-text reason reaches only the operator; any other reader
+        // gets the closed code.
+        let reason = text("grant_error")
+            .or_else(|| text("grant_error_code"))
+            .map(|error| format!(" ({error})"))
+            .unwrap_or_default();
+        bail!("{}", signer_ungranted(fingerprint, &reason));
+    };
+    Ok(SignerGrant {
+        grant_digest: grant_digest.to_owned(),
+        origin_site_id: text("origin_site_id").map(str::to_owned),
+    })
+}
+
+/// The refusal text of a signing key the node holds no usable grant for.
+pub fn signer_ungranted(fingerprint: &str, reason: &str) -> String {
+    format!(
+        "{SIGNER_UNGRANTED}: the node holds no usable grant for {fingerprint}{reason}; a key that may grant on this node grants it one with the exact `ryeos.offline.<operation>` scope (from outside the node, a grant bound to your origin site)"
+    )
 }
 
 pub struct SignDraft {
@@ -39,12 +90,15 @@ pub struct SignDraft {
     pub expected_result: BTreeMap<String, String>,
     /// The node facts the request is signed against, by name.
     pub pins: BTreeMap<String, String>,
-    /// How long the request stays valid, in minutes; `None` signs for
-    /// [`DEFAULT_REQUEST_LIFETIME_SECS`]. The clock is the library's: a caller
-    /// never reasons about time.
+    /// The node's recorded offline limits, from the facts report the request
+    /// is signed against.
+    pub limits: OfflineLimits,
+    /// How long the request stays valid, in minutes; `None` signs for the
+    /// limits' default lifetime. The clock is the library's: a caller never
+    /// reasons about time.
     pub lifetime_minutes: Option<u32>,
-    /// Absent for the node's local operator.
-    pub remote: Option<RemoteSigner>,
+    /// The grant the signing key holds on the node.
+    pub grant: SignerGrant,
 }
 
 /// A request with the input bytes it names, as a delivery carries them.
@@ -73,21 +127,21 @@ impl Delivery {
 }
 
 /// Sign `draft` as of the current wall clock.
-pub fn sign_request_now(draft: SignDraft, key: &SigningKey) -> Result<Delivery> {
+pub fn sign_request_now(draft: SignDraft, key: &Ed25519SigningKey) -> Result<Delivery> {
     sign_request(draft, key, lillux::time::unix_secs_now())
 }
 
 /// Sign `draft` as of `now_secs`, Unix seconds.
-pub fn sign_request(draft: SignDraft, key: &SigningKey, now_secs: u64) -> Result<Delivery> {
+pub fn sign_request(draft: SignDraft, key: &Ed25519SigningKey, now_secs: u64) -> Result<Delivery> {
     let lifetime = match draft.lifetime_minutes {
-        None => DEFAULT_REQUEST_LIFETIME_SECS,
+        None => draft.limits.default_request_lifetime_secs,
         Some(minutes) => u64::from(minutes) * 60,
     };
     ensure!(lifetime > 0, "the lifetime must be positive");
     ensure!(
-        lifetime <= MAX_REQUEST_LIFETIME_SECS,
-        "the lifetime exceeds {} hours",
-        MAX_REQUEST_LIFETIME_SECS / 3600
+        lifetime <= draft.limits.max_request_lifetime_secs,
+        "the lifetime exceeds the node's maximum of {} seconds",
+        draft.limits.max_request_lifetime_secs
     );
     let spec = lookup(&draft.operation)
         .with_context(|| format!("this build has no offline operation `{}`", draft.operation))?;
@@ -121,16 +175,12 @@ pub fn sign_request(draft: SignDraft, key: &SigningKey, now_secs: u64) -> Result
             base64::engine::general_purpose::STANDARD.encode(bytes),
         );
     }
-    let (signer_grant_digest, signer_origin_site_id) = match draft.remote {
-        Some(remote) => (Some(remote.grant_digest), Some(remote.origin_site_id)),
-        None => (None, None),
-    };
     let body = RequestBody {
         schema: REQUEST_SCHEMA.to_owned(),
         node_fingerprint: draft.node_fingerprint,
-        signer_fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-        signer_grant_digest,
-        signer_origin_site_id,
+        signer_fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+        signer_grant_digest: Some(draft.grant.grant_digest),
+        signer_origin_site_id: draft.grant.origin_site_id,
         operation: draft.operation,
         arguments: draft.arguments,
         inputs: digests,
@@ -171,8 +221,16 @@ mod tests {
                 ("ledger_head".to_owned(), "b".repeat(64)),
                 (FACT_RESTART_INHIBITION.to_owned(), "absent".to_owned()),
             ]),
+            limits: OfflineLimits {
+                max_inbox_requests: 16,
+                max_request_lifetime_secs: 24 * 60 * 60,
+                default_request_lifetime_secs: 60 * 60,
+            },
             lifetime_minutes: None,
-            remote: None,
+            grant: SignerGrant {
+                grant_digest: "e".repeat(64),
+                origin_site_id: None,
+            },
         }
     }
 
@@ -188,7 +246,7 @@ mod tests {
         );
         delivery
             .request
-            .verify_signature(&key.verifying_key())
+            .verify_signature(&key.public_key())
             .unwrap();
     }
 
@@ -204,6 +262,33 @@ mod tests {
         let mut none = draft();
         none.lifetime_minutes = Some(0);
         assert!(sign_request(none, &key, NOW).is_err());
+    }
+
+    #[test]
+    fn the_signer_reads_its_lifetimes_from_the_node_limits() {
+        let key = lillux::crypto::generate_signing_key();
+        let mut short = draft();
+        short.limits = OfflineLimits {
+            max_inbox_requests: 4,
+            max_request_lifetime_secs: 600,
+            default_request_lifetime_secs: 300,
+        };
+        let delivery = sign_request(
+            SignDraft {
+                limits: short.limits,
+                ..draft()
+            },
+            &key,
+            NOW,
+        )
+        .unwrap();
+        let body = &delivery.request.body;
+        assert_eq!(
+            body.not_after().unwrap().unix_secs() - body.issued_at().unwrap().unix_secs(),
+            300
+        );
+        short.lifetime_minutes = Some(11);
+        assert!(sign_request(short, &key, NOW).is_err());
     }
 
     #[test]
@@ -234,10 +319,10 @@ mod tests {
     fn a_remote_signer_names_its_grant_and_site() {
         let key = lillux::crypto::generate_signing_key();
         let mut remote = draft();
-        remote.remote = Some(RemoteSigner {
+        remote.grant = SignerGrant {
             grant_digest: "d".repeat(64),
-            origin_site_id: "site:origin-a".to_owned(),
-        });
+            origin_site_id: Some("site:origin-a".to_owned()),
+        };
         let delivery = sign_request(remote, &key, NOW).unwrap();
         assert_eq!(
             delivery.request.body.signer_grant_digest.as_deref(),

@@ -1206,7 +1206,7 @@ mod tests {
         let mut trust = ryeos_state::refs::TrustStore::new();
         trust.insert(
             node.identity.fingerprint().to_owned(),
-            *node.identity.verifying_key(),
+            node.identity.verifying_key().clone(),
         );
         let prepared = ryeos_state::PreparedOfflineProjection::capture(
             runtime.try_clone().unwrap(),

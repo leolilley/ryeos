@@ -269,6 +269,7 @@
           "first": {
             "type": "group",
             "views": [
+              "view:ryeos/home/hero",
               "view:ryeos/home/overview"
             ],
             "active": 0

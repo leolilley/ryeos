@@ -1,4 +1,4 @@
-# ryeos:signed:2026-08-26T10:18:38Z:914cd27742b640245a66061cf0a319a52efc01c37c214cd794e30eeffdcc3441:oVK7H9+8MSmCxXILqI1OBqik32vtNrymj2Vz8O/CM7+/SOaY4vr5W4LzYnQMR/Q1q3k+e3HOiwbtIBMecN8fCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:38Z:914cd27742b640245a66061cf0a319a52efc01c37c214cd794e30eeffdcc3441:ed25519.5L8bHqr+pJoqpvBcPSDR2j5CoXrPC1DnuOOJzlYiHOiZC/PVAPT8C4/LjiNJok/FA0Q6aaZa19/Ecj4e7ERyDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [worker, session, discard]
 description: "Discard one retained hosted worker candidate"
 forms:

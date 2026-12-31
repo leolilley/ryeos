@@ -61,11 +61,13 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         .map(|error| format!("{error:#}"));
     let configured_principal_matches = pubkey.principal_id == remote_cfg.principal_id;
     let configured_site_matches = pubkey.site_id == remote_cfg.site_id;
-    let configured_vault_matches = pubkey.vault_fingerprint == remote_cfg.vault_fingerprint;
-    let local_public_key = format!(
-        "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(state.identity.verifying_key().as_bytes())
+    let configured_vault_matches = crate::remote::descriptor::vault_fingerprints_match(
+        &pubkey.vault_fingerprint,
+        &remote_cfg.vault_fingerprint,
     );
+    let local_public_key = state.identity.verifying_key().to_tagged_string();
+    let local_public_key_b64 = base64::engine::general_purpose::STANDARD
+        .encode(state.identity.verifying_key().raw_bytes());
     let local_fingerprint = state.identity.fingerprint().to_string();
     let local_principal_id = state.identity.principal_id();
     let auth_probe = if configured_identity_matches {
@@ -111,8 +113,8 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         "ryeos.execute.service.threads/get",
     ];
     let authorize_command = format!(
-        "ryeos-core-tools authorize-client --app-root <remote-app-root> --public-key '{}' --scopes '{}' --label local-operator-{}",
-        local_public_key.trim_start_matches("ed25519:"),
+        "RYEOS_APP_ROOT=<remote-app-root> ryeos authorize-client --public-key '{}' --scopes '{}' --label local-operator-{}",
+        local_public_key_b64,
         bootstrap_scopes.join(","),
         local_fingerprint.chars().take(12).collect::<String>(),
     );
@@ -153,8 +155,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/status",
     endpoint: "remote.status",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/status"],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, state).await

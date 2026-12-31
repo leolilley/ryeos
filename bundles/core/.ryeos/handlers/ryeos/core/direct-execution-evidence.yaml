@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-08T05:52:27Z:b41fad57d6c30792b998335b22f8f8449033cdd319f099fb3a64f227e0ec99e7:PLFqdG0BppbSmkjJJZusX+9xFXgSxvzP6/FNT02Hx0O8kbrykOVcfFm1o1iu56KvV3PCMKwaWK823LQZcRRvBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:31Z:b41fad57d6c30792b998335b22f8f8449033cdd319f099fb3a64f227e0ec99e7:ed25519.o3ifqc9xxjjvtA/fox6LfXKKZp0GBY24MptyDIVqwsV4uIek6QaBGA9x0j2tSkrnrOjJpZuRxs3QDSDodeftDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: handler
 name: direct-execution-evidence
 category: ryeos/core

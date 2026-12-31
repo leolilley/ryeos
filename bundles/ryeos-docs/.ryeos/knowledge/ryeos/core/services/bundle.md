@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-17T23:06:00Z:f7e764a19029b237a6ffe61c0a599a379514aa405f362bad951ad309419b042e:9UmExYo5gO6goPssyNDuEJcQSlkbNc1KTX/cHK4RlhXAtKct9UdY6MZZ3PXnokt99dxhOyJTbZelPp/NLkCsBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:00Z:f7e764a19029b237a6ffe61c0a599a379514aa405f362bad951ad309419b042e:ed25519.8hmDJlM1/q/DDRrf51v/+iJ324URevuXu30Nla/u9Nn50gIIuaXHEc6VmT63GsApr3lruu8pPUI6p9jv1P3/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/services
 tags: [service, bundle, install, export]

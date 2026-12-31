@@ -350,7 +350,7 @@ pub struct ExternalGuestInputProjection {
 /// Exact admitted workspace-output contract transferred as one immutable
 /// descriptor. The provider-neutral wire layer commits only its canonical
 /// digest and producer coordinates; the external runtime decodes and validates
-/// the existing RyeOS object before any capture.
+/// the existing ryeos object before any capture.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuestWorkspaceOutputAuthorityInput {
@@ -1905,9 +1905,9 @@ pub fn from_json_slice_strict<T: DeserializeOwned>(input: &[u8], maximum: usize)
     serde_json::from_value(value).context("decode lifecycle message")
 }
 
-/// The RyeOS canonical JSON bytes of `value`: Lillux's sole canonical encoding
+/// The ryeos canonical JSON bytes of `value`: Lillux's sole canonical encoding
 /// (object keys sorted, non-ASCII as lowercase `\u` escapes), so bytes hashed,
-/// signed, persisted or compared here agree with every other RyeOS producer.
+/// signed, persisted or compared here agree with every other ryeos producer.
 /// Typed values are encoded through their JSON value, never in struct field
 /// declaration order.
 pub fn canonical_json<T: Serialize>(value: &T) -> Result<Vec<u8>> {

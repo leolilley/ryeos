@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-22T00:31:25Z:bd77d640ca6037afe47fe88d1f9cfcdf629a93f67787fd26abe46cb4b6a50baf:F3zJhJZXCQ1EYg3CUMYmI3q9+NNr33rWxGoOvrfeUQ+Qq3PnBTmLFuzylY78+eCpUi5RY2xixxrZZyNtsLgVCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:bd77d640ca6037afe47fe88d1f9cfcdf629a93f67787fd26abe46cb4b6a50baf:ed25519.13COw4UhcVmS5ZT1j8DI96owb+VEOhuuA9cN4NSIOV9ZEq8lTzjQzgR+9ZcT1+ibwT+kXAfMahmloMjHNHYKBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: dependency-constitution

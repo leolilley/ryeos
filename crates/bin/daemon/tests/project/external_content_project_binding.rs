@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
 use common::DaemonHarness;
-use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use common::fast_fixture::{FastFixture, write_authorized_key_with_own_scopes};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ChildProjectPolicy, ExecutionEnvironmentPolicy, ExecutionPolicy, ExecutionResponse,
     PinnedRealization, PinnedSource, ProjectExecutionPolicy,
@@ -32,12 +32,12 @@ use ryeos_app::execution_policy::{
 use serde_json::{Value, json};
 
 const IMPORT_ROOT: &str = "project-binding-inputs";
-const PRODUCT_NAME: &str = "product.bin";
+pub(super) const PRODUCT_NAME: &str = "product.bin";
 const OTHER_PRODUCT_NAME: &str = "other-product.bin";
-const PRODUCT_BYTES: &[u8] = b"interpreter product, revision-independent\n";
+pub(super) const PRODUCT_BYTES: &[u8] = b"interpreter product, revision-independent\n";
 const OTHER_PRODUCT_BYTES: &[u8] = b"a different interpreter product\n";
 const MAXIMUM_BYTES: u64 = 1024 * 1024;
-const TOOL_REF: &str = "tool:test/product-reader";
+pub(super) const TOOL_REF: &str = "tool:test/product-reader";
 const PROJECT_NAME: &str = "binding-project";
 const BINDING_UNAVAILABLE: &str = "external_content_binding_unavailable";
 const IDENTITY_ABSENT: &str = "external_content_project_identity_absent";
@@ -46,7 +46,11 @@ const STRANDED_CAPABILITY: &str = "ryeos.execute.service.external-content/strand
 
 /// Declare `input_root` as a signed import root of the node, before the
 /// policy generation is sealed by initialization.
-fn admit_import_root(state: &Path, fixture: &FastFixture, input_root: &Path) -> Result<()> {
+pub(super) fn admit_import_root(
+    state: &Path,
+    fixture: &FastFixture,
+    input_root: &Path,
+) -> Result<()> {
     use ryeos_node_runtime::node_policy::sections::external_content::{
         ExternalContentImportPolicyRecord, ExternalContentImportRoot,
     };
@@ -60,6 +64,12 @@ fn admit_import_root(state: &Path, fixture: &FastFixture, input_root: &Path) -> 
             && policy.limits.max_total_bytes >= MAXIMUM_BYTES,
         "fixture import limits cannot admit the payload"
     );
+    // A node whose content tier is narrower than the import limits refuses an
+    // import limit above it, so the fixture holds the limit to the tier.
+    policy.limits.max_entries = policy
+        .limits
+        .max_entries
+        .min(policy.content_tier.max_entries);
     policy.roots.insert(
         IMPORT_ROOT.into(),
         ExternalContentImportRoot {
@@ -124,9 +134,9 @@ print("{{}}")
 /// One revision of the consumer Tool: it mounts the retained file named by
 /// `manifest_hash` and reports the SHA-256 of the bytes it sees. `revision`
 /// changes the Tool's signed bytes without changing what it declares.
-fn write_consumer_tool(
+pub(super) fn write_consumer_tool(
     project: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     manifest_hash: &str,
     revision: u32,
 ) -> Result<()> {
@@ -170,7 +180,7 @@ print(json.dumps({{"sha256": digest, "revision": REVISION}}))
     Ok(())
 }
 
-async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result<Value> {
+pub(super) async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result<Value> {
     let (status, response) = tokio::time::timeout(
         Duration::from_secs(120),
         h.post_execute(item_ref, ".", parameters),
@@ -179,7 +189,8 @@ async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result
     .with_context(|| format!("{item_ref} timed out"))??;
     ensure!(
         status.is_success(),
-        "{item_ref} failed: {status}: {response}"
+        "{item_ref} failed: {status}: {response}\nnode log tail:\n{}",
+        h.stderr_tail(40)
     );
     response
         .get("result")
@@ -187,12 +198,12 @@ async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result
         .with_context(|| format!("{item_ref} returned no result: {response}"))
 }
 
-async fn import_file(h: &DaemonHarness, name: &str) -> Result<Value> {
+pub(super) async fn import_file(h: &DaemonHarness, name: &str) -> Result<Value> {
     let imported = service(
         h,
-        "service:external-content/import",
+        "service:external-content/import-filesystem",
         json!({
-            "source": "filesystem", "root": IMPORT_ROOT, "path": name,
+            "root": IMPORT_ROOT, "path": name,
             "shape": "file", "storage": "content", "maximum_bytes": MAXIMUM_BYTES,
         }),
     )
@@ -204,7 +215,7 @@ async fn import_file(h: &DaemonHarness, name: &str) -> Result<Value> {
     Ok(imported)
 }
 
-fn manifest_hash(imported: &Value) -> Result<String> {
+pub(super) fn manifest_hash(imported: &Value) -> Result<String> {
     Ok(imported["manifest_hash"]
         .as_str()
         .context("import returned no manifest hash")?
@@ -240,14 +251,14 @@ fn refusal_code(body: &Value) -> Option<String> {
     }
 }
 
-fn completed(body: &Value) -> bool {
+pub(super) fn completed(body: &Value) -> bool {
     body.pointer("/thread/status") == Some(&json!("completed"))
 }
 
 /// POST `body` to `route` signed by `key` instead of the harness's own key.
 async fn post_json_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     route: &str,
     body: &Value,
 ) -> Result<(reqwest::StatusCode, Value)> {
@@ -299,14 +310,15 @@ struct Scenario {
 }
 
 impl Scenario {
-    /// `narrow` is a second key the node authorizes with exactly `scopes`.
-    async fn start(narrow: Option<(SigningKey, &'static [&'static str])>) -> Result<Self> {
+    /// `narrow` is a second key the node authorizes with exactly `scopes`, each
+    /// at scope own.
+    async fn start(narrow: Option<(Ed25519SigningKey, &'static [&'static str])>) -> Result<Self> {
         Self::start_with(narrow, None).await
     }
 
     /// `bundle_declares` installs a bundle whose Tool declares that content.
     async fn start_with(
-        narrow: Option<(SigningKey, &'static [&'static str])>,
+        narrow: Option<(Ed25519SigningKey, &'static [&'static str])>,
         bundle_declares: Option<String>,
     ) -> Result<Self> {
         let inputs = tempfile::tempdir()?;
@@ -320,7 +332,8 @@ impl Scenario {
                     install_declaring_bundle(state, user, fixture, digest)?;
                 }
                 if let Some((key, scopes)) = &narrow {
-                    write_authorized_key_with_scopes(state, key, &fixture.node, scopes)?;
+                    // A member's key: each capability at scope own.
+                    write_authorized_key_with_own_scopes(state, key, &fixture.node, scopes)?;
                 }
                 Ok(())
             },
@@ -359,10 +372,10 @@ impl Scenario {
         );
         let bound = service(
             &h,
-            "service:external-content/bind",
+            "service:external-content/bind-project-product",
             json!({
                 "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
-                "manifest_hash": manifest_hash, "consumer_kind": "project_product",
+                "manifest_hash": manifest_hash,
                 "project_identity": project_identity,
             }),
         )
@@ -396,7 +409,7 @@ impl Scenario {
     /// `signer`, and push it as the caller's next head after `parent`.
     async fn push_revision(
         &self,
-        signer: &SigningKey,
+        signer: &Ed25519SigningKey,
         manifest_hash: &str,
         revision: u32,
         parent: &str,
@@ -680,10 +693,53 @@ async fn no_project_identity_refused_typed() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn no_live_write_finds_no_binding() -> Result<()> {
+    // A launch of the live checkout (a pinned capture of the files on disk,
+    // with no pushed snapshot) states no project identity the node
+    // established, so the project's binding is never found for it: the
+    // identity is the one admission set, never the caller's.
+    let scenario = Scenario::start(None).await?;
+    // The live checkout carries the Tool the pushed heads carry.
+    let tool_dir = std::path::Path::new(&scenario.live_path).join(".ryeos/tools/test");
+    std::fs::create_dir_all(&tool_dir)?;
+    std::fs::copy(
+        scenario
+            .source
+            .path()
+            .join(".ryeos/tools/test/product-reader.py"),
+        tool_dir.join("product-reader.py"),
+    )?;
+    let mut policy = ExecutionPolicy::local_pinned_capture(ExecutionResponse::Wait);
+    policy.environment = ExecutionEnvironmentPolicy::None;
+    policy.validate()?;
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(120),
+        scenario.h.post_json(
+            "/execute",
+            json!({
+                "item_ref": TOOL_REF, "project_path": scenario.live_path, "ref_bindings": {},
+                "parameters": {}, "execution_policy": policy,
+            }),
+        ),
+    )
+    .await
+    .context("live launch timed out")??;
+    ensure!(
+        !(status.is_success() && completed(&body)),
+        "a live launch must not run on the project binding: {status}: {body}"
+    );
+    ensure!(
+        refusal_code(&body).as_deref() == Some(IDENTITY_ABSENT),
+        "a live launch finds no project identity: {status}: {body}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn untrusted_signer_revision_refused() -> Result<()> {
     let scenario = Scenario::start(None).await?;
     // A key the node does not trust for the project signs the next revision.
-    let untrusted = SigningKey::from_bytes(&[0x5cu8; 32]);
+    let untrusted = Ed25519SigningKey::from_seed(&[0x5cu8; 32]);
     let head2 = scenario
         .push_revision(&untrusted, &scenario.manifest_hash, 2, &scenario.head1)
         .await?;
@@ -710,7 +766,7 @@ async fn a_key_with_no_claim_on_the_checkout_never_reaches_the_binding() -> Resu
     // Execute and live-read rights, but no registration of the checkout and
     // no live write: the live launch is refused before any project identity
     // is judged, so the project binding can never authorize it.
-    let narrow = SigningKey::from_bytes(&[0x6du8; 32]);
+    let narrow = Ed25519SigningKey::from_seed(&[0x6du8; 32]);
     let scenario = Scenario::start(Some((
         narrow.clone(),
         &["ryeos.execute.*", "ryeos.read.project.live"],
@@ -909,7 +965,7 @@ async fn a_binding_the_head_no_longer_declares_is_offered_for_release() -> Resul
 /// and a refused caller learns neither a binding nor how many there are.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_that_is_not_the_operator_gets_no_listing_and_no_count() -> Result<()> {
-    let narrow = SigningKey::from_bytes(&[0x6du8; 32]);
+    let narrow = Ed25519SigningKey::from_seed(&[0x6du8; 32]);
     let scenario = Scenario::start(Some((narrow.clone(), &[STRANDED_CAPABILITY]))).await?;
     let (status, body) = post_json_as(
         &scenario.h,

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:60395d2deb2dcf3128e946f049774573e5fa7a6ced489690029ef3b01de6429f:etSMv/liwt2ZVagKtUuRvPyhNMVjGFqGmn/TIo4xPP7MisXBFQ75V+9iV2OcxgTqGp35nrYkxD8N/w6qSMrpBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:57Z:60395d2deb2dcf3128e946f049774573e5fa7a6ced489690029ef3b01de6429f:ed25519.wXh+AkSfbDlQkzm6uhMKe4f5ezgRzSYSviELPRnFaM9zt39jkATtpYD1k9HcTiHMuE+uLJo62xr1ow6rQyBYCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/daemon
 tags: [daemon, bootstrap, bundles, section-table, repair, init]

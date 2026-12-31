@@ -403,8 +403,10 @@
    "bundle-release",
    "bundle-source",
    "central-auth",
+   "clients",
    "environment-qualification",
    "local-inference",
+   "node-profiles",
    "opencode",
    "ryeos-docs"
   ],

@@ -121,7 +121,7 @@ pub fn schedule_authority_report(
                         .flatten()
                         .filter_map(|expiry| match expiry {
                             GrantExpiry::At(secs) => Some(secs),
-                            GrantExpiry::Never => None,
+                            GrantExpiry::None => None,
                         })
                         .min();
                     if let Some(secs) = soonest
@@ -186,7 +186,7 @@ mod tests {
     struct Node {
         root: tempfile::TempDir,
         identity: NodeIdentity,
-        principal: lillux::crypto::SigningKey,
+        principal: lillux::crypto::Ed25519SigningKey,
     }
 
     impl Node {
@@ -196,7 +196,7 @@ mod tests {
             Self {
                 root,
                 identity,
-                principal: lillux::crypto::SigningKey::from_bytes(&[0x24; 32]),
+                principal: lillux::crypto::Ed25519SigningKey::from_seed(&[0x24; 32]),
             }
         }
 
@@ -209,7 +209,7 @@ mod tests {
         }
 
         fn principal_fp(&self) -> String {
-            lillux::signature::compute_fingerprint(&self.principal.verifying_key())
+            lillux::signature::compute_fingerprint(&self.principal.public_key())
         }
 
         fn trust(&self) -> ryeos_engine::trust::TrustStore {
@@ -218,7 +218,7 @@ mod tests {
                     fingerprint: lillux::signature::compute_fingerprint(
                         self.identity.verifying_key(),
                     ),
-                    verifying_key: *self.identity.verifying_key(),
+                    verifying_key: self.identity.verifying_key().clone(),
                     label: Some("node".to_owned()),
                 },
             ])
@@ -226,16 +226,23 @@ mod tests {
 
         fn grant(&self, created_at: &str) {
             let key = base64::engine::general_purpose::STANDARD
-                .encode(self.principal.verifying_key().to_bytes());
+                .encode(self.principal.public_key().raw_bytes());
             create_authorized_key_toml(
                 &self.auth_dir(),
                 &self.principal_fp(),
                 &key,
-                &["ryeos.execute.tool.test/job".to_owned()],
-                "schedule owner",
-                &format!("fp:{}", "99".repeat(32)),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "schedule owner",
+                    &["ryeos.execute.tool.test/job".to_owned()],
+                ),
                 created_at,
-                &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+                &ryeos_node_runtime::identity::GrantTerms {
+                    issued: ryeos_node_runtime::identity::Issuance::for_tests(&format!(
+                        "fp:{}",
+                        "99".repeat(32)
+                    )),
+                    ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+                },
                 self.identity.signing_key(),
             )
             .unwrap();
@@ -259,7 +266,7 @@ mod tests {
             .unwrap()
             .expect("grant to pin");
             let record = ScheduleSourceRecord {
-                spec_version: 2,
+                spec_version: ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION,
                 schedule_id: schedule_id.to_owned(),
                 item_ref: "tool:test/job".to_owned(),
                 ref_bindings: std::collections::BTreeMap::new(),
@@ -274,6 +281,10 @@ mod tests {
                 project_root: None,
                 registered_at: 1_000,
                 execution: ScheduleExecution {
+                    owner:
+                        "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                            .parse()
+                            .unwrap(),
                     authority: ScheduleExecutionAuthority::Authenticated {
                         principal_id: format!("fp:{}", self.principal_fp()),
                         principal_class: AuthorizedKeyPrincipalClass::LocalClient,

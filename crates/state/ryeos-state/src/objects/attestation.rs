@@ -117,7 +117,7 @@ impl Attestation {
     /// Verification checks both the Ed25519 signature and the issuer/key
     /// binding: the verifying key fingerprint must equal the raw
     /// fingerprint inside `issuer`.
-    pub fn verify_with_key(&self, key: &lillux::crypto::VerifyingKey) -> anyhow::Result<()> {
+    pub fn verify_with_key(&self, key: &lillux::crypto::PublicKey) -> anyhow::Result<()> {
         self.validate()?;
 
         let expected = self.issuer_fingerprint()?;
@@ -137,7 +137,7 @@ impl Attestation {
         let canonical = lillux::canonical_json(&unsigned)
             .context("failed to canonicalize unsigned attestation")?;
         crate::keys::verify_bytes(
-            &crate::keys::from_trusted(key)?,
+            key,
             canonical.as_bytes(),
             &sig_bytes,
             "signature verification failed",
@@ -181,8 +181,12 @@ impl Attestation {
     pub fn issuer_fingerprint(&self) -> anyhow::Result<&str> {
         self.issuer
             .strip_prefix(ISSUER_PREFIX)
-            .filter(|fp| is_valid_fingerprint(fp))
             .ok_or_else(|| anyhow!("issuer must be fp:<64-hex-fingerprint>"))
+            .and_then(|fp| {
+                lillux::crypto::Fingerprint::parse(fp)
+                    .map_err(|error| anyhow!("issuer must be fp:<64-hex-fingerprint>: {error}"))?;
+                Ok(fp)
+            })
     }
 
     fn validate_unsigned_fields(&self) -> anyhow::Result<()> {
@@ -240,17 +244,10 @@ impl Attestation {
 }
 
 fn issuer_from_fingerprint(fingerprint: &str) -> anyhow::Result<String> {
-    if !is_valid_fingerprint(fingerprint) {
-        anyhow::bail!("invalid signer fingerprint: {fingerprint}");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+        anyhow::bail!("invalid signer fingerprint: {fingerprint}: {error}");
     }
     Ok(format!("{ISSUER_PREFIX}{fingerprint}"))
-}
-
-fn is_valid_fingerprint(fingerprint: &str) -> bool {
-    fingerprint.len() == 64
-        && fingerprint
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn parse_utc_rfc3339_seconds(input: &str) -> anyhow::Result<i64> {
@@ -336,6 +333,16 @@ mod tests {
     use super::*;
     use crate::signer::TestSigner;
 
+    #[test]
+    fn uppercase_signer_fingerprint_is_refused() {
+        let error = issuer_from_fingerprint(&"AB".repeat(32))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("invalid signer fingerprint"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        assert!(issuer_from_fingerprint(&"ab".repeat(32)).is_ok());
+    }
+
     fn subject_hash() -> String {
         "ab".repeat(32)
     }
@@ -360,37 +367,36 @@ mod tests {
     }
 
     struct TestSignerAlt {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl TestSignerAlt {
         fn new(seed: [u8; 32]) -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&seed);
-            let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&seed);
+            let fingerprint = lillux::crypto::fingerprint(&signing_key.public_key());
             Self {
                 signing_key,
                 fingerprint,
             }
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 
     impl Signer for TestSignerAlt {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as Ed25519Signer;
-            self.signing_key.sign(data).to_bytes().to_vec()
+            self.signing_key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 

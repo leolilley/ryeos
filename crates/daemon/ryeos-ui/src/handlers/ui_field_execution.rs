@@ -746,24 +746,7 @@ fn restore_signed_tree_facets(
     Ok(incomplete)
 }
 
-pub(super) fn fold_signed_facet(
-    facets: &mut BTreeMap<String, String>,
-    payload: &Value,
-) -> Result<()> {
-    let key = payload
-        .get("key")
-        .and_then(Value::as_str)
-        .filter(|key| !key.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("signed thread facet event has invalid key"))?;
-    let value = payload
-        .get("value")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::anyhow!("signed thread facet event has invalid value"))?;
-    facets
-        .entry(key.to_string())
-        .or_insert_with(|| value.to_string());
-    Ok(())
-}
+pub(super) use ryeos_api::thread_inspection::fold_signed_facet;
 
 /// Projection rows locate one bounded page per signed-authorized thread; only
 /// fixed-anchor CAS-authenticated records can reach the Field assembler. The
@@ -3027,16 +3010,14 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: SERVICE_REF,
     endpoint: ENDPOINT,
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
+    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
 };
 
 pub const OCCURRENCE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: OCCURRENCE_SERVICE_REF,
     endpoint: OCCURRENCE_ENDPOINT,
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move { handle_occurrence(params, ctx, state).await })
     },
 };
@@ -3294,6 +3275,7 @@ mod tests {
                     created_at: "2026-08-05T00:00:00Z".to_string(),
                     updated_at: "2026-08-05T00:00:01Z".to_string(),
                 },
+                acts: None,
                 execution: ryeos_app::thread_lifecycle::ExecutionFacts {
                     supports_continuation: true,
                     supports_operator_followup: false,

@@ -7,8 +7,9 @@
 //! except the one node-policy number that caps the bytes served in a day.
 //!
 //! A read walks these checks in order: the publication exists, is not retired,
-//! has not passed `not_after`, and its recorded operator key is still an
-//! active operator; then, for a blob, the requested hash is looked up in the
+//! has not passed `not_after`, and its recorded signing key still acts for the
+//! identity that owns what it covers (a frozen export's freezer, a run's
+//! stored owner); then, for a blob, the requested hash is looked up in the
 //! closure derived in memory from the frozen manifest. A hash outside the
 //! closure is refused with `object_not_in_scope`, the same answer whatever
 //! the hash is and whether or not the store holds it, before any read of that
@@ -26,13 +27,19 @@ use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use ryeos_app::state::AppState;
 use ryeos_engine::trust::{
-    Closure, INDEX_VALIDITY_SECS, IndexEntry, IndexLane, MAX_PUBLICATION_MANIFEST_BYTES,
-    PUBLICATION_INDEX_SCHEMA, PublicationIndexBody, PublicationLedger, PublicationManifest,
-    PublicationRefusal, PublicationStatus, ServedIndex, StoredPublication, is_publication_hash,
-    is_publication_id, load_publication, served_ledger_path,
+    Closure, IndexEntry, IndexLane, MAX_PUBLICATION_MANIFEST_BYTES, PUBLICATION_INDEX_SCHEMA,
+    PublicationIndexBody, PublicationLedger, PublicationManifest, PublicationRefusal,
+    PublicationStatus, ServedIndex, StoredPublication, is_publication_hash, is_publication_id,
+    load_publication, served_ledger_path,
 };
 use ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy;
 use serde_json::{Value, json};
+
+mod gate;
+mod node;
+mod read;
+
+pub use read::{PublishedAnswer, PublishedRead, PublishedRefusal, read};
 
 /// The path prefix this table owns.
 pub const PUBLISHED_PREFIX: &str = "/published";
@@ -59,16 +66,50 @@ pub enum PublishedRoute {
     Index,
     Describe,
     Blob,
+    Node,
 }
 
-/// Every route this table serves, all GET. A `{name}` segment captures.
-pub const PUBLISHED_ROUTES: &[(PublishedRoute, &str)] = &[
-    (PublishedRoute::List, "/published"),
+/// Every route this table serves, all GET, each with the capability the
+/// no-key role must hold for the shape to serve at all. A `{name}` segment
+/// captures. The shapes are mechanism; which of them serve is only what the
+/// live no-key role holds.
+pub const PUBLISHED_ROUTES: &[(PublishedRoute, &str, &str)] = &[
+    (
+        PublishedRoute::List,
+        "/published",
+        "ryeos.read.published.list",
+    ),
     // The literal route is matched before the capturing one.
-    (PublishedRoute::Index, "/published/index"),
-    (PublishedRoute::Describe, "/published/{id}"),
-    (PublishedRoute::Blob, "/published/{id}/blob/{hash}"),
+    (
+        PublishedRoute::Index,
+        "/published/index",
+        "ryeos.read.published.index",
+    ),
+    (
+        PublishedRoute::Node,
+        "/published/node",
+        "ryeos.read.published.node",
+    ),
+    (
+        PublishedRoute::Describe,
+        "/published/{id}",
+        "ryeos.read.published.describe",
+    ),
+    (
+        PublishedRoute::Blob,
+        "/published/{id}/blob/{hash}",
+        "ryeos.read.published.blob",
+    ),
 ];
+
+/// The capability the no-key role must hold for `route` to serve.
+pub fn route_capability(route: PublishedRoute) -> &'static str {
+    PUBLISHED_ROUTES
+        .iter()
+        .find(|(candidate, _, _)| *candidate == route)
+        .map(|(_, _, capability)| *capability)
+        .expect("every route has a table entry")
+}
 
 /// Match `path` against the table.
 pub fn match_route(path: &str) -> Option<(PublishedRoute, BTreeMap<&'static str, String>)> {
@@ -77,7 +118,7 @@ pub fn match_route(path: &str) -> Option<(PublishedRoute, BTreeMap<&'static str,
         .filter(|p| !p.is_empty())
         .unwrap_or(path);
     let given: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    'routes: for (route, pattern) in PUBLISHED_ROUTES {
+    'routes: for (route, pattern, _) in PUBLISHED_ROUTES {
         let wanted: Vec<&'static str> = pattern.trim_start_matches('/').split('/').collect();
         if wanted.len() != given.len() {
             continue;
@@ -362,8 +403,8 @@ impl Refused {
                     .with(json!({ "retired_at": retired_at, "reason": reason.as_str() }))
             }
             PublicationRefusal::Expired => Self::new(StatusCode::GONE, "publication_expired"),
-            PublicationRefusal::SignerNotOperator => {
-                Self::new(StatusCode::FORBIDDEN, "publication_signer_not_operator")
+            PublicationRefusal::SignerNotOwner | PublicationRefusal::SignerKeyNotActive => {
+                Self::new(StatusCode::FORBIDDEN, "publication_signer_not_owner")
             }
             other => Self::unavailable(other),
         }
@@ -423,9 +464,49 @@ fn reserve(app: &AppState, bytes: u64) -> Result<(), Refused> {
     }
 }
 
-/// The live publication `id`, whose operator key is still active.
+/// The owners of what the node's publications cover, as the verifier reads
+/// them: a frozen export's freezing identity, and a recorded run's stored
+/// owner. The signer's role is never read.
+pub(crate) struct NodeRootOwners<'a>(pub &'a AppState);
+
+impl ryeos_engine::trust::RootOwners for NodeRootOwners<'_> {
+    fn owner_of(
+        &self,
+        root: &ryeos_engine::trust::PublicationRoot,
+    ) -> Result<ryeos_state::principal_id::PrincipalId, PublicationRefusal> {
+        use ryeos_engine::trust::PublicationRoot;
+        let app = self.0;
+        match root {
+            PublicationRoot::BundleExport { .. } => ryeos_engine::trust::FrozenExportOwners {
+                app_root: &app.config.app_root,
+                node_key: app.identity.signing_key().public_key(),
+            }
+            .owner_of(root),
+            PublicationRoot::RecordedRun { chain_root_id, .. } => {
+                // The owner is the one stamped on the run's chain root; the
+                // head digest is signed with the record and is checked
+                // against the chain once runs are frozen.
+                let view = app
+                    .threads
+                    .get_thread_view(chain_root_id)
+                    .map_err(|error| PublicationRefusal::Store(format!("{error:#}")))?
+                    .filter(|view| &view.thread.chain_root_id == chain_root_id)
+                    .ok_or(PublicationRefusal::RootUnknown)?;
+                ryeos_app::record_owner::stamped_owner(
+                    app,
+                    &view.thread.chain_root_id,
+                    &view.thread.thread_id,
+                )
+                .map_err(|error| PublicationRefusal::Store(format!("{error:#}")))?
+                .ok_or(PublicationRefusal::RootUnowned)
+            }
+        }
+    }
+}
+
+/// The live publication `id`, whose signing key still acts for its owner.
 fn load_live(app: &AppState, id: &str) -> Result<StoredPublication, Refused> {
-    let node_key = app.identity.signing_key().verifying_key();
+    let node_key = app.identity.signing_key().public_key();
     let state =
         load_publication(&app.config.app_root, &node_key, id).map_err(Refused::from_refusal)?;
     let stored = state
@@ -433,13 +514,13 @@ fn load_live(app: &AppState, id: &str) -> Result<StoredPublication, Refused> {
         .map_err(Refused::from_refusal)?
         .clone();
     stored
-        .check_operator(&app.engine.trust_store)
+        .check_signed(&app.engine.trust_store, &NodeRootOwners(app))
         .map_err(Refused::from_refusal)?;
     Ok(stored)
 }
 
 fn list(app: &AppState) -> Result<Served, Refused> {
-    let node_key = app.identity.signing_key().verifying_key();
+    let node_key = app.identity.signing_key().public_key();
     let ledger =
         PublicationLedger::load(&app.config.app_root, &node_key).map_err(Refused::from_refusal)?;
     let now = lillux::time::unix_secs_now();
@@ -447,7 +528,9 @@ fn list(app: &AppState) -> Result<Served, Refused> {
     for stored in &ledger.publications {
         let state = ledger.state_of(&stored.record.id);
         if matches!(state.status(now), PublicationStatus::Live(_))
-            && stored.check_operator(&app.engine.trust_store).is_ok()
+            && stored
+                .check_signed(&app.engine.trust_store, &NodeRootOwners(app))
+                .is_ok()
         {
             live.push(json!({
                 "id": stored.record.id,
@@ -578,7 +661,7 @@ fn frozen_requires(app: &AppState, loaded: &LoadedManifest) -> Result<Requires, 
 /// read from the frozen manifest the record binds, and its requirements from
 /// the bundle manifest that frozen manifest carries.
 fn index(app: &AppState) -> Result<Served, Refused> {
-    let node_key = app.identity.signing_key().verifying_key();
+    let node_key = app.identity.signing_key().public_key();
     let ledger =
         PublicationLedger::load(&app.config.app_root, &node_key).map_err(Refused::from_refusal)?;
     let now = lillux::time::unix_secs_now();
@@ -586,11 +669,17 @@ fn index(app: &AppState) -> Result<Served, Refused> {
     for stored in &ledger.publications {
         let state = ledger.state_of(&stored.record.id);
         if !matches!(state.status(now), PublicationStatus::Live(_))
-            || stored.check_operator(&app.engine.trust_store).is_err()
+            || stored
+                .check_signed(&app.engine.trust_store, &NodeRootOwners(app))
+                .is_err()
         {
             continue;
         }
-        let loaded = match load_manifest(app, &stored.record.root.manifest_hash) {
+        let Some(manifest_hash) = stored.record.root.bundle_export_manifest_hash() else {
+            // A run publication is verified and stored, not indexed as a bundle.
+            continue;
+        };
+        let loaded = match load_manifest(app, manifest_hash) {
             Ok(loaded) => loaded,
             Err(error) => {
                 tracing::warn!(id = %stored.record.id, error = %error, "a publication is left out of the index: its manifest is unreadable");
@@ -623,12 +712,18 @@ fn index(app: &AppState) -> Result<Served, Refused> {
     entries.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
     entries
         .dedup_by(|later, earlier| later.name == earlier.name && later.version == earlier.version);
+    // How long the index stays valid is the node's signed policy.
+    let validity_secs = app
+        .node_policy
+        .require::<PublicationPolicy>()
+        .map_err(Refused::unavailable)?
+        .index_validity_secs;
     let mut body = PublicationIndexBody {
         schema: PUBLICATION_INDEX_SCHEMA.to_owned(),
         node_fingerprint: lillux::signature::compute_fingerprint(&node_key),
         sequence: 0,
         generated_at: lillux::time::iso8601_from_unix_secs(now),
-        valid_until: lillux::time::iso8601_from_unix_secs(now + INDEX_VALIDITY_SECS),
+        valid_until: lillux::time::iso8601_from_unix_secs(now + validity_secs),
         entries,
     };
     let digest = body.entries_digest().map_err(Refused::unavailable)?;
@@ -642,8 +737,12 @@ fn index(app: &AppState) -> Result<Served, Refused> {
 
 fn describe(app: &AppState, id: &str) -> Result<Served, Refused> {
     let stored = load_live(app, id)?;
-    let loaded =
-        load_manifest(app, &stored.record.root.manifest_hash).map_err(Refused::from_refusal)?;
+    let manifest_hash = stored
+        .record
+        .root
+        .bundle_export_manifest_hash()
+        .ok_or_else(Refused::out_of_scope)?;
+    let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
     let served = stored.served().map_err(Refused::from_refusal)?;
     let mut body = serde_json::to_value(&served).map_err(Refused::unavailable)?;
     body["manifest"] = serde_json::to_value(&loaded.manifest).map_err(Refused::unavailable)?;
@@ -654,8 +753,12 @@ fn describe(app: &AppState, id: &str) -> Result<Served, Refused> {
 
 fn blob(app: &AppState, id: &str, hash: &str) -> Result<Served, Refused> {
     let stored = load_live(app, id)?;
-    let loaded =
-        load_manifest(app, &stored.record.root.manifest_hash).map_err(Refused::from_refusal)?;
+    let manifest_hash = stored
+        .record
+        .root
+        .bundle_export_manifest_hash()
+        .ok_or_else(Refused::out_of_scope)?;
+    let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
     // Membership comes first and is answered from memory: nothing about the
     // requested hash is looked up in the store until it is in the closure.
     if !is_publication_hash(hash) || !loaded.closure.contains(hash) {
@@ -695,12 +798,17 @@ fn handle(
     captures: &BTreeMap<&'static str, String>,
 ) -> Result<Served, Refused> {
     let id = captures.get("id").map(String::as_str).unwrap_or_default();
-    if !matches!(route, PublishedRoute::List | PublishedRoute::Index) && !is_publication_id(id) {
+    if !matches!(
+        route,
+        PublishedRoute::List | PublishedRoute::Index | PublishedRoute::Node
+    ) && !is_publication_id(id)
+    {
         return Err(Refused::new(StatusCode::NOT_FOUND, "publication_not_found"));
     }
     match route {
         PublishedRoute::List => list(app),
         PublishedRoute::Index => index(app),
+        PublishedRoute::Node => node::node(app),
         PublishedRoute::Describe => describe(app, id),
         PublishedRoute::Blob => blob(
             app,
@@ -736,6 +844,11 @@ pub async fn serve(app: Arc<AppState>, request: Request) -> Response {
     let Some((route, captures)) = match_route(&path) else {
         return Refused::new(StatusCode::NOT_FOUND, "not_found").into_response();
     };
+    // The live no-key role decides which shapes serve, before anything is
+    // looked up.
+    if let Err(refused) = gate::require(&app, route) {
+        return refused.into_response();
+    }
     let outcome = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         handle(&app, route, &captures)
@@ -756,5 +869,7 @@ pub async fn serve(app: Arc<AppState>, request: Request) -> Response {
     }
 }
 
+#[cfg(test)]
+mod read_tests;
 #[cfg(test)]
 mod tests;

@@ -66,7 +66,7 @@ The selected primary must be the sole primary-range195 identity, canonical
 roles, destinations and major/minor pairs are required; renamed/second primaries,
 aliases, control/modeset selected as primary and MIG capability paths refuse.
 This is specifically the proposed NVIDIA Linux primary contract, not discovery
-of arbitrary device majors. Its mapping in actual Modal nvproxy is unqualified.
+of arbitrary device majors. Its mapping in the hosted sandbox's nvproxy is unqualified.
 
 Missing provider/API, malformed/foreign/raw selection, authored semantic facts,
 multiple/no devices, null handle, MIG/unknown outputs, native errors/exceptions,

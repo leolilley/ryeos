@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:13:05Z:74b8a69ec4913a88f806e54dd78f35bc1d30f2a6da72e48b91e28f7e05e42fad:R9JOYx6pHRzlvGyO/7lshZ+Oh5tqkYpMk8olreQ1V3cwaeO3Ttlkkv+IQ3AqGOopMxp0lqtDvYMyT63fb8uGCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T17:55:52Z:c5c567a81ff612c6b931af465741e6e59b6759507eec3ec3eb13ddb31a94e6d2:ed25519.Nl8lHO3nuyTsXjOiZl8nnL4w8FWWz4DJu2mmBj+muh7W/QpkdNwL//Tb7On0bSZ+Heg0EekTXpnFHWyb/jDUBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -90,7 +90,7 @@ the same persisted configuration.
 ### `ryeos stop`
 
 ```bash
-ryeos stop [--force] [--app-root <dir>]
+ryeos stop [--force] [--timeout-secs <n>] [--app-root <dir>]
 ```
 
 Connects to a configured live UDS and captures the kernel-authenticated peer
@@ -105,7 +105,7 @@ the pinned one, then sends `SIGTERM` through the pidfd. A daemon that holds no
 usable node key answers unsigned (`unproven-locked`); stop accepts that only
 when the pinned process's boot, pid and start time equal those the daemon
 recorded in its lifecycle marker, and reports `identity=unproven-locked`.
-The default graceful wait is 10 seconds.
+The default graceful wait is 10 seconds; `--timeout-secs <n>` sets it (1 to 600).
 `--force` takes a fresh socket peer pidfd before escalating to `SIGKILL` and
 waiting two more seconds. Neither mode signals a PID from `daemon.json` or an
 RPC response.
@@ -143,8 +143,12 @@ Lillux chooses and provisions the supported native service-manager and scope
 delegation; these are not node-policy or project settings. Afterwards the
 ordinary `ryeos start`, `ryeos stop` and `ryeos node status` commands operate
 the configured service without granting any host authority to workers.
-The installed daemon starts with an empty environment and resolves the node's
-persisted bootstrap configuration only after entering the selected account.
+The installed daemon's environment holds only the variables its service unit
+lists, plus the fixed set the service manager adds to every service; nothing
+is inherited from the administrator's shell or the manager. The installed
+smoke fails on any variable outside those two lists. The daemon resolves the
+node's persisted bootstrap configuration only after entering the selected
+account.
 
 The administrator step runs the installed daemon as root through the host's
 administrator utility (on Linux, `sudo -k`, which discards any credential an
@@ -224,7 +228,12 @@ up a throwaway node with
 `/etc/runit/runsvdir/default/ryeos-<digest>` exists, run
 `ryeos node host retire --confirm --app-root <dir>`, and confirm the link, the
 `/etc/runit/sv/ryeos-<digest>` directory and
-`/var/log/lillux-host-service/ryeos-<digest>` are gone.
+`/var/log/lillux-host-service/ryeos-<digest>` are gone. On a systemd host, the
+continuous-integration systemd job runs the same setup, start, status, stop and
+retire sequence. After retire, `/etc/systemd/system/ryeos-<digest>.service`,
+`/etc/polkit-1/rules.d/50-lillux-ryeos-<digest>.rules` and
+`/var/lib/lillux-host-service/ryeos-<digest>` are gone. The service's lines in
+the host journal remain, under the journal's own rotation.
 
 ### `ryeos node status`
 

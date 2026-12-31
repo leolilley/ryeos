@@ -141,6 +141,10 @@ pub struct HandlerRegistry {
 
 #[derive(Debug, thiserror::Error)]
 pub enum HandlerError {
+    #[error(
+        "the `handler` kind schema is not registered; the handler registry cannot find its directory"
+    )]
+    KindNotRegistered,
     #[error("handler `{path}`: failed to read: {source}")]
     Io {
         path: PathBuf,
@@ -190,19 +194,23 @@ impl HandlerRegistry {
     /// Load handler descriptors from the given base roots (system
     /// bundles + optional user root). NO project overlay.
     ///
-    /// Each root is scanned for `<root>/<AI_DIR>/handlers/**/*.yaml`.
+    /// Each root is scanned for `<root>/<AI_DIR>/<handler kind directory>/**/*.yaml`.
     /// Descriptors must be signed; the signature is verified against
     /// the trust store.
     pub fn load_base(
         roots: &[(PathBuf, TrustClass)],
         trust_store: &TrustStore,
         isolation: Arc<crate::isolation::IsolationRuntime>,
+        kinds: &crate::kind_registry::KindRegistry,
     ) -> Result<Self, HandlerError> {
         let mut entries: HashMap<String, VerifiedHandler> = HashMap::new();
         let mut fingerprint_parts: Vec<String> = Vec::new();
+        let directory = kinds
+            .boot_directory("handler")
+            .ok_or(HandlerError::KindNotRegistered)?;
 
         for (root, root_trust) in roots {
-            let handlers_dir = root.join(AI_DIR).join("handlers");
+            let handlers_dir = root.join(AI_DIR).join(directory);
             if !handlers_dir.is_dir() {
                 continue;
             }
@@ -273,11 +281,13 @@ impl HandlerRegistry {
     pub fn load_base_for_authoring(
         roots: &[(PathBuf, TrustClass)],
         trust_store: &TrustStore,
+        kinds: &crate::kind_registry::KindRegistry,
     ) -> Result<Self, HandlerError> {
         Self::load_base(
             roots,
             trust_store,
             Arc::new(crate::isolation::IsolationRuntime::disabled_for_authoring()),
+            kinds,
         )
     }
 
@@ -403,8 +413,11 @@ fn load_and_verify_handler(
             ),
         })?;
 
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &sig_header.timestamp,
         &sig_header.content_hash,
+        &sig_header.signer_fingerprint,
         &sig_header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -434,7 +447,11 @@ fn load_and_verify_handler(
     let resolved = resolve_bundle_binary_ref(
         &descriptor.binary_ref,
         bundle_root,
-        |fp| trust_store.get(fp).map(|signer| signer.verifying_key),
+        |fp| {
+            trust_store
+                .get(fp)
+                .map(|signer| signer.verifying_key.clone())
+        },
         trust_class,
     );
 

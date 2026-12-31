@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T09:38:06Z:fbbc33b27e87fb7c18d8a854f1e0bdc9b60e32191c98b6d8e4393fc1fdde376c:1eW23fYun4mkT6YHB4K38rD223CrZC1LsktZWgjG2SV6cK/JNQWkwOqZWKzG097UpMUquaLsHln7+FlwEIF3AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:48:30Z:3c5e1584888d2ac451a5078dda96a0826512f7958a4a981648ad5cc3319ed279:ed25519.SiF31RM+veTFyF6VCT3I0w9jtde8dNJxVodGkl30hHCTQ6F5dkLvUKbfDKWzuGiukQIc8uCrJbrS5lXAmJWFAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: bundle-release
 version: "2.0.0"
 description: Exact publisher-authored ownership of native payloads, Cargo feature compositions and daemon-linked host features by RyeOS bundle.
@@ -17,7 +17,7 @@ payload_ownership:
       directive-handlers: [core-handlers, extends-composer]
       graph-handlers: [core-handlers, extends-composer]
   # Bundles that own no native payload and contribute no host feature.
-  data_only_bundles: [bundle-release, bundle-source, central-auth, environment-qualification, local-inference, opencode, ryeos-docs]
+  data_only_bundles: [bundle-release, bundle-source, central-auth, clients, environment-qualification, local-inference, node-profiles, opencode, ryeos-docs]
   # Payload-free bundles that contribute daemon-linked host features.
   host_only_bundles:
     - bundle_name: scheduling

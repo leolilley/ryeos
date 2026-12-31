@@ -1,4 +1,4 @@
-// Qualification fixture only: no RyeOS runtime/compiler adapter is built.
+// Qualification fixture only: no ryeos runtime/compiler adapter is built.
 fn main() {
     // Explicit Cargo targets must keep static target flags off host programs.
     assert!(!cfg!(target_feature = "crt-static"));

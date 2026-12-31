@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T16:07:30Z:2793b1b585b06086d9e51ed03f7aecbc99df4ea59db635ad04d4d5571ba786cf:xQX4XOpkY8Vzq8rU2NXdtj3XaHeHGk/k8qyxB8fskzw8PMyctffP1VhS094bXZEBC1TxeojWGvEWhkrbEBL8DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:18Z:2793b1b585b06086d9e51ed03f7aecbc99df4ea59db635ad04d4d5571ba786cf:ed25519./PRFYQiM5gd6rlJEAIA10F07gkANjhJLIqTEN0OjhHSEvI/w1QF2A83fG/s0dsHhl2Eg8cUwdPbBaXkzBAfCCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.

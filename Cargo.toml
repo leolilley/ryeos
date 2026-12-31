@@ -118,7 +118,7 @@ lto = "thin"
 strip = "debuginfo"
 
 # Real-process integration tests repeatedly verify the signed node and bundle
-# inventory while booting debug daemons. Keep RyeOS itself in the ordinary test
+# inventory while booting debug daemons. Keep ryeos itself in the ordinary test
 # profile, but optimize the cryptographic hot path so concurrent CI fixtures do
 # not spend their 60-second readiness budget in dependency debug code.
 [profile.test.package.curve25519-dalek]

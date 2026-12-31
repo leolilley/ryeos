@@ -97,7 +97,7 @@ pub fn canonical_cap(kind: &str, ref_path: &str, verb: &str) -> String {
 /// Used by `Authorizer::check_single` to match granted capabilities
 /// against policy requirements. Supports wildcards in any position.
 #[derive(Debug, Clone)]
-enum RequiredPattern {
+pub(crate) enum RequiredPattern {
     /// `ryeos.*` — matches any verb, kind, subject.
     AllRye,
     /// `ryeos.<verb>.*` — matches any kind and subject for a specific verb.
@@ -115,7 +115,7 @@ enum RequiredPattern {
 }
 
 impl RequiredPattern {
-    fn parse(s: &str) -> Self {
+    pub(crate) fn parse(s: &str) -> Self {
         if s == "*" {
             return RequiredPattern::Other(s.to_string());
         }
@@ -150,7 +150,7 @@ impl RequiredPattern {
     }
 
     /// Check if a granted capability string satisfies this pattern.
-    fn matches(&self, granted: &str) -> bool {
+    pub(crate) fn matches(&self, granted: &str) -> bool {
         // Fast path: global wildcard always matches.
         if granted == "*" {
             return true;
@@ -207,9 +207,6 @@ impl RequiredPattern {
 /// Strongly-typed as an enum to prevent ambiguous or contradictory states.
 #[derive(Debug, Clone)]
 pub enum AuthorizationPolicy {
-    /// No authorization required — anyone can invoke.
-    Public,
-
     /// Require all of these clauses (AND). Each clause is an OR of
     /// equivalent capabilities.
     Protected { all_of: Vec<CapabilityClause> },
@@ -219,19 +216,18 @@ pub enum AuthorizationPolicy {
 #[derive(Debug, Clone)]
 pub struct CapabilityClause {
     pub any_of: Vec<String>,
+    /// Only an entry whose name equals a listed capability counts; a
+    /// wildcard entry never covers it.
+    pub exact: bool,
 }
 
 impl AuthorizationPolicy {
-    /// Public resource — no authz check.
-    pub fn public() -> Self {
-        Self::Public
-    }
-
     /// Require a single capability.
     pub fn require(cap: &str) -> Self {
         Self::Protected {
             all_of: vec![CapabilityClause {
                 any_of: vec![cap.to_string()],
+                exact: false,
             }],
         }
     }
@@ -243,6 +239,34 @@ impl AuthorizationPolicy {
                 .iter()
                 .map(|cap| CapabilityClause {
                     any_of: vec![(*cap).to_string()],
+                    exact: false,
+                })
+                .collect(),
+        }
+    }
+
+    /// Require all caps; each in `exact` is met only by an entry that names it
+    /// exactly, the rest by the ordinary rule.
+    pub fn require_all_marking(caps: &[&str], exact: &[&str]) -> Self {
+        Self::Protected {
+            all_of: caps
+                .iter()
+                .map(|cap| CapabilityClause {
+                    any_of: vec![(*cap).to_string()],
+                    exact: exact.contains(cap),
+                })
+                .collect(),
+        }
+    }
+
+    /// Require all caps, each met only by an entry that names it exactly.
+    pub fn require_all_exact(caps: &[&str]) -> Self {
+        Self::Protected {
+            all_of: caps
+                .iter()
+                .map(|cap| CapabilityClause {
+                    any_of: vec![(*cap).to_string()],
+                    exact: true,
                 })
                 .collect(),
         }
@@ -279,14 +303,13 @@ impl Authorizer {
     /// Authorize a principal's scopes against a policy.
     ///
     /// Returns `Ok(())` if all clauses are satisfied, `Err(Unauthorized)` otherwise.
-    /// Public policies always pass. Empty scopes with non-public policies always fail.
+    /// Empty scopes fail every policy that requires a capability.
     pub fn authorize(
         &self,
         principal_scopes: &[String],
         policy: &AuthorizationPolicy,
     ) -> Result<(), AuthorizationError> {
         match policy {
-            AuthorizationPolicy::Public => Ok(()),
             AuthorizationPolicy::Protected { all_of } => {
                 for clause in all_of {
                     let satisfied = clause
@@ -761,13 +784,6 @@ mod tests {
     }
 
     // ── Authorizer: policy semantics ──────────────────────────────
-
-    #[test]
-    fn public_passthrough() {
-        let auth = test_authorizer();
-        let policy = AuthorizationPolicy::public();
-        assert!(auth.authorize(&[], &policy).is_ok());
-    }
 
     #[test]
     fn empty_scopes_denied() {

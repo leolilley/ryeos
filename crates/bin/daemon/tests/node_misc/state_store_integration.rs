@@ -45,7 +45,7 @@ mod integration_tests {
         let mut head_trust = ryeos_state::refs::TrustStore::new();
         head_trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
 
         let write_barrier = WriteBarrier::new();
@@ -87,7 +87,7 @@ mod integration_tests {
             usage_subject_asserted_by: None,
             captured_history_policy: (thread_id == chain_root_id)
                 .then(|| captured_policy(item_ref)),
-            owner: None,
+            owner: Some(ryeos_app::state_store::fixture_owner()),
         }
     }
 
@@ -375,6 +375,7 @@ mod integration_tests {
                             )
                             .unwrap(),
                         ),
+                        confined_workspace: None,
                     }),
             )
             .unwrap();
@@ -430,6 +431,7 @@ mod integration_tests {
                         executor_ref: None,
                         runtime_ref: None,
                         live_root_identity: None,
+                        confined_workspace: None,
                     }),
             )
             .unwrap();
@@ -1653,6 +1655,7 @@ mod integration_tests {
                 )
                 .unwrap(),
             ),
+            confined_workspace: None,
         };
         // A machine continuation requires the source be RUNNING with a captured
         // ResumeContext, so make each successor continuable before extending.
@@ -1809,6 +1812,7 @@ mod integration_tests {
                 )
                 .unwrap(),
             ),
+            confined_workspace: None,
         };
         let make_continuable = |id: &str| {
             store

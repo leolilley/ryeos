@@ -1,8 +1,8 @@
 //! `ryeos-core-tools` — unified core tools binary.
 //!
-//! Subcommands: fetch, verify, snapshot, identity, authorize-client.
+//! Subcommands: fetch, verify, snapshot, identity.
 //!
-//! Multi-tool binary for inspecting RyeOS items and building bundles. Signing
+//! Multi-tool binary for inspecting ryeos items and building bundles. Signing
 //! items or a bundle with the operator key is not a subcommand here; it runs
 //! only in the operator's own CLI process.
 //! Invoked by tool YAMLs via `bin:ryeos-core-tools <subcommand>`.
@@ -20,7 +20,7 @@ use ryeos_core_tools::actions::sign_bundle::{
 #[derive(Parser, Debug)]
 #[command(
     name = "ryeos-core-tools",
-    about = "Unified core tools binary (fetch, verify, snapshot, identity, authorize-client, admission-token)",
+    about = "Unified core tools binary (fetch, verify, snapshot, identity, admission-token)",
     disable_help_subcommand = true
 )]
 struct Cli {
@@ -219,59 +219,6 @@ enum Cmd {
         /// App root directory.
         #[arg(long)]
         app_root: Option<String>,
-    },
-
-    /// Authorize an HTTP client to call the daemon's authenticated endpoints.
-    AuthorizeClient {
-        /// App root directory (contains `.ryeos/node/identity/`).
-        #[arg(long)]
-        app_root: Option<String>,
-
-        /// Client public key as ed25519 base64.
-        #[arg(long)]
-        public_key: Option<String>,
-
-        /// Comma-separated scopes to grant (required).
-        #[arg(long)]
-        scopes: Option<String>,
-
-        /// Human-readable label for the authorized key.
-        #[arg(long, default_value = "cli-authorized")]
-        label: String,
-
-        /// Union the given scopes with any already on the existing
-        /// authorized-key file instead of replacing them. Without this,
-        /// existing scopes not re-listed are dropped (and a warning is
-        /// printed).
-        #[arg(long)]
-        merge_scopes: bool,
-
-        /// Bind this operator key to an authenticated forwarding RyeOS site.
-        /// Emits a remote_principal grant and rejects wildcard scopes.
-        #[arg(long)]
-        origin_site_id: Option<String>,
-
-        /// Bind this key as the authenticated identity of a remote RyeOS
-        /// node at this site. Mutually exclusive with --origin-site-id.
-        #[arg(long, conflicts_with = "origin_site_id")]
-        remote_node_origin_site_id: Option<String>,
-
-        /// Explicitly permit an incumbent grant's principal class or origin
-        /// to change. Use only while the daemon is stopped.
-        #[arg(long)]
-        allow_semantic_conversion: bool,
-
-        /// Grant lifetime in seconds. Defaults to the class maximum in the
-        /// node's authorization policy; a larger value is refused.
-        #[arg(long)]
-        lifetime_secs: Option<u64>,
-
-        /// Exact-argument constraints on the grant's offline-operation
-        /// scopes: a JSON array of {scope, argument, equals, max_uses,
-        /// not_after?}. Replaces the grant's constraints; not with
-        /// --merge-scopes.
-        #[arg(long)]
-        offline_bind: Option<String>,
     },
 
     /// Author (create or upsert) a signed project item through the daemon
@@ -555,30 +502,6 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
-        Cmd::AuthorizeClient {
-            app_root,
-            public_key,
-            scopes,
-            label,
-            merge_scopes,
-            origin_site_id,
-            remote_node_origin_site_id,
-            allow_semantic_conversion,
-            lifetime_secs,
-            offline_bind,
-        } => run_authorize_client(
-            app_root,
-            public_key,
-            scopes,
-            label,
-            merge_scopes,
-            origin_site_id,
-            remote_node_origin_site_id,
-            allow_semantic_conversion,
-            lifetime_secs,
-            offline_bind,
-            cli.stdin_json,
-        ),
         Cmd::AuthorItem {
             item_ref,
             content,
@@ -1138,11 +1061,11 @@ impl DoctorParams {
 
 fn resolve_publish_owner(
     explicit_owner: Option<String>,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     trust_store: &ryeos_engine::trust::TrustStore,
 ) -> String {
     explicit_owner.unwrap_or_else(|| {
-        let fp = ryeos_engine::trust::compute_fingerprint(&signing_key.verifying_key());
+        let fp = ryeos_engine::trust::compute_fingerprint(&signing_key.public_key());
         trust_store
             .get(&fp)
             .and_then(|signer| signer.label.clone())
@@ -1423,170 +1346,6 @@ fn run_vault(cmd: VaultCmd) -> anyhow::Result<()> {
     }
 }
 
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AuthorizeClientStdinParams {
-    #[serde(default)]
-    app_root: Option<String>,
-    public_key: String,
-    scopes: String,
-    #[serde(default = "default_authorize_client_label")]
-    label: String,
-    #[serde(default)]
-    merge_scopes: bool,
-    #[serde(default)]
-    origin_site_id: Option<String>,
-    #[serde(default)]
-    remote_node_origin_site_id: Option<String>,
-    #[serde(default)]
-    allow_semantic_conversion: bool,
-    #[serde(default)]
-    lifetime_secs: Option<u64>,
-    #[serde(default)]
-    offline_bind: Option<String>,
-}
-
-fn default_authorize_client_label() -> String {
-    "cli-authorized".to_string()
-}
-
-fn run_authorize_client(
-    app_root: Option<String>,
-    public_key: Option<String>,
-    scopes: Option<String>,
-    label: String,
-    merge_scopes: bool,
-    origin_site_id: Option<String>,
-    remote_node_origin_site_id: Option<String>,
-    allow_semantic_conversion: bool,
-    lifetime_secs: Option<u64>,
-    offline_bind: Option<String>,
-    stdin_json: bool,
-) -> anyhow::Result<()> {
-    use ryeos_core_tools::actions::authorize::{
-        AuthorizeClientRequest, run_authorize_client as run,
-    };
-
-    let params = if stdin_json {
-        let value: AuthorizeClientStdinParams = serde_json::from_value(read_stdin_json()?)?;
-        (
-            value.app_root,
-            value.public_key,
-            value.scopes,
-            value.label,
-            value.merge_scopes,
-            value.origin_site_id,
-            value.remote_node_origin_site_id,
-            value.allow_semantic_conversion,
-            value.lifetime_secs,
-            value.offline_bind,
-        )
-    } else {
-        let pk = public_key.ok_or_else(|| anyhow::anyhow!("--public-key required"))?;
-        let scopes = scopes.ok_or_else(|| anyhow::anyhow!(
-            "--scopes required, comma-separated, in canonical form. \
-             Example: --scopes ryeos.execute.service.remote/admin,ryeos.execute.service.bundle/install"
-        ))?;
-        (
-            app_root,
-            pk,
-            scopes,
-            label,
-            merge_scopes,
-            origin_site_id,
-            remote_node_origin_site_id,
-            allow_semantic_conversion,
-            lifetime_secs,
-            offline_bind,
-        )
-    };
-
-    let (
-        app_root,
-        pk_b64,
-        scopes_str,
-        label,
-        merge_scopes,
-        origin_site_id,
-        remote_node_origin_site_id,
-        allow_semantic_conversion,
-        lifetime_secs,
-        offline_bind,
-    ) = params;
-
-    let app_root = resolve_app_root(app_root)?;
-
-    // The operator at this volume asks for the grant, without a signed
-    // request: the grant records the operator and no request digest.
-    let operator = ryeos_node_runtime::identity::NodeIdentity::load(
-        &ryeos_engine::roots::RuntimeRoot::new(app_root.clone()).operator_signing_key_path(),
-    )?;
-    let policy = ryeos_core_tools::actions::hosted_policy::load_authorization_policy(&app_root)?;
-    let params = AuthorizeClientRequest {
-        public_key: pk_b64,
-        scopes: scopes_str,
-        label,
-        merge_scopes,
-        origin_site_id,
-        remote_node_origin_site_id,
-        allow_semantic_conversion,
-        lifetime_secs,
-        offline_bind,
-    }
-    .into_params_as_local_operator(app_root)?;
-    if lillux::crypto::fingerprint(&params.public_key) == operator.fingerprint() {
-        anyhow::bail!(
-            "grant_is_operator: the configured operator's grant is managed by `ryeos init` and \
-             `ryeos node reset authorization`; it cannot be rewritten through authorize-client"
-        );
-    }
-    let terms = ryeos_core_tools::actions::authorize::authorize_client_terms(
-        &params,
-        lifetime_secs,
-        &policy,
-        ryeos_node_runtime::identity::AuthorizedBy::principal_request(operator.fingerprint(), None),
-    )?;
-    let result = run(params, &terms)?;
-
-    if !result.dropped_scopes.is_empty() {
-        eprintln!(
-            "warning: replaced the authorized-key scopes for {fp}; {n} existing scope(s) \
-             were dropped: {dropped}. Re-run with --merge-scopes to keep them.",
-            fp = result.fingerprint,
-            n = result.dropped_scopes.len(),
-            dropped = result.dropped_scopes.join(", "),
-        );
-    }
-    if result.previous_principal_class.as_deref() != Some(result.principal_class.as_str())
-        || result.previous_origin_site_id != result.origin_site_id
-    {
-        eprintln!(
-            "authorized-key semantic transition for {fp}: class {old_class:?} -> {new_class}, origin {old_origin:?} -> {new_origin:?}",
-            fp = result.fingerprint,
-            old_class = result.previous_principal_class,
-            new_class = result.principal_class,
-            old_origin = result.previous_origin_site_id,
-            new_origin = result.origin_site_id,
-        );
-    }
-
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&serde_json::json!({
-            "fingerprint": result.fingerprint,
-            "path": result.path.to_string_lossy(),
-            "merged": result.merged,
-            "dropped_scopes": result.dropped_scopes,
-            "previous_principal_class": result.previous_principal_class,
-            "previous_origin_site_id": result.previous_origin_site_id,
-            "principal_class": result.principal_class,
-            "origin_site_id": result.origin_site_id,
-        }))?
-    );
-
-    Ok(())
-}
-
 fn read_stdin_json() -> anyhow::Result<serde_json::Value> {
     let mut buf = String::new();
     io::stdin().read_to_string(&mut buf)?;
@@ -1596,17 +1355,16 @@ fn read_stdin_json() -> anyhow::Result<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
-    use rand::rngs::OsRng;
+    use lillux::crypto::Ed25519SigningKey;
 
     /// An initialised node's app root (a node key and its signer registry)
     /// and a bundle source with no registry roots named.
     fn node_and_source() -> (tempfile::TempDir, tempfile::TempDir) {
         let node = tempfile::tempdir().unwrap();
-        let operator = SigningKey::generate(&mut OsRng);
+        let operator = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             node.path(),
-            &operator.verifying_key(),
+            &operator.public_key(),
             "operator",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -1692,10 +1450,10 @@ mod tests {
     #[test]
     fn bundle_verify_excludes_a_laned_bundle_that_boot_skips_from_dependency_roots() {
         let (node, source) = node_and_source();
-        let publisher = SigningKey::generate(&mut OsRng);
+        let publisher = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             node.path(),
-            &publisher.verifying_key(),
+            &publisher.public_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -1787,65 +1545,31 @@ mod tests {
     }
 
     #[test]
-    fn authorize_client_stdin_contract_carries_transition_authority() {
-        let params: AuthorizeClientStdinParams = serde_json::from_value(serde_json::json!({
-            "public_key": "ZmFrZQ==",
-            "scopes": "scope:a,scope:b",
-            "origin_site_id": "site:source",
-            "allow_semantic_conversion": true,
-            "merge_scopes": true
-        }))
-        .unwrap();
-
-        assert_eq!(params.label, "cli-authorized");
-        assert_eq!(params.origin_site_id.as_deref(), Some("site:source"));
-        assert_eq!(params.remote_node_origin_site_id, None);
-        assert!(params.allow_semantic_conversion);
-        assert!(params.merge_scopes);
-    }
-
-    #[test]
-    fn authorize_client_stdin_contract_carries_remote_node_subject() {
-        let params: AuthorizeClientStdinParams = serde_json::from_value(serde_json::json!({
-            "public_key": "ZmFrZQ==",
-            "scopes": "scope:a",
-            "remote_node_origin_site_id": "site:source"
-        }))
-        .unwrap();
-        assert_eq!(
-            params.remote_node_origin_site_id.as_deref(),
-            Some("site:source")
+    fn the_tool_has_no_command_that_writes_a_grant() {
+        use clap::CommandFactory;
+        let command = Cli::command();
+        let names: Vec<&str> = command.get_subcommands().map(|c| c.get_name()).collect();
+        assert!(
+            !names.iter().any(|name| name.contains("authorize")),
+            "a grant on a stopped node comes only from a signed request: {names:?}"
         );
-        assert_eq!(params.origin_site_id, None);
-    }
-
-    #[test]
-    fn authorize_client_stdin_contract_rejects_unknown_fields() {
-        let error = serde_json::from_value::<AuthorizeClientStdinParams>(serde_json::json!({
-            "public_key": "ZmFrZQ==",
-            "scopes": "scope:a",
-            "principal_class": "remote_principal"
-        }))
-        .unwrap_err();
-
-        assert!(error.to_string().contains("unknown field"));
     }
 
     struct InstalledFixture {
         _tmp: tempfile::TempDir,
         system: PathBuf,
         /// The node's own key: registrations are written only with it.
-        node_key: SigningKey,
+        node_key: Ed25519SigningKey,
     }
 
     impl InstalledFixture {
         fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let system = tmp.path().join("system");
-            let key = SigningKey::generate(&mut OsRng);
+            let key = Ed25519SigningKey::generate();
             ryeos_engine::test_support::pin_signer(
                 &system,
-                &key.verifying_key(),
+                &key.public_key(),
                 "test",
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::everywhere(),
@@ -1973,10 +1697,10 @@ mod tests {
 
         // One installed bundle, `dep`: a publisher-signed manifest, registered
         // by the node.
-        let publisher = SigningKey::generate(&mut OsRng);
+        let publisher = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             &fixture.system,
-            &publisher.verifying_key(),
+            &publisher.public_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -2024,12 +1748,12 @@ mod tests {
 
     #[test]
     fn bundle_publish_owner_defaults_to_pinned_signer_label() {
-        let key = SigningKey::generate(&mut OsRng);
-        let fp = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+        let key = Ed25519SigningKey::generate();
+        let fp = ryeos_engine::trust::compute_fingerprint(&key.public_key());
         let trust_store = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: fp,
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: Some("user".to_string()),
             },
         ]);
@@ -2039,7 +1763,7 @@ mod tests {
 
     #[test]
     fn bundle_publish_owner_defaults_to_local_dev_when_unpinned() {
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let trust_store = ryeos_engine::trust::TrustStore::empty();
 
         assert_eq!(resolve_publish_owner(None, &key, &trust_store), "local-dev");
@@ -2047,7 +1771,7 @@ mod tests {
 
     #[test]
     fn bundle_publish_owner_explicit_value_wins() {
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let trust_store = ryeos_engine::trust::TrustStore::empty();
 
         assert_eq!(

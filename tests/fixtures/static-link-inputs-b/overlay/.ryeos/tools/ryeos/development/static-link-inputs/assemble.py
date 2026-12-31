@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:30Z:61e0655f030476693a8be09616cc6c0e78a349db2c1055e92c8bb6c84f786639:i7BJP0uaCHekWbu8qkjv4kGZptyOWZVvpoKVN0CXCJlkZINEDY6cQsjEvX1tTbgUDtIIC535hP55u+daHjByDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:13Z:61e0655f030476693a8be09616cc6c0e78a349db2c1055e92c8bb6c84f786639:ed25519.B+ld/0B2csb2lBjslmmc42kjeyCm6zI/bZEfyyHYnRLihbKf6vD2WjvmJmjc2c3C8kgx2fK+xYIzbGsnZJMsDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/static-link-inputs
 #   version: "2.1.0"

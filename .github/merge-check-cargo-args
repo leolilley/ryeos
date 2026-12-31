@@ -1,0 +1,1 @@
+--workspace --exclude ryeos-handler-bins --all-targets --locked

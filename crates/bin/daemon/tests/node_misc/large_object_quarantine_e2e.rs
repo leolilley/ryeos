@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 
 const IMPORT_ROOT: &str = "quarantine-inputs";
 const PAYLOAD_NAME: &str = "weights.bin";
-// Past the CAS-blob ceiling (`MAX_EXTERNAL_CONTENT_FILE_BYTES`, 32 MiB); a
+// Past the CAS-blob ceiling (the node's `content_tier.max_file_bytes`, 32 MiB in the shipped profiles); a
 // smaller file imported as large content lands in CAS, not the large-object
 // store this test damages.
 const PAYLOAD_BYTES: usize = 32 * 1024 * 1024 + 17;
@@ -161,9 +161,9 @@ async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result
 async fn import_payload(h: &DaemonHarness) -> Result<Value> {
     let imported = service(
         h,
-        "service:external-content/import",
+        "service:external-content/import-filesystem",
         json!({
-            "source": "filesystem", "root": IMPORT_ROOT, "path": PAYLOAD_NAME,
+            "root": IMPORT_ROOT, "path": PAYLOAD_NAME,
             "shape": "file", "storage": "large_content", "maximum_bytes": MAXIMUM_BYTES,
         }),
     )
@@ -404,10 +404,10 @@ async fn scrub_quarantines_rotten_object_launch_refuses_reimport_heals_and_purge
     let project_identity = project_identity(&h, PROJECT_NAME).await?;
     let bound = service(
         &h,
-        "service:external-content/bind",
+        "service:external-content/bind-project-product",
         json!({
             "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
-            "manifest_hash": manifest_hash, "consumer_kind": "project_product",
+            "manifest_hash": manifest_hash,
             "project_identity": project_identity,
         }),
     )

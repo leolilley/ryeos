@@ -77,7 +77,8 @@ pub async fn handle(
         &ctx,
         std::path::Path::new(&req.source),
     )?
-    .canonical;
+    .into_parts()
+    .0;
     let ai_dir = source.join(".ryeos");
     if !ai_dir.is_dir() {
         return Err(HandlerError::BadRequest(format!(
@@ -220,6 +221,7 @@ async fn run_entry(
         logical_project: ryeos_app::project_registry::live_logical_project(
             state,
             &ctx.fingerprint,
+            ctx.caller_grant.as_ref(),
             &ctx.scopes,
             source,
         ),
@@ -240,10 +242,12 @@ async fn run_entry(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: ctx.fingerprint.clone(),
         caller_scopes: ctx.scopes.clone(),
+        caller_grant: None,
         engine: state.engine.clone(),
         plan_ctx,
         requested_call: None,
         disclosure_class: ryeos_app::operator_authority::disclosure_class_for(state, ctx),
+        handler_dispatch_refs: Vec::new(),
     };
     if let Err(error) =
         ryeos_app::execution_policy::authorize_standard_local_live_execution(&ctx.scopes)
@@ -264,8 +268,17 @@ async fn run_entry(
                 return outcome;
             }
         };
+    // Each smoke entry is its own launch, so it admits the source itself and
+    // is built on the directory that admission opened.
+    let admitted = match ryeos_app::live_project_path::admit_handler_live_path(state, ctx, source) {
+        Ok(admitted) => admitted,
+        Err(error) => {
+            outcome.error = Some(format!("admit smoke execution project: {error:#}"));
+            return outcome;
+        }
+    };
     let provenance = match ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-        source.to_path_buf(),
+        admitted,
         state.engine.clone(),
         resolved_authority.project,
     ) {
@@ -284,6 +297,7 @@ async fn run_entry(
         ref_bindings: decl.ref_bindings.clone(),
         product_selections: Vec::new(),
         acting_principal: ctx.fingerprint.as_str(),
+        run_owner: None,
         project_path: source,
         provenance,
         lifecycle_authority: resolved_authority.lifecycle,
@@ -364,8 +378,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/smoke",
     endpoint: "bundle.smoke",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle/smoke"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

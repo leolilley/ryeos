@@ -22,9 +22,10 @@ const ARCHIVE_MAX_BYTES: u64 = 128 * 1024 * 1024;
     name = "ryeos node bundle-state export",
     about = "Write a node-signed archive of a bundle's state home from a stopped node",
     long_about = "Exports every namespace of one bundle's state home, or the one named, as a tar holding the files and a node-signed manifest (bundle id, source node, file list with sha256 of each file). The node must be stopped. The output path must not already exist.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ExportArgs {
+pub(crate) struct ExportArgs {
     /// Bundle whose state to export.
     #[arg(long)]
     bundle: String,
@@ -49,9 +50,10 @@ struct ExportArgs {
     name = "ryeos node bundle-state import",
     about = "Install a verified state archive into a stopped node",
     long_about = "Installs every namespace of an archive produced by `ryeos node bundle-state export`. The node must be stopped. Refuses unless the archive's manifest verifies under this node's key or a pinned peer node key, the bundle is installed and its signed manifest declares a state home backing each namespace, and each target namespace is absent. An existing namespace is replaced only when named with --replace-namespace.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ImportArgs {
+pub(crate) struct ImportArgs {
     /// The archive to install.
     #[arg(long)]
     archive: PathBuf,
@@ -72,9 +74,10 @@ struct ImportArgs {
     name = "ryeos node bundle-state remove",
     about = "Delete a bundle's state home, or one namespace, from a stopped node",
     long_about = "Deletes one namespace, or the bundle's whole state home. The node must be stopped. A ledger receipt naming the digest of the directory listing is written before anything is deleted. Removing a bundle never deletes its state; this is the only way to.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct RemoveArgs {
+pub(crate) struct RemoveArgs {
     /// Bundle whose state to delete.
     #[arg(long)]
     bundle: String,

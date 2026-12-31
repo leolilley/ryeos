@@ -1,0 +1,249 @@
+use std::path::Path;
+
+use super::own_install::*;
+use super::own_space_tests::{directory, kinds_after_boot, plant};
+
+const BIG: OwnInstallLimits = OwnInstallLimits {
+    max_count: 8,
+    max_bytes: 64 << 20,
+    node_total_bytes: 4 << 30,
+};
+
+struct Node {
+    _root: tempfile::TempDir,
+    people: std::path::PathBuf,
+    person: std::path::PathBuf,
+    trust: ryeos_engine::trust::TrustStore,
+    kinds: ryeos_engine::kind_registry::KindRegistry,
+}
+
+fn node() -> Node {
+    let root = tempfile::tempdir().unwrap();
+    let people = root.path().join("own-bundles");
+    let person = people.join("pid-v1-aaaa");
+    Node {
+        trust: ryeos_engine::trust::TrustStore::from_signers(Vec::new()),
+        kinds: kinds_after_boot(),
+        _root: root,
+        people,
+        person,
+    }
+}
+
+fn source_with(kinds: &ryeos_engine::kind_registry::KindRegistry, kind: &str) -> tempfile::TempDir {
+    let source = tempfile::tempdir().unwrap();
+    plant(
+        source.path(),
+        &format!("{}/item.txt", directory(kinds, kind)),
+    );
+    source
+}
+
+fn install<'a>(
+    node: &'a Node,
+    name: &'a str,
+    source: &'a Path,
+    limits: OwnInstallLimits,
+    node_names: &'a [String],
+) -> anyhow::Result<StagedOwnBundle> {
+    // What the person's registrations hold: every directory placed so far.
+    let registered: Vec<String> = std::fs::read_dir(&node.person)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+                .filter(|name| !name.starts_with('.'))
+                .collect()
+        })
+        .unwrap_or_default();
+    stage_own_bundle(&OwnInstall {
+        name,
+        source,
+        person_dir: &node.person,
+        all_people_dir: &node.people,
+        node_bundle_names: node_names,
+        registered_names: &registered,
+        limits,
+        node_trust: &node.trust,
+        kinds: &node.kinds,
+    })
+}
+
+fn code(error: &anyhow::Error) -> String {
+    match error.downcast_ref::<ryeos_app::handler_error::HandlerError>() {
+        Some(ryeos_app::handler_error::HandlerError::Structured { code, .. }) => code.clone(),
+        other => panic!("expected a structured refusal, got {other:?}: {error:#}"),
+    }
+}
+
+#[test]
+fn a_tool_bundle_installs_into_the_persons_directory() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    let staged = install(&node, "mine", source.path(), BIG, &[]).unwrap();
+    assert_eq!(staged.path, node.person.join("mine"));
+    assert!(staged.bytes > 0);
+    assert!(!node.person.join(".mine.staging").exists());
+}
+
+#[test]
+fn a_handler_item_is_refused_by_the_sealed_registry_and_leaves_nothing() {
+    let node = node();
+    let source = source_with(&node.kinds, "handler");
+    let error = install(&node, "mine", source.path(), BIG, &[]).unwrap_err();
+    assert_eq!(code(&error), OWN_BUNDLE_ITEM_NOT_RUN_RESOLVED_CODE);
+    assert!(!node.person.join("mine").exists());
+    assert!(!node.person.join(".mine.staging").exists());
+}
+
+const OWN_BUNDLE_ITEM_NOT_RUN_RESOLVED_CODE: &str =
+    super::own_space::OWN_BUNDLE_ITEM_NOT_RUN_RESOLVED;
+
+#[test]
+fn a_node_bundles_name_and_ones_own_are_refused() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    let taken = vec!["core".to_owned()];
+    assert_eq!(
+        code(&install(&node, "core", source.path(), BIG, &taken).unwrap_err()),
+        OWN_BUNDLE_NAME_TAKEN
+    );
+    install(&node, "mine", source.path(), BIG, &taken).unwrap();
+    assert_eq!(
+        code(&install(&node, "mine", source.path(), BIG, &taken).unwrap_err()),
+        OWN_BUNDLE_NAME_TAKEN
+    );
+}
+
+#[test]
+fn the_count_limit_holds_at_its_edge_and_zero_refuses_all() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    let two = OwnInstallLimits {
+        max_count: 2,
+        ..BIG
+    };
+    install(&node, "a", source.path(), two, &[]).unwrap();
+    install(&node, "b", source.path(), two, &[]).unwrap();
+    assert_eq!(
+        code(&install(&node, "c", source.path(), two, &[]).unwrap_err()),
+        OWN_BUNDLE_COUNT_LIMIT
+    );
+    let none = OwnInstallLimits {
+        max_count: 0,
+        ..BIG
+    };
+    let fresh = self::node();
+    assert_eq!(
+        code(&install(&fresh, "a", source.path(), none, &[]).unwrap_err()),
+        OWN_BUNDLE_COUNT_LIMIT
+    );
+}
+
+#[test]
+fn the_byte_limits_hold_at_their_edge() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    let size = std::fs::metadata(
+        source
+            .path()
+            .join(ryeos_engine::AI_DIR)
+            .join(directory(&node.kinds, "tool"))
+            .join("item.txt"),
+    )
+    .unwrap()
+    .len();
+    let exact = OwnInstallLimits {
+        max_bytes: size,
+        ..BIG
+    };
+    install(&node, "a", source.path(), exact, &[]).unwrap();
+    assert_eq!(
+        code(&install(&node, "b", source.path(), exact, &[]).unwrap_err()),
+        OWN_BUNDLE_BYTES_LIMIT
+    );
+    let node_small = OwnInstallLimits {
+        node_total_bytes: size,
+        ..BIG
+    };
+    assert_eq!(
+        code(&install(&node, "c", source.path(), node_small, &[]).unwrap_err()),
+        OWN_BUNDLES_NODE_TOTAL_LIMIT
+    );
+    let zero = OwnInstallLimits {
+        max_bytes: 0,
+        ..BIG
+    };
+    let fresh = self::node();
+    assert_eq!(
+        code(&install(&fresh, "a", source.path(), zero, &[]).unwrap_err()),
+        OWN_BUNDLE_BYTES_LIMIT
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_source_carrying_a_symbolic_link_is_refused() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    std::os::unix::fs::symlink("/etc", source.path().join("escape")).unwrap();
+    let error = install(&node, "mine", source.path(), BIG, &[]).unwrap_err();
+    assert_eq!(code(&error), OWN_BUNDLE_SOURCE_HAS_LINK);
+    assert!(!node.person.join("mine").exists());
+}
+
+#[test]
+fn a_discarded_install_leaves_the_directory_as_it_was() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    let staged = install(&node, "mine", source.path(), BIG, &[]).unwrap();
+    discard_staged(&staged);
+    assert!(!node.person.join("mine").exists());
+}
+
+#[test]
+fn what_an_unfinished_install_left_behind_is_swept_before_the_next() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    let orphan = node.person.join("orphan");
+    std::fs::create_dir_all(&orphan).unwrap();
+    std::fs::write(orphan.join("x"), vec![0u8; 100]).unwrap();
+    std::fs::write(node.person.join("stray-file"), "x").unwrap();
+    let staged = stage_own_bundle(&OwnInstall {
+        name: "mine",
+        source: source.path(),
+        person_dir: &node.person,
+        all_people_dir: &node.people,
+        node_bundle_names: &[],
+        registered_names: &[],
+        limits: BIG,
+        node_trust: &node.trust,
+        kinds: &node.kinds,
+    })
+    .unwrap();
+    assert!(staged.path.exists());
+    assert!(!orphan.exists());
+    assert!(!node.person.join("stray-file").exists());
+}
+
+#[test]
+fn an_io_failure_is_not_a_refusal_of_the_bundle_and_leaves_nothing() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    // The people's directory cannot be made: a file stands where it would be.
+    std::fs::write(&node.people, b"not a directory").unwrap();
+    let error = install(&node, "mine", source.path(), BIG, &[]).unwrap_err();
+    assert!(
+        error
+            .downcast_ref::<ryeos_app::handler_error::HandlerError>()
+            .is_none(),
+        "an I/O failure carries no refusal: {error:#}"
+    );
+    assert!(
+        error
+            .chain()
+            .any(|cause| cause.downcast_ref::<std::io::Error>().is_some()),
+        "the I/O error stays in the chain, so the handler answers 5xx: {error:#}"
+    );
+    assert!(std::fs::metadata(&node.people).unwrap().is_file());
+}

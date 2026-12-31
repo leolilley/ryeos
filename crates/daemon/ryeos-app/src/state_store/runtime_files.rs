@@ -773,6 +773,7 @@ impl StateStore {
             write_barrier,
             process_attachment_admission_open: AtomicBool::new(true),
             workspace_release_tokens: Mutex::default(),
+            service_owners: Arc::default(),
             external_guest_owner_reports: Mutex::new(std::collections::BTreeMap::new()),
             process_attachment_admission_closed: tokio::sync::Notify::new(),
             fenced_chain_kinds: std::sync::OnceLock::new(),
@@ -838,6 +839,7 @@ impl StateStore {
             active_in_process_handlers,
             stop_kill_methods: _,
             workspace_release_tokens: _,
+            service_owners: _,
             #[cfg(test)]
                 settle_clock_override: _,
         } = store;

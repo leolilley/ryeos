@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use base64::Engine as _;
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -101,7 +101,7 @@ pub enum EndorsementRefusal {
     #[error(
         "endorsement_endorser_not_operator: {endorser} is not an active operator in this \
          node's signer registry. Only the configured operator key or an Active Operator-role \
-         signer may endorse; a key linked to the operator's identity is not one. To let this \
+         signer may endorse; another key of the operator's principal is not one. To let this \
          key endorse, register it as an Operator signer with `ryeos trust pin --role operator \
          <key>`, which makes it a full operator on this node (see the signers with \
          `ryeos trust list`)"
@@ -130,7 +130,7 @@ pub enum EndorsementRefusal {
     )]
     Unknown { digest: String },
     #[error(
-        "endorsement_kind_not_standing: kind `{kind}` cannot be endorsed as a standing grant: \
+        "endorsement_kind_not_standing: kind `{kind}` is not a standing grant: \
          its signed schema does not say `standing_endorsement: allowed`, and a standing \
          grant would trust everything the authoring key signs of it from now on. Endorse its \
          items one change at a time with `ryeos endorse --item <ref>`"
@@ -236,8 +236,12 @@ fn is_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn fingerprint_of(principal: &str) -> Option<&str> {
-    principal.strip_prefix("fp:").filter(|fp| is_digest(fp))
+/// The key fingerprint of an `fp:` principal. Fingerprints are exactly 64
+/// lowercase hex; digests keep [`is_digest`].
+fn fingerprint_of(principal: &str) -> Result<&str, lillux::crypto::key::FingerprintParseError> {
+    let fingerprint = principal.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint)?;
+    Ok(fingerprint)
 }
 
 fn bounded_text(label: &str, value: &str) -> Result<(), EndorsementRefusal> {
@@ -336,8 +340,10 @@ impl EndorsementBody {
                 self.schema
             ));
         }
-        if fingerprint_of(&self.endorser).is_none() {
-            return malformed("endorser is not a canonical `fp:` principal".to_owned());
+        if let Err(error) = fingerprint_of(&self.endorser) {
+            return malformed(format!(
+                "endorser is not a canonical `fp:` principal: {error}"
+            ));
         }
         if let Some(via) = &self.via
             && !is_digest(via)
@@ -421,8 +427,10 @@ impl EndorsementBody {
 
     /// The endorser's fingerprint without the `fp:` prefix.
     pub fn endorser_fingerprint(&self) -> Result<&str, EndorsementRefusal> {
-        fingerprint_of(&self.endorser).ok_or_else(|| {
-            EndorsementRefusal::Malformed("endorser is not a canonical `fp:` principal".to_owned())
+        fingerprint_of(&self.endorser).map_err(|error| {
+            EndorsementRefusal::Malformed(format!(
+                "endorser is not a canonical `fp:` principal: {error}"
+            ))
         })
     }
 
@@ -576,11 +584,14 @@ pub struct SignedEndorsement {
 
 impl SignedEndorsement {
     /// Sign a body with the endorser's own key.
-    pub fn sign(body: EndorsementBody, key: &SigningKey) -> Result<Self, EndorsementRefusal> {
+    pub fn sign(
+        body: EndorsementBody,
+        key: &Ed25519SigningKey,
+    ) -> Result<Self, EndorsementRefusal> {
         let signature = key.sign(&body.signing_bytes()?);
         Ok(Self::with_signature(
             body,
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         ))
     }
 
@@ -595,15 +606,14 @@ impl SignedEndorsement {
 
     /// Verify the signature under `key`, which must be the key the body's
     /// endorser fingerprint names.
-    pub fn verify(&self, key: &VerifyingKey) -> Result<(), EndorsementRefusal> {
+    pub fn verify(&self, key: &PublicKey) -> Result<(), EndorsementRefusal> {
         let bad = || EndorsementRefusal::BadSignature {
             endorser: self.body.endorser.clone(),
         };
         if lillux::signature::compute_fingerprint(key) != self.body.endorser_fingerprint()? {
             return Err(bad());
         }
-        let key = super::keys::from_trusted(key).map_err(|_| bad())?;
-        super::keys::verify_base64(&key, &self.body.signing_bytes()?, &self.signature)
+        super::keys::verify_base64(key, &self.body.signing_bytes()?, &self.signature)
             .map_err(|_| bad())
     }
 }
@@ -643,7 +653,7 @@ pub struct EndorsementLedger {
     pub tombstones: Vec<EndorsementTombstone>,
 }
 
-fn node_fingerprint_of(node_key: &VerifyingKey) -> String {
+fn node_fingerprint_of(node_key: &PublicKey) -> String {
     lillux::signature::compute_fingerprint(node_key)
 }
 
@@ -652,7 +662,7 @@ impl EndorsementLedger {
     /// directory is an empty ledger. A document that is unsigned, signed by
     /// another key, edited, misnamed or malformed is a typed refusal: a
     /// ledger that cannot be trusted must not let an endorsement apply.
-    pub fn load(app_root: &Path, node_key: &VerifyingKey) -> Result<Self, TrustError> {
+    pub fn load(app_root: &Path, node_key: &PublicKey) -> Result<Self, TrustError> {
         let root = endorsements_dir(app_root);
         super::recover_interrupted_replacements(&root)?;
         let refusal = |path: &Path, reason: String| TrustError::EndorsementRecordInvalid {
@@ -760,7 +770,7 @@ impl EndorsementLedger {
     /// The ledger head: a digest over every recorded endorsement and
     /// tombstone, bound to the node. It moves with each acceptance and each
     /// revocation, which is what an endorsement signs against.
-    pub fn head(&self, node_key: &VerifyingKey) -> String {
+    pub fn head(&self, node_key: &PublicKey) -> String {
         let mut text = format!(
             "ryeos/endorsement-ledger/v1:{}\n",
             node_fingerprint_of(node_key)
@@ -944,7 +954,7 @@ impl EndorsementIndex {
     /// carries a valid signature under a key in `key_of`.
     pub fn from_snapshot(
         snapshot: &EndorsementSnapshot,
-        key_of: impl Fn(&str) -> Option<VerifyingKey>,
+        key_of: impl Fn(&str) -> Option<PublicKey>,
     ) -> Result<Self, String> {
         let mut entries = Vec::new();
         for stored in &snapshot.endorsements {
@@ -1137,7 +1147,7 @@ fn write_node_signed(
     directory: &lillux::PinnedDirectory,
     name: &str,
     body: &str,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
 ) -> Result<(), EndorsementRefusal> {
     let signed = lillux::signature::sign_content(body, node_key, "#", None);
     let _lock = directory.lock_exclusive().map_err(store_error)?;
@@ -1189,7 +1199,7 @@ pub struct Recorded {
 /// holding it.
 pub fn record_endorsement(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     trust: &TrustStore,
     signed: SignedEndorsement,
     now: u64,
@@ -1247,7 +1257,7 @@ pub fn record_endorsement(
         ));
     }
 
-    let node_verifying = node_key.verifying_key();
+    let node_verifying = node_key.public_key();
     let ledger = EndorsementLedger::load(app_root, &node_verifying)
         .map_err(|error| EndorsementRefusal::Store(error.to_string()))?;
     let digest = signed.digest()?;
@@ -1316,7 +1326,7 @@ pub struct Revoked {
 /// is not revoked. The caller serializes recording and revoking.
 pub fn revoke_endorsement(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     trust: &TrustStore,
     endorsement_digest: &str,
     revoked_by: &str,
@@ -1341,7 +1351,7 @@ pub fn revoke_endorsement(
         .ok_or_else(|| EndorsementRefusal::EndorserNotOperator {
             endorser: format!("fp:{revoked_by}"),
         })?;
-    let node_verifying = node_key.verifying_key();
+    let node_verifying = node_key.public_key();
     let ledger = EndorsementLedger::load(app_root, &node_verifying)
         .map_err(|error| EndorsementRefusal::Store(error.to_string()))?;
     if let Some(existing) = ledger.tombstone(endorsement_digest) {

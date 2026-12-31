@@ -1,6 +1,6 @@
 //! Per-launch execution workspace layout.
 //!
-//! RyeOS owns the canonical project generation and lifecycle. A selected
+//! Ryeos owns the canonical project generation and lifecycle. A selected
 //! signed isolation adapter may own opaque backend state, but the executor
 //! consumes only its normalized mutation evidence.
 

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T01:34:11Z:e69d8d1862d73d5d96c11332d6b15b53a338f2724dd5f4fe48d12d01135b7e8f:IfX+ObefJbcIVSsWSLRZRnD6Q6K9Xtqote6XYUfRbC+pwYwbtQn0pZS9cI0I+ZQ0S1XnFf6D5iGPaTqIZ8/cBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T17:03:11Z:938214d0ee70bc479846f9c71527ad41e6907b8331132d1e09e8d73f86dee588:ed25519.txe3F0lA4Pr0Fl1SdSGCmexKb/Olc9wT1higkyGBccvj1iB6ztQ3kY5nYw5swv/XeK5dyEnUqwHH9p9r6E3mBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, isolation, security, subprocess, node-policy]
@@ -264,7 +264,7 @@ to the one class the node runs under:
 ```yaml
 schema: 1
 policy:
-  version: 12
+  version: 13
   host_classes:
     local:
       requires_capabilities: [accounting, storage:durable_root, time]
@@ -275,6 +275,7 @@ policy:
       backend: null
       proc_filesystem: empty
       host_direct: unavailable
+      on_program_change: record_and_run
   enclosure_inits: [{name: tini, sha256: "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3"}]
   filesystem:
     live_project:
@@ -745,9 +746,12 @@ its logs. It retires only an association whose recorded launch is the RyeOS
 node launch for that exact app root. An association left behind by a deleted
 app root is retired with `ryeos node host retire --orphaned --confirm`.
 
-The native adapter is a Lillux concern. Its first qualified implementation is
-the local Artix/runit adapter; systemd, launchd and Windows require their own
-Lillux adapter and host qualification before RyeOS claims support. Manager
+The native adapter is a Lillux concern, chosen by probing the host: runit where
+runit supervises, systemd (254 or newer, with polkit) where systemd is PID 1.
+Under systemd, the unit's delegated, administrator-owned cgroup encloses the
+node, just as Lillux's own cgroup namespace does under runit. launchd and
+Windows require their own Lillux adapter and host qualification before RyeOS
+claims support. Manager
 files, manager controls and OS-specific delegation paths do not appear in
 RyeOS policy, bundles, worker environments or project configuration. Workloads
 never receive host-service control or elevation authority.

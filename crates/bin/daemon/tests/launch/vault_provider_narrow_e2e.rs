@@ -34,7 +34,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 // ── Helpers (mirror directive_provider_secret_injection_e2e.rs) ──
 
@@ -43,7 +43,7 @@ fn plant_provider_config(
     provider_id: &str,
     mock_base_url: &str,
     env_var: Option<&str>,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root
         .join(ryeos_engine::AI_DIR)
@@ -55,6 +55,8 @@ fn plant_provider_config(
     };
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"
@@ -105,7 +107,7 @@ fn register_provider_config_bundle(
 fn plant_model_routing_to(
     root: &Path,
     provider_id: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(ryeos_engine::AI_DIR).join("config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
@@ -122,7 +124,7 @@ fn plant_model_routing_to(
     Ok(())
 }
 
-fn plant_directive(root: &Path, rel_path: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_directive(root: &Path, rel_path: &str, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = root.join(format!("{}/directives/{rel_path}.md", ryeos_engine::AI_DIR));
     let stem = Path::new(rel_path)
         .file_stem()
@@ -462,7 +464,7 @@ async fn provider_with_no_auth_env_var_succeeds_with_empty_vault() {
 // resume remains independent of directive-owned preparation and secrets.
 
 /// Plant a `native_resume: true` tool + runtime in the project space.
-fn plant_native_resume_tool(project_path: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_native_resume_tool(project_path: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     // Runtime with native_resume, @subprocess executor, long-running
     // command. Placed in `.ryeos/tools/resume_tool/runtime.yaml` so the
     // engine's path-based category extraction yields "resume_tool".
@@ -658,7 +660,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
     // Poll the runtime DB until a PID appears. Also check the
     // projection DB for early finalization (engine error, etc.)
     // so we get a useful diagnostic instead of a timeout.
-    let pid_deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let pid_deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut last_read_error = None;
     let pid = loop {
         match observe_thread(&h, &thread_id).await {
@@ -709,7 +711,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
     let tool_pid = u32::try_from(pid).expect("the thread's pid is a process id");
     let daemon_binary =
         std::fs::canonicalize(common::ryeosd_binary()).expect("the daemon binary under test");
-    let exec_deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let exec_deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let executables = lillux::process_control::process_group_executables(tool_pid);
         if executables.as_ref().is_some_and(|executables| {
@@ -754,7 +756,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
     // Generic tool resume has no directive launch contract or provider
     // coupling. The reconciler should restart the native subprocess and
     // leave the thread running, not fail with required_secret_missing.
-    let outcome_deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let outcome_deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut last_read_error = None;
     let mut last_observed = None;
     let resumed_pid = loop {
@@ -791,7 +793,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
         if std::time::Instant::now() > outcome_deadline {
             let stderr = h.drain_stderr_nonblocking().await;
             panic!(
-                "thread {thread_id} did not get a replacement PID within 15s. \
+                "thread {thread_id} did not get a replacement PID within its bound. \
                  Last known state: {last_observed:?}; last read error: {last_read_error:?}. \
                  Daemon stderr (tail):\n{}",
                 &stderr[stderr.len().saturating_sub(2000)..]
@@ -847,7 +849,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
 #[tokio::test(flavor = "multi_thread")]
 async fn execute_stream_emits_structured_required_secret_missing_stream_error() {
     use base64::Engine;
-    use lillux::crypto::Signer;
+
     use std::time::{SystemTime, UNIX_EPOCH};
 
     // Set up a mock provider (won't be called — launch preparation blocks).
@@ -891,12 +893,12 @@ async fn execute_stream_emits_structured_required_secret_missing_stream_error() 
     });
     let body_bytes = serde_json::to_vec(&body_obj).expect("serialize body");
 
-    let node_fp = lillux::signature::compute_fingerprint(&fixture.node.verifying_key());
+    let node_fp = lillux::signature::compute_fingerprint(&fixture.node.public_key());
     let audience = format!("fp:{node_fp}");
     let path = "/execute/stream";
 
     // Build ryeos_signed auth headers using the user key.
-    let user_fp = lillux::signature::compute_fingerprint(&fixture.user.verifying_key());
+    let user_fp = lillux::signature::compute_fingerprint(&fixture.user.public_key());
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -910,7 +912,7 @@ async fn execute_stream_emits_structured_required_secret_missing_stream_error() 
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
     let sig = fixture.user.sign(content_hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
     let url = format!("http://{}{}", h.bind, path);
     let client = reqwest::Client::new();

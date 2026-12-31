@@ -132,7 +132,7 @@ pub async fn handle(_req: Request, ctx: HandlerContext, state: Arc<AppState>) ->
         bundles.push(entry);
     }
     let recording_depths = operator.then(|| recording_depths_view(&state));
-    let node_key = state.identity.signing_key().verifying_key();
+    let node_key = state.identity.signing_key().public_key();
     let staged: Vec<Value> =
         match StagingArea::open_if_present(&state.config.app_root).map_err(anyhow::Error::new)? {
             Some(area) => area
@@ -154,8 +154,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/list",
     endpoint: "bundle.list",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
                 Request::default()
@@ -188,6 +187,7 @@ mod tests {
                     index_sequence: None,
                 },
                 requested_by: "bb".to_owned(),
+                requested_by_identity: None,
                 policy_generation: "c".repeat(64),
                 declared: DeclaredFacets::default(),
                 file_count: 1,

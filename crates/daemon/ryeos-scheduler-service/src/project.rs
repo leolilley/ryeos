@@ -293,7 +293,7 @@ pub(crate) fn plan(ctx: &ProjectContext) -> Result<ScheduleDeployPlan> {
                 require_project_reconcile_schedule_owner(
                     ctx.request.caller.as_ref(),
                     schedule_id,
-                    existing.execution.principal_id(),
+                    &existing.execution.owner,
                 )?;
                 actions.push(ScheduleAction::Update {
                     desired: desired_schedule.clone(),
@@ -328,7 +328,7 @@ pub(crate) fn plan(ctx: &ProjectContext) -> Result<ScheduleDeployPlan> {
         require_project_reconcile_schedule_owner(
             ctx.request.caller.as_ref(),
             schedule_id,
-            existing.execution.principal_id(),
+            &existing.execution.owner,
         )?;
         actions.push(ScheduleAction::DeleteMissing {
             schedule_id: schedule_id.clone(),
@@ -668,7 +668,7 @@ fn revalidate_action(
                     require_project_reconcile_schedule_owner(
                         ctx.request.caller.as_ref(),
                         schedule_id,
-                        current.execution.principal_id(),
+                        &current.execution.owner,
                     )?;
                 }
                 None => {
@@ -736,7 +736,7 @@ fn revalidate_action(
             require_project_reconcile_schedule_owner(
                 ctx.request.caller.as_ref(),
                 schedule_id,
-                current.execution.principal_id(),
+                &current.execution.owner,
             )?;
             Ok(Some(incumbent))
         }
@@ -993,9 +993,9 @@ fn require_schedule_registration_authority(ctx: &ProjectContext) -> Result<()> {
 fn require_project_reconcile_schedule_owner(
     caller: &dyn ProjectScheduleCaller,
     schedule_id: &str,
-    owner_fingerprint: &str,
+    owner: &ryeos_state::principal_id::PrincipalId,
 ) -> Result<()> {
-    caller.require_owner(schedule_id, owner_fingerprint)
+    caller.require_owner(schedule_id, owner)
 }
 
 fn reject_schedule_history_reuse(ctx: &ProjectContext, schedule_id: &str) -> Result<()> {
@@ -1092,8 +1092,10 @@ fn write_reconciled_schedule(
         .request
         .caller
         .authenticated_execution_authority(registration_request_hash)?;
+    let owner = ctx.request.caller.owner_identity()?;
     let execution = ryeos_scheduler_contract::ScheduleExecution {
         authority,
+        owner,
         capabilities,
         policy: schedule.execution_policy.clone(),
         limits: schedule.limits.clone(),
@@ -1106,7 +1108,7 @@ fn write_reconciled_schedule(
         .require_execution_admissible(&execution)?;
     let execution = serde_json::to_value(execution)?;
     let body = serde_json::json!({
-        "spec_version": 2,
+        "spec_version": ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION,
         "schedule_id": schedule.schedule_id,
         "item_ref": schedule.item_ref,
         "ref_bindings": schedule.ref_bindings,
@@ -1259,9 +1261,9 @@ impl ScheduleReconcileTx {
 fn reload_touched(ctx: &ProjectContext, touched: &HashSet<String>) {
     if let Some(tx) = ctx.reload_tx.as_ref() {
         for schedule_id in touched {
-            if let Err(e) = tx.try_send(ryeos_scheduler::ReloadSignal {
-                schedule_id: Some(schedule_id.clone()),
-            }) {
+            if let Err(e) = tx.try_send(ryeos_scheduler::ReloadSignal::reload(Some(
+                schedule_id.clone(),
+            ))) {
                 tracing::warn!(schedule_id = %schedule_id, error = %e, "scheduler reload channel full or closed — timer will pick up changes on next tick");
             }
         }
@@ -1684,9 +1686,9 @@ fn reload_touched_sender(
 ) {
     if let Some(sender) = sender {
         for schedule_id in touched {
-            if let Err(error) = sender.try_send(ryeos_scheduler::ReloadSignal {
-                schedule_id: Some(schedule_id.clone()),
-            }) {
+            if let Err(error) = sender.try_send(ryeos_scheduler::ReloadSignal::reload(Some(
+                schedule_id.clone(),
+            ))) {
                 tracing::warn!(%schedule_id, %error, "scheduler reload notification failed; timer repair will reconcile changes");
             }
         }
@@ -1720,8 +1722,12 @@ mod deploy_recovery_tests {
             Ok(())
         }
 
-        fn require_owner(&self, _: &str, _: &str) -> Result<()> {
+        fn require_owner(&self, _: &str, _: &ryeos_state::principal_id::PrincipalId) -> Result<()> {
             Ok(())
+        }
+
+        fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
+            "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e".parse()
         }
 
         fn require_capability(&self, _: &str) -> Result<()> {
@@ -1782,7 +1788,7 @@ mod deploy_recovery_tests {
             let trust = Arc::new(ryeos_engine::trust::TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
                     fingerprint: identity.fingerprint().to_owned(),
-                    verifying_key: *identity.verifying_key(),
+                    verifying_key: identity.verifying_key().clone(),
                     label: Some("project-deploy-test-node".to_owned()),
                 },
             ]));
@@ -1995,6 +2001,36 @@ mod deploy_recovery_tests {
         node.service
             .project_recovery_pending
             .load(Ordering::Acquire)
+    }
+
+    #[tokio::test]
+    async fn an_occupied_shutdown_gate_names_what_holds_it() {
+        let host = TestSchedulerHost::acquire();
+        let fixture = Fixture::new();
+        let node = fixture.open(&host);
+        // A writer in the way.
+        let writer = node.service.runtime_gate.clone().write_owned().await;
+        let refusal = format!(
+            "{:#}",
+            node.service.close_after_shutdown_drain().unwrap_err()
+        );
+        assert!(
+            refusal.contains("shutdown gate remains occupied after drain")
+                && refusal.contains("a writer holds it or waits for it")
+                && refusal.contains("owners of the gate are alive"),
+            "{refusal}"
+        );
+        drop(writer);
+        // A reader in the way.
+        let reader = node.service.runtime_gate.clone().read_owned().await;
+        let refusal = format!(
+            "{:#}",
+            node.service.close_after_shutdown_drain().unwrap_err()
+        );
+        assert!(refusal.contains("readers hold it"), "{refusal}");
+        drop(reader);
+        // Nothing in the way: the close goes through.
+        fixture.close(&host, node);
     }
 
     #[tokio::test]
@@ -2769,6 +2805,66 @@ mod deploy_recovery_tests {
             assert_eq!(fs::read(history.join("fire.marker")).unwrap(), b"retained");
         }
         drop(session);
+        fixture.close(&host, node);
+    }
+
+    /// A caller without registration authority.
+    struct UnregisteredCaller(GrantedCaller);
+
+    impl ProjectScheduleCaller for UnregisteredCaller {
+        fn require_registration(&self) -> Result<()> {
+            anyhow::bail!("the caller holds no registration authority")
+        }
+
+        fn require_owner(
+            &self,
+            id: &str,
+            owner: &ryeos_state::principal_id::PrincipalId,
+        ) -> Result<()> {
+            self.0.require_owner(id, owner)
+        }
+
+        fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
+            self.0.owner_identity()
+        }
+
+        fn require_capability(&self, capability: &str) -> Result<()> {
+            self.0.require_capability(capability)
+        }
+
+        fn authenticated_execution_authority(
+            &self,
+            owner: String,
+        ) -> Result<ScheduleExecutionAuthority> {
+            self.0.authenticated_execution_authority(owner)
+        }
+
+        fn require_execution_admissible(
+            &self,
+            execution: &ryeos_scheduler_contract::ScheduleExecution,
+        ) -> Result<()> {
+            self.0.require_execution_admissible(execution)
+        }
+    }
+
+    /// `run_owner_identity`: a schedule a project snapshot declares takes its
+    /// authority from the caller that deploys it. A caller with no
+    /// registration authority creates nothing; the declaration cannot grant
+    /// itself the authority.
+    #[tokio::test]
+    async fn run_owner_identity_a_declared_schedule_cannot_give_itself_authority() {
+        let host = TestSchedulerHost::acquire();
+        let fixture = Fixture::new();
+        let node = fixture.open(&host);
+        let mut request = fixture.request(fixture.stage("declared", &[(ALPHA, 60)]), "one");
+        request.caller = Arc::new(UnregisteredCaller(GrantedCaller {
+            identity: Arc::clone(&fixture.identity),
+        }));
+        let mut session = node.service.acquire_project_schedules().await.unwrap();
+        let refusal = format!("{:#}", session.plan(request).expect_err("a refused plan"));
+        assert!(refusal.contains("no registration authority"), "{refusal}");
+        drop(session);
+        assert_eq!(fixture.observe(&node.db)[ALPHA], (None, None));
         fixture.close(&host, node);
     }
 }

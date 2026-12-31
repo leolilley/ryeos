@@ -57,7 +57,7 @@ pub fn admit_root(
     db: &StateDb,
     request: &AdmissionRequest,
     signer: &dyn Signer,
-    issuer_key: &lillux::crypto::VerifyingKey,
+    issuer_key: &lillux::crypto::PublicKey,
     cas_mutation_guard: &crate::CasMutationGuard,
 ) -> Result<AdmissionResult> {
     db.ensure_cas_mutation_guard(cas_mutation_guard)?;

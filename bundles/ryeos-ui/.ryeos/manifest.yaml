@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-22T00:22:30Z:89f605a3541b26c99b5f3b397982e675421edfc90e2c4231418b02db37afb6c8:BpzPk3tR6/WzimI8+0IfN1IUNW4k3dtQc32sXeUeukiL+Ihpo+30rkVc++/uaP4QMfEmAMRJd8YcK9tufYwvDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T09:53:44Z:bac2da9fbb85a1e5dfcfbf88d4c396cd9f2e49c528ec1570bd1c3d1af6e7f8c9:ed25519.EwJ0GSgBKTDI6wd5m4EjZCwkxFWye/1pgxsK0PFclSwPm9MXXLWtlC8qkrDHSXG/i6Nj69QtfAt9Um8OKK2ZBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui
 version: 0.5.0
 description: RyeOS UI surfaces, UI routes, operational inspector services, and renderer entrypoints
@@ -16,3 +16,7 @@ uses_kinds:
 - graph
 - knowledge
 - tool
+sync_include:
+- kind: view
+- kind: view_set
+- kind: surface

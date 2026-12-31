@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T03:26:52Z:5b4f43072d9198c01cae98c89f97bc2c116765529319fcb151d6b81fc8e925f1:iKeg7JUS2OgktKq80FAP7FzqfnaM70GznRgH/KDaGiXno3GVX7MezHmxqJpvIIjip34CP3MuKoYou3kyDQmJDQ==:ae0ca349cdef0b514a7589669b7b5ff12ac666d38374eb657abd94b53aeccbfb -->
+<!-- ryeos:signed:2026-12-18T18:30:10Z:5b4f43072d9198c01cae98c89f97bc2c116765529319fcb151d6b81fc8e925f1:ed25519.0YRn8Zp1nXr62aAVCjz3CJDein4+xUq7ETf8FKQd+QAMJP69PYQiHWLc94979C93MuhWHVmVXQ30AfytCupDAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 description: "E2E directive that intentionally crosses a tiny local continuation threshold, so the thread continues as a successor."
 version: "1.0.0"

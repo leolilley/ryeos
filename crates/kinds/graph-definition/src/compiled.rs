@@ -133,6 +133,9 @@ impl CompiledNode {
                 node.fold_detach_into_action(&mut source);
                 let field = format!("node {name}.action");
                 let compiled = CompiledActionTemplate::compile(&source, field.clone(), limits)?;
+                if !node.effects.is_live() {
+                    refuse_run_scoped_reads(name, node, compiled.references())?;
+                }
                 validate_references(
                     &field,
                     compiled.references(),
@@ -396,6 +399,50 @@ fn allowed_roots(
         roots.insert(root);
     }
     roots
+}
+
+/// Typed refusal for a durable node whose action reads a run-scoped root.
+pub const DURABLE_NODE_READS_RUN_SCOPED_ROOT: &str = "durable_node_reads_run_scoped_root";
+
+/// Roots whose values differ on every run: the executing thread and its
+/// schedule fire (`execution`) and the graph run itself (`run`).
+const RUN_SCOPED_ROOTS: [&str; 2] = ["execution", "run"];
+
+/// A durable node's action payload is the identity of its effect record. A
+/// run-scoped value in it makes every key unique, so the record never
+/// replays and a new one is published per run. Such a node must be `live`.
+fn refuse_run_scoped_reads(name: &str, node: &GraphNode, references: &ReferenceSet) -> Result<()> {
+    let mut paths = references
+        .iter()
+        .filter(|reference| RUN_SCOPED_ROOTS.contains(&reference.root()))
+        .map(|reference| (reference.root().to_owned(), reference_path(reference)))
+        .collect::<Vec<_>>();
+    paths.sort();
+    if let Some((root, path)) = paths.first() {
+        bail!(
+            "{DURABLE_NODE_READS_RUN_SCOPED_ROOT}: node `{name}` declares effects `{}` but its \
+             action reads the run-scoped root `{root}` at `{path}`; a durable node's action is \
+             its record's identity and must be stable across runs (declare the node `live`, or \
+             pass a stable value through state or inputs)",
+            node.effects.as_str()
+        );
+    }
+    Ok(())
+}
+
+fn reference_path(reference: &Reference) -> String {
+    let mut path = reference.root().to_owned();
+    for segment in reference.segments() {
+        match segment {
+            ReferenceSegment::Key(key) => {
+                path.push('.');
+                path.push_str(key);
+            }
+            ReferenceSegment::Index(index) => path.push_str(&format!("[{index}]")),
+            ReferenceSegment::Dynamic => path.push_str("[*]"),
+        }
+    }
+    path
 }
 
 fn validate_references(

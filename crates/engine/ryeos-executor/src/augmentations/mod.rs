@@ -99,10 +99,16 @@ impl From<LaunchAugmentationError> for DispatchError {
             | LaunchAugmentationError::ChildFailed { .. }
             | LaunchAugmentationError::AuthorityChangedDuringExecution { .. }
             | LaunchAugmentationError::RuntimeRegistry(_)
-            | LaunchAugmentationError::Shared(_) => DispatchError::SubprocessRunFailed {
-                item_ref: "launch_augmentation".to_string(),
-                detail: message,
-            },
+            | LaunchAugmentationError::Shared(_) => {
+                tracing::warn!(error = %message, "launch augmentation failed");
+                DispatchError::SubprocessRunFailed {
+                    item_ref: "launch_augmentation".to_string(),
+                    step: "augment".to_owned(),
+                    detail: "the launch augmentation failed at step `augment`".to_owned(),
+                    thread_id: None,
+                    cause: None,
+                }
+            }
             LaunchAugmentationError::Threads(_) | LaunchAugmentationError::Serde(_) => {
                 DispatchError::Internal(anyhow::anyhow!("{message}"))
             }

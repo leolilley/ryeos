@@ -18,7 +18,10 @@ use std::time::{Duration, Instant};
 
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
+use ryeos_app::state_store::NodeIdentitySigner;
+use ryeos_app::test_support::TestStateStore;
+use ryeos_node_runtime::identity::NodeIdentity;
 use serde_json::Value;
 
 /// The node's memory envelope and the part of it kept for the daemon, so a
@@ -62,7 +65,7 @@ fn real_scopes() -> bool {
     false
 }
 
-fn plant(project: &Path, name: &str, body: &str, signer: &SigningKey) {
+fn plant(project: &Path, name: &str, body: &str, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/tools/jobmemory");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     std::fs::write(
@@ -240,4 +243,62 @@ async fn sequential_jobs_leave_no_job_leaves_under_the_delegation() {
         );
     }
     wait_for_no_thread_leaves(&h).await;
+}
+
+/// The node's own state, opened the way the node itself opens it. The node
+/// must be stopped first: it holds the state exclusively while it runs.
+fn open_daemon_state(state_path: &Path) -> TestStateStore {
+    let identity_path = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node/identity/private_key.pem");
+    let identity = NodeIdentity::load(&identity_path).expect("load the node identity");
+    let signer = std::sync::Arc::new(NodeIdentitySigner::from_identity(&identity));
+    let mut head_trust = ryeos_state::refs::TrustStore::new();
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
+    TestStateStore::open(state_path, signer, std::sync::Arc::new(head_trust))
+        .expect("open the stopped node's state")
+}
+
+/// A settled job's leaf is removed, and qualification later replays the
+/// stored settlement. Absence of the leaf under its recorded delegation must
+/// still prove the scope empty, not leave the replay unproved.
+#[tokio::test(flavor = "multi_thread")]
+async fn direct_verifier_settlement_replays_after_its_leaf_is_retired() {
+    if !real_scopes() {
+        return;
+    }
+    let (mut h, _fixture, project) = start().await;
+    let (status, body, thread_id) = run(&h, project.path(), ECHO_REF).await;
+    assert!(status.is_success(), "{status} {body:#}");
+    let detail = settled(&h, &thread_id).await;
+    assert_eq!(
+        detail["thread"]["status"].as_str(),
+        Some("completed"),
+        "{detail:#}"
+    );
+    wait_for_no_thread_leaves(&h).await;
+
+    h.kill_daemon().await.expect("stop the node");
+    // The replay runs in this administrator process, as an offline reader
+    // would: take the stopped node's delegation back first.
+    common::process_scopes::reclaim_delegation_for_test(&h.state_path)
+        .expect("reclaim the stopped node's delegation");
+    let store = open_daemon_state(&h.state_path);
+    let settlement = store
+        .latest_thread_process_settlement(&thread_id)
+        .expect("read the stored settlement")
+        .unwrap_or_else(|| panic!("thread {thread_id} stored no process settlement"));
+    assert!(
+        settlement.process_identity.process_scope.is_some(),
+        "the job ran under a process scope"
+    );
+    ryeos_app::process::assert_reaped_process_group_absent(&settlement.process_identity)
+        .unwrap_or_else(|error| panic!("the retired leaf's settlement did not replay: {error:#}"));
+    assert!(
+        thread_leaves(&h).is_empty(),
+        "the replay must not need the leaf"
+    );
 }

@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
-use rand::rngs::OsRng;
+use lillux::crypto::Ed25519SigningKey;
+
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{PublisherTrustDoc, compute_fingerprint};
 use ryeos_node::offline_operation::BareHost;
@@ -31,13 +31,19 @@ fn solo_principal(fingerprint: &str) -> ryeos_state::principal_id::PrincipalId {
 struct StoppedNode {
     root: tempfile::TempDir,
     identity: NodeIdentity,
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
 }
 
 impl StoppedNode {
     fn new() -> Self {
         let root = tempfile::tempdir().expect("node root");
         let runtime = RuntimeRoot::new(root.path().to_path_buf());
+        // A node built from keys and grants alone has no completion to record
+        // the offline limits; the test plants the ones the shipped profiles name.
+        ryeos_node::offline_operation::limits::test_support::plant(
+            root.path(),
+            ryeos_node::offline_operation::limits::test_support::FIXTURE,
+        );
         let identity =
             NodeIdentity::create(&runtime.node_signing_key_path()).expect("node identity");
         identity
@@ -51,6 +57,29 @@ impl StoppedNode {
             &operator,
         );
         std::fs::create_dir_all(runtime.state()).expect("state directory");
+        // The operator holds the grant genesis gives a first holder.
+        {
+            let directory = ryeos_node::offline_operation::authorized_keys_dir(root.path());
+            std::fs::create_dir_all(&directory).expect("authorized keys directory");
+            ryeos_node::init::genesis::write_genesis_grant(
+                &directory,
+                &operator.public_key(),
+                &ryeos_node::init::genesis::first_holder_content(
+                    &ryeos_node_runtime::operator_identity::test_support::holder_identity(
+                        root.path(),
+                        &operator.public_key(),
+                    ),
+                    "full",
+                    None,
+                ),
+                Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
+                &ryeos_node_runtime::grant_body::test_identity(),
+                identity.signing_key(),
+                "2026-01-01T00:00:00Z",
+                None,
+            )
+            .expect("the operator's first grant");
+        }
         Self {
             root,
             identity,
@@ -65,7 +94,7 @@ impl StoppedNode {
     /// The principal the operator key owns: a key with no succession owns its
     /// own solo principal.
     fn operator_principal(&self) -> ryeos_state::principal_id::PrincipalId {
-        solo_principal(&compute_fingerprint(&self.operator.verifying_key()))
+        solo_principal(&compute_fingerprint(&self.operator.public_key()))
     }
 
     fn try_apply(&self, operation: &str, arguments: Value) -> anyhow::Result<Value> {
@@ -89,6 +118,10 @@ impl StoppedNode {
 
     fn unregister(&self, arguments: Value) -> anyhow::Result<Value> {
         self.try_apply("node.project.unregister", arguments)
+    }
+
+    fn move_checkout(&self, arguments: Value) -> anyhow::Result<Value> {
+        self.try_apply("node.project.move", arguments)
     }
 
     fn registrations(&self) -> Vec<LoadedRegistration> {
@@ -126,7 +159,10 @@ fn register_writes_a_node_signed_record_under_the_operator_and_declared_name() {
     let loaded = node.registrations();
     assert_eq!(loaded.len(), 1);
     assert_eq!(loaded[0].registration.identity.to_string(), identity);
-    assert_eq!(loaded[0].registration.paths, vec![demo.clone()]);
+    assert_eq!(
+        loaded[0].registration.paths().cloned().collect::<Vec<_>>(),
+        vec![demo.clone()]
+    );
     let owner_directory = node.operator_principal().storage_component();
     assert_eq!(
         loaded[0].file,
@@ -153,7 +189,11 @@ fn a_second_checkout_joins_the_record_and_unregister_removes_paths_then_the_reco
     node.register(json!({ "path": text(&first) })).unwrap();
     node.register(json!({ "path": text(&second) })).unwrap();
     assert_eq!(
-        node.registrations()[0].registration.paths,
+        node.registrations()[0]
+            .registration
+            .paths()
+            .cloned()
+            .collect::<Vec<_>>(),
         vec![first.clone(), second.clone()]
     );
 
@@ -161,7 +201,11 @@ fn a_second_checkout_joins_the_record_and_unregister_removes_paths_then_the_reco
     assert_eq!(removed["changed"], json!(true));
     assert_eq!(removed["paths"], json!([text(&second)]));
     assert_eq!(
-        node.registrations()[0].registration.paths,
+        node.registrations()[0]
+            .registration
+            .paths()
+            .cloned()
+            .collect::<Vec<_>>(),
         vec![second.clone()]
     );
 
@@ -245,13 +289,13 @@ fn the_node_key_and_the_authoring_key_own_no_project() {
         "{error:#}"
     );
 
-    let authoring = SigningKey::generate(&mut OsRng);
+    let authoring = Ed25519SigningKey::generate();
     let trust = PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(authoring.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(authoring.public_key().raw_bytes())
         ),
-        fingerprint: compute_fingerprint(&authoring.verifying_key()),
+        fingerprint: compute_fingerprint(&authoring.public_key()),
         owner: "e2e-authoring".to_owned(),
     }
     .to_toml();
@@ -267,8 +311,7 @@ fn the_node_key_and_the_authoring_key_own_no_project() {
         },
     )
     .expect("pin the authoring key");
-    let authoring_owner =
-        solo_principal(&compute_fingerprint(&authoring.verifying_key())).to_string();
+    let authoring_owner = solo_principal(&compute_fingerprint(&authoring.public_key())).to_string();
     let error = node
         .register(json!({ "path": text(&demo), "owner": authoring_owner }))
         .unwrap_err();
@@ -301,4 +344,47 @@ fn a_record_edited_after_signing_is_refused_when_loaded() {
     // A stray file beside the records is refused too.
     std::fs::write(&file, b"not a record").unwrap();
     assert!(load_registrations(node.path(), node.identity.verifying_key()).is_err());
+}
+
+#[test]
+fn a_moved_folder_keeps_its_registration_id_and_a_second_checkout_keeps_its_own() {
+    let node = StoppedNode::new();
+    let work = tempfile::tempdir().unwrap();
+    let first = checkout(work.path(), "a-first", Some("demo"));
+    let other = checkout(work.path(), "c-other", Some("demo"));
+    let registered = node.register(json!({ "path": text(&first) })).unwrap();
+    let id = registered["checkout_id"].clone();
+    node.register(json!({ "path": text(&other) })).unwrap();
+
+    // The folder is moved on disk, then the registration is told.
+    let moved_to = work.path().join("b-moved");
+    std::fs::rename(&first, &moved_to).unwrap();
+    let moved_to = moved_to.canonicalize().unwrap();
+    let moved = node
+        .move_checkout(json!({ "path": text(&first), "to": text(&moved_to) }))
+        .unwrap();
+    assert_eq!(moved["changed"], json!(true));
+    assert_eq!(moved["checkout_id"], id);
+
+    let loaded = node.registrations();
+    let checkouts = &loaded[0].registration.checkouts;
+    assert_eq!(checkouts.len(), 2);
+    let kept = checkouts
+        .iter()
+        .find(|checkout| checkout.path == moved_to)
+        .expect("the moved checkout is listed at its new path");
+    assert_eq!(json!(kept.id), id);
+    assert!(checkouts.iter().all(|checkout| checkout.path != first));
+
+    // A move of something never registered, or onto a registered path, is
+    // refused and changes nothing.
+    assert!(
+        node.move_checkout(json!({ "path": "/nowhere/else", "to": text(&moved_to) }))
+            .is_err()
+    );
+    assert!(
+        node.move_checkout(json!({ "path": text(&moved_to), "to": text(&other) }))
+            .is_err()
+    );
+    assert_eq!(node.registrations()[0].registration.checkouts.len(), 2);
 }

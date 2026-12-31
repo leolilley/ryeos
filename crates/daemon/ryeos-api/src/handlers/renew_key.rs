@@ -55,14 +55,10 @@ pub async fn handle(
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
     let fingerprint = req.fingerprint.trim().to_owned();
-    if fingerprint.len() != 64
-        || !fingerprint
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err(HandlerError::BadRequest(
-            "fingerprint must be a lowercase SHA-256 digest".into(),
-        ));
+    if let Some(reason) = crate::read_envelope::typed_fingerprint_refusal(&fingerprint, "") {
+        return Err(HandlerError::BadRequest(format!(
+            "fingerprint must be a lowercase SHA-256 digest: {reason}"
+        )));
     }
     let auth_dir = state.config.authorized_keys_dir.clone();
     // The grant is read without judging its expiry: renewing a lapsed grant is
@@ -79,48 +75,57 @@ pub async fn handle(
         })
     })?;
 
-    let renewer_is_operator =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx).is_ok();
-    if !renewer_is_operator {
-        if !existing.was_granted_by(&ctx.fingerprint) {
+    // The grant's granter, or a holder of the renew capability at scope any,
+    // may renew it; either must still cover what the grant carries, because
+    // renewing extends authority.
+    let renewer_holds_capability = existing.was_granted_by(&ctx.fingerprint)
+        || super::grant_terms::caller_holds_at_scope_any(
+            &state,
+            &ctx,
+            super::grant_terms::RENEW_KEY_CAPABILITY,
+        )?;
+    if !renewer_holds_capability {
+        return Err(super::grant_terms::renewal_refusal(
+            &AuthorizedKeyRenewError::NotGranterOrHolder {
+                fingerprint: fingerprint.clone(),
+            },
+        ));
+    }
+    for scope in &existing.content.capability_names() {
+        let covered = state
+            .authorizer
+            .authorize(
+                &ctx.scopes,
+                &ryeos_runtime::authorizer::AuthorizationPolicy::require(scope.as_str()),
+            )
+            .is_ok();
+        if !covered {
             return Err(super::grant_terms::renewal_refusal(
-                &AuthorizedKeyRenewError::NotGranterOrOperator {
+                &AuthorizedKeyRenewError::ScopesNoLongerCovered {
                     fingerprint: fingerprint.clone(),
+                    scope: scope.clone(),
                 },
             ));
         }
-        // A granter whose own authority has narrowed since cannot renew what it
-        // no longer covers.
-        for scope in &existing.scopes {
-            let covered = state
-                .authorizer
-                .authorize(
-                    &ctx.scopes,
-                    &ryeos_runtime::authorizer::AuthorizationPolicy::require(scope.as_str()),
-                )
-                .is_ok();
-            if !covered {
-                return Err(super::grant_terms::renewal_refusal(
-                    &AuthorizedKeyRenewError::ScopesNoLongerCovered {
-                        fingerprint: fingerprint.clone(),
-                        scope: scope.clone(),
-                    },
-                ));
-            }
-        }
     }
 
-    let terms: GrantTerms = super::grant_terms::issuance_terms(
+    let limit = super::grant_terms::caller_issue_limit(
         &state,
-        existing.principal_class,
+        &ctx.fingerprint,
+        "ryeos.execute.service.identity/renew-key",
+        &ryeos_node_runtime::grant_body::GrantScope::Any,
+    )?;
+    let terms: GrantTerms = super::grant_terms::issuance_terms(
+        &limit,
         req.lifetime_secs,
         super::grant_terms::caller_authorized_by(&ctx),
+        existing.issued.clone(),
     )?;
-    let renewed = ryeos_node_runtime::identity::renew_authorized_key_toml(
+    let planned = ryeos_node_runtime::identity::plan_renew_authorized_key_toml(
         &auth_dir,
         &fingerprint,
         &ctx.fingerprint,
-        renewer_is_operator,
+        renewer_holds_capability,
         &terms,
         &state.identity,
     )
@@ -130,6 +135,29 @@ pub async fn handle(
             None => HandlerError::Internal(format!("{error:#}")),
         },
     )?;
+    // The renewed file is written with its authority log entry as the
+    // renewer's act.
+    let renewed = planned.outcome.clone();
+    super::grant_acts::apply(
+        &state,
+        &ctx,
+        ryeos_node_runtime::act_applier::GRANT_RENEW_KIND,
+        Some(super::grant_terms::identity_of(&state, &fingerprint)?),
+        serde_json::json!({
+            "service": "identity/renew-key",
+            "key": format!("fp:{fingerprint}"),
+            "scopes": renewed.scopes,
+            "expires_at": super::grant_acts::expiry_value(renewed.expires_at),
+            "previous_grant_digest": renewed.previous_grant_digest,
+            "grant_digest": renewed.grant_digest,
+        }),
+        super::grant_acts::GrantWrite {
+            fingerprint: fingerprint.clone(),
+            bytes: planned.bytes,
+            replaces: Some(planned.replaces),
+        },
+    )
+    .await?;
 
     let schedules = super::grant_schedules::reseal_for_renewal(
         &state,
@@ -172,8 +200,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/renew-key",
     endpoint: "identity.renew-key",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.identity/renew-key"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -189,31 +216,46 @@ mod tests {
 
     const SCOPE: &str = "ryeos.execute.service.vault/list";
 
+    const SERVICE: &str = "ryeos.execute.service.identity/renew-key";
+
+    /// The key that issued the lapsed grant.
+    fn granter_key() -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::signing_key_from_seed(&[7; 32])
+    }
+
     fn granter() -> String {
-        format!("fp:{}", "a".repeat(64))
+        format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&granter_key().public_key())
+        )
     }
 
     /// A node state holding one lapsed local-client grant that `granter()`
     /// issued. Returns the state and the grantee's fingerprint.
     fn lapsed_grant() -> (Box<dyn std::any::Any>, Arc<AppState>, String) {
-        let (tmp, owner, state) = crate::test_support::build_test_state();
+        let (tmp, owner, mut state) = crate::test_support::build_test_state_with_bundles();
+        // The granter holds the scope it passed on, as a key of the
+        // operator's record.
+        crate::test_support::add_key_to_operator_record(&mut state, &granter_key());
+        crate::test_support::grant_key_under_issuing_role(&state, &granter_key(), &[SCOPE]);
         // The fixture directories and store owner live as long as the guard.
         let guard: Box<dyn std::any::Any> = Box::new((owner, tmp));
-        let grantee = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-        let public = grantee.verifying_key();
+        let grantee = lillux::crypto::Ed25519SigningKey::generate();
+        let public = grantee.public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&public);
         ryeos_node_runtime::identity::create_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fingerprint,
-            &base64::engine::general_purpose::STANDARD.encode(public.as_bytes()),
-            &[SCOPE.to_owned()],
-            "grantee",
-            &granter(),
+            &base64::engine::general_purpose::STANDARD.encode(public.raw_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests("grantee", &[SCOPE.to_owned()]),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(1_000),
-                offline_constraints: Vec::new(),
                 authorized_by: AuthorizedBy::principal_request(&granter(), None),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    &granter(),
+                ),
             },
             state.identity.signing_key(),
         )
@@ -247,11 +289,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_uppercase_fingerprint_is_refused_with_the_lowercased_fix() {
+        ryeos_engine::skip_without_live_bundles!();
+        let (_guard, state, fingerprint) = lapsed_grant();
+        let error = handle(
+            request(&fingerprint.to_ascii_uppercase()),
+            context(granter(), &[SCOPE]),
+            state,
+        )
+        .await
+        .unwrap_err();
+        match error {
+            HandlerError::BadRequest(message) => {
+                assert!(message.contains("lowercase SHA-256 digest"), "{message}");
+                assert!(message.contains("64 lowercase hex"), "{message}");
+                assert!(
+                    message.contains(&format!("did you mean `{fingerprint}`?")),
+                    "{message}"
+                );
+            }
+            other => panic!("expected a bad request, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
     async fn renew_by_granter_extends_a_lapsed_grant_and_records_the_renewer() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let response = handle(
             request(&fingerprint),
-            context(granter(), &[SCOPE]),
+            crate::test_support::gated(&state, context(granter(), &[SCOPE]), SERVICE),
             state.clone(),
         )
         .await
@@ -264,7 +331,7 @@ mod tests {
         )
         .unwrap()
         .expect("a renewed grant authenticates again");
-        assert_eq!(grant.granted_by, granter());
+        assert!(grant.was_granted_by(&granter()));
         assert_eq!(grant.authorized_by.principal, granter());
         assert_eq!(
             grant.authorized_by.request_digest.as_deref(),
@@ -274,6 +341,7 @@ mod tests {
 
     #[tokio::test]
     async fn renew_is_refused_for_the_grantee_and_for_other_principals() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let stranger = format!("fp:{}", "e".repeat(64));
         for principal in [format!("fp:{fingerprint}"), stranger] {
@@ -299,6 +367,7 @@ mod tests {
 
     #[tokio::test]
     async fn renew_by_the_granter_refuses_scopes_it_no_longer_holds() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let error = handle(
             request(&fingerprint),
@@ -312,14 +381,16 @@ mod tests {
 
     #[tokio::test]
     async fn the_configured_operator_renews_any_grant() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
         )
         .unwrap();
+        crate::test_support::operator_issues_under_role(&state);
         handle(
             request(&fingerprint),
-            context(operator.principal_id(), &[]),
+            crate::test_support::gated(&state, context(operator.principal_id(), &["*"]), SERVICE),
             state.clone(),
         )
         .await
@@ -337,6 +408,7 @@ mod tests {
 
     #[tokio::test]
     async fn renew_names_a_missing_grant_and_over_maximum_lifetimes() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_guard, state, fingerprint) = lapsed_grant();
         let error = handle(
             request(&"f".repeat(64)),
@@ -346,10 +418,7 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(refusal_code(error), "grant_not_found");
-        let maximum =
-            ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::standard()
-                .max_lifetime_secs
-                .local_client;
+        let maximum = crate::test_support::OPERATOR_FIXTURE_ISSUED_LIFETIME_SECS;
         let error = handle(
             Request {
                 fingerprint,

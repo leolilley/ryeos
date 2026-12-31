@@ -86,7 +86,9 @@ impl AuthorityCalibrationLane {
             .owner_principal
             .strip_prefix("fp:")
             .with_context(|| format!("{label} calibration owner is not a fingerprint principal"))?;
-        validate_calibration_hash(&format!("{label} calibration owner"), fingerprint)?;
+        if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+            bail!("{label} calibration owner must be a lowercase sha256 digest: {error}");
+        }
         validate_calibration_hash(
             &format!("{label} qualification attestation"),
             &self.qualification_attestation_hash,
@@ -128,7 +130,9 @@ impl AuthorityCalibrationEvidence {
             bail!("authority calibration evidence schema is not current");
         }
         validate_calibration_hash("calibration source snapshot", &self.source_snapshot_hash)?;
-        validate_calibration_hash("calibration node signer", &self.node_signer_fingerprint)?;
+        if let Err(error) = lillux::crypto::Fingerprint::parse(&self.node_signer_fingerprint) {
+            bail!("calibration node signer must be a lowercase sha256 digest: {error}");
+        }
         let image = self
             .substrate_image_digest
             .strip_prefix("sha256:")
@@ -415,6 +419,28 @@ mod tests {
     }
 
     #[test]
+    fn an_uppercase_lane_owner_is_refused_while_the_attestation_digest_check_stays() {
+        let lane = |owner: String, attestation: String| AuthorityCalibrationLane {
+            owner_principal: owner,
+            qualification_attestation_hash: attestation,
+        };
+        lane(format!("fp:{}", hash('c')), hash('b'))
+            .validate("portable")
+            .unwrap();
+        let error = lane(format!("fp:{}", hash('C')), hash('b'))
+            .validate("portable")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("portable calibration owner"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        let error = lane(format!("fp:{}", hash('c')), hash('B'))
+            .validate("portable")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("qualification attestation"), "{error}");
+    }
+
+    #[test]
     fn environment_request_rejects_extra_authority_and_duplicate_fields() {
         let selection = environment().python_runtime.selection;
         let encoded = serde_json::to_string(&selection).unwrap();
@@ -439,10 +465,10 @@ mod tests {
 
     #[test]
     fn calibration_attestation_is_domain_separated_and_node_bound() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[31; 32]);
-        let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[31; 32]);
+        let fingerprint = lillux::crypto::fingerprint(&key.public_key());
         struct BoundSigner {
-            key: lillux::crypto::SigningKey,
+            key: lillux::crypto::Ed25519SigningKey,
             fingerprint: String,
         }
         impl Signer for BoundSigner {
@@ -450,11 +476,10 @@ mod tests {
                 &self.fingerprint
             }
             fn sign(&self, data: &[u8]) -> Vec<u8> {
-                use lillux::crypto::Signer as _;
-                self.key.sign(data).to_bytes().to_vec()
+                self.key.sign(data).as_bytes().to_vec()
             }
-            fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-                self.key.verifying_key()
+            fn verifying_key(&self) -> lillux::crypto::PublicKey {
+                self.key.public_key()
             }
         }
         let recipe = CalibrationRecipeIdentity {

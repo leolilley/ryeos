@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:12Z:a5758e69d4185d9372abefe43b1ac237e0fc2ab65cf0b1a531bb1b7cac3fdaab:ztBk2l1eaVy80V/Pr6/ZChNC2sJZhrje7Lq5Is27t2PzqAL9EFTeTAcuwLphrXus39Vb9VhjuhRPd3FBROtUDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T06:02:22Z:d0b8fe7245f4865f62bface04c21d85e159367059cc3a007de38f44badd3a539:ed25519.h/tTmVOEFeZDmwzNuDza2bsvK3hUUBVE6HiKT/VhLTAV3QEuXYtsK+mr2A12YzTh4BQVzh0otxr1Rb9yAx6TCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.push
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/push"]
 schema:
   remote: string?
@@ -18,6 +20,8 @@ disclosure:
     - "/tree_entries"
     - "/blobs_uploaded"
     - "/blobs_skipped"
+    - "/objects_uploaded"
+    - "/objects_skipped"
     - "/applied"
     - "/note"
   free_text:

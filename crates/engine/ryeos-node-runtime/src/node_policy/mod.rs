@@ -13,6 +13,7 @@ use anyhow::{Context as _, bail};
 use serde_json::Value;
 
 pub mod generation;
+pub mod host_setup_rules;
 pub mod sections;
 
 /// Exact source identity supplied to a registered policy compiler.
@@ -56,6 +57,13 @@ pub trait NodePolicySection: Send + Sync {
         body: &Value,
     ) -> anyhow::Result<Arc<dyn ErasedNodePolicy>>;
 
+    /// What an owner does after replacing the generation when this section
+    /// was the stale one, if the replacement alone leaves work undone. Shown
+    /// in the stale-schema refusal after the replacement command.
+    fn after_reset(&self) -> Option<&'static str> {
+        None
+    }
+
     /// The typed value a generation that carries no body for this section
     /// compiles to. `None` (the default) makes the section mandatory: a
     /// generation without it is refused. A section that returns a value here
@@ -90,9 +98,12 @@ impl NodePolicyTable {
         Self::from_sections(vec![
             Box::new(sections::accounting::NodeAccountingPolicySection),
             Box::new(sections::approval_ceiling::ApprovalCeilingPolicySection),
+            Box::new(sections::authority_change::AuthorityChangePolicySection),
+            Box::new(sections::authority_log::AuthorityLogPolicySection),
             Box::new(sections::authorization::NodeAuthorizationPolicySection),
             Box::new(sections::bundle_publication::BundlePublicationPolicySection),
             Box::new(sections::bundle_staging::BundleStagingPolicySection),
+            Box::new(sections::caller_roles::CallerRolesPolicySection),
             Box::new(sections::candidate_integration::CandidateIntegrationPolicySection),
             Box::new(sections::client_address::ClientAddressPolicySection),
             Box::new(sections::command_registration::CommandRegistrationPolicySection),
@@ -100,15 +111,18 @@ impl NodePolicyTable {
             Box::new(sections::execution::NodeExecutionPolicySection),
             Box::new(sections::external_content::ExternalContentImportPolicySection),
             Box::new(sections::host_access::NodeHostAccessPolicySection),
+            Box::new(sections::host_resources::HostResourcesPolicySection),
             Box::new(sections::hosted::HostedNodePolicySection),
             Box::new(sections::ingest_ignore::IngestIgnorePolicySection),
             Box::new(sections::isolation::IsolationPolicySection),
+            Box::new(sections::key_custody::KeyCustodyPolicySection),
             Box::new(sections::launch_trust::NodeLaunchTrustPolicySection),
             Box::new(sections::maintenance::NodeMaintenancePolicySection),
-            Box::new(sections::membership::MembershipPolicySection),
             Box::new(sections::native_capacity::NodeNativeCapacityPolicySection),
             Box::new(sections::object_closure::NodeObjectClosurePolicySection),
+            Box::new(sections::own_bundles::OwnBundlesPolicySection),
             Box::new(sections::persistent_sessions::PersistentSessionPolicySection),
+            Box::new(sections::process_scopes::ProcessScopesPolicySection),
             Box::new(sections::provider_environment::ProviderEnvironmentPolicySection),
             Box::new(sections::public_routes::PublicRoutesPolicySection),
             Box::new(sections::publication::PublicationPolicySection),
@@ -116,6 +130,7 @@ impl NodePolicyTable {
             Box::new(sections::sealed_vault_names::SealedVaultNamesPolicySection),
             Box::new(sections::thread_attachments::ThreadAttachmentsPolicySection),
             Box::new(sections::thread_history::ThreadHistoryPolicySection),
+            Box::new(sections::trace::TracePolicySection),
             Box::new(sections::ui_browser_sessions::UiBrowserSessionPolicySection),
             Box::new(sections::ui_inspection::UiInspectionPolicySection),
             Box::new(sections::read_disclosure::ReadDisclosurePolicySection),
@@ -145,6 +160,31 @@ impl NodePolicyTable {
     pub fn sections(&self) -> impl Iterator<Item = &dyn NodePolicySection> {
         self.sections.iter().map(|section| section.as_ref())
     }
+}
+
+/// The one rule for which absent sections refuse a generation: among the
+/// `candidates` a release names, those `held` does not hold and that are
+/// mandatory under `table`. A section the table registers with a value for its
+/// own absence is optional; one the table does not register is mandatory,
+/// since only a release that registers a section can say its absence is
+/// harmless. The loader judges the generation against its own table's names
+/// with this, and a consumer's update judges a shipped profile's names with
+/// it, so both refuse the same absence the same way.
+pub fn mandatory_sections_absent<'a>(
+    table: &NodePolicyTable,
+    candidates: impl IntoIterator<Item = &'a str>,
+    held: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    candidates
+        .into_iter()
+        .filter(|name| !held(name))
+        .filter(|name| {
+            table
+                .get(name)
+                .is_none_or(|section| section.when_absent().is_none())
+        })
+        .map(str::to_owned)
+        .collect()
 }
 
 impl Default for NodePolicyTable {
@@ -296,6 +336,14 @@ impl NodePolicySnapshot {
         self.records.insert(record.section_name(), record);
         self
     }
+
+    /// This snapshot naming `source` as the file section `T` was compiled
+    /// from, which a compiled generation records for every section.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_source<T: TypedNodePolicy>(mut self, source: PathBuf) -> Self {
+        self.source_files.insert(T::SECTION_NAME, source);
+        self
+    }
 }
 
 /// The shipped `launch_trust` policy record, admitting nothing beyond each
@@ -334,8 +382,17 @@ pub fn shipped_bundle_staging_record() -> Arc<dyn ErasedNodePolicy> {
         schema: sections::bundle_staging::CURRENT_SCHEMA,
         max_node_bytes: 2 * 1024 * 1024 * 1024,
         max_node_stages: 64,
-        max_key_bytes: 512 * 1024 * 1024,
-        max_key_stages: 16,
+        max_owner_bytes: 512 * 1024 * 1024,
+        max_owner_stages: 16,
+    })
+}
+
+/// The shipped `own_bundles` policy record (4 GiB node-wide).
+#[cfg(any(test, feature = "test-support"))]
+pub fn shipped_own_bundles_record() -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::own_bundles::OwnBundlesPolicy {
+        schema: 1,
+        max_node_bytes: 4 * 1024 * 1024 * 1024,
     })
 }
 
@@ -357,6 +414,35 @@ pub fn shipped_thread_attachments_record() -> Arc<dyn ErasedNodePolicy> {
 /// lifetimes. Exact test snapshots include it wherever a grant is issued.
 pub fn default_authorization_record() -> Arc<dyn ErasedNodePolicy> {
     Arc::new(sections::authorization::NodeAuthorizationPolicy::standard())
+}
+
+/// The `caller_roles` record a node without the UI ships: a caller with no key
+/// holds the core `no-key` role, and no unknown key is given one. Exact test
+/// snapshots include it wherever a keyless request is dispatched.
+pub fn shipped_caller_roles_record() -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::caller_roles::CallerRolesPolicy {
+        schema: sections::caller_roles::CURRENT_SCHEMA,
+        no_key: "no-key".to_owned(),
+        unknown_key: sections::caller_roles::UnknownKeyRoles {
+            token: None,
+            listed: None,
+            open: None,
+        },
+    })
+}
+
+/// [`shipped_caller_roles_record`] on a node that admits keys by token, with
+/// `ceiling` the most a token's role may hold.
+pub fn caller_roles_record_with_token_ceiling(ceiling: &str) -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::caller_roles::CallerRolesPolicy {
+        schema: sections::caller_roles::CURRENT_SCHEMA,
+        no_key: "no-key".to_owned(),
+        unknown_key: sections::caller_roles::UnknownKeyRoles {
+            token: Some(ceiling.to_owned()),
+            listed: None,
+            open: None,
+        },
+    })
 }
 
 /// A `client_address` policy record that trusts no proxy: the socket peer is

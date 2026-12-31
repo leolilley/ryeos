@@ -288,7 +288,7 @@ fn normalize_target(target: &str, project_path: Option<&Path>, engine: &Engine) 
     }
 
     Err(anyhow!(
-        "verify path `{target}` does not map to a registered RyeOS item kind"
+        "verify path `{target}` does not map to a registered ryeos item kind"
     ))
 }
 

@@ -518,7 +518,7 @@ pub fn compile(
             }
         }
         if let Some(current) = route.get("current_turn") {
-            // A field naming the current turn: RyeOS names the minted id, and
+            // A field naming the current turn: ryeos names the minted id, and
             // the bridge sends the worker the bridge value `send` points at.
             let current = current.as_object().ok_or_else(|| {
                 anyhow!("structured-session current-turn field must be an object")

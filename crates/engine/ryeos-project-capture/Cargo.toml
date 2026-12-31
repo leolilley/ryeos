@@ -3,7 +3,7 @@ name = "ryeos-project-capture"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Descriptor-relative project capture shared by RyeOS execution runtimes"
+description = "Descriptor-relative project capture shared by ryeos execution runtimes"
 
 [dependencies]
 anyhow = { workspace = true }

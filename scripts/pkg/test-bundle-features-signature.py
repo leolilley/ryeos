@@ -28,10 +28,17 @@ def trust_text(key):
             f'fingerprint = "{hashlib.sha256(public).hexdigest()}"\nowner = "test"\n')
 
 
+def sign_field(key, digest, fingerprint, at="2026-01-01T00:00:00Z"):
+    """The signature field: `ed25519.` and the signature over the digest of the domain-framed payload."""
+    payload = f"ryeos-item-line-v1\n{at}\n{digest}\n{fingerprint}\ned25519\n"
+    message = hashlib.sha256(payload.encode()).hexdigest()
+    return "ed25519." + base64.b64encode(key.sign(message.encode())).decode()
+
+
 def envelope(body, key, claimed_fingerprint=None):
     digest = hashlib.sha256(body.encode()).hexdigest()
-    signature = base64.b64encode(key.sign(digest.encode())).decode()
     fingerprint = claimed_fingerprint or hashlib.sha256(raw_public(key)).hexdigest()
+    signature = sign_field(key, digest, fingerprint)
     return f"# ryeos:signed:2026-01-01T00:00:00Z:{digest}:{signature}:{fingerprint}\n{body}"
 
 

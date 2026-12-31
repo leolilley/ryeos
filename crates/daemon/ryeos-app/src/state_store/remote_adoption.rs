@@ -15,7 +15,7 @@ pub struct RemoteAdoptionContinuationAuthority {
     /// Exact target key pinned by the configured remote used for this
     /// placement. It is an in-memory verification operand, not chain authority
     /// and never widens the node's local head trust store.
-    pub target_node_verifying_key: lillux::crypto::VerifyingKey,
+    pub target_node_verifying_key: lillux::crypto::PublicKey,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

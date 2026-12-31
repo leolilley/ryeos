@@ -1,0 +1,41 @@
+# ryeos:signed:2026-12-22T10:47:39Z:100d9b6c5a9b66efe3ee2f1f7573f9f4ee841abc74b24e8232a8f4cfc8a20068:ed25519.T5H4W4evswX2wMVk6Zt8clo4fuiP50+UXPjUAqnAt8FZlmFkATAmLjVrAUB0W5Jl/LgKePS5e54HXCxx9/uBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, bind-selected]
+description: Bind a staged external-content manifest to an exact consumer whose products are selected
+arguments:
+  - name: product_selections
+    kind: json
+    positional: 6
+    required: true
+    arity: one
+    description: Complete typed product-selection list for the exact consumer
+  - name: product_owner_principal
+    kind: string
+    positional: 7
+    required: true
+    arity: one
+    description: Exact identity key owning every selected product
+forms:
+  - slots:
+      - field: staging_id
+      - field: request_digest
+      - field: manifest_hash
+      - field: consumer_ref
+      - field: consumer_kind
+      - field: project_snapshot_hash
+  - slots:
+      - field: staging_id
+      - field: request_digest
+      - field: manifest_hash
+      - field: consumer_ref
+      - field: consumer_kind
+project:
+  resolution: optional
+  bind_parameter: project_path
+  no_project_flag: true
+help:
+  usage: ryeos external-content bind-selected <staging-id> <request-digest> <manifest-hash> <consumer-ref> <consumer-kind> [project-snapshot-hash] --product-selections <json> --product-owner-principal <fp:hash> --project <project-root>
+  examples:
+    - ryeos --project /absolute/project external-content bind-selected <stage> <request> <manifest> tool:project/build pinned_project <snapshot> --product-selections <json> --product-owner-principal <fp:hash>
+dispatch:
+  kind: execute_ref
+  execute: service:external-content/bind-selected

@@ -27,6 +27,7 @@ use crate::error::EngineError;
 use crate::resolution::decl::ResolutionStepDecl;
 use crate::trust::TrustStore;
 
+pub mod form;
 pub mod launch_trust;
 mod loading;
 
@@ -465,6 +466,23 @@ pub struct RuntimeSpec {
     /// these during runtime-handler dispatch.
     #[serde(default)]
     pub ignored_keys: Vec<String>,
+}
+
+impl RuntimeSpec {
+    /// The first top-level key of an item that is neither one of this kind's
+    /// `ignored_keys` nor claimed by one of its declared handlers. The
+    /// compiler refuses such a key when it builds a plan, and a bundle
+    /// refuses the item when it loads; both ask here, so a key the kind does
+    /// not name is judged by the kind's own lists and nothing else.
+    pub fn unclaimed_key<'a>(
+        &self,
+        item: &'a serde_json::Map<String, serde_json::Value>,
+    ) -> Option<&'a str> {
+        item.keys().map(String::as_str).find(|key| {
+            !self.ignored_keys.iter().any(|ignored| ignored == key)
+                && !self.handlers.iter().any(|decl| decl.type_ == *key)
+        })
+    }
 }
 
 /// Signed selection of the protocol for a subprocess terminator.
@@ -1021,6 +1039,11 @@ pub struct ThreadProfileDecl {
     /// machine-only kinds opt out.
     #[serde(default = "default_true")]
     pub supports_operator_followup: bool,
+    /// Whether each thread's interrupt, follow-up and decline acts are the
+    /// ones its item signed and the launch sealed, rather than this kind's
+    /// constants. A kind that declares it reads them per thread.
+    #[serde(default)]
+    pub acts_from_item: bool,
     /// Whether terminal chains of this kind retire through a fenced
     /// retained-evidence manifest instead of immediate removal. Defaults
     /// `false`; only a kind that declares it is fenced.
@@ -2211,6 +2234,10 @@ pub struct KindSchema {
     /// required-field enforcement happens against concrete descriptor
     /// values in preflight and post-composition validation.
     pub composed_value_contract: ValueShape,
+    /// Optional contract the parsed source value of an item must satisfy
+    /// before composition. `None` means the kind has no source check. It
+    /// uses the same shape grammar as `composed_value_contract`.
+    pub source_value_contract: Option<ValueShape>,
     /// Native composer handler ID this kind binds to (e.g.
     /// `"handler:ryeos/core/extends-chain"`,
     /// `"handler:ryeos/core/identity"`). REQUIRED
@@ -2242,8 +2269,8 @@ pub struct KindSchema {
     /// order) the engine should probe in a parsed item's body to fill
     /// `ItemDescriptor.schema`. The first key whose value is non-null
     /// wins. Empty when this kind has no schema field (e.g. `config`,
-    /// `directive`, `parser`). Tools typically declare
-    /// `inventory_schema_keys: [input_schema, parameters, config_schema]`.
+    /// `directive`, `parser`). The tool kind declares
+    /// `inventory_schema_keys: [config_schema]`.
     pub inventory_schema_keys: Vec<String>,
     /// Inventoried-side admission and projection policy. The engine applies
     /// these declarations generically; kind-specific capability and metadata
@@ -2279,6 +2306,8 @@ pub struct KindSchema {
     /// How an item of this kind is named in listings. Absent means every
     /// item is named by the leaf of its bare id.
     pub display_name: Option<DisplayNameDecl>,
+    /// The form a person fills in to make an item of this kind.
+    pub form: Option<form::FormDecl>,
 }
 
 /// How a kind's items are named: an authored top-level key of the item's own
@@ -2441,8 +2470,11 @@ pub fn verify_retained_kind_schema_evidence(
             canonical_ref: evidence.canonical_ref.clone(),
             fingerprint: evidence.signer_fingerprint.clone(),
         })?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -2585,6 +2617,18 @@ pub struct KindRegistry {
     schema_content_hashes: HashMap<String, String>,
     schema_evidence: HashMap<String, KindSchemaEvidence>,
     fingerprint: String,
+    /// Kinds a boot registry builder has walked through
+    /// [`Self::boot_directory`]. Clones share it, so the registry the engine
+    /// keeps carries what the builders claimed.
+    boot_claimed: std::sync::Arc<BootClaims>,
+}
+
+/// The kinds boot registry builders claimed, and whether the last builder has
+/// run. Until it is sealed the claims are incomplete and answer nothing.
+#[derive(Debug, Default)]
+struct BootClaims {
+    claimed: std::sync::Mutex<BTreeSet<String>>,
+    sealed: std::sync::atomic::AtomicBool,
 }
 
 impl KindRegistry {
@@ -2595,6 +2639,7 @@ impl KindRegistry {
             schema_content_hashes: HashMap::new(),
             schema_evidence: HashMap::new(),
             fingerprint: "empty".to_owned(),
+            boot_claimed: Default::default(),
         }
     }
 
@@ -2646,6 +2691,21 @@ impl KindRegistry {
             })
             .collect::<HashMap<_, _>>();
         validate_launch_augmentation_targets(&execution_schemas)?;
+        for (kind, schema) in &schemas {
+            for (key, target) in schema
+                .form
+                .iter()
+                .flat_map(form::FormDecl::referenced_kinds)
+            {
+                if !schemas.contains_key(target) {
+                    return Err(EngineError::SchemaLoaderError {
+                        reason: format!(
+                            "{kind}: invalid `form`: field `{key}` references unknown kind `{target}`"
+                        ),
+                    });
+                }
+            }
+        }
         let fingerprint = lillux::cas::sha256_hex(&fingerprint_data);
 
         Ok(Self {
@@ -2653,7 +2713,73 @@ impl KindRegistry {
             schema_content_hashes,
             schema_evidence,
             fingerprint,
+            boot_claimed: Default::default(),
         })
+    }
+
+    /// The directory under `.ryeos/` a node registry built once at boot walks
+    /// for `kind`, read from the kind's signed schema. Asking for it is the
+    /// builder's claim on the kind: a builder cannot walk the directory
+    /// without claiming the kind, so the claim and the walk cannot drift. The
+    /// kind registry itself reads the kinds directory before any schema
+    /// exists and is the one root that claims nothing. After the claims are
+    /// sealed a kind no builder claimed cannot be claimed (`None`).
+    pub fn boot_directory(&self, kind: &str) -> Option<&str> {
+        let schema = self.schemas.get(kind)?;
+        let mut claimed = self
+            .boot_claimed
+            .claimed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.boot_claims_sealed() && !claimed.contains(kind) {
+            return None;
+        }
+        claimed.insert(kind.to_owned());
+        Some(schema.directory.as_str())
+    }
+
+    /// Record that the last boot builder has run, so the claims are complete.
+    /// Clones share the seal.
+    pub fn seal_boot_claims(&self) {
+        self.boot_claimed
+            .sealed
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the claims are complete. A registry no node build has sealed
+    /// (a preflight, inspect or sign registry, a fresh one) answers no
+    /// question about which kinds a run resolves.
+    pub fn boot_claims_sealed(&self) -> bool {
+        self.boot_claimed
+            .sealed
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Whether items of `kind` are read by a run's own resolution and by
+    /// nothing the node builds at boot or runs inside its process: no boot
+    /// builder claimed the kind, and its signed execution contract does not
+    /// end in an in-process registry. False for an unknown kind and for a
+    /// registry whose claims are not sealed.
+    pub fn kind_is_run_resolved(&self, kind: &str) -> bool {
+        if !self.boot_claims_sealed() {
+            return false;
+        }
+        let Some(schema) = self.schemas.get(kind) else {
+            return false;
+        };
+        let claimed = self
+            .boot_claimed
+            .claimed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(kind);
+        let in_process = schema.execution().is_some_and(|execution| {
+            matches!(
+                execution.terminator.as_ref(),
+                Some(TerminatorDecl::InProcess { .. })
+            )
+        });
+        !claimed && !in_process
     }
 
     /// Get the full schema for a kind.
@@ -2860,8 +2986,11 @@ fn load_and_verify_kind_schema(
                 }
             })?;
 
-            if !lillux::signature::verify_signature(
+            if !lillux::signature::verify_line_signature(
+                lillux::signature::envelope::LineDomain::Item,
+                &header.timestamp,
                 &header.content_hash,
+                &header.signer_fingerprint,
                 &header.signature_b64,
                 &signer.verifying_key,
             ) {
@@ -3072,6 +3201,14 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
             });
         }
     };
+    let source_value_contract = match data.get("source_value_contract") {
+        Some(v) if !v.is_null() => Some(serde_yaml::from_value::<ValueShape>(v.clone()).map_err(
+            |e| EngineError::SchemaLoaderError {
+                reason: format!("{display}: invalid `source_value_contract`: {e}"),
+            },
+        )?),
+        _ => None,
+    };
     validate_history_policy_value_contract(execution.as_ref(), &composed_value_contract, display)?;
     validate_result_policy_value_contract(execution.as_ref(), &composed_value_contract, display)?;
 
@@ -3199,6 +3336,19 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         }
         _ => None,
     };
+    let form = match data.get("form") {
+        Some(value) if !value.is_null() => {
+            let declared =
+                serde_yaml::from_value::<form::FormDecl>(value.clone()).map_err(|error| {
+                    EngineError::SchemaLoaderError {
+                        reason: format!("{display}: invalid `form`: {error}"),
+                    }
+                })?;
+            declared.validate(display)?;
+            Some(declared)
+        }
+        _ => None,
+    };
     let root_executable = execution
         .as_ref()
         .and_then(|execution| execution.thread_profile.as_ref())
@@ -3236,6 +3386,7 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         thread_profile,
         composed_value_contract,
         composer,
+        source_value_contract,
         composer_config,
         runtime,
         inventory_kinds,
@@ -3248,6 +3399,7 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         activation,
         version,
         display_name,
+        form,
     })
 }
 
@@ -3308,6 +3460,7 @@ const KIND_SCHEMA_KEYS: &[&str] = &[
     "content",
     "execution",
     "composed_value_contract",
+    "source_value_contract",
     "composer",
     "composer_config",
     "runtime",
@@ -3321,6 +3474,7 @@ const KIND_SCHEMA_KEYS: &[&str] = &[
     "thread_profile",
     "activation",
     "display_name",
+    "form",
 ];
 
 fn refuse_unknown_kind_schema_keys(
@@ -4902,11 +5056,26 @@ fn parse_thread_profile(
         });
     }
 
-    serde_yaml::from_value::<ThreadProfileDecl>(tp_value.clone())
-        .map(Some)
-        .map_err(|e| EngineError::SchemaLoaderError {
+    let declared = serde_yaml::from_value::<ThreadProfileDecl>(tp_value.clone()).map_err(|e| {
+        EngineError::SchemaLoaderError {
             reason: format!("{display}: invalid `execution.thread_profile`: {e}"),
-        })
+        }
+    })?;
+    // A kind whose acts come from each item has no kind-level interrupt or
+    // follow-up fact; a stale key would keep looking authoritative.
+    if declared.acts_from_item {
+        for key in ["supports_interrupt", "supports_operator_followup"] {
+            if tp_value.get(key).is_some() {
+                return Err(EngineError::SchemaLoaderError {
+                    reason: format!(
+                        "{display}: thread_profile_stale_act_key: `{key}` is declared beside \
+                         `acts_from_item: true`; the acts come from each item, so the key is refused"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(Some(declared))
 }
 
 fn validate_method_runtime_config_requirements(
@@ -5004,7 +5173,7 @@ mod tests {
     use super::*;
     use crate::trust::{TrustStore, TrustedSigner};
     use base64::Engine;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use std::fs;
 
     fn persistent_session_decl_fixture() -> PersistentSessionDecl {
@@ -5186,12 +5355,12 @@ formats:
       suffix: \"-->\"
 ";
 
-    fn test_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[42u8; 32])
+    fn test_signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[42u8; 32])
     }
 
-    fn test_trust_store(sk: &SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+    fn test_trust_store(sk: &Ed25519SigningKey) -> TrustStore {
+        let vk = sk.public_key();
         let fp = crate::trust::compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,
@@ -5200,7 +5369,7 @@ formats:
         }])
     }
 
-    fn sign_and_write_schema(dir: &Path, kind_name: &str, yaml: &str, sk: &SigningKey) {
+    fn sign_and_write_schema(dir: &Path, kind_name: &str, yaml: &str, sk: &Ed25519SigningKey) {
         let kind_dir = dir.join(kind_name);
         fs::create_dir_all(&kind_dir).unwrap();
         // Inject the now-mandatory composed_value_contract for tests
@@ -5234,11 +5403,11 @@ formats:
         .unwrap();
     }
 
-    fn write_tool_schema(dir: &Path, sk: &SigningKey) {
+    fn write_tool_schema(dir: &Path, sk: &Ed25519SigningKey) {
         sign_and_write_schema(dir, "tool", TOOL_SCHEMA, sk);
     }
 
-    fn write_directive_schema(dir: &Path, sk: &SigningKey) {
+    fn write_directive_schema(dir: &Path, sk: &Ed25519SigningKey) {
         sign_and_write_schema(dir, "directive", DIRECTIVE_SCHEMA, sk);
     }
 
@@ -5264,7 +5433,7 @@ metadata:
       key: required_caps
 ";
 
-    fn write_service_schema(dir: &Path, sk: &SigningKey) {
+    fn write_service_schema(dir: &Path, sk: &Ed25519SigningKey) {
         sign_and_write_schema(dir, "service", SERVICE_SCHEMA, sk);
     }
 
@@ -5290,6 +5459,51 @@ metadata:
 
         // Service has no execution aliases (no resolve_extends_chain)
         assert!(svc.execution.is_none());
+    }
+
+    #[test]
+    fn a_kind_without_a_source_contract_has_none_and_one_with_it_loads() {
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+
+        let plain = tempdir();
+        write_service_schema(&plain, &sk);
+        let reg = KindRegistry::load_base(std::slice::from_ref(&plain), &ts).unwrap();
+        assert!(reg.get("service").unwrap().source_value_contract.is_none());
+
+        let declared = tempdir();
+        let yaml = format!(
+            "{SERVICE_SCHEMA}source_value_contract:\n  root_type: mapping\n  required:\n    endpoint:\n      type: single\n      prim: string\n"
+        );
+        sign_and_write_schema(&declared, "service", &yaml, &sk);
+        let reg = KindRegistry::load_base(std::slice::from_ref(&declared), &ts).unwrap();
+        let contract = reg
+            .get("service")
+            .unwrap()
+            .source_value_contract
+            .as_ref()
+            .expect("the declared source contract is kept");
+        assert!(!contract.validate_instance(&serde_json::json!({})).is_ok());
+        assert!(
+            contract
+                .validate_instance(&serde_json::json!({"endpoint": "x"}))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_malformed_source_contract_is_refused_at_schema_load() {
+        let tmp = tempdir();
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+        let yaml = format!("{SERVICE_SCHEMA}source_value_contract:\n  root_type: not_a_type\n");
+        sign_and_write_schema(&tmp, "service", &yaml, &sk);
+        let err = KindRegistry::load_base(std::slice::from_ref(&tmp), &ts).unwrap_err();
+        let msg = format!("{err:?}");
+        assert!(
+            msg.contains("invalid `source_value_contract`"),
+            "expected the schema loader to name the key, got: {msg}"
+        );
     }
 
     #[test]
@@ -5320,6 +5534,66 @@ formats:
 
         assert_eq!(selected, ["daemon_operation"]);
         assert!(!registry.contains("service"));
+    }
+
+    /// A kind is run-resolved when no boot builder claimed it and its signed
+    /// execution contract does not end in the node's own process.
+    #[test]
+    fn a_kind_no_builder_claims_and_that_runs_outside_the_node_is_run_resolved() {
+        let tmp = tempdir();
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+        write_tool_schema(&tmp, &sk);
+        let in_process = "\
+location:
+  directory: daemon-operations
+execution:
+  terminator:
+    kind: in_process
+    registry: services
+formats:
+  - extensions: [\".yaml\"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: \"#\"
+";
+        sign_and_write_schema(&tmp, "daemon_operation", in_process, &sk);
+        let registry = KindRegistry::load_base(std::slice::from_ref(&tmp), &ts).unwrap();
+
+        // Until the last builder has run the claims answer nothing.
+        assert!(!registry.boot_claims_sealed());
+        assert!(!registry.kind_is_run_resolved("tool"));
+        registry.seal_boot_claims();
+        assert!(registry.boot_claims_sealed());
+
+        // Nothing builds `tool` at boot and it runs in a child process.
+        assert!(registry.kind_is_run_resolved("tool"));
+        // The signed terminator, not a name, keeps an in-process kind out.
+        assert!(!registry.kind_is_run_resolved("daemon_operation"));
+        // An unknown kind is not run-resolved.
+        assert!(!registry.kind_is_run_resolved("never_registered"));
+        assert_eq!(registry.boot_directory("never_registered"), None);
+    }
+
+    /// A boot builder walking a kind's directory claims it, the directory is
+    /// the schema's, and the claim is shared by clones.
+    #[test]
+    fn a_builder_walking_a_kind_directory_claims_the_kind_and_the_seal_closes_claiming() {
+        let tmp = tempdir();
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+        write_tool_schema(&tmp, &sk);
+        write_directive_schema(&tmp, &sk);
+        let registry = KindRegistry::load_base(std::slice::from_ref(&tmp), &ts).unwrap();
+        assert_eq!(registry.boot_directory("tool"), Some("tools"));
+        registry.seal_boot_claims();
+        let engine_copy = registry.clone();
+        assert!(!engine_copy.kind_is_run_resolved("tool"));
+        assert!(engine_copy.kind_is_run_resolved("directive"));
+        // Sealed: a kind nobody claimed cannot be claimed afterwards, and a
+        // claimed one is still walked.
+        assert_eq!(engine_copy.boot_directory("directive"), None);
+        assert_eq!(engine_copy.boot_directory("tool"), Some("tools"));
     }
 
     #[test]
@@ -5490,7 +5764,7 @@ formats:
         let tmp = tempdir();
         let sk = test_signing_key();
         // Trust store with a DIFFERENT key
-        let bad_sk = SigningKey::from_bytes(&[99u8; 32]);
+        let bad_sk = Ed25519SigningKey::from_seed(&[99u8; 32]);
         let ts = test_trust_store(&bad_sk);
         write_tool_schema(&tmp, &sk);
 
@@ -5939,6 +6213,121 @@ formats:
         }
     }
 
+    const PLANTED_FORM: &str = "form:
+  title: New thing
+  action: create
+  fields:
+    - { key: kind, label: Kind, type: choice, required: true, options: [a, b] }
+    - { key: tags, label: Tags, type: choices, options: [x, y] }
+    - { key: name, label: Name, type: text }
+    - { key: count, label: Count, type: number, min: 1, max: 9 }
+    - { key: steps, label: Steps, type: list, of: text }
+    - { key: members, label: Members, type: list, of: ref, of_kind: directive }
+    - { key: parent, label: Parent, type: ref, of_kind: directive }
+";
+
+    #[test]
+    fn a_form_declaration_loads_with_all_six_field_types() {
+        let tmp = tempdir();
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+        sign_and_write_schema(
+            &tmp,
+            "directive",
+            &format!("{SCHEMA_WITH_RESOLUTION}{PLANTED_FORM}"),
+            &sk,
+        );
+        let registry = KindRegistry::load_base(&[tmp], &ts).unwrap();
+        let form = registry.get("directive").unwrap().form.clone().unwrap();
+        assert_eq!(form.action, "create");
+        let types: Vec<_> = form.fields.iter().map(|field| field.field_type).collect();
+        assert_eq!(
+            types,
+            [
+                form::FormFieldType::Choice,
+                form::FormFieldType::Choices,
+                form::FormFieldType::Text,
+                form::FormFieldType::Number,
+                form::FormFieldType::List,
+                form::FormFieldType::List,
+                form::FormFieldType::Ref,
+            ]
+        );
+        assert!(registry.get("directive").unwrap().display_name.is_none());
+    }
+
+    #[test]
+    fn a_form_with_an_unknown_type_or_a_bad_shape_is_refused() {
+        for (block, expected) in [
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: slider }\n",
+                "slider",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: text, colour: red }\n",
+                "unknown field `colour`",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: choice }\n",
+                "lists no options",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: text, options: [x] }\n",
+                "takes no options",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: ref }\n",
+                "of_kind",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: number, min: 5, max: 1 }\n",
+                "min exceeds max",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: text }\n    - { key: a, label: B, type: text }\n",
+                "declared twice",
+            ),
+            (
+                "form:\n  action: create\n  fields: []\n",
+                "declares no fields",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: list }\n",
+                "needs `of`",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: list, of: ref }\n",
+                "of_kind",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: number, min: .nan }\n",
+                "finite",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: ref, of_kind: nosuchkind }\n",
+                "unknown kind `nosuchkind`",
+            ),
+            (
+                "form:\n  action: ' '\n  fields:\n    - { key: a, label: A, type: text }\n",
+                "names no action",
+            ),
+        ] {
+            let tmp = tempdir();
+            let sk = test_signing_key();
+            let ts = test_trust_store(&sk);
+            sign_and_write_schema(
+                &tmp,
+                "directive",
+                &format!("{SCHEMA_WITH_RESOLUTION}{block}"),
+                &sk,
+            );
+            let error = KindRegistry::load_base(&[tmp], &ts)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(expected), "{block}: {error}");
+        }
+    }
+
     #[test]
     fn launch_trust_admitting_unsigned_is_refused() {
         let tmp = tempdir();
@@ -6251,6 +6640,73 @@ execution:
             err.to_string().contains("thread_profile") && err.to_string().contains("mapping"),
             "expected mapping-only thread_profile rejection, got: {err}"
         );
+    }
+
+    #[test]
+    fn a_kind_reading_its_acts_from_the_item_refuses_a_stale_supports_interrupt() {
+        let yaml = "\
+launch_trust:
+  allowed_spaces: [bundle, project]
+  allowed_trust: [trusted_bundle, trusted_project]
+execution:
+  thread_profile:
+    name: worker_run
+    root_executable: true
+    supports_continuation: true
+    supports_interrupt: false
+    acts_from_item: true
+  delegate:
+    via: runtime_registry
+";
+        let err = parse_exec(yaml).unwrap_err();
+        assert!(
+            err.to_string().contains("thread_profile_stale_act_key")
+                && err.to_string().contains("supports_interrupt"),
+            "expected the stale key to be refused, got: {err}"
+        );
+    }
+
+    #[test]
+    fn a_kind_reading_its_acts_from_the_item_refuses_a_stale_supports_operator_followup() {
+        let yaml = "\
+launch_trust:
+  allowed_spaces: [bundle, project]
+  allowed_trust: [trusted_bundle, trusted_project]
+execution:
+  thread_profile:
+    name: worker_run
+    root_executable: true
+    supports_continuation: true
+    supports_operator_followup: false
+    acts_from_item: true
+  delegate:
+    via: runtime_registry
+";
+        let err = parse_exec(yaml).unwrap_err();
+        assert!(
+            err.to_string().contains("thread_profile_stale_act_key")
+                && err.to_string().contains("supports_operator_followup"),
+            "expected the stale key to be refused, got: {err}"
+        );
+    }
+
+    #[test]
+    fn a_kind_reading_its_acts_from_the_item_loads_without_the_two_keys() {
+        let yaml = "\
+launch_trust:
+  allowed_spaces: [bundle, project]
+  allowed_trust: [trusted_bundle, trusted_project]
+execution:
+  thread_profile:
+    name: worker_run
+    root_executable: true
+    supports_continuation: true
+    acts_from_item: true
+  delegate:
+    via: runtime_registry
+";
+        let tp = parse_exec(yaml).unwrap().unwrap().thread_profile.unwrap();
+        assert!(tp.acts_from_item);
     }
 
     #[test]
@@ -7568,7 +8024,7 @@ formats:
         // A signer outside the trust store is refused before the declaration
         // is read.
         let untrusted = tempdir();
-        let other = SigningKey::from_bytes(&[7u8; 32]);
+        let other = Ed25519SigningKey::from_seed(&[7u8; 32]);
         sign_and_write_schema(&untrusted, "directive", NONE_KIND_SCHEMA, &other);
         let error = KindRegistry::load_base(&[untrusted], &ts).unwrap_err();
         assert!(
@@ -8670,11 +9126,11 @@ metadata:
       required: true
 ";
 
-    fn write_surface_schema(dir: &Path, sk: &SigningKey) {
+    fn write_surface_schema(dir: &Path, sk: &Ed25519SigningKey) {
         sign_and_write_schema(dir, "surface", SURFACE_SCHEMA, sk);
     }
 
-    fn write_client_schema(dir: &Path, sk: &SigningKey) {
+    fn write_client_schema(dir: &Path, sk: &Ed25519SigningKey) {
         sign_and_write_schema(dir, "client", CLIENT_SCHEMA, sk);
     }
 

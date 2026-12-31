@@ -39,11 +39,14 @@ use ryeos_runtime::callback_client::MAX_RUNTIME_REPLAY_PAGE_LIMIT;
 mod accounting;
 mod consumer_verification;
 mod dedicated_sessions;
+mod owner_label;
 mod routing;
 pub use routing::prime_own_executable_sha256;
 #[cfg(feature = "crash-qualification-test-support")]
 mod runtime_phase_cut;
 mod scoped_child;
+#[cfg(test)]
+mod shutdown_refusal_tests;
 mod transport;
 mod workload_client;
 
@@ -54,7 +57,22 @@ struct DynamicServerInner {
     lifecycle: ArcSwap<ryeos_node::LifecycleResponse>,
     application: ArcSwapOption<ryeos_executor::SelectedApplicationPublication>,
     state_tasks: ryeos_app::app_state_tasks::AppStateTasks,
+    /// The HTTP listener's own admission and router, through which
+    /// `service.request` is served.
+    signed_requests: std::sync::OnceLock<SignedRequestService>,
 }
+
+/// Serves one signed service request that arrived on the operator socket
+/// through the HTTP listener's own admission and router. The daemon binary
+/// supplies it at startup.
+pub type SignedRequestService = std::sync::Arc<
+    dyn Fn(
+            axum::extract::Request,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = axum::response::Response> + Send>>
+        + Send
+        + Sync,
+>;
 
 /// Request-level UDS publication state. The listener can begin serving with
 /// only lifecycle identity/progress, then publish AppState once callbacks are
@@ -75,8 +93,19 @@ impl DynamicServerState {
                 lifecycle: ArcSwap::from_pointee(lifecycle),
                 application: ArcSwapOption::empty(),
                 state_tasks: ryeos_app::app_state_tasks::AppStateTasks::default(),
+                signed_requests: std::sync::OnceLock::new(),
             }),
         })
+    }
+
+    /// Serve `service.request` on the operator socket through `service`, the
+    /// HTTP listener's own admission and router. Set once, at startup.
+    pub fn serve_signed_requests_through(&self, service: SignedRequestService) {
+        let _ = self.inner.signed_requests.set(service);
+    }
+
+    pub(crate) fn signed_requests(&self) -> Option<SignedRequestService> {
+        self.inner.signed_requests.get().cloned()
     }
 
     pub fn publish_application(
@@ -485,7 +514,7 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
     }
 
     if let Some(cap) = callback_cap.as_ref() {
-        cap.runtime_method_surface.authorize(method)?;
+        cap.runtime_method_surface.permits_runtime_method(method)?;
         // A thread under a workload ceiling reaches only the callback methods
         // classified as judged or bookkeeping; every other method, including
         // one added later, is refused before its body runs.
@@ -502,6 +531,27 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
                 },
             )
         })?;
+        // A method that judges the thread's minted capabilities is judged
+        // first against its owner's live grant, so a grant narrowed or
+        // withdrawn since launch stops the run at its next act.
+        if ryeos_app::run_live_authority::is_owner_judged_runtime_method(method) {
+            ryeos_app::run_live_authority::judge_running_act(state, cap).map_err(|refusal| {
+                match refusal {
+                    ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+                        anyhow::Error::new(
+                            ryeos_executor::dispatch_error::DispatchError::LaunchPolicyForbidden {
+                                code: code.to_owned(),
+                                message: format!("callback `{method}` refused: {message}"),
+                                binding: None,
+                            },
+                        )
+                    }
+                    ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
+                        anyhow!("launch authority unavailable: {reason}")
+                    }
+                }
+            })?;
+        }
         if matches!(
             method,
             "runtime.consumer_verification_inputs"
@@ -694,7 +744,17 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
         "runtime.request_continuation" => {
             let (result, prepared) =
                 Box::pin(handle_request_continuation(&clean_params, state)).await?;
-            spawn_machine_continuation_launch(state, &result, prepared);
+            match prepared {
+                Some(prepared) if !continuation_is_parked(state, &clean_params, &result) => {
+                    spawn_machine_continuation_launch(state, &result, prepared);
+                }
+                Some(prepared) => drop(prepared),
+                None => {
+                    // A parked run's successor, recorded unprepared: the wait
+                    // must move to it so only the resume sweep launches it.
+                    continuation_is_parked(state, &clean_params, &result);
+                }
+            }
             Ok(result)
         }
         "runtime.publish_artifact" => handle_publish_artifact(&clean_params, state),
@@ -757,7 +817,12 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
                 .ok_or_else(|| anyhow!("provider_attempt_settle requires a callback capability"))?;
             let owner = callback_launch_owner
                 .ok_or_else(|| anyhow!("provider_attempt_settle requires a launch owner"))?;
-            accounting::handle_provider_attempt_settle(&clean_params, state, cap, owner)
+            let outcome =
+                accounting::handle_provider_attempt_settle(&clean_params, state, cap, owner);
+            if let Err(error) = &outcome {
+                accounting::log_settle_refusal(&cap.thread_id, &clean_params, error);
+            }
+            outcome
         }
         "runtime.provider_attempt_release_unissued" => {
             let cap = callback_cap.as_ref().ok_or_else(|| {
@@ -1657,6 +1722,45 @@ fn handle_get_delegate(
 /// The prepared carrier already owns the launch claim reserved before the
 /// successor became visible, so queue latency cannot expose an unshielded
 /// `created` row to live reconciliation.
+/// Whether the successor a continuation just created is a parked run: its
+/// source was stopped before a step its owner's grant no longer holds. The
+/// wait moves to the successor, which stays unlaunched until the resume sweep
+/// judges the step again. A wait that cannot be read or moved keeps the
+/// successor unlaunched too; the sweep moves it and owns the launch.
+fn continuation_is_parked(
+    state: &AppState,
+    params: &serde_json::Value,
+    result: &serde_json::Value,
+) -> bool {
+    let (Some(source), Some(successor)) = (
+        params.get("thread_id").and_then(|v| v.as_str()),
+        result.get("successor_thread_id").and_then(|v| v.as_str()),
+    ) else {
+        return false;
+    };
+    match ryeos_app::run_stop::successor_is_parked(state, source, successor) {
+        Ok(parked) => {
+            if parked {
+                tracing::info!(
+                    source_thread_id = %source,
+                    successor_thread_id = %successor,
+                    "machine continuation: run parked before a step its owner's grant no longer holds"
+                );
+            }
+            parked
+        }
+        Err(error) => {
+            tracing::error!(
+                source_thread_id = %source,
+                successor_thread_id = %successor,
+                error = %format!("{error:#}"),
+                "machine continuation: could not read the source's run authority wait; leaving the successor to the resume sweep"
+            );
+            true
+        }
+    }
+}
+
 fn spawn_machine_continuation_launch(
     state: &AppState,
     result: &serde_json::Value,
@@ -1748,12 +1852,30 @@ fn continuation_preparation_error(
     }
 }
 
+/// Whether a parked source's successor preparation was refused for the
+/// grant narrowing that parked it, so the successor waits unprepared.
+fn parks_at_continuation(refusal: &ryeos_executor::dispatch_error::DispatchError) -> bool {
+    matches!(
+        refusal,
+        ryeos_executor::dispatch_error::DispatchError::LaunchPolicyForbidden { code, .. }
+            if ryeos_app::run_stop::continuation_waits_on_grant(code)
+    )
+}
+
+/// Cut the machine continuation a running source asks for. Its successor is
+/// prepared, and so admitted against the owner's live grant, before the
+/// continuation commits. A source parked before a step its owner's grant no
+/// longer holds is the one exception: preparation refuses it for the very
+/// narrowing that parked it, so its successor is recorded from the
+/// continuation seed alone, with no prepared launch, and the resume sweep
+/// prepares it through the full launch gate when the owner holds the step
+/// again.
 async fn handle_request_continuation(
     params: &serde_json::Value,
     state: &AppState,
 ) -> Result<(
     serde_json::Value,
-    ryeos_executor::execution::launch::PreparedMachineSuccessorLaunch,
+    Option<ryeos_executor::execution::launch::PreparedMachineSuccessorLaunch>,
 )> {
     let params: ThreadContinuationParams = serde_json::from_value(params.clone())
         .context("invalid runtime.request_continuation params")?;
@@ -1768,25 +1890,59 @@ async fn handle_request_continuation(
             )
         })?;
     let successor_thread_id = ryeos_app::thread_lifecycle::new_thread_id();
-    let prepared = ryeos_executor::execution::launch::prepare_machine_successor_launch(
+    let source_parked = state
+        .state_store
+        .run_authority_wait(&params.thread_id)?
+        .is_some();
+    let prepared = match ryeos_executor::execution::launch::prepare_machine_successor_launch(
         state,
         &successor_thread_id,
         &resume_context,
         &params.thread_id,
     )
     .await
-    .map_err(continuation_preparation_error)?;
-    let initial_events = prepared.initial_audit_events()?;
+    {
+        Ok(prepared) => Some(prepared),
+        Err(ryeos_executor::execution::launch::BuildAndLaunchError::LaunchPreparation(refusal))
+            if source_parked && parks_at_continuation(&refusal) =>
+        {
+            tracing::info!(
+                source_thread_id = %params.thread_id,
+                successor_thread_id = %successor_thread_id,
+                refusal = %refusal,
+                "machine continuation of a parked run: successor recorded unprepared; the resume sweep prepares it"
+            );
+            None
+        }
+        Err(error) => return Err(continuation_preparation_error(error)),
+    };
+    let (launch_metadata, initial_events) = match &prepared {
+        Some(prepared) => (
+            prepared.launch_metadata().clone(),
+            prepared.initial_audit_events()?,
+        ),
+        None => (
+            ryeos_executor::execution::launch::parked_machine_successor_metadata(
+                state,
+                &resume_context,
+                &params.thread_id,
+            )?,
+            Vec::new(),
+        ),
+    };
     let result = state.threads.request_continuation_with_events(
         &params,
         &successor_thread_id,
         &resume_context,
-        prepared.launch_metadata(),
+        &launch_metadata,
         initial_events,
     )?;
     let encoded = serde_json::to_value(result)
         .context("failed to encode runtime.request_continuation result")?;
-    Ok((encoded, prepared.with_persisted_birth_audit()))
+    Ok((
+        encoded,
+        prepared.map(|prepared| prepared.with_persisted_birth_audit()),
+    ))
 }
 
 /// The node's signed `event_storage` policy, which decides the class every
@@ -1880,8 +2036,22 @@ fn handle_append_event_batch(
 }
 
 fn handle_replay_events(params: &serde_json::Value, state: &AppState) -> Result<serde_json::Value> {
-    let params: EventReplayParams =
-        serde_json::from_value(params.clone()).context("invalid events.replay params")?;
+    // A runtime never names the byte budget: its pages take the shared one
+    // the daemon read from the signed replay item at start.
+    let mut params = params
+        .as_object()
+        .cloned()
+        .context("invalid events.replay params: not an object")?;
+    anyhow::ensure!(
+        !params.contains_key("byte_budget"),
+        "invalid events.replay params: a runtime does not name the byte budget"
+    );
+    params.insert(
+        "byte_budget".to_owned(),
+        serde_json::Value::from(state.events.shared_replay_budget()?),
+    );
+    let params: EventReplayParams = serde_json::from_value(serde_json::Value::Object(params))
+        .context("invalid events.replay params")?;
     if params.limit == 0 || params.limit > MAX_RUNTIME_REPLAY_PAGE_LIMIT {
         anyhow::bail!(
             "runtime events.replay limit must be between 1 and {}",
@@ -1924,6 +2094,47 @@ fn handle_read_attachment(
     }))
 }
 
+/// Judge each drained input again by the one check, in order. An input is
+/// handed on only when its queued act answers `Delivered`, which it does only
+/// after its outcome is on the chain; a refused input is dropped with its
+/// refusal recorded; an input the node could not judge (and every one behind
+/// it, to keep order) goes back to the front of the queue for the next boundary.
+fn judge_staged_inputs(
+    state: &AppState,
+    thread_id: &str,
+    drained: Vec<ryeos_state::objects::LiveInput>,
+    judge: &dyn Fn(&ryeos_state::objects::LiveInput) -> Result<ryeos_app::queued_acts::Judgement>,
+) -> Result<Vec<ryeos_state::objects::LiveInput>> {
+    use ryeos_app::queued_acts::Judgement;
+    let mut delivered = Vec::new();
+    let mut dropped = 0usize;
+    let mut rest = drained.into_iter();
+    while let Some(input) = rest.next() {
+        match judge(&input) {
+            Ok(Judgement::Delivered) => delivered.push(input),
+            Ok(Judgement::Refused(_)) => dropped += 1,
+            Ok(Judgement::Unavailable(_)) => {
+                let mut held_back = vec![input];
+                held_back.extend(rest);
+                state.live_input.restore_front(thread_id, held_back);
+                break;
+            }
+            // A failed read or append is an availability failure, not a reason
+            // to discard work: what was judged delivered is handed on (its
+            // outcome is already on the chain) and the rest stays staged.
+            Err(error) => {
+                tracing::warn!(thread_id, error = %format!("{error:#}"), "judge a staged input again failed; keeping it staged");
+                let mut held_back = vec![input];
+                held_back.extend(rest);
+                state.live_input.restore_front(thread_id, held_back);
+                break;
+            }
+        }
+    }
+    state.live_input.ack_drained(thread_id, dropped);
+    Ok(delivered)
+}
+
 /// `runtime.poll_input` — poll-and-persist staged operator inputs for a running
 /// thread. The queue is daemon-side scratch; this is the ONLY place a queued
 /// input becomes a durable braid event.
@@ -1939,6 +2150,35 @@ fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<ser
     let thread_id = params
         .get("thread_id")
         .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow!("missing thread_id on runtime.poll_input"))?
+        .to_owned();
+    let Some(detail) = state.state_store.get_thread(&thread_id)? else {
+        return Ok(json!({ "inputs": [] }));
+    };
+    // Every staged input is judged again by the one check: it is handed on
+    // only through `deliver_queued_act`.
+    handle_poll_input_judged(params, state, &|input| match input.queued_chain_seq {
+        Some(seq) => ryeos_app::queued_acts::deliver_queued_act(
+            state,
+            &detail.chain_root_id,
+            &thread_id,
+            seq,
+        ),
+        None => Err(anyhow!("a staged operator input has no queued-act record")),
+    })
+}
+
+/// The poll with its per-input judgement supplied. Production reaches it only
+/// through [`handle_poll_input`]; a test of the queue's own mechanics passes a
+/// judgement that delivers.
+fn handle_poll_input_judged(
+    params: &serde_json::Value,
+    state: &AppState,
+    judge: &dyn Fn(&ryeos_state::objects::LiveInput) -> Result<ryeos_app::queued_acts::Judgement>,
+) -> Result<serde_json::Value> {
+    let thread_id = params
+        .get("thread_id")
+        .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow!("missing thread_id on runtime.poll_input"))?;
 
     // Resolve the chain root BEFORE draining so a lookup failure can't strand
@@ -1948,7 +2188,7 @@ fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<ser
         return Ok(json!({ "inputs": [] }));
     };
 
-    let pending = state.live_input.drain(thread_id);
+    let pending = judge_staged_inputs(state, thread_id, state.live_input.drain(thread_id), judge)?;
     if pending.is_empty() {
         return Ok(json!({ "inputs": [] }));
     }
@@ -1979,19 +2219,19 @@ fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<ser
         );
     }
 
-    // A steer is a `cognition_in` with origin `operator` and one text part.
+    // A steer is a `cognition_in` with origin `input` and one text part.
     // The intent is a delivery concern, not part of the braid. Indexed
     // (durable) so resume folds it in order.
     let encoded: Result<Vec<ryeos_app::state_store::NewEventRecord>> = pending
         .iter()
         .map(|input| {
-            let operator_input =
-                ryeos_runtime::cognition::CognitionInput::text("operator", input.content.clone());
-            operator_input.validate()?;
+            let live_input =
+                ryeos_runtime::cognition::CognitionInput::text("input", input.content.clone());
+            live_input.validate()?;
             Ok(ryeos_app::state_store::NewEventRecord {
                 event_type: "cognition_in".to_string(),
                 storage_class: "indexed".to_string(),
-                payload: ryeos_runtime::cognition::to_payload(&operator_input)?,
+                payload: ryeos_runtime::cognition::to_payload(&live_input)?,
             })
         })
         .collect();
@@ -1999,7 +2239,7 @@ fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<ser
         Ok(events) => events,
         Err(error) => {
             state.live_input.restore_front(thread_id, pending);
-            return Err(error.context("failed to encode operator input as cognition_in"));
+            return Err(error.context("failed to encode a live input as cognition_in"));
         }
     };
 
@@ -2190,16 +2430,20 @@ fn handle_runtime_author_item(
     let heads = ryeos_node_runtime::item_revision::RevisionHeads::for_writer(
         &state.config.app_root,
         &state.identity,
-    );
+    )
+    .with_keys(std::sync::Arc::new(
+        ryeos_app::project_registry::RegistryKeys::new(
+            &state.config.app_root,
+            state.identity.verifying_key().clone(),
+        ),
+    ));
     let revisions = state.event_streams.item_revisions().clone();
     let cursor = ryeos_app::item_revised::PublishedHeads::open(&state.config.app_root);
     let announce = move |change: ryeos_app::item_revised::RevisedAt| {
         // The identity the registry holds for the checkout the revision was
         // made in, which is what admitted the checkout; never the caller's key.
-        let identity = ryeos_app::live_project_path::registered_identity_for_checkout(
-            state,
-            std::path::Path::new(&change.checkout),
-        );
+        let identity =
+            ryeos_app::live_project_path::registered_identity_for_checkout(state, &change.root);
         ryeos_app::item_revised::announce(&revisions, &cursor, identity, change);
     };
     serde_json::to_value(RuntimeItemAuthorService::author(
@@ -2430,7 +2674,7 @@ fn handle_get_facets(params: &serde_json::Value, state: &AppState) -> Result<ser
 mod rust_source_text;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #[test]
     fn a_delegate_read_is_unrestricted_and_not_a_chain_read() {
         assert!(is_unrestricted_runtime_read_method("runtime.get_delegate"));
@@ -2667,7 +2911,8 @@ mod tests {
             ),
         };
         ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-            project_path,
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test_named(&project_path)
+                .unwrap(),
             engine,
             authority,
         )
@@ -2770,7 +3015,7 @@ mod tests {
     /// Build a minimal AppState for UDS dispatch tests. The Store owner sits
     /// between the directory and the application so destructuring drops the
     /// application before the Store closes; it stays on the building thread.
-    pub(super) fn setup_app_state() -> (TempDir, ryeos_app::test_support::TestStateStore, AppState)
+    pub(crate) fn setup_app_state() -> (TempDir, ryeos_app::test_support::TestStateStore, AppState)
     {
         let tmpdir = TempDir::new().unwrap();
         let runtime_db_path =
@@ -2797,7 +3042,7 @@ mod tests {
         let mut head_trust = ryeos_state::refs::TrustStore::new();
         head_trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         let write_barrier = WriteBarrier::new();
         let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -2808,14 +3053,18 @@ mod tests {
         )
         .unwrap();
         let state_store = std::sync::Arc::clone(store_owner.store());
-        let engine = Arc::new(ryeos_engine::engine::Engine::new(
-            ryeos_engine::kind_registry::KindRegistry::empty(),
-            ryeos_engine::parsers::ParserDispatcher::new(
-                ryeos_engine::parsers::ParserRegistry::empty(),
-                std::sync::Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
-            ),
-            Vec::new(),
-        ));
+        let engine = Arc::new(
+            ryeos_engine::engine::Engine::new(
+                ryeos_engine::kind_registry::KindRegistry::empty(),
+                ryeos_engine::parsers::ParserDispatcher::new(
+                    ryeos_engine::parsers::ParserRegistry::empty(),
+                    std::sync::Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
+                ),
+                Vec::new(),
+            )
+            // A registry with no records: a test key acts for its own identity.
+            .with_trust_store(ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[])),
+        );
         // Most rows in this minimal harness use the daemon-internal
         // `system_task` profile. Follow-reconciliation fixtures truthfully use
         // the graph bundle's `graph_run` profile without teaching the
@@ -2829,6 +3078,7 @@ mod tests {
                         supports_interrupt: false,
                         supports_continuation: true,
                         supports_operator_followup: false,
+                        acts_from_item: false,
                         retirement_fence: false,
                         listing: Default::default(),
                     },
@@ -2840,12 +3090,14 @@ mod tests {
                         supports_interrupt: true,
                         supports_continuation: true,
                         supports_operator_followup: true,
+                        acts_from_item: false,
                         retirement_fence: false,
                         listing: Default::default(),
                     },
                 ),
         );
         let events = Arc::new(EventStoreService::new(state_store.clone()));
+        events.set_shared_replay_budget(6_291_456).unwrap();
         let event_streams = Arc::new(ThreadEventHub::new(DEFAULT_EVENT_STREAM_CAPACITY));
         let threads = Arc::new(
             ThreadLifecycleService::new_for_test_with_site_id(
@@ -2908,6 +3160,7 @@ mod tests {
             service_descriptors: ryeos_api::handlers::ALL,
             node_config: Arc::new(ryeos_app::node_config::NodeConfigSnapshot {
                 stale_bindings: Vec::new(),
+                unadmitted_commands: Vec::new(),
                 external_execution: Vec::new(),
                 runtime_snapshot_production: Vec::new(),
                 runtime_snapshot_qualification: Vec::new(),
@@ -2998,7 +3251,10 @@ mod tests {
         assert_eq!(response["version"], "9.8.7");
     }
 
-    fn make_create_params(thread_id: &str, chain_root_id: &str) -> ThreadCreateParams {
+    /// A test key whose own identity owns the threads it requests.
+    const OWNER_KEY: &str = "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57";
+
+    pub(crate) fn make_create_params(thread_id: &str, chain_root_id: &str) -> ThreadCreateParams {
         let captured_history_policy = (thread_id == chain_root_id).then(|| {
             let hash = "a".repeat(64);
             ryeos_state::objects::CapturedThreadHistoryPolicy {
@@ -3015,6 +3271,7 @@ mod tests {
             }
         });
         ThreadCreateParams {
+            run_owner: Some(ryeos_app::state_store::fixture_owner()),
             thread_id: thread_id.to_string(),
             chain_root_id: chain_root_id.to_string(),
             kind: "system_task".to_string(),
@@ -3042,6 +3299,7 @@ mod tests {
         let sealed =
             ryeos_app::thread_lifecycle::SealedRootExecutionRequest::storage_test_fixture();
         ThreadCreateParams {
+            run_owner: Some(ryeos_app::state_store::fixture_owner()),
             thread_id: thread_id.to_string(),
             chain_root_id: thread_id.to_string(),
             kind: "graph_run".to_string(),
@@ -3071,21 +3329,59 @@ mod tests {
     }
 
     fn create_running_test_thread(state: &AppState, thread_id: &str) {
-        state
-            .threads
-            .create_thread_for_test(&make_create_params(thread_id, thread_id))
-            .unwrap();
+        let mut params = make_create_params(thread_id, thread_id);
+        params.requested_by = Some(granted_runner_key(state));
+        state.threads.create_thread_for_test(&params).unwrap();
         state.threads.mark_running(thread_id).unwrap();
+    }
+
+    /// A key the node holds a live grant for, at scope any over every
+    /// capability, so the threads it requests pass the owner's live
+    /// judgement that each acting callback makes first.
+    pub(crate) fn granted_runner_key(state: &AppState) -> String {
+        use base64::Engine as _;
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x5a; 32]);
+        let verifying_key = key.public_key();
+        let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
+        let grant = state
+            .config
+            .authorized_keys_dir
+            .join(format!("{fingerprint}.toml"));
+        if !grant.exists() {
+            std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
+            ryeos_node_runtime::identity::create_authorized_key_toml(
+                &state.config.authorized_keys_dir,
+                &fingerprint,
+                &base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes()),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "runner",
+                    &[
+                        "ryeos.execute.tool.example-bundle/oauth/connect".to_owned(),
+                        "ryeos.execute.tool.example-bundle/send".to_owned(),
+                        // The step the wildcard dispatch case starts.
+                        "ryeos.execute.directive.ryeos/agent/core/base".to_owned(),
+                        // The fixture threads' own item.
+                        "ryeos.execute.directive.test/directive".to_owned(),
+                    ],
+                ),
+                "2026-01-01T00:00:00Z",
+                &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+                state.identity.signing_key(),
+            )
+            .unwrap();
+        }
+        format!("fp:{fingerprint}")
     }
 
     fn create_running_directive_thread(state: &AppState, thread_id: &str) {
         let mut params = make_create_params(thread_id, thread_id);
         params.kind = "directive_run".to_string();
+        params.requested_by = Some(OWNER_KEY.to_string());
         state.threads.create_thread_for_test(&params).unwrap();
         state.threads.mark_running(thread_id).unwrap();
     }
 
-    /// The text of every recorded input, checking each is an operator input.
+    /// The text of every recorded input, checking each was sent after launch.
     fn cognition_inputs(state: &AppState, thread_id: &str) -> Vec<String> {
         state
             .state_store
@@ -3094,13 +3390,77 @@ mod tests {
             .into_iter()
             .filter(|event| event.event_type == "cognition_in")
             .map(|event| {
-                assert_eq!(event.payload["origin"], "operator");
+                assert_eq!(event.payload["origin"], "input");
                 event.payload["parts"][0]["text"]
                     .as_str()
                     .expect("cognition_in text part")
                     .to_string()
             })
             .collect()
+    }
+
+    /// A thread opened by its launch input and then sent one input while
+    /// running records `launch` and then `input`, in that order.
+    #[test]
+    fn a_launch_input_then_a_live_input_record_launch_then_input() {
+        let (_tmp, _state_owner, state) = setup_app_state();
+        let thread_id = "T-launch-then-input";
+        create_running_test_thread(&state, thread_id);
+        let launch = ryeos_runtime::cognition::CognitionInput::text("launch", "opening task");
+        state
+            .threads
+            .append_thread_events(
+                thread_id,
+                thread_id,
+                &[ryeos_app::state_store::NewEventRecord {
+                    event_type: "cognition_in".to_string(),
+                    storage_class: "indexed".to_string(),
+                    payload: ryeos_runtime::cognition::to_payload(&launch).unwrap(),
+                }],
+            )
+            .unwrap()
+            .expect("launch input persisted while running");
+        assert!(matches!(
+            state.live_input.enqueue(
+                thread_id,
+                ryeos_state::objects::LiveInput::new(
+                    "later input",
+                    ryeos_state::objects::LiveInputIntent::Steer,
+                ),
+            ),
+            ryeos_app::live_input_queue::EnqueueOutcome::Accepted { pending: 1 }
+        ));
+        handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
+
+        let mut recorded: Vec<(i64, String, String)> = state
+            .state_store
+            .latest_thread_events(thread_id, 32)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.event_type == "cognition_in")
+            .map(|event| {
+                (
+                    event.chain_seq,
+                    event.payload["origin"].as_str().unwrap().to_string(),
+                    event.payload["parts"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
+                )
+            })
+            .collect();
+        recorded.sort();
+        let origins: Vec<(&str, &str)> = recorded
+            .iter()
+            .map(|(_, origin, text)| (origin.as_str(), text.as_str()))
+            .collect();
+        assert_eq!(
+            origins,
+            vec![("launch", "opening task"), ("input", "later input")]
+        );
     }
 
     #[test]
@@ -3119,8 +3479,14 @@ mod tests {
             ryeos_app::live_input_queue::EnqueueOutcome::Accepted { pending: 1 }
         ));
 
-        let first = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
-        let second = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+        let first = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
+        let second = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
 
         assert_eq!(first["inputs"].as_array().unwrap().len(), 1);
         assert_eq!(
@@ -3159,7 +3525,10 @@ mod tests {
             ));
         }
 
-        let response = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+        let response = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
         let contents = response["inputs"]
             .as_array()
             .unwrap()
@@ -3204,7 +3573,10 @@ mod tests {
             })
             .unwrap();
 
-        let response = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+        let response = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
 
         assert_eq!(response, json!({"inputs": []}));
         assert!(cognition_inputs(&state, thread_id).is_empty());
@@ -3265,6 +3637,11 @@ mod tests {
 
         let (_tmp, _state_owner, state) = setup_app_state();
         let state = Arc::new(state);
+        let acting = ryeos_app::test_support_grants::register_granted_key_in_log(
+            &state,
+            0x42,
+            &["ryeos.act.thread.interrupt".to_owned()],
+        );
         let thread_id = "T-directive-missing-process";
         create_running_directive_thread(&state, thread_id);
         let request: ryeos_api::handlers::threads_input::Request = serde_json::from_value(json!({
@@ -3276,7 +3653,7 @@ mod tests {
 
         let response = ryeos_api::handlers::threads_input::handle(
             request,
-            HandlerContext::new("user:test".to_string(), Vec::new(), true),
+            HandlerContext::new(acting, Vec::new(), true),
             state.clone(),
         )
         .await
@@ -3291,8 +3668,14 @@ mod tests {
                 .unwrap()
                 .contains("missing_pgid")
         );
-        let first = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
-        let second = handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+        let first = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
+        let second = handle_poll_input_judged(&json!({"thread_id": thread_id}), &state, &|_| {
+            Ok(ryeos_app::queued_acts::Judgement::Delivered)
+        })
+        .unwrap();
         assert_eq!(first["inputs"].as_array().unwrap().len(), 1);
         assert_eq!(
             first["inputs"][0]["content"].as_str(),
@@ -3324,6 +3707,343 @@ mod tests {
     /// on that thread, so thread-bound test owners open and close there. Its
     /// future lives on the heap, as a spawned daemon task does, rather than
     /// in the worker's stack frame.
+    /// A queued act: the key, the thread's chain, and the act's chain sequence.
+    fn queued_followup(state: &AppState, seed: u8, thread_id: &str) -> (String, String, i64) {
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let key = ryeos_app::test_support_grants::register_granted_key_in_log(
+            state,
+            seed,
+            &["ryeos.act.thread.followup".to_owned()],
+        );
+        create_running_directive_thread(state, thread_id);
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        let seq = record_queued(state, &chain, thread_id, &key, QueuedActKind::Followup).unwrap();
+        (key, chain, seq)
+    }
+
+    fn outcomes(state: &AppState, chain: &str) -> Vec<Value> {
+        let wanted = [ryeos_state::event_types::ACT_OUTCOME.to_owned()];
+        state
+            .state_store
+            .replay_events_of_types(chain, None, None, 50, 1 << 20, Some(&wanted))
+            .unwrap()
+            .events
+            .into_iter()
+            .map(|event| event.payload)
+            .collect()
+    }
+
+    #[test]
+    fn a_queued_act_whose_grant_holds_is_delivered_with_one_outcome_however_often_asked() {
+        use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-delivered";
+        let (_key, chain, seq) = queued_followup(&state, 0x51, thread_id);
+        assert_eq!(
+            deliver_queued_act(&state, &chain, thread_id, seq).unwrap(),
+            Judgement::Delivered
+        );
+        assert_eq!(
+            deliver_queued_act(&state, &chain, thread_id, seq).unwrap(),
+            Judgement::Delivered
+        );
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "delivered");
+        assert_eq!(written[0]["queued_chain_seq"], seq);
+    }
+
+    #[test]
+    fn a_queued_act_whose_key_was_revoked_is_refused_with_the_checks_code_and_not_delivered() {
+        use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-revoked";
+        let (key, chain, seq) = queued_followup(&state, 0x52, thread_id);
+        ryeos_app::test_support_grants::revoke_grant(&state, &key);
+        let judged = deliver_queued_act(&state, &chain, thread_id, seq).unwrap();
+        let Judgement::Refused(code) = judged else {
+            panic!("a revoked key's act is refused: {judged:?}");
+        };
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "refused");
+        assert_eq!(written[0]["code"], code);
+        // Asked again, the same refusal answers and nothing more is written.
+        assert_eq!(
+            deliver_queued_act(&state, &chain, thread_id, seq).unwrap(),
+            Judgement::Refused(code)
+        );
+        assert_eq!(outcomes(&state, &chain).len(), 1);
+    }
+
+    fn queued_decline(state: &AppState, seed: u8, thread_id: &str) -> (String, String, i64) {
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let key = ryeos_app::test_support_grants::register_granted_key_in_log(
+            state,
+            seed,
+            &["ryeos.act.thread.decline".to_owned()],
+        );
+        create_running_directive_thread(state, thread_id);
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        let seq = record_queued(state, &chain, thread_id, &key, QueuedActKind::Decline).unwrap();
+        (key, chain, seq)
+    }
+
+    #[test]
+    fn a_queued_decline_is_judged_at_delivery_by_the_same_hook_as_a_followup() {
+        use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+        let (_tmp, _owner, state) = setup_app_state();
+        // First boundary (the record) passed when it was queued; at the second
+        // (delivery) a grant that still holds delivers it, once.
+        let (_key, chain, seq) = queued_decline(&state, 0x5a, "T-decline-delivered");
+        assert_eq!(
+            deliver_queued_act(&state, &chain, "T-decline-delivered", seq).unwrap(),
+            Judgement::Delivered
+        );
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "delivered");
+        // A key revoked between the record and the delivery is refused there,
+        // and nothing reaches the worker.
+        let (key, chain, seq) = queued_decline(&state, 0x5b, "T-decline-revoked");
+        ryeos_app::test_support_grants::revoke_grant(&state, &key);
+        let judged = deliver_queued_act(&state, &chain, "T-decline-revoked", seq).unwrap();
+        assert!(matches!(judged, Judgement::Refused(_)), "{judged:?}");
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "refused");
+    }
+
+    #[test]
+    fn a_queued_act_whose_grant_was_narrowed_since_is_refused_and_not_delivered() {
+        use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-narrowed";
+        let (_key, chain, seq) = queued_followup(&state, 0x55, thread_id);
+        // The same key's grant is replaced by one that no longer gives the act.
+        ryeos_app::test_support_grants::register_granted_key(
+            &state,
+            0x55,
+            &["ryeos.act.thread.interrupt".to_owned()],
+        );
+        let judged = deliver_queued_act(&state, &chain, thread_id, seq).unwrap();
+        assert!(matches!(judged, Judgement::Refused(_)), "{judged:?}");
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "refused");
+    }
+
+    #[test]
+    fn a_queued_act_whose_grant_has_expired_since_is_refused_and_not_delivered() {
+        use ryeos_app::queued_acts::{Judgement, deliver_queued_act};
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-expired";
+        // The grant is good when the act is queued and lapses before delivery.
+        let key = ryeos_app::test_support_grants::register_expiring_granted_key_in_log(
+            &state,
+            0x56,
+            &["ryeos.act.thread.followup".to_owned()],
+            lillux::time::unix_secs_now() + 2,
+        );
+        create_running_directive_thread(&state, thread_id);
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        let seq = record_queued(&state, &chain, thread_id, &key, QueuedActKind::Followup).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let judged = deliver_queued_act(&state, &chain, thread_id, seq).unwrap();
+        assert!(matches!(judged, Judgement::Refused(_)), "{judged:?}");
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["result"], "refused");
+        assert!(written[0]["code"].is_string(), "{written:?}");
+    }
+
+    #[test]
+    fn an_error_judging_a_later_input_keeps_it_staged_and_hands_on_the_earlier_delivery() {
+        use ryeos_app::queued_acts::Judgement;
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-judge-error";
+        for (text, seq) in [("first", 1), ("second", 2)] {
+            let input = ryeos_state::objects::LiveInput::new(
+                text,
+                ryeos_state::objects::LiveInputIntent::Steer,
+            )
+            .with_queued_chain_seq(seq);
+            state.live_input.enqueue(thread_id, input);
+        }
+        let drained = state.live_input.drain(thread_id);
+        let judge = |input: &ryeos_state::objects::LiveInput| match input.queued_chain_seq {
+            Some(1) => Ok(Judgement::Delivered),
+            _ => Err(anyhow!("the chain could not be read")),
+        };
+        let delivered = judge_staged_inputs(&state, thread_id, drained, &judge).unwrap();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].queued_chain_seq, Some(1));
+        state.live_input.ack_drained(thread_id, 1);
+        // The second stays staged and the first is not answered again.
+        let again = state.live_input.drain(thread_id);
+        assert_eq!(again.len(), 1, "{again:?}");
+        assert_eq!(again[0].queued_chain_seq, Some(2));
+    }
+
+    /// The refusal `record_queued` answered, as its stable code and status.
+    fn refusal_of(error: anyhow::Error) -> (String, u16) {
+        match error.downcast::<ryeos_app::handler_error::HandlerError>() {
+            Ok(ryeos_app::handler_error::HandlerError::Structured { code, status, .. }) => {
+                (code, status)
+            }
+            other => panic!("not a typed refusal: {other:?}"),
+        }
+    }
+
+    fn queued_events(state: &AppState, chain: &str) -> usize {
+        let wanted = [ryeos_state::event_types::ACT_QUEUED.to_owned()];
+        state
+            .state_store
+            .replay_events_of_types(chain, None, None, 50, 1 << 20, Some(&wanted))
+            .unwrap()
+            .events
+            .len()
+    }
+
+    #[test]
+    fn a_valid_grant_the_log_does_not_hold_cannot_queue_an_act() {
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-unlogged";
+        // The grant file is valid and current; nothing issued it into the log.
+        let key = ryeos_app::test_support_grants::register_granted_key(
+            &state,
+            0x57,
+            &["ryeos.act.thread.followup".to_owned()],
+        );
+        create_running_directive_thread(&state, thread_id);
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        let error = record_queued(&state, &chain, thread_id, &key, QueuedActKind::Followup)
+            .expect_err("an unlogged grant must not queue an act");
+        assert_eq!(
+            refusal_of(error),
+            ("queued_act_grant_unrecorded".to_owned(), 409)
+        );
+        assert_eq!(queued_events(&state, &chain), 0);
+    }
+
+    #[test]
+    fn an_act_whose_key_lost_its_grant_before_the_record_is_refused_typed() {
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-grant-lost";
+        let key = queued_followup(&state, 0x59, thread_id).0;
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        // The key was admitted; its grant is revoked before the act is recorded.
+        ryeos_app::test_support_grants::revoke_grant(&state, &key);
+        let before = queued_events(&state, &chain);
+        let error = record_queued(&state, &chain, thread_id, &key, QueuedActKind::Followup)
+            .expect_err("a key with no current grant must not queue an act");
+        assert_eq!(refusal_of(error), ("queued_act_no_grant".to_owned(), 409));
+        assert_eq!(queued_events(&state, &chain), before);
+    }
+
+    #[test]
+    fn an_authority_log_that_cannot_be_read_is_unavailable_not_a_refusal_of_the_grant() {
+        use ryeos_app::queued_acts::{QueuedActKind, record_queued};
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-log-unreadable";
+        let key = queued_followup(&state, 0x58, thread_id).0;
+        let chain = state
+            .state_store
+            .get_thread(thread_id)
+            .unwrap()
+            .unwrap()
+            .chain_root_id;
+        // The log's directory becomes a plain file: it cannot be read.
+        let log_dir = ryeos_node_runtime::authority_log::authority_log_dir(&state.config.app_root);
+        std::fs::remove_dir_all(&log_dir).unwrap();
+        std::fs::write(&log_dir, b"not a directory").unwrap();
+        let before = queued_events(&state, &chain);
+        let error = record_queued(&state, &chain, thread_id, &key, QueuedActKind::Followup)
+            .expect_err("an unreadable log must not queue an act");
+        assert_eq!(refusal_of(error), ("authority_unavailable".to_owned(), 503));
+        assert_eq!(queued_events(&state, &chain), before);
+    }
+
+    #[test]
+    fn a_queued_act_with_no_staging_left_gets_one_queue_lost_outcome_and_is_never_delivered() {
+        use ryeos_app::queued_acts::{
+            ACT_QUEUE_LOST, Judgement, close_unjudged, deliver_queued_act,
+        };
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-crash";
+        // The node stopped after the act was queued and before its delivery:
+        // a restart closes it, and a second restart closes nothing more.
+        let (_key, chain, seq) = queued_followup(&state, 0x53, thread_id);
+        assert_eq!(
+            close_unjudged(&state.state_store, &chain, thread_id).unwrap(),
+            1
+        );
+        assert_eq!(
+            close_unjudged(&state.state_store, &chain, thread_id).unwrap(),
+            0
+        );
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["code"], ACT_QUEUE_LOST);
+        assert_eq!(
+            deliver_queued_act(&state, &chain, thread_id, seq).unwrap(),
+            Judgement::Refused(ACT_QUEUE_LOST.to_owned())
+        );
+        assert_eq!(outcomes(&state, &chain).len(), 1);
+    }
+
+    #[test]
+    fn a_thread_that_ends_with_an_act_queued_gives_it_one_queue_lost_outcome() {
+        let (_tmp, _owner, state) = setup_app_state();
+        let thread_id = "T-queued-thread-end";
+        let (_key, chain, _seq) = queued_followup(&state, 0x54, thread_id);
+        state
+            .threads
+            .finalize_thread(&ThreadFinalizeParams {
+                thread_id: thread_id.to_string(),
+                status: "completed".to_string(),
+                outcome_code: Some("success".to_string()),
+                result: Some(json!({"ok": true})),
+                error: None,
+                metadata: None,
+                artifacts: Vec::new(),
+                final_cost: None,
+                summary_json: None,
+            })
+            .unwrap();
+        let written = outcomes(&state, &chain);
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["code"], ryeos_app::queued_acts::ACT_QUEUE_LOST);
+    }
+
     fn on_daemon_worker_stack<F, Fut>(body: F)
     where
         F: FnOnce() -> Fut + Send + 'static,
@@ -3555,7 +4275,7 @@ mod tests {
         let app = Arc::new(app);
         let node = NodePublicIdentity {
             fingerprint: app.identity.fingerprint().to_owned(),
-            key: *app.identity.verifying_key(),
+            key: app.identity.verifying_key().clone(),
         };
         let (mut barrier, _) = ryeos_executor::SelectedInvocationCompositionBarrier::bootstrap();
         barrier.arm_from_app_generation(&app).unwrap();
@@ -4245,7 +4965,7 @@ mod tests {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy,
-            owner: None,
+            owner: Some(ryeos_app::state_store::fixture_owner()),
         }
     }
 
@@ -4276,7 +4996,7 @@ mod tests {
                     project_authority.clone(),
                 );
         let signed_descriptor = |body: &str, seed: u8| {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
             let document = lillux::signature::sign_content(body, &key, "#", None);
             let header = lillux::signature::parse_signature_line(
                 document.lines().next().unwrap(),
@@ -4378,6 +5098,7 @@ mod tests {
                     dev: 1,
                     ino: 1,
                 }),
+                confined_workspace: None,
             })
             .with_admitted_artifact_identity(artifact_identity)
             .with_admitted_execution_closure(execution_closure)
@@ -4560,7 +5281,7 @@ mod tests {
         let sealed =
             ryeos_app::thread_lifecycle::SealedRootExecutionRequest::storage_test_fixture();
         let signed_descriptor = |body: &str, seed: u8| {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
             let document = lillux::signature::sign_content(body, &key, "#", None);
             let header = lillux::signature::parse_signature_line(
                 document.lines().next().unwrap(),
@@ -4608,6 +5329,7 @@ mod tests {
                 executor_ref: Some(sealed.executor_ref().to_string()),
                 runtime_ref: Some(sealed.runtime_ref().to_string()),
                 live_root_identity: None,
+                confined_workspace: None,
             })
             .with_admitted_artifact_identity(
                 ryeos_state::objects::AdmittedLaunchArtifactIdentity::ManagedRuntime {
@@ -5568,7 +6290,7 @@ mod tests {
                 usage_subject: params.usage_subject,
                 usage_subject_asserted_by: params.usage_subject_asserted_by,
                 captured_history_policy: params.captured_history_policy,
-                owner: None,
+                owner: Some(ryeos_app::state_store::fixture_owner()),
             })
             .unwrap();
         arm_waiting_follow(&state, "wk-nomarker", "T-C");
@@ -6165,6 +6887,45 @@ mod tests {
             test_provenance(&state, "/test"),
             "0".repeat(64),
         );
+        // A runtime's replay names no byte budget and takes the shared one;
+        // one that names a budget is refused.
+        let live = dispatch(
+            rpc(
+                "runtime.replay_events",
+                json!({
+                    "callback_token": cbt.token,
+                    "thread_id": "T-events-1",
+                    "limit": 10,
+                }),
+            ),
+            &state,
+        )
+        .await;
+        assert!(
+            live.error.is_none(),
+            "runtime replay failed: {:?}",
+            live.error
+        );
+        let named = dispatch(
+            rpc(
+                "runtime.replay_events",
+                json!({
+                    "callback_token": cbt.token,
+                    "thread_id": "T-events-1",
+                    "limit": 10,
+                    "byte_budget": 1,
+                }),
+            ),
+            &state,
+        )
+        .await;
+        assert!(
+            rpc_err(&named)
+                .message
+                .contains("a runtime does not name the byte budget"),
+            "{:?}",
+            named.error
+        );
         let finalize_resp = dispatch(
             rpc(
                 "runtime.finalize_thread",
@@ -6217,6 +6978,7 @@ mod tests {
                 after_chain_seq: None,
                 limit: 10,
                 event_types: None,
+                byte_budget: state.events.shared_replay_budget().unwrap(),
             })
             .unwrap();
         let events = replay.events;
@@ -6508,6 +7270,7 @@ mod tests {
                 after_chain_seq: None,
                 limit: 100,
                 event_types: None,
+                byte_budget: state.events.shared_replay_budget().unwrap(),
             })
             .unwrap();
         assert!(
@@ -6582,6 +7345,7 @@ mod tests {
                 after_chain_seq: None,
                 limit: 100,
                 event_types: None,
+                byte_budget: state.events.shared_replay_budget().unwrap(),
             })
             .unwrap();
         assert!(
@@ -6642,6 +7406,7 @@ mod tests {
                 after_chain_seq: None,
                 limit: 100,
                 event_types: None,
+                byte_budget: state.events.shared_replay_budget().unwrap(),
             })
             .unwrap();
         assert!(
@@ -6897,7 +7662,13 @@ mod tests {
             b"learner-checkpoint",
         )
         .unwrap();
-        create_running_test_thread(&state, "T-bundle-1");
+        // A bundle event belongs to the identity the run belongs to, so the
+        // thread is started by a key the node has an owner for.
+        let mut params = make_create_params("T-bundle-1", "T-bundle-1");
+        let runner = granted_runner_key(&state);
+        params.requested_by = Some(runner.clone());
+        state.threads.create_thread_for_test(&params).unwrap();
+        state.threads.mark_running("T-bundle-1").unwrap();
         let cbt = generate_test_callback_with_context(
             &state,
             "T-bundle-1",
@@ -6946,7 +7717,7 @@ mod tests {
         );
         assert_eq!(
             rpc_ok(&append)["event"]["attribution"]["actor"],
-            "user:test",
+            runner,
             "actor must be the thread's recorded principal"
         );
         assert_eq!(
@@ -7645,7 +8416,12 @@ mod tests {
         ] {
             enforce_aggregate_work_deadline_at_ms(method, &state, Some(&root), deadline_at_ms)
                 .unwrap();
-            assert!(workload.runtime_method_surface.authorize(method).is_err());
+            assert!(
+                workload
+                    .runtime_method_surface
+                    .permits_runtime_method(method)
+                    .is_err()
+            );
         }
         assert_eq!(
             ledger
@@ -8000,6 +8776,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         grant.execution_presentation = serde_json::Value::Array(
             grant
@@ -8585,11 +9362,10 @@ mod tests {
         let (_tmp, _state_owner, state) = setup_app_state();
         let state = std::sync::Arc::new(state);
 
-        // Completed `system_task` predecessor owned by `user:test`.
-        state
-            .threads
-            .create_thread_for_test(&make_create_params("T-pred", "T-pred"))
-            .unwrap();
+        // Completed `system_task` predecessor owned by the test key.
+        let mut predecessor = make_create_params("T-pred", "T-pred");
+        predecessor.requested_by = Some(OWNER_KEY.to_string());
+        state.threads.create_thread_for_test(&predecessor).unwrap();
         state.threads.mark_running("T-pred").unwrap();
         state
             .threads
@@ -8606,7 +9382,7 @@ mod tests {
             })
             .unwrap();
 
-        let ctx = HandlerContext::new("user:test".to_string(), Vec::new(), true);
+        let ctx = HandlerContext::new(OWNER_KEY.to_string(), Vec::new(), true);
         let req: ryeos_api::handlers::threads_input::Request = serde_json::from_value(json!({
             "input": "again",
             "target": {"kind": "thread", "thread_id": "T-pred"},
@@ -8691,7 +9467,7 @@ mod tests {
                     usage_subject: None,
                     usage_subject_asserted_by: None,
                     captured_history_policy: None,
-                    owner: None,
+                    owner: Some(ryeos_app::state_store::fixture_owner()),
                 },
                 "T-pred",
                 "T-pred",

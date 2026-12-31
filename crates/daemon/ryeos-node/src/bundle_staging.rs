@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use ryeos_node_runtime::node_policy::sections::bundle_staging::BundleStagingPolicy;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -77,7 +77,7 @@ const MAX_EVIDENCE_FILES: usize = 8;
 const STALE_TEMP_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const SWEEP_REMOVE_LIMIT: usize = 8;
 
-/// The byte and count bounds on staging, per node and per requesting key.
+/// The byte and count bounds on staging, per node and per owning identity.
 ///
 /// The values come from the node's signed `bundle_staging` policy section and
 /// from nowhere else: there is no default, so a node whose policy generation
@@ -86,8 +86,8 @@ const SWEEP_REMOVE_LIMIT: usize = 8;
 pub struct StagingCaps {
     pub max_node_bytes: u64,
     pub max_node_stages: usize,
-    pub max_key_bytes: u64,
-    pub max_key_stages: usize,
+    pub max_owner_bytes: u64,
+    pub max_owner_stages: usize,
 }
 
 impl StagingCaps {
@@ -96,8 +96,8 @@ impl StagingCaps {
         Self {
             max_node_bytes: policy.max_node_bytes,
             max_node_stages: usize::try_from(policy.max_node_stages).unwrap_or(usize::MAX),
-            max_key_bytes: policy.max_key_bytes,
-            max_key_stages: usize::try_from(policy.max_key_stages).unwrap_or(usize::MAX),
+            max_owner_bytes: policy.max_owner_bytes,
+            max_owner_stages: usize::try_from(policy.max_owner_stages).unwrap_or(usize::MAX),
         }
     }
 
@@ -107,8 +107,8 @@ impl StagingCaps {
     pub(crate) const TEST_GENEROUS: Self = Self {
         max_node_bytes: 2 * 1024 * 1024 * 1024,
         max_node_stages: 64,
-        max_key_bytes: 512 * 1024 * 1024,
-        max_key_stages: 16,
+        max_owner_bytes: 512 * 1024 * 1024,
+        max_owner_stages: 16,
     };
 }
 
@@ -124,14 +124,14 @@ pub enum StagingRefusal {
     },
     /// The node would hold more stages than the node count cap.
     NodeCount { limit: usize },
-    /// The requesting key's staged bytes would pass its byte cap.
-    KeyBytes {
+    /// The owning identity's staged bytes would pass its byte cap.
+    OwnerBytes {
         limit: u64,
         held: u64,
         requested: u64,
     },
-    /// The requesting key would hold more stages than its count cap.
-    KeyCount { limit: usize },
+    /// The owning identity would hold more stages than its count cap.
+    OwnerCount { limit: usize },
     /// The stage's own content is not acceptable.
     Invalid(String),
     /// An operator named a stage the area does not hold.
@@ -145,21 +145,21 @@ impl StagingRefusal {
         match self {
             Self::NodeBytes { .. } => "bundle_stage_node_bytes_cap",
             Self::NodeCount { .. } => "bundle_stage_node_count_cap",
-            Self::KeyBytes { .. } => "bundle_stage_key_bytes_cap",
-            Self::KeyCount { .. } => "bundle_stage_key_count_cap",
+            Self::OwnerBytes { .. } => "bundle_stage_owner_bytes_cap",
+            Self::OwnerCount { .. } => "bundle_stage_owner_count_cap",
             Self::Invalid(_) => "bundle_stage_invalid",
             Self::NotFound(_) => "bundle_stage_not_found",
             Self::Store(_) => "bundle_stage_store_failed",
         }
     }
 
-    /// 507 when the node as a whole is full, 429 when the requesting key has
+    /// 507 when the node as a whole is full, 429 when the owning identity has
     /// used its own share, 422 for unacceptable content, 404 for a stage that
     /// is not there, 500 for a store fault.
     pub fn status(&self) -> u16 {
         match self {
             Self::NodeBytes { .. } | Self::NodeCount { .. } => 507,
-            Self::KeyBytes { .. } | Self::KeyCount { .. } => 429,
+            Self::OwnerBytes { .. } | Self::OwnerCount { .. } => 429,
             Self::Invalid(_) => 422,
             Self::NotFound(_) => 404,
             Self::Store(_) => 500,
@@ -188,18 +188,18 @@ impl std::fmt::Display for StagingRefusal {
                 f,
                 "the node already holds {limit} stages, its cap. Nothing was staged. The node's operator can free space with `ryeos bundle stage-clear`"
             ),
-            Self::KeyBytes {
+            Self::OwnerBytes {
                 limit,
                 held,
                 requested,
             } => write!(
                 f,
-                "this key already has {held} staged bytes and this stage adds {requested}; the \
-                 per-key cap is {limit}. Nothing was staged. The node's operator can free space with `ryeos bundle stage-clear`"
+                "this identity already has {held} staged bytes and this stage adds {requested}; \
+                 the per-identity cap is {limit}. Nothing was staged. The node's operator can free space with `ryeos bundle stage-clear`"
             ),
-            Self::KeyCount { limit } => write!(
+            Self::OwnerCount { limit } => write!(
                 f,
-                "this key already has {limit} stages, the per-key cap. Nothing was staged. The node's operator can free space with `ryeos bundle stage-clear`"
+                "this identity already has {limit} stages, the per-identity cap. Nothing was staged. The node's operator can free space with `ryeos bundle stage-clear`"
             ),
             Self::Invalid(reason) | Self::Store(reason) => f.write_str(reason),
             Self::NotFound(digest) => write!(f, "the node holds no stage {digest}"),
@@ -251,6 +251,12 @@ pub struct StagingRecord {
     pub source: StagedSource,
     /// Fingerprint of the key whose request caused this stage, without `fp:`.
     pub requested_by: String,
+    /// The identity that key acted for when the stage was made
+    /// (`pid:v1:<hex>`), sealed here so ownership does not move when the key
+    /// is later retired or re-pinned. A stage made before this field was
+    /// written has none, and its owner is derived from `requested_by` once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_by_identity: Option<String>,
     /// The node's own policy generation digest when the stage was verified.
     pub policy_generation: String,
     pub declared: DeclaredFacets,
@@ -658,7 +664,7 @@ impl StagingArea {
 
     /// Every committed stage whose record is signed by `node_key`. A directory
     /// with no record, or with a record that does not verify, is not listed.
-    pub fn list(&self, node_key: &VerifyingKey) -> Result<Vec<StagedBundle>, StagingRefusal> {
+    pub fn list(&self, node_key: &PublicKey) -> Result<Vec<StagedBundle>, StagingRefusal> {
         let mut found = Vec::new();
         for entry in std::fs::read_dir(&self.root).map_err(StagingRefusal::store)? {
             let entry = entry.map_err(StagingRefusal::store)?;
@@ -684,17 +690,26 @@ impl StagingArea {
     pub fn read(
         &self,
         tree_digest: &str,
-        node_key: &VerifyingKey,
+        node_key: &PublicKey,
     ) -> Result<VerifiedStage, StagingRefusal> {
         let bundle = self.read_record(tree_digest, node_key)?;
         let evidence = bundle.verify_evidence()?;
         Ok(VerifiedStage { bundle, evidence })
     }
 
+    /// One stage's signed record by digest, without reading its evidence.
+    pub fn read_stage(
+        &self,
+        tree_digest: &str,
+        node_key: &PublicKey,
+    ) -> Result<StagedBundle, StagingRefusal> {
+        self.read_record(tree_digest, node_key)
+    }
+
     fn read_record(
         &self,
         tree_digest: &str,
-        node_key: &VerifyingKey,
+        node_key: &PublicKey,
     ) -> Result<StagedBundle, StagingRefusal> {
         if !lillux::valid_hash(tree_digest) {
             return Err(StagingRefusal::Invalid(
@@ -732,17 +747,18 @@ impl StagingArea {
         })
     }
 
-    /// Refuse now when a stage of `additional_bytes` for `requester` would pass
-    /// a cap. Advisory: the commit checks again under the area's lock.
+    /// Refuse now when a stage of `additional_bytes` owned by the identity
+    /// `owner` would pass a cap. Advisory: the commit checks again under the
+    /// area's lock.
     pub fn check_admission(
         &self,
         caps: &StagingCaps,
-        requester: &str,
+        owner: &str,
         additional_bytes: u64,
-        node_key: &VerifyingKey,
+        node_key: &PublicKey,
     ) -> Result<(), StagingRefusal> {
         let held = self.list(node_key)?;
-        check_caps(&held, caps, requester, additional_bytes)
+        check_caps(&held, caps, Some(owner), additional_bytes)
     }
 
     /// Commit a stage: evidence files are written beside the tree, the
@@ -757,7 +773,7 @@ impl StagingArea {
         mut record: StagingRecord,
         evidence: &[(String, Vec<u8>)],
         caps: &StagingCaps,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
     ) -> Result<Committed, StagingRefusal> {
         record.evidence = evidence
             .iter()
@@ -769,7 +785,7 @@ impl StagingArea {
             ));
         }
         record.validate()?;
-        let verifying = node_key.verifying_key();
+        let verifying = node_key.public_key();
 
         let _lock = self
             .directory
@@ -789,7 +805,12 @@ impl StagingArea {
                 already_staged: true,
             });
         }
-        check_caps(&held, caps, &record.requested_by, record.total_bytes)?;
+        check_caps(
+            &held,
+            caps,
+            record.requested_by_identity.as_deref(),
+            record.total_bytes,
+        )?;
         self.sweep(&held);
 
         let final_dir = self.root.join(&record.tree_digest);
@@ -858,18 +879,22 @@ impl StagingArea {
     }
 }
 
+/// The node's bounds, then the owning identity's: every stage sealed to
+/// `owner` counts against its bound, whichever of its keys made it. A stage
+/// sealed without an owner counts against the node's bounds only, and a stage
+/// that names no owner is bounded by the node's alone.
 fn check_caps(
     held: &[StagedBundle],
     caps: &StagingCaps,
-    requester: &str,
+    owner: Option<&str>,
     additional_bytes: u64,
 ) -> Result<(), StagingRefusal> {
     let node_bytes: u64 = held.iter().map(|s| s.record.total_bytes).sum();
-    let key_held: Vec<&StagedBundle> = held
+    let owner_held: Vec<&StagedBundle> = held
         .iter()
-        .filter(|s| s.record.requested_by == requester)
+        .filter(|s| owner.is_some() && s.record.requested_by_identity.as_deref() == owner)
         .collect();
-    let key_bytes: u64 = key_held.iter().map(|s| s.record.total_bytes).sum();
+    let owner_bytes: u64 = owner_held.iter().map(|s| s.record.total_bytes).sum();
 
     if held.len() >= caps.max_node_stages {
         return Err(StagingRefusal::NodeCount {
@@ -883,15 +908,18 @@ fn check_caps(
             requested: additional_bytes,
         });
     }
-    if key_held.len() >= caps.max_key_stages {
-        return Err(StagingRefusal::KeyCount {
-            limit: caps.max_key_stages,
+    if owner.is_none() {
+        return Ok(());
+    }
+    if owner_held.len() >= caps.max_owner_stages {
+        return Err(StagingRefusal::OwnerCount {
+            limit: caps.max_owner_stages,
         });
     }
-    if key_bytes.saturating_add(additional_bytes) > caps.max_key_bytes {
-        return Err(StagingRefusal::KeyBytes {
-            limit: caps.max_key_bytes,
-            held: key_bytes,
+    if owner_bytes.saturating_add(additional_bytes) > caps.max_owner_bytes {
+        return Err(StagingRefusal::OwnerBytes {
+            limit: caps.max_owner_bytes,
+            held: owner_bytes,
             requested: additional_bytes,
         });
     }
@@ -902,8 +930,14 @@ fn check_caps(
 mod tests {
     use super::*;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
+    }
+
+    /// The identity a test key stands for: one identity per key unless a
+    /// test seals another.
+    fn identity_of(requester: &str) -> String {
+        format!("pid:v1:{requester}")
     }
 
     fn record(name: &str, requester: &str, bytes: u64) -> StagingRecord {
@@ -930,6 +964,7 @@ mod tests {
                 index_sequence: None,
             },
             requested_by: requester.to_owned(),
+            requested_by_identity: Some(identity_of(requester)),
             policy_generation: "4".repeat(64),
             declared: DeclaredFacets::default(),
             file_count: 1,
@@ -941,7 +976,7 @@ mod tests {
 
     fn stage(
         area: &StagingArea,
-        node: &SigningKey,
+        node: &Ed25519SigningKey,
         caps: &StagingCaps,
         rec: StagingRecord,
     ) -> Result<Committed, StagingRefusal> {
@@ -968,19 +1003,19 @@ mod tests {
     #[test]
     fn caps_come_from_the_policy_section() {
         let policy = BundleStagingPolicy {
-            schema: 1,
+            schema: 2,
             max_node_bytes: 100,
             max_node_stages: 5,
-            max_key_bytes: 40,
-            max_key_stages: 2,
+            max_owner_bytes: 40,
+            max_owner_stages: 2,
         };
         assert_eq!(
             StagingCaps::from_policy(&policy),
             StagingCaps {
                 max_node_bytes: 100,
                 max_node_stages: 5,
-                max_key_bytes: 40,
-                max_key_stages: 2,
+                max_owner_bytes: 40,
+                max_owner_stages: 2,
             }
         );
     }
@@ -999,12 +1034,12 @@ mod tests {
         .unwrap();
         assert!(!committed.already_staged);
         let read = area
-            .read(&committed.bundle.record.tree_digest, &node.verifying_key())
+            .read(&committed.bundle.record.tree_digest, &node.public_key())
             .unwrap();
         assert_eq!(read.record, committed.bundle.record);
         assert!(read.tree().join("f.txt").is_file());
         assert_eq!(read.record.evidence.len(), 1);
-        assert_eq!(area.list(&node.verifying_key()).unwrap().len(), 1);
+        assert_eq!(area.list(&node.public_key()).unwrap().len(), 1);
     }
 
     #[test]
@@ -1027,7 +1062,7 @@ mod tests {
         )
         .unwrap();
         assert!(again.already_staged);
-        assert_eq!(area.list(&node.verifying_key()).unwrap().len(), 1);
+        assert_eq!(area.list(&node.public_key()).unwrap().len(), 1);
         assert_eq!(
             entries(&area).len(),
             1,
@@ -1050,15 +1085,15 @@ mod tests {
         let digest = committed.bundle.record.tree_digest.clone();
 
         // Another node's key does not verify it.
-        assert!(area.read(&digest, &key(2).verifying_key()).is_err());
-        assert!(area.list(&key(2).verifying_key()).unwrap().is_empty());
+        assert!(area.read(&digest, &key(2).public_key()).is_err());
+        assert!(area.list(&key(2).public_key()).unwrap().is_empty());
 
         // An edit to the body breaks the signed content hash.
         let path = committed.bundle.dir.join(RECORD_FILE);
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace("\"demo\"", "\"other\"")).unwrap();
-        assert!(area.read(&digest, &node.verifying_key()).is_err());
-        assert!(area.list(&node.verifying_key()).unwrap().is_empty());
+        assert!(area.read(&digest, &node.public_key()).is_err());
+        assert!(area.list(&node.public_key()).unwrap().is_empty());
     }
 
     #[test]
@@ -1075,7 +1110,7 @@ mod tests {
         .unwrap();
         std::fs::write(committed.bundle.dir.join("note.json"), b"{\"x\":1}").unwrap();
         assert!(
-            area.read(&committed.bundle.record.tree_digest, &node.verifying_key())
+            area.read(&committed.bundle.record.tree_digest, &node.public_key())
                 .is_err()
         );
     }
@@ -1089,8 +1124,8 @@ mod tests {
         let orphan = area.root().join("c".repeat(64));
         std::fs::create_dir_all(orphan.join(TREE_DIR)).unwrap();
         std::fs::write(orphan.join(TREE_DIR).join("f.txt"), b"x").unwrap();
-        assert!(area.list(&node.verifying_key()).unwrap().is_empty());
-        assert!(area.read(&"c".repeat(64), &node.verifying_key()).is_err());
+        assert!(area.list(&node.public_key()).unwrap().is_empty());
+        assert!(area.read(&"c".repeat(64), &node.public_key()).is_err());
 
         stage(
             &area,
@@ -1100,7 +1135,7 @@ mod tests {
         )
         .unwrap();
         assert!(!orphan.exists(), "the orphan tree was not cleaned");
-        assert_eq!(area.list(&node.verifying_key()).unwrap().len(), 1);
+        assert_eq!(area.list(&node.public_key()).unwrap().len(), 1);
     }
 
     #[test]
@@ -1111,15 +1146,15 @@ mod tests {
         let caps = StagingCaps {
             max_node_bytes: 100,
             max_node_stages: 3,
-            max_key_bytes: 60,
-            max_key_stages: 2,
+            max_owner_bytes: 60,
+            max_owner_stages: 2,
         };
         stage(&area, &node, &caps, record("one", "aa", 30)).unwrap();
         let before = entries(&area);
 
-        // Key bytes: aa holds 30, +40 passes 60.
+        // Owner bytes: aa's identity holds 30, +40 passes 60.
         let refused = stage(&area, &node, &caps, record("two", "aa", 40)).unwrap_err();
-        assert_eq!(refused.code(), "bundle_stage_key_bytes_cap");
+        assert_eq!(refused.code(), "bundle_stage_owner_bytes_cap");
         assert_eq!(refused.status(), 429);
         assert_eq!(entries(&area), before, "a refused stage left something");
 
@@ -1135,10 +1170,10 @@ mod tests {
         assert_eq!(refused.code(), "bundle_stage_node_count_cap");
 
         // Nothing was cut: every earlier stage still verifies whole.
-        let held = area.list(&node.verifying_key()).unwrap();
+        let held = area.list(&node.public_key()).unwrap();
         assert_eq!(held.len(), 3);
         for stage in held {
-            area.read(&stage.record.tree_digest, &node.verifying_key())
+            area.read(&stage.record.tree_digest, &node.public_key())
                 .unwrap();
             assert!(stage.tree().join("f.txt").is_file());
         }
@@ -1151,21 +1186,75 @@ mod tests {
     }
 
     #[test]
-    fn a_key_over_its_count_cap_is_refused_while_another_key_is_not() {
+    fn an_identity_over_its_count_cap_is_refused_while_another_is_not() {
         let dir = tempfile::tempdir().unwrap();
         let area = StagingArea::open(dir.path()).unwrap();
         let node = key(1);
         let caps = StagingCaps {
-            max_key_stages: 2,
+            max_owner_stages: 2,
             ..StagingCaps::TEST_GENEROUS
         };
         stage(&area, &node, &caps, record("one", "aa", 1)).unwrap();
         stage(&area, &node, &caps, record("two", "aa", 2)).unwrap();
         let refused = stage(&area, &node, &caps, record("three", "aa", 3)).unwrap_err();
-        assert_eq!(refused.code(), "bundle_stage_key_count_cap");
+        assert_eq!(refused.code(), "bundle_stage_owner_count_cap");
         assert_eq!(refused.status(), 429);
         stage(&area, &node, &caps, record("three", "bb", 3)).unwrap();
-        assert_eq!(area.list(&node.verifying_key()).unwrap().len(), 3);
+        assert_eq!(area.list(&node.public_key()).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn two_keys_of_one_identity_share_its_bound_and_two_identities_each_fill_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let area = StagingArea::open(dir.path()).unwrap();
+        let node = key(1);
+        let caps = StagingCaps {
+            max_owner_stages: 2,
+            max_owner_bytes: 20,
+            ..StagingCaps::TEST_GENEROUS
+        };
+        let of = |name: &str, requester: &str, owner: &str, bytes: u64| {
+            let mut rec = record(name, requester, bytes);
+            rec.requested_by_identity = Some(identity_of(owner));
+            rec
+        };
+        // Two keys acting for one identity: together they meet its bound.
+        stage(&area, &node, &caps, of("one", "k1", "same", 5)).unwrap();
+        stage(&area, &node, &caps, of("two", "k2", "same", 5)).unwrap();
+        let refused = stage(&area, &node, &caps, of("three", "k3", "same", 1)).unwrap_err();
+        assert_eq!(refused.code(), "bundle_stage_owner_count_cap");
+        let refused = area
+            .check_admission(&caps, &identity_of("same"), 1, &node.public_key())
+            .unwrap_err();
+        assert_eq!(refused.code(), "bundle_stage_owner_count_cap");
+        // Another identity fills its own bound beside it.
+        stage(&area, &node, &caps, of("four", "k4", "other", 10)).unwrap();
+        let refused = stage(&area, &node, &caps, of("five", "k5", "other", 11)).unwrap_err();
+        assert_eq!(refused.code(), "bundle_stage_owner_bytes_cap");
+        stage(&area, &node, &caps, of("five", "k5", "other", 10)).unwrap();
+        assert_eq!(area.list(&node.public_key()).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_stage_sealed_without_an_owner_counts_against_the_node_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let area = StagingArea::open(dir.path()).unwrap();
+        let node = key(1);
+        let caps = StagingCaps {
+            max_node_stages: 3,
+            max_owner_stages: 1,
+            ..StagingCaps::TEST_GENEROUS
+        };
+        let mut unowned = record("old", "aa", 1);
+        unowned.requested_by_identity = None;
+        stage(&area, &node, &caps, unowned).unwrap();
+        // aa's identity holds none of its bound yet.
+        stage(&area, &node, &caps, record("new", "aa", 1)).unwrap();
+        let refused = stage(&area, &node, &caps, record("more", "aa", 1)).unwrap_err();
+        assert_eq!(refused.code(), "bundle_stage_owner_count_cap");
+        stage(&area, &node, &caps, record("third", "bb", 1)).unwrap();
+        let refused = stage(&area, &node, &caps, record("fourth", "cc", 1)).unwrap_err();
+        assert_eq!(refused.code(), "bundle_stage_node_count_cap");
     }
 
     #[test]
@@ -1178,10 +1267,10 @@ mod tests {
             ..StagingCaps::TEST_GENEROUS
         };
         let refused = area
-            .check_admission(&caps, "aa", 11, &node.verifying_key())
+            .check_admission(&caps, &identity_of("aa"), 11, &node.public_key())
             .unwrap_err();
         assert_eq!(refused.code(), "bundle_stage_node_bytes_cap");
-        area.check_admission(&caps, "aa", 10, &node.verifying_key())
+        area.check_admission(&caps, &identity_of("aa"), 10, &node.public_key())
             .unwrap();
     }
 
@@ -1365,7 +1454,7 @@ mod tests {
         // by them. A fresh node simply has none.
         let dir = tempfile::tempdir().unwrap();
         let area = StagingArea::open(dir.path()).unwrap();
-        assert!(area.list(&key(1).verifying_key()).unwrap().is_empty());
+        assert!(area.list(&key(1).public_key()).unwrap().is_empty());
     }
 
     const UMASK_CHILD: &str = "RYEOS_STAGING_UMASK_CHILD";

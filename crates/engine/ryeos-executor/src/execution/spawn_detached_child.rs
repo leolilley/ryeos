@@ -68,7 +68,15 @@ pub(crate) async fn spawn_detached_child(
     operation_id: &str,
     request_hash: &str,
     workload: Option<&DetachedWorkloadAdmission<'_>>,
+    owned_run: Option<(ryeos_state::principal_id::PrincipalId, &[String])>,
 ) -> Result<Value> {
+    // A run a handler route declared is judged as its installer holds it: the
+    // child is requested with, and bounded by, exactly the capabilities that
+    // identity's run was admitted with, not the calling tool's own.
+    let (run_owner, child_caps): (_, &[String]) = match owned_run {
+        Some((owner, caps)) => (Some(owner), caps),
+        None => (None, cap.effective_caps.as_slice()),
+    };
     let parent_thread_id = cap.thread_id.clone();
     // A parent that keeps running (it holds a workload-client grant) hands the
     // child its workspace as captured data input with the program resolved
@@ -177,43 +185,9 @@ pub(crate) async fn spawn_detached_child(
                 "detach: child {child_thread_id} exists but its workspace operation is not released"
             );
         }
-        let inherited_stop = state.state_store.record_child_link_with_cancel_flag(
-            &parent_thread_id,
-            &child_thread_id,
-            "dispatch",
-            workload.is_some(),
-        )?;
-        // The child exists, so an earlier drive may have crashed between
-        // its link and its lineage event. A settled parent is the normal
-        // case on a late retry and must not turn the repair into a failure.
-        match state
-            .threads
-            .record_dispatch_child_lineage(&child_thread_id)
-        {
-            Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-                ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-            )) => tracing::warn!(
-                parent_thread_id,
-                child_thread_id,
-                "parent settled before the detached child's lineage event was repaired"
-            ),
-            Ok(_) => {}
-            Err(error) => tracing::warn!(
-                parent_thread_id,
-                child_thread_id,
-                error = %error,
-                "failed to repair the detached child's lineage event"
-            ),
-        }
-        if inherited_stop.is_some() {
-            crate::execution::process_attachment::finalize_requested_stop_if_present(
-                state,
-                &child_thread_id,
-            )?;
-            anyhow::bail!(
-                "detach: parent {parent_thread_id} was stop-requested during child admission"
-            );
-        }
+        // The child was born with its link and the parent's lineage event,
+        // and a stop its parent had requested was inherited then; a retry
+        // writes nothing.
         let queued = if child.status == "created" {
             if let Some(window) = persisted_launch_window.as_ref() {
                 let admitted = state.state_store.launch_window_enqueue(
@@ -504,10 +478,10 @@ pub(crate) async fn spawn_detached_child(
     // records via `parent_execution_context`, not a shared chain root.
     let requested_by = EffectivePrincipal::Local(Principal {
         fingerprint: thread_auth.acting_principal.clone(),
-        scopes: cap.effective_caps.clone(),
+        scopes: child_caps.to_vec(),
     });
     let child_handler_context = thread_auth.narrowed_handler_context(
-        cap.effective_caps.clone(),
+        child_caps.to_vec(),
         &parent.current_site_id,
         &parent.origin_site_id,
     )?;
@@ -553,7 +527,10 @@ pub(crate) async fn spawn_detached_child(
         &child_provenance,
     )
     .context("detach: verified child history-policy preflight")?;
-    let child_root_admission = child_preflight.root_admission;
+    // A run a handler route declared is its own root owned by the identity
+    // that installed the route's bundle; any other detached child keeps the
+    // owner its requesting key acts for.
+    let child_root_admission = child_preflight.root_admission.with_run_owner(run_owner);
     let child_execution = child_root_admission.execution_request(
         ryeos_app::thread_lifecycle::RootExecutionRoute::ManagedRuntimeForKind(
             &child_runtime.canonical_ref,
@@ -580,7 +557,8 @@ pub(crate) async fn spawn_detached_child(
         ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
     )
     .then(|| cap.provenance.original_project_path().to_path_buf());
-    let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
+    let live_root_identity =
+        ResumeContext::live_root_identity_for_child(&project_authority, &cap.provenance)?;
     let launch_parent_context =
         detached_child_parent_context(cap, workload.map(|admission| admission.sealed_ceiling));
     let mut meta = RuntimeLaunchMetadata::admitted(format!(
@@ -619,7 +597,7 @@ pub(crate) async fn spawn_detached_child(
         scheduled_fire,
         effective_caps: Vec::new(),
         parent_delegation_caps: Some(
-            cap.effective_caps
+            child_caps
                 .iter()
                 .cloned()
                 .collect::<std::collections::BTreeSet<_>>()
@@ -634,6 +612,10 @@ pub(crate) async fn spawn_detached_child(
         executor_ref: Some(child_executor_ref.clone()),
         runtime_ref: Some(child_runtime_ref.clone()),
         live_root_identity,
+        confined_workspace: cap
+            .provenance
+            .confined_workspace()
+            .map(std::path::Path::to_path_buf),
     });
     meta.follow_parent_context = Some(launch_parent_context.persisted());
     meta.follow_launch_window = persisted_launch_window.clone();
@@ -677,72 +659,71 @@ pub(crate) async fn spawn_detached_child(
     // exactly the unborn child that startup reconcile must birth or refuse.
     #[cfg(feature = "crash-qualification-test-support")]
     reach_detached_birth_crash_cut().await;
-    state
-        .threads
-        .create_root_thread_with_events_and_launch_metadata(
-            &child_thread_id,
-            prepared.resolved_request(),
-            child_project_authority.clone(),
+    // The child's birth, its link (with the cancel-on-parent-end flag a
+    // grant-bearing parent sets) and the parent's lineage event are admitted
+    // in one store critical section, under the operation's first caller,
+    // after one check that it can still admit a child. One that cannot gets
+    // nothing written, and the same hold stores the refusal on the
+    // reservation, so neither a replay nor startup reconcile births it.
+    let admitted = match state.threads.admit_dispatch_child(
+        &child_thread_id,
+        ryeos_app::thread_lifecycle::ManagedChildBirth {
+            request: prepared.resolved_request(),
+            project_authority: child_project_authority.clone(),
             initial_events,
-            Some(prepared.launch_metadata()),
-        )?;
-    let prepared = prepared.with_persisted_birth_audit();
-    // The cancel-on-parent-end flag is recorded in the link's own transaction,
-    // and `require_dispatch_child_lineage` below puts it in the session chain
-    // before the child is launched. Only a grant-bearing parent sets it.
-    let inherited_stop = match state
-        .state_store
-        .record_child_link_with_cancel_flag(
-            &parent_thread_id,
-            &child_thread_id,
-            "dispatch",
-            workload.is_some(),
-        )
-        .and_then(|inherited_stop| {
-            // A parent stopped during admission cannot author the
-            // lineage event; the child is stopped below instead.
-            if inherited_stop.is_none() {
-                state
-                    .threads
-                    .require_dispatch_child_lineage(&child_thread_id)?;
-            }
-            Ok(inherited_stop)
-        }) {
-        Ok(inherited_stop) => inherited_stop,
+            launch_metadata: Some(prepared.launch_metadata()),
+        },
+        workload.is_some(),
+    ) {
+        Ok(admitted) => admitted,
         Err(error) => {
-            let cleanup = crate::dispatch::finalize_child_link_failure_if_current(
-                state,
-                &child_thread_id,
-                json!({
-                    "code": "child_link_failed",
-                    "reason": format!("{error:#}"),
-                }),
-            );
-            match cleanup {
-                Ok(outcome) if outcome.is_settled() => {
-                    crate::execution::launch::kick_launch_window_for_terminal(
-                        state,
-                        &child_thread_id,
-                    );
-                    crate::execution::launch::kick_follow_resume_if_ready(state, &child_thread_id);
-                }
-                Ok(outcome) => tracing::warn!(
-                    child_thread_id,
-                    ?outcome,
-                    "preserved concurrently advanced detached child after lineage failure"
-                ),
-                Err(cleanup_error) => {
-                    return Err(anyhow::anyhow!(
-                        "detach: record child lineage under parent {parent_thread_id}: \
+            // A failure after the birth committed leaves a created,
+            // unattached child; settle it only while it is still exactly that.
+            if state.threads.get_thread(&child_thread_id)?.is_some() {
+                let cleanup = crate::dispatch::finalize_child_link_failure_if_current(
+                    state,
+                    &child_thread_id,
+                    "child_link_failed",
+                    &format!("{error:#}"),
+                );
+                match cleanup {
+                    Ok(outcome) if outcome.is_settled() => {
+                        crate::execution::launch::kick_launch_window_for_terminal(
+                            state,
+                            &child_thread_id,
+                        );
+                        crate::execution::launch::kick_follow_resume_if_ready(
+                            state,
+                            &child_thread_id,
+                        );
+                    }
+                    Ok(outcome) => tracing::warn!(
+                        child_thread_id,
+                        ?outcome,
+                        "preserved concurrently advanced detached child after lineage failure"
+                    ),
+                    Err(cleanup_error) => {
+                        return Err(anyhow::anyhow!(
+                            "detach: admit child under parent {parent_thread_id}: \
                              {error:#}; conditional child cleanup also failed: {cleanup_error}"
-                    ));
+                        ));
+                    }
                 }
             }
             return Err(error).context(format!(
-                "detach: record child lineage under parent {parent_thread_id}"
+                "detach: admit child with lineage under parent {parent_thread_id}"
             ));
         }
     };
+    let Some(admitted) = admitted else {
+        // The admission recorded the refusal on the reservation.
+        return Err(detached_birth_refused(
+            PARENT_CANNOT_ADMIT_CHILD,
+            &child_thread_id,
+        ));
+    };
+    let prepared = prepared.with_persisted_birth_audit();
+    let inherited_stop = admitted.inherited_stop;
     if inherited_stop.is_some() {
         crate::execution::process_attachment::finalize_requested_stop_if_present(
             state,
@@ -926,7 +907,8 @@ fn settle_detached_pre_handoff_failure(
     let outcome = crate::dispatch::finalize_child_link_failure_if_current(
         state,
         child_thread_id,
-        json!({ "code": code, "reason": reason }),
+        code,
+        reason,
     )?;
     if outcome.is_settled() {
         crate::execution::launch::kick_launch_window_for_terminal(state, child_thread_id);
@@ -953,12 +935,31 @@ async fn reach_detached_birth_crash_cut() {
     std::future::pending::<()>().await;
 }
 
-/// The answer a detached operation gives when startup reconcile stored why its
-/// reserved child cannot be born. It leads with the stored code.
+use ryeos_app::thread_lifecycle::PARENT_CANNOT_ADMIT_CHILD;
+
+/// The answer a detached operation gives when its reservation stored why its
+/// child cannot be born: the declared refusal for the stored code, so the
+/// caller gets that code, its class and its fixed text. The child's id goes to
+/// the node log.
 fn detached_birth_refused(code: &str, child_thread_id: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "{code}: detached child {child_thread_id} was not born; its project root is no longer admitted to the key that launched it"
-    )
+    use ryeos_engine::caller_refusal::{
+        PARENT_CANNOT_ADMIT_CHILD as PARENT_REFUSAL, RESUME_PROJECT_NOT_ADMITTED as ROOT_REFUSAL,
+    };
+    tracing::warn!(
+        child_thread_id,
+        code,
+        "detached child was not born; its reservation holds the refusal"
+    );
+    if code == PARENT_REFUSAL.code {
+        PARENT_REFUSAL.into_error()
+    } else if code == ROOT_REFUSAL.code {
+        ROOT_REFUSAL.into_error()
+    } else {
+        // A code this node does not declare (a newer node's, or a damaged
+        // row) is not answered as either refusal: the caller gets an
+        // undeclared failure and the node log has the stored code.
+        anyhow::anyhow!("detached birth refusal with an undeclared stored code")
+    }
 }
 
 #[cfg(test)]
@@ -967,9 +968,25 @@ mod birth_refusal_tests {
 
     #[test]
     fn a_stored_birth_refusal_is_what_the_parents_operation_answers_with() {
-        let error = detached_birth_refused("resume_project_not_admitted", "T-unborn");
-        let text = error.to_string();
-        assert!(text.starts_with("resume_project_not_admitted: "), "{text}");
-        assert!(text.contains("T-unborn"), "{text}");
+        use ryeos_engine::caller_refusal::CallerRefusal;
+        for (stored, declared) in [
+            (
+                "resume_project_not_admitted",
+                ryeos_engine::caller_refusal::RESUME_PROJECT_NOT_ADMITTED,
+            ),
+            (
+                "parent_cannot_admit_child",
+                ryeos_engine::caller_refusal::PARENT_CANNOT_ADMIT_CHILD,
+            ),
+        ] {
+            let error = detached_birth_refused(stored, "T-unborn");
+            let refusal = CallerRefusal::in_chain(&error).expect("a declared refusal");
+            assert_eq!(refusal, &declared);
+            assert_eq!(refusal.code, stored);
+            assert!(!error.to_string().contains("T-unborn"));
+        }
+        let other = detached_birth_refused("a_code_from_a_newer_node", "T-unborn");
+        assert!(CallerRefusal::in_chain(&other).is_none());
+        assert!(!other.to_string().contains("T-unborn"));
     }
 }

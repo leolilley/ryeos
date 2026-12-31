@@ -1304,7 +1304,7 @@ impl VerifiedTrustedPooledSessionInputs {
                 selections.get(id) == Some(&product.selection),
                 "original product inputs differ from sealed selection"
             );
-            crate::operator_external_content::product_composition::verify_witness_projection(
+            crate::external_content::product_composition::verify_witness_projection(
                 &product.selection,
                 &product.witness,
             )?;
@@ -1933,9 +1933,7 @@ fn authenticate_original_selected_product(
     limits: ryeos_state::object_closure::ObjectClosureLimits,
     selection: &ryeos_state::external_content::products::composition::ResolvedExternalProductSelection,
 ) -> Result<OriginalSelectedProductInputs> {
-    use crate::operator_external_content::{
-        product_composition, product_qualification, product_receipt,
-    };
+    use crate::external_content::{product_composition, product_qualification, product_receipt};
     selection.validate()?;
     // Principal and source are the already-admitted capsule's selection, not
     // caller-provided manifest metadata. Preserve recovery semantics; fresh
@@ -2040,7 +2038,7 @@ fn verify_original_isolation_expectation(
     require_original_terminal_reporter_contract(
         backend.declaration.protocol,
         &backend.declaration.capabilities,
-        &backend.effective_capabilities,
+        backend.inspected_capabilities()?,
     )?;
     let mut selected_roots = roots
         .iter()
@@ -2187,7 +2185,7 @@ fn require_current_original_isolation_expectation(
     require_original_terminal_reporter_contract(
         backend.declaration.protocol,
         &backend.declaration.capabilities,
-        &backend.effective_capabilities,
+        backend.inspected_capabilities()?,
     )?;
     original.runtime.ensure_registered_generation_current()?;
     require_original_isolation_unexpired(original)?;
@@ -3128,12 +3126,12 @@ session:
 
     #[test]
     fn retained_protocol_is_verified_before_decoding() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[91u8; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: fingerprint.clone(),
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);

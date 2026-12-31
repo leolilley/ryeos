@@ -44,9 +44,45 @@ fn object_hash(value: &Value) -> Result<String> {
 /// Capture every regular file below `source_root` as one AI-only snapshot
 /// whose parent is `parent`. Only paths inside managed AI surfaces may be
 /// present; the node's own path validation is the authority on that.
+#[allow(
+    dead_code,
+    reason = "shared by test binaries that capture AI-only snapshots; not every binary does"
+)]
 pub fn capture_ai_only_snapshot(
     source_root: &Path,
     parent: Option<&str>,
+) -> Result<CapturedSnapshot> {
+    capture_snapshot(source_root, parent, ProjectSyncScope::AiOnly)
+}
+
+/// Capture every regular file below `source_root` as one full-project
+/// snapshot, the kind a mutable pinned run can be backed by.
+#[allow(
+    dead_code,
+    reason = "shared by test binaries that capture full-project snapshots; not every binary does"
+)]
+pub fn capture_full_project_snapshot(
+    source_root: &Path,
+    parent: Option<&str>,
+) -> Result<CapturedSnapshot> {
+    capture_snapshot(source_root, parent, ProjectSyncScope::FullProject)
+}
+
+#[cfg(unix)]
+fn is_executable(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
+fn capture_snapshot(
+    source_root: &Path,
+    parent: Option<&str>,
+    scope: ProjectSyncScope,
 ) -> Result<CapturedSnapshot> {
     let pinned = lillux::PinnedDirectory::open(source_root)?
         .with_context(|| format!("source project {} is absent", source_root.display()))?;
@@ -56,7 +92,7 @@ pub fn capture_ai_only_snapshot(
     let policy = ryeos_state::project_sync::capture_snapshot_policy_from_pinned(
         &pinned,
         &no_node_patterns,
-        ProjectSyncScope::AiOnly,
+        scope,
     )?;
 
     let mut files = BTreeMap::new();
@@ -86,7 +122,11 @@ pub fn capture_ai_only_snapshot(
             let file = ProjectFile {
                 blob_hash: lillux::sha256_hex(&bytes),
                 size: u64::try_from(bytes.len())?,
-                normalized_mode: ProjectFile::REGULAR_MODE,
+                normalized_mode: if is_executable(&entry.metadata()?) {
+                    ProjectFile::EXECUTABLE_MODE
+                } else {
+                    ProjectFile::REGULAR_MODE
+                },
             };
             let file_value = file.to_value();
             files.insert(relative, object_hash(&file_value)?);
@@ -104,6 +144,7 @@ pub fn capture_ai_only_snapshot(
         parent_hashes: parent.map(str::to_owned).into_iter().collect(),
         created_at: lillux::time::iso8601_now(),
         source: "push".to_owned(),
+        restored_from: None,
     };
     let snapshot_value = snapshot.to_value();
     let snapshot_hash = object_hash(&snapshot_value)?;
@@ -118,8 +159,56 @@ pub fn capture_ai_only_snapshot(
     })
 }
 
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; one that only pushes snapshots goes through post_ok_as"
+)]
 pub(crate) async fn post_ok(h: &DaemonHarness, route: &str, body: Value) -> Result<Value> {
-    let (status, response) = h.post_json(route, body).await?;
+    post_ok_as(h, None, route, body).await
+}
+
+/// POST `body` to `route` as `key`, or as the harness's own key when none is
+/// given, and return the status and body as answered.
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; not every binary posts as another key"
+)]
+pub(crate) async fn post_json_as(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    route: &str,
+    body: Value,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let Some(key) = key else {
+        return h.post_json(route, body).await;
+    };
+    let bytes = serde_json::to_vec(&body)?;
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}{route}", h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in crate::common::build_signed_headers_for_bytes(
+        key,
+        &crate::common::fast_fixture::node_signing_key(),
+        "POST",
+        route,
+        &bytes,
+    ) {
+        request = request.header(name, value);
+    }
+    let response = request.send().await?;
+    let status = response.status();
+    Ok((status, response.json().await.unwrap_or_else(|_| json!({}))))
+}
+
+/// [`post_json_as`], requiring a success answer.
+pub(crate) async fn post_ok_as(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    route: &str,
+    body: Value,
+) -> Result<Value> {
+    let (status, response) = post_json_as(h, key, route, body).await?;
     anyhow::ensure!(
         status.is_success(),
         "{route} refused with {status}: {response}"
@@ -135,9 +224,49 @@ pub async fn push_snapshot(
     live_project: &str,
     captured: &CapturedSnapshot,
 ) -> Result<PushedHead> {
+    push_snapshot_as(h, None, live_project, captured).await
+}
+
+/// [`push_snapshot`] as `key`: the head published is that key's own.
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; not every binary pushes as another key"
+)]
+pub async fn push_snapshot_as(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    live_project: &str,
+    captured: &CapturedSnapshot,
+) -> Result<PushedHead> {
     let project = pushed_project(live_project)?;
-    let session = post_ok(
+    let (staging_id, expected_previous) = open_upload(h, key, &project).await?;
+    anyhow::ensure!(
+        captured.snapshot.parent_hashes == expected_previous.iter().cloned().collect::<Vec<_>>(),
+        "captured parent {:?} differs from the node's previous HEAD {:?}",
+        captured.snapshot.parent_hashes,
+        expected_previous
+    );
+    let (status, response) =
+        finish_upload(h, key, &project, &staging_id, captured, expected_previous).await?;
+    anyhow::ensure!(
+        status.is_success(),
+        "/push-head refused with {status}: {response}"
+    );
+    Ok(PushedHead {
+        snapshot_hash: captured.snapshot_hash.clone(),
+    })
+}
+
+/// Opens an upload session for `project` and returns its staging id with the
+/// head the node recorded for it as the expected previous head.
+async fn open_upload(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    project: &Value,
+) -> Result<(String, Option<String>)> {
+    let session = post_ok_as(
         h,
+        key,
         "/objects/put",
         json!({
             "staging_id": null,
@@ -157,12 +286,19 @@ pub async fn push_snapshot(
         Some(Value::Null) => None,
         other => anyhow::bail!("objects/put returned no nullable previous HEAD: {other:?}"),
     };
-    anyhow::ensure!(
-        captured.snapshot.parent_hashes == expected_previous.iter().cloned().collect::<Vec<_>>(),
-        "captured parent {:?} differs from the node's previous HEAD {:?}",
-        captured.snapshot.parent_hashes,
-        expected_previous
-    );
+    Ok((staging_id, expected_previous))
+}
+
+/// Uploads `captured` into the open session and sends its push-head naming
+/// `expected_previous`. The answer is returned whatever its status.
+async fn finish_upload(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    project: &Value,
+    staging_id: &str,
+    captured: &CapturedSnapshot,
+    expected_previous: Option<String>,
+) -> Result<(reqwest::StatusCode, Value)> {
     let blobs: Vec<Value> = captured
         .blobs
         .iter()
@@ -173,8 +309,9 @@ pub async fn push_snapshot(
         .iter()
         .map(|value| json!({"value": value}))
         .collect();
-    post_ok(
+    post_ok_as(
         h,
+        key,
         "/objects/put",
         json!({
             "staging_id": staging_id,
@@ -185,8 +322,9 @@ pub async fn push_snapshot(
         }),
     )
     .await?;
-    post_ok(
+    post_json_as(
         h,
+        key,
         "/push-head",
         json!({
             "staging_id": staging_id,
@@ -195,10 +333,28 @@ pub async fn push_snapshot(
             "expected_previous_hash": expected_previous,
         }),
     )
-    .await?;
-    Ok(PushedHead {
-        snapshot_hash: captured.snapshot_hash.clone(),
-    })
+    .await
+}
+
+/// Opens an upload session for `stale`, then moves the head by pushing
+/// `mover` whole, then finishes the stale upload: its push-head still names
+/// the head it was opened against, which is no longer the head. The answer of
+/// that final push-head is returned whatever its status.
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; only the project restore one races a stale upload"
+)]
+pub async fn push_snapshot_as_after_head_moved(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    live_project: &str,
+    stale: &CapturedSnapshot,
+    mover: &CapturedSnapshot,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let project = pushed_project(live_project)?;
+    let (staging_id, expected_previous) = open_upload(h, key, &project).await?;
+    push_snapshot_as(h, key, live_project, mover).await?;
+    finish_upload(h, key, &project, &staging_id, stale, expected_previous).await
 }
 
 /// The push target for the checkout at `live_project`: the project its

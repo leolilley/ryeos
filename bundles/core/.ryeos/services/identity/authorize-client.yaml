@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:11Z:2d0b0ba1182236a0179b4bb629d924723f41b5fbf868e339dac1bc270e880dd3:4SZWsClxTp0+W1OAsYnbD/pDtMD+HtFPqjKAiRHQBBhDJ+ZHxMKkpwThtJUUmmh1/Ri+rULV0rw8CyeVSVRgCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T00:54:29Z:0765c317dbd0d67510636031b42cd2bb58742a6bcc3029e734ad21f0417f96c9:ed25519.xYZenEIq/V4Z7aCzMSNSWgZu+QbNf7brVnlq1+pbiDzZjZtephTv8M4W/G4w7YCN6LuDRyTigSbucEcBCuCXDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.authorize-client
-class: operator_only
+owner:
+  none: true
 issues_authority: true
+requires_fresh_act: true
 availability: both
 state_access: read_only_existing
 record_thread: false
@@ -16,7 +18,7 @@ schema:
   remote_node_origin_site_id: string?
   allow_semantic_conversion: boolean?
   lifetime_secs: number?
-  offline_bind: string?
-description: "Configured-local-operator reconciliation of one exact local-client, remote-node, or remote-principal authorized-key grant using retained node signing authority. Uses the node-owned service online or standalone, never a confined Tool. Semantic class or origin conversion additionally requires and holds stopped-node authority through publication."
-# Reconciling an authorized-key grant requires the local configured operator.
+  custody: string?
+description: "Reconciliation, by a caller holding what it passes on, of one exact local-client, remote-node, or remote-principal authorized-key grant using retained node signing authority. Uses the node-owned service online or standalone, never a confined Tool. Semantic class or origin conversion additionally requires and holds stopped-node authority through publication."
+# Reconciling an authorized-key grant is judged by what the caller holds and may pass on.
 disclosure: {}

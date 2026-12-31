@@ -1012,6 +1012,7 @@ impl StateStore {
             .as_deref()
             .unwrap_or(&request.effective_bundle_id);
         let head = g.state_db.read_bundle_event_chain_page(
+            &request.owner,
             bundle_id,
             &request.event_kind,
             &request.chain_id,
@@ -1105,6 +1106,7 @@ impl StateStore {
 
     pub fn read_bundle_event_chain_page(
         &self,
+        owner: &ryeos_state::BundleEventOwner,
         bundle_id: &str,
         event_kind: &str,
         chain_id: &str,
@@ -1114,6 +1116,7 @@ impl StateStore {
     ) -> Result<ryeos_state::BundleEventChainPage> {
         let g = self.lock()?;
         g.state_db.read_bundle_event_chain_page(
+            owner,
             bundle_id,
             event_kind,
             chain_id,
@@ -1126,6 +1129,7 @@ impl StateStore {
 
     pub fn scan_bundle_events_page(
         &self,
+        owner: &ryeos_state::BundleEventOwner,
         bundle_id: &str,
         event_kind: &str,
         cursor: Option<&ryeos_state::BundleEventCursor>,
@@ -1134,6 +1138,7 @@ impl StateStore {
     ) -> Result<ryeos_state::BundleEventScanPage> {
         let g = self.lock()?;
         g.state_db.scan_bundle_events_page(
+            owner,
             bundle_id,
             event_kind,
             cursor,

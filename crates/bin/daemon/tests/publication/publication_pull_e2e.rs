@@ -15,7 +15,7 @@ use common::DaemonHarness;
 use common::fast_fixture::{
     FAST_FIXTURE_TIME, FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::PublicationRecord;
 use serde_json::{Value, json};
 
@@ -48,8 +48,8 @@ async fn start_publisher() -> (DaemonHarness, FastFixture) {
 /// Core-knowledge profile: it has never seen the published bundle and has no remote.
 async fn start_puller() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
-        SigningKey::from_bytes(&[0x5b; 32]),
-        SigningKey::from_bytes(&[0x5c; 32]),
+        Ed25519SigningKey::from_seed(&[0x5b; 32]),
+        Ed25519SigningKey::from_seed(&[0x5c; 32]),
     )
     .await
     .expect("start the pulling node")
@@ -94,11 +94,18 @@ async fn publish_bundle_on(a: &DaemonHarness, fixture: &FastFixture, bundle: &st
         &lillux::time::iso8601_from_unix_secs(now),
         read_bound,
     );
-    let signature = record.sign_operator(&fixture.user).expect("sign");
+    let signature = record.sign_as_owner(&fixture.user).expect("sign");
     let (status, published) = service(
         a,
         "service:publication/publish",
-        json!({ "record": record, "signature": signature }),
+        json!({
+            "record": record,
+            "signature": signature,
+            "signer": format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&fixture.user.public_key())
+            ),
+        }),
     )
     .await;
     assert_eq!(status, 200, "{published:#}");
@@ -277,8 +284,8 @@ async fn assert_staged_not_installed(b: &DaemonHarness, digest: &str) {
 /// A pins and B does not.
 const UNPINNED_BUNDLE: &str = "unpinned-demo";
 
-fn stranger_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x77; 32])
+fn stranger_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x77; 32])
 }
 
 async fn start_publisher_with_stranger_bundle() -> (DaemonHarness, FastFixture) {
@@ -287,7 +294,7 @@ async fn start_publisher_with_stranger_bundle() -> (DaemonHarness, FastFixture) 
             let stranger = stranger_key();
             common::pin_signer(
                 state_path,
-                &stranger.verifying_key(),
+                &stranger.public_key(),
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::everywhere(),
             );
@@ -337,7 +344,7 @@ async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refuse
         text.contains("publication_publisher_unpinned"),
         "{refused:#}"
     );
-    let stranger_fp = lillux::signature::compute_fingerprint(&stranger_key().verifying_key());
+    let stranger_fp = lillux::signature::compute_fingerprint(&stranger_key().public_key());
     assert!(text.contains(&stranger_fp), "{refused:#}");
     assert!(
         text.contains("ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher"),
@@ -369,8 +376,8 @@ async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refuse
 /// The registry name every registry test pins.
 const REGISTRY: &str = "pub";
 
-fn puller_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x5b; 32])
+fn puller_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x5b; 32])
 }
 
 /// A puller whose registry pin (signed by its own node key) and optionally a
@@ -382,7 +389,7 @@ async fn start_puller_pinning(
 ) -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
         puller_node_key(),
-        SigningKey::from_bytes(&[0x5c; 32]),
+        Ed25519SigningKey::from_seed(&[0x5c; 32]),
         move |app_root, _, _| {
             ryeos_api::registry_pin::write_registry_pin(
                 app_root,
@@ -614,7 +621,7 @@ async fn a_pull_by_name_without_from_on_a_node_pinning_two_registries_is_refused
     let (b, _b_fixture) =
         DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
             puller_node_key(),
-            SigningKey::from_bytes(&[0x5c; 32]),
+            Ed25519SigningKey::from_seed(&[0x5c; 32]),
             move |app_root, _, _| {
                 for name in [REGISTRY, "mirror"] {
                     ryeos_api::registry_pin::write_registry_pin(
@@ -645,5 +652,139 @@ async fn a_pull_by_name_without_from_on_a_node_pinning_two_registries_is_refused
     assert!(
         !high_water_file(&b).exists(),
         "a refused choice fetched an index"
+    );
+}
+
+/// A key on the puller that holds the pull capability and is not its
+/// operator.
+fn pull_holder() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x61; 32])
+}
+
+/// A key that holds the pull capability and the internal-address one.
+fn internal_holder() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x62; 32])
+}
+
+/// A key that holds neither.
+fn no_pull() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x63; 32])
+}
+
+const PULL_CAP: &str = "ryeos.execute.service.bundle/pull";
+const PULL_INTERNAL_CAP: &str = "ryeos.execute.service.bundle/pull.internal";
+
+/// A puller with the three keys above authorized at scope any.
+async fn start_puller_with_holders() -> (DaemonHarness, FastFixture) {
+    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
+        Ed25519SigningKey::from_seed(&[0x5b; 32]),
+        Ed25519SigningKey::from_seed(&[0x5c; 32]),
+        |state_path, _, fixture| {
+            use common::fast_fixture::write_authorized_key_with_scopes;
+            write_authorized_key_with_scopes(
+                state_path,
+                &pull_holder(),
+                &fixture.node,
+                &[PULL_CAP],
+            )?;
+            write_authorized_key_with_scopes(
+                state_path,
+                &internal_holder(),
+                &fixture.node,
+                &[PULL_CAP, PULL_INTERNAL_CAP],
+            )?;
+            write_authorized_key_with_scopes(
+                state_path,
+                &no_pull(),
+                &fixture.node,
+                &["ryeos.execute.service.health/status"],
+            )
+        },
+    )
+    .await
+    .expect("start the pulling node with pull holders")
+}
+
+/// A signed `bundle/pull` of `params` as `key`.
+async fn pull_as(h: &DaemonHarness, key: &Ed25519SigningKey, params: Value) -> (u16, Value) {
+    let body = serde_json::to_vec(&json!({
+        "item_ref": "service:bundle/pull",
+        "ref_bindings": {},
+        "parameters": params,
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    }))
+    .expect("encode the request");
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", h.bind))
+        .header("content-type", "application/json")
+        .body(body.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", "/execute", &body)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("send the pull");
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_holder_of_the_pull_capability_pulls_and_an_internal_address_needs_its_own() {
+    let (a, a_fixture) = start_publisher().await;
+    let (b, _b_fixture) = start_puller_with_holders().await;
+    let publication = publish_on(&a, &a_fixture).await;
+    let pins = json!({
+        "source": publication.url,
+        "node": format!("fp:{}", publication.node_fingerprint),
+        "expect": publication.record_hash,
+    });
+    let with_internal = {
+        let mut params = pins.clone();
+        params["allow_internal"] = json!(true);
+        params
+    };
+
+    // A key without the capability is refused at the gate, and nothing is
+    // staged.
+    let (status, refused) = pull_as(&b, &no_pull(), pins.clone()).await;
+    assert_eq!(status, 403, "{refused:#}");
+    assert!(
+        refused.to_string().contains("missing_required_capability"),
+        "{refused:#}"
+    );
+    assert!(stage_records(&b).is_empty(), "a refused pull staged");
+
+    // A holder that is not the operator asking for an internal address
+    // without that capability is refused at the gate, naming it, and nothing
+    // is staged.
+    let (status, refused) = pull_as(&b, &pull_holder(), with_internal.clone()).await;
+    assert_eq!(status, 403, "{refused:#}");
+    let text = refused.to_string();
+    // The gate answers a capability its item adds for the request's value
+    // as it answers any service capability the caller lacks.
+    assert_eq!(refused["code"], "service_cap_denied", "{refused:#}");
+    assert!(
+        text.contains("capability_missing") && text.contains(PULL_INTERNAL_CAP),
+        "{refused:#}"
+    );
+    assert!(stage_records(&b).is_empty(), "a refused pull staged");
+
+    // The same holder pulls the publication, and the bundle is staged.
+    let (status, staged) = pull_as(&b, &pull_holder(), pins).await;
+    assert_eq!(status, 200, "{staged:#}");
+    assert_eq!(staged["result"]["status"], "staged", "{staged:#}");
+    assert_eq!(staged["result"]["installed"], false, "{staged:#}");
+    assert_eq!(stage_records(&b).len(), 1);
+
+    // A holder of the internal-address capability is past the gate with
+    // allow_internal set.
+    let (status, again) = pull_as(&b, &internal_holder(), with_internal).await;
+    assert_eq!(status, 200, "{again:#}");
+    assert_eq!(
+        again["result"]["tree_digest"], staged["result"]["tree_digest"],
+        "{again:#}"
     );
 }

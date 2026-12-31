@@ -1,8 +1,11 @@
 pub mod accounting;
 pub mod approval_ceiling;
+pub mod authority_change;
+pub mod authority_log;
 pub mod authorization;
 pub mod bundle_publication;
 pub mod bundle_staging;
+pub mod caller_roles;
 pub mod candidate_integration;
 pub mod client_address;
 pub mod command_registration;
@@ -10,15 +13,18 @@ pub mod event_storage;
 pub mod execution;
 pub mod external_content;
 pub mod host_access;
+pub mod host_resources;
 pub mod hosted;
 pub mod ingest_ignore;
 pub mod isolation;
+pub mod key_custody;
 pub mod launch_trust;
 pub mod maintenance;
-pub mod membership;
 pub mod native_capacity;
 pub mod object_closure;
+pub mod own_bundles;
 pub mod persistent_sessions;
+pub mod process_scopes;
 pub mod provider_environment;
 pub mod public_routes;
 pub mod publication;
@@ -29,8 +35,10 @@ pub mod sealed_vault_names;
 pub mod self_enrolment;
 pub mod thread_attachments;
 pub mod thread_history;
+pub mod trace;
 pub mod ui_browser_sessions;
 pub mod ui_inspection;
+pub mod ui_page_origin;
 
 /// How one section type judges whether a candidate body grants more than a
 /// base body: true when it does.
@@ -65,15 +73,15 @@ pub fn section_judge(section: &str) -> Option<SectionJudge> {
             parses: command_registration::parses,
             grants_nothing: command_registration::grants_nothing,
         }),
-        membership::SECTION_NAME => Some(SectionJudge {
-            widens: membership::widens,
-            parses: membership::parses,
-            grants_nothing: membership::grants_nothing,
-        }),
         self_enrolment::SECTION_NAME => Some(SectionJudge {
             widens: self_enrolment::widens,
             parses: self_enrolment::parses,
             grants_nothing: self_enrolment::grants_nothing,
+        }),
+        caller_roles::SECTION_NAME => Some(SectionJudge {
+            widens: caller_roles::widens,
+            parses: caller_roles::parses,
+            grants_nothing: caller_roles::grants_nothing,
         }),
         public_routes::SECTION_NAME => Some(SectionJudge {
             widens: public_routes::widens,

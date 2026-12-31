@@ -36,9 +36,18 @@ pub async fn handle(
                 CommandDispatch::LocalHandler { .. } => false,
                 CommandDispatch::Group => true,
                 CommandDispatch::ExecuteRef { execute, .. } => {
-                    let cap = format!("ryeos.execute.{}", execute.replacen(':', ".", 1));
+                    let (kind, subject) = execute.split_once(':').unwrap_or((execute, ""));
+                    let cap = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
                     let policy = AuthorizationPolicy::require_all(&[cap.as_str()]);
-                    state.authorizer.authorize(&ctx.scopes, &policy).is_ok()
+                    // Judged as the head of a launch of the item judges it.
+                    crate::routes::caller_check::check_launch_head(
+                        &state.authorizer,
+                        ctx.caller_grant.as_ref(),
+                        &ctx.scopes,
+                        kind,
+                        &policy,
+                    )
+                    .is_ok()
                 }
                 CommandDispatch::DirectExecuteItemRef { .. } => true,
             };
@@ -74,8 +83,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:commands/list",
     endpoint: "commands.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

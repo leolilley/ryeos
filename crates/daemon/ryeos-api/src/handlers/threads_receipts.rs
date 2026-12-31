@@ -1,8 +1,8 @@
 //! `threads.receipts` — per-node graph receipts for a thread.
 //!
-//! Ownership-checked exactly like `threads.get`: callers can only inspect
-//! their own threads, and a missing/!owned thread returns `NotFound` (not 403) to
-//! avoid leaking existence.
+//! Judged like `threads.get`: the service gate judges the caller's scope at
+//! the thread's owner, and a thread outside it returns `NotFound` (not 403),
+//! as a missing one does, so existence does not leak.
 //!
 //! Returns the thread's `graph_node_receipt` artifacts (written by
 //! `crates/runtimes/graph/src/persistence.rs`) — `node`, `step`, `error`,
@@ -44,7 +44,7 @@ pub async fn handle(
     let Some(detail) = thread else {
         return Err(HandlerError::NotFound);
     };
-    ctx.require_owner(detail.requested_by.as_deref())?;
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &detail.thread_id)?;
 
     let artifacts = state
         .threads
@@ -70,8 +70,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/receipts",
     endpoint: "threads.receipts",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

@@ -29,37 +29,51 @@ ryeos_bundle_set_names() {
   case "$1" in
     # The default local node: the workflow layer plus docs, UI, the hosted
     # Codex and opencode workers, and the web and browser tools.
-    standard)        printf '%s\n' core scheduling knowledge directive graph ryeos-docs ryeos-ui codex opencode web browser ;;
+    standard)        printf '%s
+' core node-profiles scheduling knowledge directive graph ryeos-docs ryeos-ui codex opencode web browser ;;
     # A developer's node: every application bundle (standard plus central-auth
     # and environment-qualification), the Render sandbox adapter, so a
     # local-class origin can author snapshot bindings and measurements, and
     # the claude-code worker bundle.
-    development)     printf '%s\n' core central-auth scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex opencode render-sandbox claude-code ;;
-    central-host)    printf '%s\n' core central-auth scheduling knowledge directive graph ryeos-docs web ;;
-    standard-central-auth) printf '%s\n' core scheduling knowledge directive graph ryeos-docs central-auth ;;
-    local-inference) printf '%s\n' core scheduling knowledge directive graph ryeos-docs local-inference ;;
-    hosted-workflow) printf '%s\n' core scheduling knowledge directive graph ryeos-docs codex opencode ;;
-    core)            printf '%s\n' core ;;
-    core-scheduling) printf '%s\n' core scheduling ;;
+    development)     printf '%s
+' core node-profiles central-auth clients scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex opencode render-sandbox claude-code ;;
+    central-host)    printf '%s
+' core node-profiles central-auth scheduling knowledge directive graph ryeos-docs web ;;
+    standard-central-auth) printf '%s
+' core node-profiles scheduling knowledge directive graph ryeos-docs central-auth ;;
+    local-inference) printf '%s
+' core node-profiles scheduling knowledge directive graph ryeos-docs local-inference ;;
+    hosted-workflow) printf '%s
+' core node-profiles scheduling knowledge directive graph ryeos-docs codex opencode ;;
+    core)            printf '%s
+' core node-profiles ;;
+    core-scheduling) printf '%s
+' core node-profiles scheduling ;;
     # Core plus the graph kind and runtime only: no model providers, directive
     # or knowledge.
-    core-workflow)   printf '%s\n' core graph ;;
+    core-workflow)   printf '%s
+' core node-profiles graph ;;
     # Core plus the knowledge kind and runtime only.
-    core-knowledge)  printf '%s\n' core knowledge ;;
+    core-knowledge)  printf '%s
+' core node-profiles knowledge ;;
     # Controller of remote Codex authoring leases. Graph and knowledge supply
     # the kinds codex and render-sandbox require; the controller runs no
     # schedules, so scheduling is absent.
-    hosted-controller)  printf '%s\n' core graph knowledge codex render-sandbox ;;
-    bundle-source)   printf '%s\n' core bundle-source ;;
+    hosted-controller)  printf '%s
+' core node-profiles graph knowledge codex render-sandbox ;;
+    bundle-source)   printf '%s
+' core node-profiles bundle-source ;;
     release-authority)
-      printf '%s\n' core graph environment-qualification bundle-release
+      printf '%s
+' core node-profiles graph environment-qualification bundle-release
       ;;
     # Internal publication superset. This is not an installable bundle set and
     # deliberately has no node init profile: one release build publishes every
     # bundle needed by the native archive and release images, whose final
     # stages still select one exact deployable set above.
     release-artifacts)
-      printf '%s\n' core central-auth scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex render-sandbox modal-sandbox opencode claude-code local-inference bundle-source bundle-release
+      printf '%s
+' core node-profiles central-auth clients scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex render-sandbox modal-sandbox opencode claude-code local-inference bundle-source bundle-release
       ;;
     *) return 1 ;;
   esac
@@ -179,8 +193,7 @@ ryeos_validate_node_init_profile() {
 
   expected_bundles="$(ryeos_bundle_set_names "$set_name" | sort)" || return 1
   actual_bundles="$(
-    sed -n '/^exact_bundles:/,/^policies:/p' "$profile_file" \
-      | sed -nE 's/^  - ([A-Za-z0-9_-]+)$/\1/p'
+    awk '/^exact_bundles:$/ { in_list = 1; next } in_list && /^  - / { sub(/^  - /, ""); print; next } in_list { exit }' "$profile_file"
   )"
   [[ "$actual_bundles" == "$expected_bundles" ]] || {
     printf 'node init profile exact_bundles mismatch for %s\n' "$profile_name" >&2
@@ -227,7 +240,7 @@ ryeos_bundle_set_bin_managed_names() {
     # scheduling (service/command content), central-auth (Python tool
     # support) and ryeos-docs (knowledge) own no compiled binaries;
     # local-inference owns separately built payloads.
-    [[ "$name" == "scheduling" || "$name" == "ryeos-docs" || "$name" == "central-auth" || "$name" == "local-inference" || "$name" == "bundle-source" || "$name" == "bundle-release" || "$name" == "environment-qualification" ]] && continue
+    [[ "$name" == "scheduling" || "$name" == "ryeos-docs" || "$name" == "central-auth" || "$name" == "clients" || "$name" == "local-inference" || "$name" == "bundle-source" || "$name" == "node-profiles" || "$name" == "bundle-release" || "$name" == "environment-qualification" ]] && continue
     printf '%s\n' "$name"
   done
 }
@@ -276,6 +289,24 @@ ryeos_node_init_generation_matches() {
   }
 }
 
+# Lay out a copy of the `ryeos` binary the way a person's install does, and print
+# the path of the copy. `ryeos init` and the other lifecycle verbs are command
+# items of the installed package, which the binary finds at `<prefix>/share/ryeos`
+# beside its own `<prefix>/bin`; a bare build-directory binary finds no package
+# and refuses them. The copy is a real file (the binary resolves its own path, so
+# a link to it would look in the build directory) and `share/ryeos` links to the
+# tree standing in for the package.
+#
+# Usage: ryeos_installed_layout <ryeos-bin> <package-tree> <prefix>
+ryeos_installed_layout() {
+  local ryeos_bin="$1" package_tree="$2" prefix="$3" tree
+  tree="$(cd "$package_tree" && pwd)" || return 1
+  mkdir -p "$prefix/bin" "$prefix/share" || return 1
+  install -m 0755 -- "$ryeos_bin" "$prefix/bin/ryeos" || return 1
+  ln -sfn -- "$tree" "$prefix/share/ryeos" || return 1
+  printf '%s\n' "$prefix/bin/ryeos"
+}
+
 # Run the real `ryeos init` for every node profile `source_dir` ships, under
 # every host class that profile declares, each on a fresh app root under
 # `work`, and check each generation it publishes. Profiles and host classes
@@ -288,19 +319,33 @@ ryeos_node_init_generation_matches() {
 #                 on; `fail` fails it.
 #
 # A pair a host refuses only because it cannot provide the enforced sandbox
-# (`enforced_lane_admission_refused`) is reported by name and never counted
-# as initialised; any other refusal fails. Returns 1 when any pair failed or
+# (`enforced_lane_admission_refused` at admission, or `init_host_check_refused`
+# when the host's user-namespace probe fails first) is reported by name and
+# never counted as initialised; any other refusal fails. With `host_refusal_mode`
+# `fail` a host refusal fails too, for a host that must provide the sandbox (CI's
+# prepared runner); the default `allow` is for a release host that may not.
+# Returns 1 when any pair failed or
 # none initialised.
 ryeos_init_every_profile() {
   local ryeos_bin="$1" source_dir="$2" work="$3" substrate_digest="$4"
-  local trust_file="$5" missing_mode="$6"
+  local trust_file="$5" missing_mode="$6" host_refusal_mode="${7:-allow}"
   local profile_dir="$source_dir/.ryeos/node/init/profiles"
   local pairs profile host_class bundles bundle missing label app_root log
   local passed=0 host_refused=0 skipped=0 failed=0 n=0
   local -a trust_args=()
   [[ -z "$trust_file" ]] || trust_args=(--trust-file "$trust_file")
+  # Every init below runs from an installed layout over `source_dir` as the
+  # package, as a person's does, whatever binary the caller names.
+  ryeos_bin="$(ryeos_installed_layout "$ryeos_bin" "$source_dir" "$work/installed-ryeos")" || {
+    printf 'ryeos_init_every_profile: could not lay out an installed ryeos\n' >&2
+    return 2
+  }
   [[ "$missing_mode" == skip || "$missing_mode" == fail ]] || {
     printf 'ryeos_init_every_profile: missing_mode must be skip or fail\n' >&2
+    return 2
+  }
+  [[ "$host_refusal_mode" == allow || "$host_refusal_mode" == fail ]] || {
+    printf 'ryeos_init_every_profile: host_refusal_mode must be allow or fail\n' >&2
     return 2
   }
   pairs="$(python3 -I - "$profile_dir" <<'PY'
@@ -337,6 +382,7 @@ PY
     log="$work/init-$n.log"
     if timeout 300 "$ryeos_bin" init \
         --non-interactive \
+        --confirm-plan \
         --app-root "$app_root" \
         --source "$source_dir" \
         "${trust_args[@]+"${trust_args[@]}"}" \
@@ -355,7 +401,7 @@ PY
       printf 'FAIL %s: refused at the durable-root gate\n' "$label" >&2
       sed 's/^/    /' "$log" >&2
       failed=$((failed + 1))
-    elif grep -q 'enforced_lane_admission_refused' "$log"; then
+    elif grep -Eq '(enforced_lane_admission_refused|init_host_check_refused):' "$log"; then
       printf 'host %s: this host cannot provide the enforced sandbox (not counted as initialised)\n' "$label"
       host_refused=$((host_refused + 1))
     else
@@ -368,6 +414,10 @@ PY
   printf 'profiles x host classes: %d; initialised %d; sandbox refused by host %d; skipped %d; failed %d\n' \
     "$n" "$passed" "$host_refused" "$skipped" "$failed"
   ((failed == 0)) || return 1
+  if [[ "$host_refusal_mode" == fail ]] && ((host_refused > 0)); then
+    printf 'this host refused %d pair(s) for want of the enforced sandbox; a prepared host must provide it\n' "$host_refused" >&2
+    return 1
+  fi
   ((passed > 0)) || {
     printf 'no profile was initialised\n' >&2
     return 1

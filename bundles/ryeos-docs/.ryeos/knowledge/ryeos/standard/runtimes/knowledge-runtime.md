@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T21:38:59Z:47293f2fa3f732c42116d84e7df2515d7e6960be82bc998a91be9f25d8e68f7e:COG5PqAJH6RDOAPC9PWC4dp9gd7zLNW7SrPecNTfh9zSm4z7neR0VWa/9srEBmg8tcJ4yXgsUoYZpi64LIXPDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:47293f2fa3f732c42116d84e7df2515d7e6960be82bc998a91be9f25d8e68f7e:ed25519.X/dJeWS/+OW0wzwLVj0I9bFF25CPmyevvvm5qVcRwyM7+8kH7ojvSJQEtNLx37PkGqQ2lxupL+7QR+cJObQ/CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/runtimes
 tags: [runtime, knowledge, context]

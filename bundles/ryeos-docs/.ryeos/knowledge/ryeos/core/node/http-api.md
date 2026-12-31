@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T03:40:15Z:53ced4957d42f8b2ee7887bb8ce1366876d015ad0428dde589343bfe44292215:CrVaxs69FFKoWapWCvpSnQU39a1mGS8DSrwXXgYKhcC4LIiHwwdrna9tsD8kdX8KRQVmzfsVS1BAIzjes+RJCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:19:06Z:23ab46b7ca9d89a7d1e89f7ac684dfa50d4089038b7817d4ce0d37972d12378d:ed25519.tGK4t/oqNMnGJX7EdoZIyqVOU0z4MKsueFSzoR1YQdRGpJDVSQqjqJSSK0TTfQo2bszp18bv82TSBlPDZYTmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -168,6 +168,23 @@ Return the node ingest-ignore rules. Requires a signed request.
   `remote execute`
 - **Response:** ignore config, typically `{ "patterns": [...] }`
 
+### `GET /sync-table`
+
+Return the roots below `.ryeos` that a pushed project may carry to this node,
+as the node composes them from its installed bundles' signed manifests.
+Requires a signed request from a key holding
+`ryeos.execute.service.system/sync-table`.
+
+- **Source:** `service:system/sync-table`
+- **Used by:** `remote push`, before it captures, to drop the roots this node
+  would refuse
+- **Response:** `{ "schema": 1, "entries": [{ "root": ".ryeos/...", "shape": "directory" | "file" }] }`
+
+A sender treats the answer as data from another node: an unknown schema, more
+entries than its bound, or an entry that is not a well-formed root refuses the
+push `remote_sync_table_malformed`. A project's own `sync_include` block never
+adds a root.
+
 ### `POST /authorize-key`
 
 Authorize a public key with scoped capabilities. Authenticated.
@@ -175,8 +192,8 @@ Authorize a public key with scoped capabilities. Authenticated.
 - **Source:** `service:identity/authorize-key`
 - **Required cap:** `ryeos.execute.service.identity/authorize-key`
 - **Request:** `{ public_key, label, scopes, lifetime_secs? }`; an absent
-  lifetime is the `local_client` maximum of the node's authorization policy,
-  and a larger one is refused with `grant_lifetime_exceeds_policy`
+  lifetime is the caller's role limit `issued_grant_lifetime_secs`, and a
+  larger one is refused with `grant_lifetime_exceeds_policy`
 - **Response:** authorized-key metadata including fingerprint, scopes and
   `expires_at`
 
@@ -222,31 +239,26 @@ being admitted.
 - **Source:** `service:admission/claim`
 - **Auth:** none; validates token hash file, token expiry, requested
   scopes subset, nonce/timestamp, and claimant signature
-- **Request:** `{ protocol_version: 3, token, public_key, principal_class, origin_site_id?, label, scopes, signed_at, nonce, signature, forwarding_key_id?, forwarding_signature? }`.
+- **Request:** `{ protocol_version: 4, token, public_key, principal_class, origin_site_id?, label, scopes, signed_at, nonce, custody?, signature, forwarding_key_id?, forwarding_signature? }`.
   `principal_class` must equal the class the token admits; a
   `remote_principal` claim carries the origin node's co-signature in the
   `forwarding_*` fields.
 - **Response:** authorized-key metadata including fingerprint, class, scopes
-  and `expires_at` (bounded by the authorization policy for that class)
+  and `expires_at` (bounded by the token role's `lifetime_secs`)
 - **Refusals:** an unknown, spent, expired, old-format, unreadable or
   unsigned-by-this-node token gets one refusal, 403 `invalid or already-used
   admission token`; `admission_token_invalid` (400) is for a stored token with an
   inconsistent origin site;
   `admission_class_mismatch`, `admission_origin_site_mismatch`,
   `admission_cosignature_missing`, `admission_cosignature_invalid` (403)
-- **Membership:** the token names the membership class of the admitted key.
-  The node signs the token record at mint and checks the signature at claim
-  and on every later request. A person's key (`local_client` or
-  `remote_principal`) is judged against its class on every request: a grant
-  whose retained token record is missing, unsigned, altered, classless or names
-  a class the node's membership policy does not hold is refused
-  `membership_class_unknown` (403), and the key's scopes are cut by the class
-  scope ceiling. A `remote_node` grant (a peer node) is never a member and keeps
-  its explicit scopes; only the local operator may mint one.
-  A browser session minted for a member keeps the scopes it was cut to at
-  mint: a later change to the class or its ceiling reaches that session when
-  it expires, not before. The member's class is judged on signed requests;
-  a session does not carry it yet.
+- **Role:** the token names a role installed on the node, and the grant a
+  claim writes gives that role beside the token's scopes; the role is read
+  live at each request. At mint the role must be installed
+  (`admission_role_unknown`, 400) and the minter must hold every capability
+  of the role, at its scope and with its conditions, with leave to pass it on
+  (`issuer_not_holding`, 403). The node signs the token record at mint and
+  checks the signature at claim. Only the local operator may mint a
+  `remote_node` token (a peer node).
 - **Used by:** `ryeos remote admit`
 
 ## Thread Routes

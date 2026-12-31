@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-15T23:06:49Z:6000b1c3a8c590fb8ac739711f37cce26c5a5018a904bfbfdf68a1c542321a44:qUWjFl0aEdw26S/oBqiC7aqik1JkR3pNg688E2U5u23t4mhH3jcGZ9G+pvam0z5MZDf1YDc3G9J/j3i/2Cu0AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:6000b1c3a8c590fb8ac739711f37cce26c5a5018a904bfbfdf68a1c542321a44:ed25519.Wa3u1NCqAGKw9tEgYlqmOAoRtfBxdU6Ck5XQADI/dC/yedwpGA8hmZRipw8w0SPjv+Ph4wPNZhclwE1UGG+RAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: bundle-release
 version: 0.1.0
 description: Source-bound bundle build, qualification, signing, composition, and remote publication

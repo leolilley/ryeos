@@ -6,11 +6,13 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::handler_error::{HandlerError, HandlerResult};
+use crate::handler_error::HandlerError;
+use crate::handler_error::HandlerResult;
 use crate::handlers::remote_push::OutboundPrincipal;
 use crate::registry::ServiceDescriptor;
 use crate::remote::client::RemoteClient;
 use crate::remote::config;
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
@@ -72,7 +74,8 @@ pub async fn handle(
     let admitted_project = match req.project.as_deref() {
         Some(requested) => Some(
             ryeos_app::live_project_path::admit_handler_live_path(&state, &ctx, requested)?
-                .canonical,
+                .into_parts()
+                .0,
         ),
         None => None,
     };
@@ -167,7 +170,7 @@ pub async fn handle(
     let principal = if retained_current_head {
         OutboundPrincipal::Delegated
     } else {
-        OutboundPrincipal::resolve_admitted(req.outbound_principal, &state, &ctx)?
+        OutboundPrincipal::admit(req.outbound_principal, &state, &ctx)?
     };
     let client = principal.client(&state, &remote_cfg, &ctx)?;
     let accepted =
@@ -206,10 +209,14 @@ pub async fn handle(
                 },
             );
         if bound.as_ref() != Some(project) {
-            return Err(HandlerError::BadRequest(format!(
-                "project_name_mismatch: the current-head policy names project {project} but the binding names {}",
-                bound.map_or_else(|| "none".to_owned(), |bound| bound.to_string())
-            )));
+            return Err(typed_refusal(
+                "project_name_mismatch",
+                400,
+                format!(
+                    "project_name_mismatch: the current-head policy names project {project} but the binding names {}",
+                    bound.map_or_else(|| "none".to_owned(), |bound| bound.to_string())
+                ),
+            ));
         }
     }
     let remote_result = submit_remote_request(
@@ -361,12 +368,15 @@ fn authorize_execution_refs(
             "execute",
         );
         let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-        state
-            .authorizer
-            .authorize(&ctx.scopes, &policy)
-            .map_err(|_| {
-                HandlerError::Forbidden(format!("missing required capability: {required}"))
-            })?;
+        let grant = ctx.caller_grant.as_ref();
+        crate::routes::caller_check::check_caller(
+            &state.authorizer,
+            grant,
+            &ctx.scopes,
+            &policy,
+            &crate::routes::caller_check::launch_target(grant),
+        )
+        .map_err(|_| HandlerError::Forbidden(format!("missing required capability: {required}")))?;
     }
     Ok(())
 }
@@ -375,8 +385,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/run",
     endpoint: "remote.run",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/admin"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -545,10 +554,10 @@ mod tests {
                 signing_key: format!(
                     "ed25519:{}",
                     base64::engine::general_purpose::STANDARD
-                        .encode(fixture.state.identity.verifying_key().as_bytes())
+                        .encode(fixture.state.identity.verifying_key().raw_bytes())
                 ),
                 site_id: "site:fixture-peer".into(),
-                vault_fingerprint: "fixture-vault".into(),
+                vault_fingerprint: "sha256:fixture-vault".into(),
                 ingest_ignore: Some(ryeos_app::ignore::IgnoreConfig {
                     patterns: Vec::new(),
                 }),

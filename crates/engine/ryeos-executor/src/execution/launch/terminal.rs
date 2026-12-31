@@ -366,13 +366,17 @@ pub(super) fn deadline_ended_finalization(
     end_at_ms: i64,
     stopped_at_ms: i64,
     exit: Option<RuntimeExit>,
+    snapshot_in_progress: bool,
 ) -> FallbackFinalization {
-    let result = ryeos_app::run_deadline::ended_at_deadline_result(
+    let mut result = ryeos_app::run_deadline::ended_at_deadline_result(
         end_at_ms,
         stopped_at_ms,
         exit.map_or(-1, |exit| exit.exit_code),
         exit.and_then(|exit| exit.signal),
     );
+    if snapshot_in_progress {
+        ryeos_app::run_deadline::mark_snapshot_in_progress(&mut result);
+    }
     let mut runtime_result = runtime_result.clone();
     runtime_result.status = RuntimeResultStatus::TimedOut;
     runtime_result.success = false;
@@ -414,6 +418,40 @@ pub(super) fn deadline_ended_finalization(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_deadline_result_names_a_snapshot_write_that_outlasts_the_run() {
+        let runtime = RuntimeResult {
+            success: false,
+            status: RuntimeResultStatus::TimedOut,
+            thread_id: String::new(),
+            result: None,
+            outputs: Value::Null,
+            cost: None,
+            warnings: Vec::new(),
+        };
+        let settled = deadline_ended_finalization("T-snap", &runtime, 1_000, 1_200, None, true);
+        let result = settled.params.result.expect("a structured result");
+        assert_eq!(result["outcome"], "deadline");
+        assert_eq!(
+            result["snapshot_in_progress"]["code"],
+            "snapshot_in_progress"
+        );
+        assert!(
+            result["snapshot_in_progress"]["how_to_read"]
+                .as_str()
+                .is_some_and(|text| text.contains("ryeos snapshot status"))
+        );
+        let plain = deadline_ended_finalization("T-snap", &runtime, 1_000, 1_200, None, false);
+        assert!(
+            plain
+                .params
+                .result
+                .unwrap()
+                .get("snapshot_in_progress")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn a_runtime_ended_at_its_deadline_settles_with_the_typed_deadline_result() {
         let runtime = RuntimeResult {
             success: false,
@@ -433,6 +471,7 @@ mod tests {
                 exit_code: -1,
                 signal: Some(9),
             }),
+            false,
         );
         assert_eq!(settled.params.status, "timed_out");
         assert_eq!(settled.params.outcome_code.as_deref(), Some("deadline"));

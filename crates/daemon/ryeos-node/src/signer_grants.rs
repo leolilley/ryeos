@@ -152,7 +152,6 @@ pub fn end_moved_enrolments(
     node: &NodeIdentity,
     operator_fingerprint: &str,
     request_digest: &str,
-    now_secs: u64,
 ) -> Result<SignerGrantsEnded> {
     use ryeos_node_runtime::identity::{GrantFileState, inspect_authorized_keys};
     use ryeos_node_runtime::node_policy::sections::self_enrolment::EnrolmentEvidence;
@@ -164,7 +163,7 @@ pub fn end_moved_enrolments(
     let enrolled: Vec<(String, String)> = inspect_authorized_keys(auth_dir, node)?
         .into_iter()
         .filter_map(|inspection| match inspection.state {
-            GrantFileState::Current(grant) => EnrolmentEvidence::parse(&grant.granted_by)
+            GrantFileState::Current(grant) => EnrolmentEvidence::parse(grant.evidence())
                 .map(|evidence| (grant.fingerprint.clone(), evidence.owner)),
             _ => None,
         })
@@ -176,7 +175,7 @@ pub fn end_moved_enrolments(
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     for (fingerprint, recorded_owner) in enrolled {
         let still_owned = trust
-            .owner_for_at(&fingerprint, now_secs)
+            .owner_for(&fingerprint)
             .is_ok_and(|owner| owner.principal.to_string() == recorded_owner);
         if still_owned {
             continue;
@@ -199,19 +198,19 @@ pub fn end_moved_enrolments(
 mod tests {
     use super::*;
     use base64::Engine as _;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_node_runtime::identity::{
         AuthorizedBy, GrantExpiry, GrantTerms, create_authorized_key_toml,
         load_verified_authorized_key,
     };
     use ryeos_node_runtime::node_policy::sections::self_enrolment::EnrolmentEvidence;
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn fp(key: &SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn fp(key: &Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     struct Rig {
@@ -234,47 +233,66 @@ mod tests {
         }
     }
 
-    fn write_grant(rig: &Rig, subject: &SigningKey, granted_by: &str) {
+    fn write_grant(
+        rig: &Rig,
+        subject: &Ed25519SigningKey,
+        issued: ryeos_node_runtime::identity::Issuance,
+    ) {
         create_authorized_key_toml(
             &rig.auth_dir,
             &fp(subject),
-            &base64::engine::general_purpose::STANDARD.encode(subject.verifying_key().as_bytes()),
-            &["ryeos.execute.service.vault/list".to_owned()],
-            "fixture",
-            granted_by,
+            &base64::engine::general_purpose::STANDARD.encode(subject.public_key().raw_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "fixture",
+                &["ryeos.execute.service.vault/list".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms {
                 expires_at: GrantExpiry::At(4_102_444_800),
-                offline_constraints: Vec::new(),
                 authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
+                issued,
             },
             rig.node.signing_key(),
         )
         .unwrap();
     }
 
-    fn holds_a_grant(rig: &Rig, subject: &SigningKey) -> bool {
+    /// An enrolment's grant as the node writes it: the owner is the issuer,
+    /// and the grant that bounded it stands behind `bound_by`.
+    fn enrolled(evidence: &EnrolmentEvidence) -> ryeos_node_runtime::identity::Issuance {
+        ryeos_node_runtime::identity::Issuance::enrolled(
+            evidence.owner.parse().expect("the owner is a principal id"),
+            &evidence.bound_by,
+            evidence.to_granted_by(),
+        )
+    }
+
+    fn holds_a_grant(rig: &Rig, subject: &Ed25519SigningKey) -> bool {
         matches!(
             load_verified_authorized_key(&fp(subject), &rig.auth_dir, &rig.node),
             Ok(Some(_))
         )
     }
 
-    fn end_moved(rig: &Rig, operator: &SigningKey) -> SignerGrantsEnded {
+    fn end_moved(rig: &Rig, operator: &Ed25519SigningKey) -> SignerGrantsEnded {
         end_moved_enrolments(
             rig.app_root.path(),
             &rig.auth_dir,
             &rig.node,
             &fp(operator),
             &"c".repeat(64),
-            lillux::time::unix_secs_now(),
         )
         .unwrap()
     }
 
     /// Pin the operator's principal record: an inception, an `add_key` event
     /// for `added`, and a `retire_key` event for it when `retired`.
-    fn pin_record(rig: &Rig, operator: &SigningKey, added: &SigningKey, retired: bool) {
+    fn pin_record(
+        rig: &Rig,
+        operator: &Ed25519SigningKey,
+        added: &Ed25519SigningKey,
+        retired: bool,
+    ) {
         use ryeos_engine::trust::PrincipalEventKind;
         let mut events = vec![(PrincipalEventKind::AddKey, operator, added)];
         if retired {
@@ -308,10 +326,15 @@ mod tests {
             owner: owner.clone(),
             policy_generation: "d".repeat(64),
             via: serde_json::to_string(&resolved.via).unwrap(),
+            bound_by: "c".repeat(64),
         };
-        write_grant(&rig, &enrolled, &evidence.to_granted_by());
+        write_grant(&rig, &enrolled, self::enrolled(&evidence));
         // A grant that is not an enrolled one is never judged by this rule.
-        write_grant(&rig, &bystander, &format!("fp:{}", fp(&operator)));
+        write_grant(
+            &rig,
+            &bystander,
+            ryeos_node_runtime::identity::Issuance::for_tests(&format!("fp:{}", fp(&operator))),
+        );
 
         let ended = end_moved(&rig, &operator);
         assert!(ended.revoked.is_empty(), "the owner has not moved");
@@ -340,8 +363,9 @@ mod tests {
             owner: format!("pid:v1:{}", "f".repeat(64)),
             policy_generation: "d".repeat(64),
             via: "solo".to_owned(),
+            bound_by: "c".repeat(64),
         };
-        write_grant(&rig, &enrolled, &evidence.to_granted_by());
+        write_grant(&rig, &enrolled, self::enrolled(&evidence));
         // The key resolves to its own solo principal, not the recorded one.
         let ended = end_moved(&rig, &operator);
         assert_eq!(ended.revoked.len(), 1);

@@ -48,7 +48,7 @@ impl VerifiedPublisherCandidate {
 }
 
 /// Exact result returned by the purpose-owned tree signer. Implementations may
-/// create only the RyeOS bundle-signing mutation; they receive no arbitrary
+/// create only the ryeos bundle-signing mutation; they receive no arbitrary
 /// attestation subject or claim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedBundleTree {

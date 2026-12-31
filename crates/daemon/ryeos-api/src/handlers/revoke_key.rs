@@ -1,7 +1,7 @@
 //! `revoke-key` — withdraw an authorized-key grant and leave evidence.
 //!
-//! Only the principal that granted a key, or the node's configured operator,
-//! may revoke it; the configured operator's own grant is revoked offline only.
+//! Only the principal that granted a key, or a holder of `ryeos.key.revoke`
+//! at scope any, may revoke it; the configured operator's own grant is revoked offline only.
 //! Revocation writes a node-signed tombstone naming the grant's digest before
 //! it removes the grant file, so a restored copy of the file stays refused.
 //! A new grant for the same key has a new digest and is allowed.
@@ -43,6 +43,11 @@ pub struct Request {
     /// Revoke only the named grant, not the grants it granted.
     #[serde(default)]
     pub keep_delegates: bool,
+    /// Seal the node: admit the revoke though it leaves no live grant able
+    /// to issue grants, or none able to change roles, where the node's
+    /// `authority_change` policy allows it.
+    #[serde(default)]
+    pub seal: bool,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -115,14 +120,10 @@ pub async fn handle(
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
     let fingerprint = req.fingerprint.trim().to_owned();
-    if fingerprint.len() != 64
-        || !fingerprint
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err(HandlerError::BadRequest(
-            "fingerprint must be a lowercase SHA-256 digest".into(),
-        ));
+    if let Some(reason) = crate::read_envelope::typed_fingerprint_refusal(&fingerprint, "") {
+        return Err(HandlerError::BadRequest(format!(
+            "fingerprint must be a lowercase SHA-256 digest: {reason}"
+        )));
     }
     let operator =
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state.config.app_root)
@@ -136,17 +137,20 @@ pub async fn handle(
     }
 
     let auth_dir = state.config.authorized_keys_dir.clone();
-    let revoker_is_operator =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx).is_ok();
+    let revoker_holds_capability = super::grant_terms::caller_holds_at_scope_any(
+        &state,
+        &ctx,
+        super::grant_terms::REVOKE_KEY_CAPABILITY,
+    )?;
     let refuse_stranger = || {
-        super::grant_terms::revocation_refusal(&AuthorizedKeyRevokeError::NotGranterOrOperator {
+        super::grant_terms::revocation_refusal(&AuthorizedKeyRevokeError::NotGranterOrHolder {
             fingerprint: fingerprint.clone(),
         })
     };
-    if !revoker_is_operator {
+    if !revoker_holds_capability {
         // The grant is read without judging expiry: revoking a lapsed grant
         // is allowed. A grant that is already tombstoned or gone can only be
-        // finished by the operator.
+        // finished by a holder of the revoke capability.
         let existing = match ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
             &fingerprint,
             &auth_dir,
@@ -176,7 +180,9 @@ pub async fn handle(
             .into_iter()
             .filter_map(|entry| match entry.state {
                 GrantFileState::Current(grant)
-                    if grant.was_granted_by(&fingerprint) && grant.fingerprint != fingerprint =>
+                    if (grant.was_granted_by(&fingerprint)
+                        || grant.was_enrolled_under(&fingerprint))
+                        && grant.fingerprint != fingerprint =>
                 {
                     Some(grant.fingerprint)
                 }
@@ -186,20 +192,18 @@ pub async fn handle(
     } else {
         Vec::new()
     };
-    let revoked = ryeos_node_runtime::identity::revoke_authorized_key_cascade(
-        &auth_dir,
-        &fingerprint,
-        &req.reason,
-        bare(&ctx.fingerprint),
-        req.keep_delegates,
-        &protected,
-        &state.identity,
-    )
-    .map_err(
-        |error| match error.downcast_ref::<AuthorizedKeyRevokeError>() {
-            Some(refusal) => super::grant_terms::revocation_refusal(refusal),
-            None => HandlerError::Internal(format!("{error:#}")),
+    let revoked = super::revoke_pass::withdraw_all(
+        &state,
+        &ctx,
+        &super::revoke_pass::Revocation {
+            fingerprint: &fingerprint,
+            reason: &req.reason,
+            revoked_by: bare(&ctx.fingerprint),
+            keep_delegates: req.keep_delegates,
+            protected: &protected,
+            seal: req.seal,
         },
+        |_| {},
     )?;
     let digests: Vec<String> = revoked
         .iter()
@@ -278,8 +282,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/revoke-key",
     endpoint: "identity.revoke-key",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.identity/revoke-key"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -295,26 +298,35 @@ mod tests {
 
     const SCOPE: &str = "ryeos.execute.service.vault/list";
 
+    const REVOKE_CAP: &str = "ryeos.execute.service.identity/revoke-key";
+
+    /// The key that revokes grants: it holds the capability, and is the
+    /// granter of the grants these tests issue.
+    fn caller_key() -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::Ed25519SigningKey::from_seed(&[93; 32])
+    }
+
     fn granter() -> String {
-        format!("fp:{}", "a".repeat(64))
+        format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&caller_key().public_key())
+        )
     }
 
     fn issue(state: &AppState, seed: u8, granted_by: &str) -> String {
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-        let public = key.verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+        let public = key.public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&public);
         ryeos_node_runtime::identity::create_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fingerprint,
-            &base64::engine::general_purpose::STANDARD.encode(public.as_bytes()),
-            &[SCOPE.to_owned()],
-            "grantee",
-            granted_by,
+            &base64::engine::general_purpose::STANDARD.encode(public.raw_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests("grantee", &[SCOPE.to_owned()]),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(4_000_000_000),
-                offline_constraints: Vec::new(),
                 authorized_by: AuthorizedBy::principal_request(granted_by, None),
+                issued: ryeos_node_runtime::identity::Issuance::for_tests(granted_by),
             },
             state.identity.signing_key(),
         )
@@ -323,7 +335,10 @@ mod tests {
     }
 
     fn fixture() -> (Box<dyn std::any::Any>, Arc<AppState>) {
-        let (tmp, owner, state) = crate::test_support::build_test_state();
+        let (tmp, owner, mut state) = crate::test_support::build_test_state();
+        crate::test_support::add_key_to_operator_record(&mut state, &caller_key());
+        crate::test_support::grant_key(&state, &caller_key(), &[REVOKE_CAP]);
+        crate::test_support::operator_passes_on(&state);
         (Box::new((owner, tmp)), Arc::new(state))
     }
 
@@ -333,18 +348,25 @@ mod tests {
             reason: "key compromised".to_owned(),
             leave_running: false,
             keep_delegates: false,
+            seal: false,
         }
     }
 
-    fn context(principal: String) -> HandlerContext {
-        HandlerContext::new_with_authority(
-            principal,
-            vec![SCOPE.to_owned()],
-            true,
-            Some(AuthorizedKeyPrincipalClass::LocalClient),
-            None,
+    /// The call as the gate leaves it: a fresh signed request of `principal`
+    /// holding the capability.
+    fn context(state: &AppState, principal: String) -> HandlerContext {
+        crate::test_support::gated(
+            state,
+            HandlerContext::new_with_authority(
+                principal,
+                vec![REVOKE_CAP.to_owned()],
+                true,
+                Some(AuthorizedKeyPrincipalClass::LocalClient),
+                None,
+            )
+            .with_signed_request_digest(Some("d".repeat(64))),
+            REVOKE_CAP,
         )
-        .with_signed_request_digest(Some("d".repeat(64)))
     }
 
     fn refusal_code(error: HandlerError) -> String {
@@ -363,10 +385,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_uppercase_fingerprint_is_refused_with_the_lowercased_fix() {
+        let (_guard, state) = fixture();
+        let grantee = issue(&state, 5, &granter());
+        let error = handle(
+            request(&grantee.to_ascii_uppercase()),
+            context(&state, granter()),
+            state.clone(),
+        )
+        .await
+        .unwrap_err();
+        match error {
+            HandlerError::BadRequest(message) => {
+                assert!(message.contains("lowercase SHA-256 digest"), "{message}");
+                assert!(
+                    message.contains(&format!("did you mean `{grantee}`?")),
+                    "{message}"
+                );
+            }
+            other => panic!("expected a bad request, got {other:?}"),
+        }
+        assert!(grant_exists(&state, &grantee), "a refusal removes nothing");
+    }
+
+    #[tokio::test]
     async fn revoke_by_granter_allowed() {
         let (_guard, state) = fixture();
         let grantee = issue(&state, 31, &granter());
-        let response = handle(request(&grantee), context(granter()), state.clone())
+        let response = handle(request(&grantee), context(&state, granter()), state.clone())
             .await
             .unwrap();
         assert!(!grant_exists(&state, &grantee));
@@ -382,7 +428,7 @@ mod tests {
         let grantee = issue(&state, 31, &granter());
         let stranger = format!("fp:{}", "e".repeat(64));
         for principal in [format!("fp:{grantee}"), stranger] {
-            let error = handle(request(&grantee), context(principal), state.clone())
+            let error = handle(request(&grantee), context(&state, principal), state.clone())
                 .await
                 .unwrap_err();
             assert_eq!(refusal_code(error), "grant_revocation_not_permitted");
@@ -400,7 +446,7 @@ mod tests {
         for principal in [operator.principal_id(), granter()] {
             let error = handle(
                 request(operator.fingerprint()),
-                context(principal),
+                context(&state, principal),
                 state.clone(),
             )
             .await
@@ -415,7 +461,7 @@ mod tests {
         let middle = issue(&state, 31, &granter());
         let delegate = issue(&state, 32, &format!("fp:{middle}"));
         let unrelated = issue(&state, 33, &granter());
-        let response = handle(request(&middle), context(granter()), state.clone())
+        let response = handle(request(&middle), context(&state, granter()), state.clone())
             .await
             .unwrap();
         let revoked: Vec<&str> = response["revoked"]
@@ -440,7 +486,7 @@ mod tests {
                 keep_delegates: true,
                 ..request(&middle)
             },
-            context(granter()),
+            context(&state, granter()),
             state.clone(),
         )
         .await
@@ -461,7 +507,7 @@ mod tests {
         for _ in 0..2 {
             let response = handle(
                 request(&grantee),
-                context(operator.principal_id()),
+                context(&state, operator.principal_id()),
                 state.clone(),
             )
             .await
@@ -470,7 +516,7 @@ mod tests {
         }
         let error = handle(
             request(&"f".repeat(64)),
-            context(operator.principal_id()),
+            context(&state, operator.principal_id()),
             state.clone(),
         )
         .await

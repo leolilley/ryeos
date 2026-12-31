@@ -1,10 +1,15 @@
-# ryeos:signed:2026-12-01T23:40:13Z:0a795680ca1ed911d5790d3d9ac6cf8914aa1460cdb6ccb78c3eb54deda0436a:8BvI9qFEduliYHSvCWQRRur6fG3GOii5lv+dpIs9e9uHjKGz3bY1wyZpsNie3TLZzXxo05PPvlnxc8MF8iXNCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:04Z:a5fa777859742112dbba22dfd671684ad7b2e2f98af9df25b87693bfcc060a17:ed25519.C1m1mstTPSZKA9vVMZlwLAGCY/Wh7i9/robcvQamwmp2Kekh9SF5vd8o/DKPJWYNbl7Z29vSkrXvhlm5UQHCBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "register"
 kind: service
 endpoint: scheduler.register
-class: owner_filtered
+owner:
+  record_kind: schedule
+  request_field: schedule_id
+  when_record_absent: creates
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.scheduler/register"]
 schema:
   schedule_id: string
@@ -42,4 +47,3 @@ disclosure:
   free_text:
     - "/ref_bindings"
     - "/limits"
-    - "/spec_path"

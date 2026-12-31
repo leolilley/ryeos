@@ -9,6 +9,7 @@ pub mod callback_contract;
 pub mod callback_uds;
 pub mod checkpoint;
 pub mod cognition;
+pub mod cognition_dropped;
 pub mod command;
 pub mod compiled_template;
 pub mod daemon_rpc;
@@ -18,10 +19,12 @@ pub mod events;
 pub mod process_outcome;
 pub use ryeos_expression as expression;
 pub mod framing;
+pub mod grant_check;
 pub mod graph_result;
 pub mod hooks_eval;
 pub mod hooks_loader;
 pub mod method_wire;
+pub mod model_target;
 pub mod paths;
 pub mod progress;
 pub mod resolver;
@@ -54,22 +57,24 @@ pub use cognition::{
 pub use command::{
     CommandAliasDef, CommandArgumentArity, CommandArgumentDef, CommandArgumentForm,
     CommandArgumentKind, CommandArgumentSlot, CommandAvailability, CommandControlFlag, CommandDef,
-    CommandDispatch, CommandHelpDef, CommandOrigin, CommandParameterBinding,
+    CommandDispatch, CommandHelpDef, CommandHelpOptionDef, CommandOrigin, CommandParameterBinding,
     CommandParameterBindingMode, CommandProjectDefault, CommandProjectPolicy,
     CommandProjectResolution, CommandProvenance, CommandRegistrationClaim,
     CommandRegistrationClaimPattern, CommandRegistrationPolicy, CommandRegistrationRule,
-    CommandRegistry, CommandRegistryError, ControlFlagBinding, FlagKeyNormalization,
-    InvocationInputContract, InvocationInputField, InvocationInputType, MatchedCommand,
+    CommandRegistry, CommandRegistryError, CommandResolve, ControlFlagBinding,
+    FlagKeyNormalization, InvocationInputContract, InvocationInputField, InvocationInputType,
+    MatchedCommand, NodeAvailability, required_registration_caps,
 };
 pub use compiled_template::{CompiledActionTemplate, CompiledJsonTemplate, CompiledTemplateError};
 pub use daemon_rpc::{DaemonRpcClient, RpcError, resolve_daemon_socket_path};
 pub use effect_answer::{NormalizedDispatchEffect, normalize_dispatch_effect};
 pub use events::{
-    CognitionInAssembler, CognitionInAssembly, CognitionInChunk, HOOK_FAILURE_SCHEMA,
-    HOOK_OBSERVATION_SCHEMA, HookEvidenceDescriptor, HookFailedPayload, HookFailureClass,
-    HookObservationRecordedPayload, MAX_RUNTIME_EVENT_BATCH_BYTES, MAX_RUNTIME_EVENT_BATCH_ITEMS,
-    MAX_RUNTIME_EVENT_PAYLOAD_BYTES, RuntimeEventType, StorageClass, cognition_out_is_progressive,
-    encode_bounded_text_payloads, encode_cognition_in_batch, encode_cognition_in_payloads,
+    CognitionInAssembler, CognitionInAssembly, CognitionInChunk, GRAPH_STATE_EVENT_ENVELOPE_BYTES,
+    HOOK_FAILURE_SCHEMA, HOOK_OBSERVATION_SCHEMA, HookEvidenceDescriptor, HookFailedPayload,
+    HookFailureClass, HookObservationRecordedPayload, MAX_RUNTIME_EVENT_BATCH_BYTES,
+    MAX_RUNTIME_EVENT_BATCH_ITEMS, MAX_RUNTIME_EVENT_PAYLOAD_BYTES, RuntimeEventType, StorageClass,
+    cognition_out_is_progressive, encode_bounded_text_payloads, encode_cognition_in_batch,
+    encode_cognition_in_payloads, validate_step_state_max_bytes,
 };
 pub use expression::{
     CompilationLimits, CompiledExpression, CompiledTemplate, ErrorPhase, EvaluationContext,
@@ -86,7 +91,7 @@ pub use hooks_loader::{
     HookContextSchema, HookDefinition, HookLayer, HookResultMode, HookSources,
     compile_effective_hook_plan, compile_hooks,
 };
-pub use lillux::crypto::SigningKey;
+pub use lillux::crypto::Ed25519SigningKey;
 pub use paths::AI_DIR;
 pub use progress::{ProgressEvent, StatusEvent};
 pub use resolver::{ResolveError, ResolvedCommand, resolve_command};
@@ -104,7 +109,7 @@ pub use ryeos_state::{
 /// omission cannot create an unwindowed cohort or divergent defaults.
 pub const DEFAULT_LIVE_FANOUT_WINDOW_WIDTH: u32 = 8;
 
-/// Canonical daemon callback method used to dispatch one ordinary RyeOS child
+/// Canonical daemon callback method used to dispatch one ordinary ryeos child
 /// action. Shared by clients and callback-capability admission so the method
 /// name cannot drift into separate string authorities.
 pub const RUNTIME_DISPATCH_ACTION_METHOD: &str = "runtime.dispatch_action";

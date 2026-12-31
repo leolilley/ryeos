@@ -17,7 +17,7 @@ on:
         default: true
         type: boolean
       merge_gates:
-        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy, browser-policy, secrets, ui-assets and dockerfile-apt-retry. By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) with touched-ui-ignored (ryeos-ui's ignored tests, when ryeos-ui is selected) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
+        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy and secrets. Also browser-policy, ui-assets and dockerfile-apt-retry, unless the classifier proves every changed path is a Rust file of a package they are not built from (select_always_jobs). By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) with touched-ui-ignored (ryeos-ui's ignored tests, when ryeos-ui is selected) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
         required: true
         default: false
         type: boolean
@@ -52,6 +52,21 @@ on:
         required: true
         default: false
         type: boolean
+      pinned_codex_probe:
+        description: "Run the pinned-Codex ignored job on its own (with run_tests=false and merge_gates=false the other jobs that name no probe still start)"
+        required: true
+        default: false
+        type: boolean
+      routed_probe:
+        description: "Run one routed daemon e2e group on its own, as <bundle_set>/<isolation> (for example development/process_scope); with run_tests=false and merge_gates=false no other job starts. Empty: off"
+        required: false
+        default: ""
+        type: string
+      routed_test:
+        description: "With routed_probe: run only this one test binary of the group, by file name without .rs (empty: every test binary of the group)"
+        required: false
+        default: ""
+        type: string
       process_scope_suite:
         description: "Run only this process-scope e2e suite (empty: every suite)"
         required: false
@@ -68,6 +83,12 @@ on:
         default: none
         type: choice
         options: [none, green, red]
+      systemd_host_service:
+        description: "Run the installed restart/resume smoke with the node under systemd's host service on its own (green), its red twin that refuses a restart (red), or its red twin that plants an extra variable in the daemon's environment (red-environment)"
+        required: true
+        default: none
+        type: choice
+        options: [none, green, red, red-environment]
       bundle_bin_cache_branch:
         description: "Bundle refresh reuses and saves payload binaries from this branch's own runs instead of next's (the cache's staleness proof); never next's entries"
         required: true
@@ -119,7 +140,7 @@ env:
 jobs:
   # A push to next or main finds a successful workflow_dispatch full-suite run on the
   # same head sha and then skips its jobs, so the same commit is not tested twice
-  # (decision 53). This job decides, and every other job depends on it and is
+  # (a push never re-runs a commit a dispatch already proved). This job decides, and every other job depends on it and is
   # skipped when `skip` is true. A run counts as a full suite when its "Workspace
   # tests" and "Crash recovery qualification" jobs both succeeded and no job failed
   # or was cancelled, the same test merge-one.sh promote applies. Any doubt (not a
@@ -181,10 +202,14 @@ jobs:
       # JSON list of the packages whose tests the touched-tests job runs. An unset or
       # unreadable value is ERROR, which fails that job; it is never read as "none".
       test_packages: ${{ steps.classify.outputs.test_packages || 'ERROR' }}
+      # The same packages cut into jobs that run side by side: [{name, packages}].
+      test_legs: ${{ steps.classify.outputs.test_legs || '[{"name":"ERROR","packages":"ERROR"}]' }}
       # `true` when the selected packages' measured test seconds exceed the budget in the
       # coverage map's [merge_gate] table: a merge gate then runs the workspace archive and
       # its shards instead of the changed-crates job. Unset (a fault) shards.
       test_sharded: ${{ steps.classify.outputs.test_sharded || 'true' }}
+      test_whole_repository: ${{ steps.classify.outputs.test_whole_repository || 'true' }}
+      test_shard_count: ${{ steps.classify.outputs.test_shard_count || '8' }}
       # JSON list of the daemon e2e test binaries the e2e jobs build and run, chosen by
       # crates/bin/daemon/tests/e2e-coverage.toml; ERROR fails the e2e archive job.
       e2e_tests: ${{ steps.classify.outputs.e2e_tests || 'ERROR' }}
@@ -193,6 +218,8 @@ jobs:
       e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}
       e2e_routed: ${{ steps.classify.outputs.e2e_routed || 'ERROR' }}
       e2e_routed_all: ${{ steps.classify.outputs.e2e_routed_all || 'ERROR' }}
+      # routed_probe only: the one group (and test) it names, cut from e2e_routed_all.
+      e2e_routed_probe: ${{ steps.probe.outputs.e2e_routed_probe || 'ERROR' }}
       e2e_exclude: ${{ steps.classify.outputs.e2e_exclude }}
       # `true` or `false` per full-CI-only suite, from [full_ci.<suite>] in the same map: a gate
       # runs the process-scope jobs or the crash qualification chain only when the branch
@@ -200,12 +227,36 @@ jobs:
       # `false` skips it.
       process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}
       crash: ${{ steps.classify.outputs.crash || 'ERROR' }}
+      # The same word for the real-init job (`[full_ci.init]`): a merge gate runs `init-profiles` (and
+      # the `bundles` job it needs) when this is not `false`, and `Merge gate` accepts its skip only on `false`.
+      init: ${{ steps.classify.outputs.init || 'ERROR' }}
       # JSON list of {suite, test} real-isolation smoke tests the Process-scope e2e job runs in a
       # merge gate: non-empty only when the branch touches operator authority or the trust store
       # (the [authority] table of the coverage map). ERROR fails that job.
       process_scope_suites: ${{ steps.classify.outputs.process_scope_suites || 'ERROR' }}
+      # `false` only when every changed path is a file of a root-workspace package the job is not
+      # built from (classify-merge-gate.py select_always_jobs); a merge gate then skips the job and
+      # the Merge gate job accepts that skip. Unset or ERROR (a fault, .github/, Cargo.lock, an
+      # unplaced path) runs it. Pushes and full runs always run all three.
+      browser_policy: ${{ steps.classify.outputs.browser_policy || 'ERROR' }}
+      ui_assets: ${{ steps.classify.outputs.ui_assets || 'ERROR' }}
+      dockerfile_apt: ${{ steps.classify.outputs.dockerfile_apt || 'ERROR' }}
+      socket_authority: ${{ steps.classify.outputs.socket_authority || 'ERROR' }}
     steps:
+      # The checkout takes 40 s (median of 62 gates on 25 Dec, slowest 73 s) and once hung
+      # for the job's whole 10 minutes (run 51848719809), which ended the gate. Each try is
+      # bounded to 3 minutes and a failed first try is made once more.
       - name: Check out repository history
+        id: checkout
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Check out repository history (second try)
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        timeout-minutes: 3
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           fetch-depth: 0
@@ -239,7 +290,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt|socket_authority)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -251,18 +302,43 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Cut the routed group a routed_probe names
+        id: probe
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.routed_probe != '' && !inputs.run_tests && !inputs.merge_gates }}
+        env:
+          ROUTED_PROBE: ${{ inputs.routed_probe }}
+          ROUTED_TEST: ${{ inputs.routed_test }}
+          ROUTED_ALL: ${{ steps.classify.outputs.e2e_routed_all }}
+        run: |
+          set -uo pipefail
+          # One group named <bundle_set>/<isolation>, and (when asked) one test of it. A name that
+          # matches nothing, or a test the group does not hold, fails here with the groups that exist.
+          picked="$(jq -c --arg probe "$ROUTED_PROBE" --arg test "$ROUTED_TEST" '
+            [ .[] | select(((.bundle_set // "") + "/" + (.isolation // "")) == $probe)
+              | if $test == "" then . elif (.tests | index($test)) then .tests = [$test] else empty end ]
+            | if length == 1 then . else error("routed_probe matched \(length) groups") end' <<<"$ROUTED_ALL")" || {
+            echo "::error::routed_probe '$ROUTED_PROBE' (test '$ROUTED_TEST') names no routed group or test. Groups: $(jq -r '[.[] | ((.bundle_set // "") + "/" + (.isolation // "")) + " [" + (.tests | join(" ")) + "]"] | join("; ")' <<<"$ROUTED_ALL")"
+            exit 1
+          }
+          echo "e2e_routed_probe=$picked" >> "$GITHUB_OUTPUT"
+          echo "### Routed probe: $picked" | tee -a "$GITHUB_STEP_SUMMARY"
+
   static-policy:
     name: Static repository policy
     needs: [reuse]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    timeout-minutes: 25
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
+      # A checkout takes about half a minute; one once stalled for the job's
+      # whole 25 minutes. A short limit fails it fast so the gate can be rerun.
       - name: Check out repository
+        timeout-minutes: 5
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           # The release-notes check below reads the tags to find the last release.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install checksum-pinned workflow and shell linters
         run: ./scripts/ci/install-static-linters.sh "$RUNNER_TEMP/ryeos-linters"
@@ -274,6 +350,13 @@ jobs:
       # (a packages.microsoft.com source is deleted) cannot be forced on a
       # runner, so they run here against a stub apt-get and a temporary
       # sources directory.
+      # The dev key a signing helper reads exists, is an Ed25519 key and is the
+      # trusted dev fingerprint; the test shows each way the check fails.
+      - name: Check the dev signing key
+        run: |
+          ./.ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh --check
+          ./.ryeos/tools/ryeos/development/maintainer/lib/test-sign-dev-check.sh
+
       - name: Check the apt-update helper's failure and removal paths
         run: |
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
@@ -316,6 +399,11 @@ jobs:
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-browser-smoke-record-check.py
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/browser-smoke-record-check.py check
 
+      - name: Every skip-as-pass site is classified, and a new one fails until it is
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/skip-sites-check.py self-test
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/skip-sites-check.py check
+
       - name: A release refuses cuts with no release-notes entry (planted repositories)
         run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-release-cuts.py
 
@@ -326,6 +414,22 @@ jobs:
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bin/daemon/Cargo.toml | head -n 1)"
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
             check --to HEAD --version "$version"
+
+      # The stable range above starts at the previous stable tag, where one clean-cut entry covers
+      # every cut, so it never asks whether each cut has its own entry. The next rc starts at the
+      # newest rc tag and does ask. Report only until next carries every entry; the follow-up
+      # change turns it into `check`.
+      - name: Every cut since the newest rc tag has its own entry (report only)
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bin/daemon/Cargo.toml | head -n 1)"
+          rc="$(python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+            next-rc --to HEAD --version "$version")"
+          if [ -n "$rc" ]; then
+            python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+              report --to HEAD --version "$rc"
+          else
+            echo "no rc tag of $version is reachable: nothing to check"
+          fi
 
       - name: The official publisher claims check refuses unverifiable documents (planted trees)
         run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-official-claims-check.py
@@ -450,8 +554,41 @@ jobs:
       - name: Check worker capability ceilings name tools only
         run: python3 -B tests/development/test_worker_cap_ceilings.py
 
+      - name: Check every shipped worker environment names the secret its contract requires
+        run: python3 -B tests/development/test_worker_environment_secrets.py
+
       - name: Check no worker ceiling names a worker-execution service
         run: python3 -B tests/development/test_worker_executions_not_in_ceilings.py
+
+      - name: Check every ignored test is run by a counted job or names the input it needs
+        run: python3 -B tests/development/ignored_tests.py
+
+      - name: Check the ignored-tests guard fails on each way a test goes unaccounted
+        run: python3 -B tests/development/test_ignored_tests.py
+
+      - name: Check every service name in test code names a shipped service item
+        run: python3 -B tests/development/service_names.py
+
+      - name: Check the service-names guard fails on a planted stale name
+        run: python3 -B tests/development/test_service_names.py
+
+      - name: Check the gate leaves out the browser and Dockerfile jobs only for a Rust-only change
+        run: python3 -B tests/development/test_always_job_selection.py
+
+      - name: Check a daemon test reaches every package the item kinds it plants run through
+        run: python3 -B tests/development/test_kind_packages.py
+
+      - name: Check a workspace shard that ran past 60 minutes shows a warning
+        run: python3 -B tests/development/test_shard_warning.py
+
+      - name: Check a routed_probe dispatch runs one routed daemon e2e group on its own
+        run: python3 -B tests/development/test_routed_probe.py
+
+      - name: Check the next verdict takes a merge check's compile only when it proves the same tree and cargo line
+        run: python3 -B tests/development/test_reuse_merge_check.py
+
+      - name: A contract fixture provider is never offered, and every file naming it says what it is
+        run: python3 -B tests/development/test_contract_fixture_never_offered.py
 
       - name: Check composition daemon features match their bundle sets
         run: |
@@ -461,6 +598,24 @@ jobs:
       - name: Run central-auth bundle Python tests
         working-directory: bundles/central-auth
         run: python3 -B -m unittest discover -s tests
+
+      - name: Run clients bundle Python tests
+        working-directory: bundles/clients
+        run: |
+          python3 -m venv "$RUNNER_TEMP/clients-venv"
+          "$RUNNER_TEMP/clients-venv/bin/pip" install --quiet --require-hashes -r requirements-test.txt
+          "$RUNNER_TEMP/clients-venv/bin/python" -B -m unittest discover -s tests
+
+      - name: Run clients bundle TypeScript tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.18.0"
+
+      - name: Test the TypeScript client
+        working-directory: bundles/clients
+        run: |
+          node --version
+          node --test tests/ryeos_client.test.ts
 
       # The MCP server's own tests, in a throwaway virtualenv with only its
       # declared dependencies. The two tests that need the real `ryeos` binary
@@ -501,6 +656,12 @@ jobs:
       - name: Check supervised smoke tool
         run: python3 -I -B tests/development/supervised_smoke_tests.py
 
+      - name: Check the browser asset registry refuses a placeholder digest
+        run: python3 -I -B tests/development/asset_registry_tests.py
+
+      - name: Check that only a job with no checkout may write to the repository's actions
+        run: python3 -I -B tests/development/ci_permissions_check.py
+
       - name: Check bundle-set membership
         run: ./scripts/pkg/test-bundle-sets.sh
 
@@ -522,7 +683,15 @@ jobs:
       - name: Check gate package selection
         run: python3 -B scripts/test-gate-package-selection.py
       - name: Check the workspace test archive shard planner
-        run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-test-archive-shards.py
+        run: |
+          python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-shard-plan.py
+          python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-test-archive-shards.py
+
+      - name: Check the daemon e2e shard planner
+        run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-e2e-shard-plan.py
+
+      - name: Check the measured test-seconds merge resolver
+        run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-merge-seconds.py
 
       - name: Check development registry bootstrap entry
         run: python3 -B scripts/release/test-development-registry.py
@@ -556,11 +725,14 @@ jobs:
 
       - name: Check canonical naming
         # Pre-install CI calls the same canonical source as the signed Tool.
-        # This is source validation, not evidence of RyeOS runtime admission.
+        # This is source validation, not evidence of ryeos runtime admission.
         run: python3 .ryeos/tools/ryeos/development/repository-validation/naming.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check CLI presentation boundaries
         run: python3 .ryeos/tools/ryeos/development/repository-validation/cli-presentation.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
+
+      - name: Check direct system calls stay inside Lillux
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/os-calls-outside-lillux.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check shell terminal presentation
         timeout-minutes: 3
@@ -624,10 +796,10 @@ jobs:
 
   dockerfile-apt-retry:
     name: Dockerfile apt-get update retries
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ (needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates))) && (github.event_name != 'workflow_dispatch' || !inputs.merge_gates || needs.classify.outputs.dockerfile_apt != 'false') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -686,10 +858,12 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
-    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Install system dependencies
         run: |
@@ -719,7 +893,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          # Correction runs should reuse compiled RyeOS crates, not only third-party
+          # Correction runs should reuse compiled ryeos crates, not only third-party
           # dependencies, and a failing gate must still publish its valid artifacts.
           key: workspace-crates-v1
           cache-workspace-crates: false
@@ -754,11 +928,11 @@ jobs:
   # neither reaches the time limit under runner load.
   browser-policy:
     name: Browser renderer lint and tests
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
-    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ (needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates))) && (github.event_name != 'workflow_dispatch' || !inputs.merge_gates || needs.classify.outputs.browser_policy != 'false') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -788,7 +962,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          # Correction runs should reuse compiled RyeOS crates, not only third-party
+          # Correction runs should reuse compiled ryeos crates, not only third-party
           # dependencies, and a failing gate must still publish its valid artifacts.
           # Its own key: the root lint job saves workspace-crates-v1 at the same time.
           key: browser-crates-v1
@@ -800,7 +974,7 @@ jobs:
 
       # The browser renderer is its own Cargo workspace (crates/clients/rune), so the root
       # workspace commands above do not reach it. Its page entry and the runtime's web platform
-      # compile only for wasm32; the native build carries its tests (tests/headless.rs).
+      # compile only for wasm32; the native build carries its tests (tests/client/headless.rs).
       - name: Check browser renderer Clippy policy
         run: |
           cargo clippy --locked -p ryeos-client-runtime --target wasm32-unknown-unknown -- -D warnings
@@ -825,7 +999,7 @@ jobs:
     needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository history
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -883,7 +1057,7 @@ jobs:
       actions: read
       contents: read
     timeout-minutes: 90
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.test_sharded == 'true') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.test_sharded == 'true') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false')) || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.init != 'false')) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -973,11 +1147,13 @@ jobs:
     # the real binary for every shipped profile and host class on a separate
     # mount against the dev-signed bundle state the bundles job refreshed, so
     # that gate cannot stop being exercised until release day.
-    needs: [reuse, bundles]
+    needs: [reuse, classify, bundles]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    # A merge gate runs it when the classifier does not say `false` for `init` (no `ui-only` clause: a
+    # skip that hid a selected job is what X-162 closes, and `bundles` below admits it the same way).
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.init != 'false')) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1051,6 +1227,9 @@ jobs:
       # (runner-host/lib/workspace-archive-groups.json).
       ui_ignored_shard: ${{ steps.groups.outputs.ui-ignored }}
       multicall_coreutils_shard: ${{ steps.groups.outputs.multicall-coreutils }}
+      # The shards that hold binaries, as a JSON list: all of them for the whole workspace, only the
+      # non-empty ones for a selection (the matrix of the shard jobs is this list).
+      shard_list: ${{ steps.archived.outputs.list }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1104,9 +1283,27 @@ jobs:
         # test binary, balanced on measured seconds: each shard downloads only
         # its own binaries, and the last shard takes every binary the others
         # do not name, so a new test binary always runs somewhere.
+        env:
+          # A merge gate whose change is not whole-repository archives only the binaries its classifier
+          # selected, over as many shards as their measured seconds need (test_shard_count). Every other run,
+          # and a whole-repository gate, archives the whole workspace; a run with no gate classification
+          # uses the most shards the policy allows.
+          MERGE_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+          WHOLE_REPOSITORY: ${{ needs.classify.outputs.test_whole_repository }}
+          SHARD_COUNT: ${{ needs.classify.outputs.test_shard_count }}
+          TEST_PACKAGES: ${{ needs.classify.outputs.test_packages }}
         run: |
           mkdir -p "$RUNNER_TEMP/test-archive"
-          ./scripts/gate.sh --nextest-archive-shards "$RUNNER_TEMP/test-archive" --archive-shards 8
+          select_args=()
+          shards="$SHARD_COUNT"
+          if [[ "$MERGE_GATE" == true && "$WHOLE_REPOSITORY" == false ]]; then
+            printf '%s' "$TEST_PACKAGES" > "$RUNNER_TEMP/test-packages.json"
+            select_args=(--archive-select "$RUNNER_TEMP/test-packages.json")
+          fi
+          if [[ "$MERGE_GATE" != true ]]; then
+            shards="$(python3 -I -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["merge_gate"]["shard_count_max"])' crates/bin/daemon/tests/e2e-coverage.toml)"
+          fi
+          ./scripts/gate.sh --nextest-archive-shards "$RUNNER_TEMP/test-archive" --archive-shards "$shards" "${select_args[@]}"
           du -sh "$RUNNER_TEMP"/test-archive/shard-*/workspace.tar.zst
 
       - name: Disk left after building the archives
@@ -1124,6 +1321,10 @@ jobs:
           python3 -I -c 'import json,sys
           for name, shard in sorted(json.load(open(sys.argv[1])).items()):
               print(f"{name}={shard}")' "$RUNNER_TEMP/test-archive/plan/groups.json" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Name the shards that hold binaries
+        id: archived
+        run: echo "list=$(cat "$RUNNER_TEMP/test-archive/plan/archived-shards.json")" | tee -a "$GITHUB_OUTPUT"
 
       - name: Build the static guest executables and carry them with the archive
         # The remote-lease scenario runs the real guest owner in an enclosure
@@ -1169,7 +1370,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The uploads are written out for shards 1 to 8, the most [merge_gate] shard_count_max allows today;
+      # raising that key past 8 needs an upload step for each new shard.
       - name: Upload the shard 1 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 1) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-1
@@ -1179,6 +1383,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 2 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 2) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-2
@@ -1188,6 +1393,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 3 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 3) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-3
@@ -1197,6 +1403,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 4 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 4) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-4
@@ -1206,6 +1413,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 5 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 5) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-5
@@ -1215,6 +1423,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 6 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 6) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-6
@@ -1224,6 +1433,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 7 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 7) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-7
@@ -1233,6 +1443,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 8 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 8) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-8
@@ -1242,7 +1453,7 @@ jobs:
           retention-days: 1
 
   test-shard:
-    name: Workspace tests shard ${{ matrix.shard }}/8
+    name: Workspace tests shard ${{ matrix.shard }}/${{ strategy.job-total }}
     # The shards start after the workspace archive (about 30 minutes), when the
     # cheap policy jobs (5 to 8 minutes) are long done, so waiting on them adds
     # no time to a green run and spares the shards' hour when one of them failed.
@@ -1252,15 +1463,22 @@ jobs:
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.reuse.result == 'success' && needs.bundles.result == 'success' && needs.workspace-archive.result == 'success' && needs.classify.result == 'success' && needs.static-policy.result != 'failure' && needs.rust-policy.result != 'failure' }}
     needs: [reuse, bundles, workspace-archive, classify, static-policy, rust-policy]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Shard 7 of 8 ran 55 minutes on 25 Dec (run 51848423820) and was cancelled at the old 60-minute limit
+    # twice on 26 Dec (runs 51893923991 and 51911365814: 12 and 13 tests left, every finished test passing).
+    # The hash partition puts the slow ryeos-node init tests (60 to 200 s each) and the directive run tests
+    # on one shard. Until the shards are balanced by measured seconds, the limit leaves room for the slowest.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(needs.workspace-archive.outputs.shard_list) }}
     env:
       # Shards only run prebuilt binaries.
       RUSTC_WRAPPER: ""
     steps:
+      - name: Note when the shard started
+        run: echo "SHARD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -1356,132 +1574,29 @@ jobs:
           E2E_EXCLUDE: ${{ needs.classify.outputs.e2e_exclude }}
         run: |
           set -o pipefail
-          exclude=()
-          if [[ -n "$E2E_EXCLUDE" ]]; then exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass); fi
+          # The plan says what this shard runs: its whole binaries and, for a binary too
+          # heavy for one shard, only its parts of it. A shard whose filterset selects no
+          # test fails, unless the e2e exclusion can empty it.
+          run_filter="$(cat "$RUNNER_TEMP/test-archive/run-filterset")"
+          [[ -n "$run_filter" ]] || { echo "::error::this shard's archive carries no run filterset"; exit 1; }
+          selected=(-E "$run_filter" --no-tests=fail)
+          if [[ -n "$E2E_EXCLUDE" ]]; then selected=(-E "($run_filter) & not ($E2E_EXCLUDE)" --no-tests=pass); fi
           ./scripts/gate.sh --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
-            "${exclude[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
-
-      - name: Report this shard's seconds per test binary
-        # Refresh runner-host/lib/workspace-test-binary-seconds.json from these
-        # tables when the shards drift out of balance.
-        if: ${{ always() }}
-        run: |
-          {
-            echo '### Shard ${{ matrix.shard }}: test seconds per binary'
-            echo '```yaml'
-            python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py seconds "$RUNNER_TEMP/shard.log" || true
-            echo '```'
-          } >>"$GITHUB_STEP_SUMMARY"
-
-      - name: Disk left at the end of the shard
-        # Pass or fail: what the extracted archive and the tests' bundle
-        # writes left on /, for sizing the per-shard archives.
-        if: ${{ always() }}
-        run: |
-          df -h /
-          du -sh target target/test-bundles "$RUNNER_TEMP/test-archive" 2>/dev/null || true
-          { echo "### Disk at the end of shard ${{ matrix.shard }}"; echo '```'; df -h /; du -sh target target/test-bundles 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload the daemon stderr files of a failed shard
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: workspace-shard-${{ matrix.shard }}-daemon-stderr-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/daemon-stderr
-          if-no-files-found: ignore
-          retention-days: 7
-
-  ui-ignored-tests:
-    name: Ignored UI seat tests
-    if: ${{ needs.reuse.outputs.skip != 'true' }}
-    # The ryeos-ui tests marked #[ignore] need populated handler binaries, which
-    # the bundle state carries. Nothing else runs them, so a regression in a
-    # seat read, dispatch or authority path would pass every other job. They
-    # run here, in one place, and the count is exact: a test that is added,
-    # removed, skipped or failing changes it and fails the job. Raise EXPECTED
-    # when an ignored UI test is added, here and in the merge_gates
-    # changed-crates job's ryeos-ui step: the count is written in both places.
-    needs: [reuse, bundles, workspace-archive]
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      RUSTC_WRAPPER: ""
-      EXPECTED: "15"
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-
-      - name: Install system dependencies
-        run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
-        with:
-          toolchain: 1.95.0
-
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
-
-      - name: Prepare the runner
-        run: ./scripts/ci/prepare-runner.sh --free-more
-
-      - name: Download the refreshed bundle state
-        id: download_attempt_2
-        timeout-minutes: 10
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: bundle-state-${{ github.sha }}
-          path: ${{ runner.temp }}/bundle-state
-
-      - name: Download the refreshed bundle state (second attempt)
-        if: ${{ steps.download_attempt_2.outcome != 'success' }}
-        timeout-minutes: 10
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: bundle-state-${{ github.sha }}
-          path: ${{ runner.temp }}/bundle-state
-
-      - name: Download the test archive that holds the ryeos-ui binaries
-        id: download_attempt_3
-        timeout-minutes: 10
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Download the test archive that holds the ryeos-ui binaries (second attempt)
-        if: ${{ steps.download_attempt_3.outcome != 'success' }}
-        timeout-minutes: 10
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Download the shared executables beside it
-        id: download_attempt_4
-        timeout-minutes: 10
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-extras-${{ github.sha }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Download the shared executables beside it (second attempt)
-        if: ${{ steps.download_attempt_4.outcome != 'success' }}
-        timeout-minutes: 10
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-extras-${{ github.sha }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Restore the refreshed bundles
-        run: ./scripts/ci/unpack-bundle-state.sh "$RUNNER_TEMP/bundle-state/bundle-state.tar.zst"
+            "${selected[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
 
       - name: Run the ignored ryeos-ui tests and require the exact count
+        # The ryeos-ui tests marked #[ignore] need populated handler binaries, which
+        # the bundle state carries. Nothing else runs them, so a regression in a
+        # seat read, dispatch or authority path would pass every other job. They
+        # run on the shard that holds the ui-ignored group's binaries (the plan
+        # keeps a group on one shard), with the bundles this job already restored,
+        # after the shard's own tests, and the count is exact: a test that is
+        # added, removed, skipped or failing changes it and fails the step. Raise
+        # EXPECTED when an ignored UI test is added, here and in the merge_gates
+        # changed-crates job's ryeos-ui step: the count is written in both places.
+        if: ${{ !cancelled() && needs.workspace-archive.outputs.ui_ignored_shard != '' && matrix.shard == needs.workspace-archive.outputs.ui_ignored_shard }}
         env:
+          EXPECTED: "15"
           GATE_REQUIRE_ARCHIVE_PLAN: "1"
           RUST_MIN_STACK: 8388608
         run: |
@@ -1506,9 +1621,56 @@ jobs:
           [[ "$summary" == *"$EXPECTED tests run: $EXPECTED passed"* && "$summary" != *" failed"* ]] \
             || { echo "FAIL: expected exactly $EXPECTED ignored ryeos-ui tests to run and pass" >&2; exit 1; }
 
+      - name: Report this shard's seconds per test binary
+        # Refresh runner-host/lib/workspace-test-binary-seconds.json from these
+        # tables when the shards drift out of balance.
+        if: ${{ always() }}
+        run: |
+          {
+            echo '### Shard ${{ matrix.shard }}: test seconds per binary'
+            echo '```yaml'
+            python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py seconds "$RUNNER_TEMP/shard.log" || true
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Warn when the shard ran past 60 minutes
+        # The job's limit is 90 minutes while the shards are not balanced by measured seconds; a shard over
+        # the old 60 shows here, as a warning on the run and a line in its summary, so a slow shard cannot hide.
+        if: ${{ always() }}
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          started="${SHARD_STARTED_AT:-}"
+          [[ $started =~ ^[0-9]+$ ]] || { echo "::warning title=Shard time unknown::shard $SHARD has no start time"; exit 0; }
+          minutes=$(( ($(date +%s) - started) / 60 ))
+          echo "Shard $SHARD took $minutes minutes (job limit 90)."
+          if (( minutes > 60 )); then
+            echo "::warning title=Slow workspace shard::Workspace tests shard $SHARD ran $minutes minutes, past 60. Rebalance the shards (X-79 option 3) before the 90-minute limit is reached."
+            echo "### Slow shard $SHARD: $minutes minutes (over 60)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Disk left at the end of the shard
+        # Pass or fail: what the extracted archive and the tests' bundle
+        # writes left on /, for sizing the per-shard archives.
+        if: ${{ always() }}
+        run: |
+          df -h /
+          du -sh target target/test-bundles "$RUNNER_TEMP/test-archive" 2>/dev/null || true
+          { echo "### Disk at the end of shard ${{ matrix.shard }}"; echo '```'; df -h /; du -sh target target/test-bundles 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the daemon stderr files of a failed shard
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-shard-${{ matrix.shard }}-daemon-stderr-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/daemon-stderr
+          if-no-files-found: ignore
+          retention-days: 7
+
   multicall-coreutils:
     name: Multi-call coreutils (Ubuntu 26.04)
-    if: ${{ needs.reuse.outputs.skip != 'true' }}
+    # A selection with none of the group's binaries names no shard for it: nothing to run.
+    if: ${{ needs.reuse.outputs.skip != 'true' && needs.workspace-archive.outputs.multicall_coreutils_shard != '' }}
     # Ubuntu 26.04's Rust coreutils refuse unless the executable's own file
     # name matches the requested utility. The rest of CI stays pinned to 24.04;
     # this job runs the disabled-isolation command delivery and the e2e tools
@@ -1710,11 +1872,11 @@ jobs:
   # that runs this crate, so without this job a manifest/code disagreement passed the gate.
   ui-assets:
     name: Browser asset registry tests
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates) && needs.classify.outputs.ui_assets != 'false' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1823,18 +1985,22 @@ jobs:
   # features as the shards, on next's restored bundle state, because many crates' tests need
   # populated bundle binaries.
   touched-tests:
-    name: Changed crates' tests
+    name: Changed crates' tests ${{ matrix.leg.name }}
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: ${{ fromJSON(needs.classify.outputs.test_legs) }}
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]' && needs.classify.outputs.test_sharded != 'true') }}
     steps:
       - name: Require a readable package list
         env:
-          PACKAGES: ${{ needs.classify.outputs.test_packages }}
+          PACKAGES: ${{ toJSON(matrix.leg.packages) }}
         run: |
-          if [[ "$PACKAGES" == ERROR ]]; then
+          if [[ "$PACKAGES" == '"ERROR"' || "$PACKAGES" == ERROR ]]; then
             echo "::error::The classifier could not decide which crates' tests to run; refusing to treat that as none."
             exit 1
           fi
@@ -1891,7 +2057,7 @@ jobs:
       # no host libraries, so it needs the statically linked guest executables the workspace
       # test archive job builds. Build them only when that crate is among the selected packages.
       - name: Build the static guest executables
-        if: ${{ contains(needs.classify.outputs.test_packages, '"ryeos-synthetic-external-lifecycle-adapter"') }}
+        if: ${{ contains(toJSON(matrix.leg.packages), '"ryeos-synthetic-external-lifecycle-adapter"') }}
         run: |
           RUSTFLAGS='-C target-feature=+crt-static' cargo build \
             --target x86_64-unknown-linux-gnu \
@@ -1902,7 +2068,7 @@ jobs:
 
       - name: Run the changed crates' tests
         env:
-          PACKAGES: ${{ needs.classify.outputs.test_packages }}
+          PACKAGES: ${{ toJSON(matrix.leg.packages) }}
           RUST_MIN_STACK: 8388608
         run: |
           set -uo pipefail
@@ -1991,7 +2157,7 @@ jobs:
       # restores or refreshes. They run when the change touches ryeos-ui, in their own job beside
       # the changed crates' tests (after them, a whole-repository change ran past the limit), so a branch
       # cannot merge a broken seat read, dispatch or authority test that only the next full CI
-      # would catch. The count is exact, as in the full CI's ui-ignored-tests job.
+      # would catch. The count is exact, as in the full CI's test-shard step.
       - name: Run the ignored ryeos-ui tests and require the exact count
         env:
           RUST_MIN_STACK: 8388608
@@ -2194,8 +2360,10 @@ jobs:
           name: e2e-test-archive-${{ github.sha }}
           path: ${{ runner.temp }}/e2e-archive
 
-      # A binary gated on a crash-qualification feature compiles empty here (its own job runs it),
-      # and a shard may draw only such binaries.
+      # A binary gated on a crash-qualification feature compiles empty here (the crash chain runs
+      # it), and a shard may draw only such binaries: the planner passes such a shard only when
+      # the chain runs in this CI run, and faults when a selected binary is missing or has no
+      # matching test.
       - name: Run this shard of the daemon e2e tests
         env:
           # Same stack as the workspace shards (deep admission futures in debug builds).
@@ -2206,13 +2374,38 @@ jobs:
           RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
           # Only the selected tests: a family binary also holds tests the branch cannot reach.
           E2E_FILTER: ${{ needs.classify.outputs.e2e_filter }}
-        run: >-
-          [[ "$E2E_FILTER" != ERROR && -n "$E2E_FILTER" ]] || { echo "::error::no e2e filterset from the classifier"; exit 1; };
-          ./scripts/gate.sh
-          --nextest-run-archive "$RUNNER_TEMP/e2e-archive/e2e.tar.zst"
-          -E "$E2E_FILTER"
-          --partition "hash:${{ matrix.shard }}/$SHARDS"
-          --no-tests=pass
+          # The binaries the classifier selected, and whether the crash-qualification chain
+          # (which runs the binaries gated on its features) runs in this CI run: the
+          # condition of its crash-archive job.
+          E2E_BINARIES: ${{ needs.classify.outputs.e2e_binaries }}
+          CRASH_CHAIN_RUNS: ${{ (github.event_name != 'workflow_dispatch' || inputs.run_tests || (inputs.merge_gates && needs.classify.outputs.crash != 'false')) && needs.classify.outputs.mode != 'ui-only' }}
+        run: |
+          [[ "$E2E_FILTER" != ERROR && -n "$E2E_FILTER" ]] || { echo "::error::no e2e filterset from the classifier"; exit 1; }
+          [[ "$E2E_BINARIES" != ERROR && -n "$E2E_BINARIES" ]] || { echo "::error::no e2e binary list from the classifier"; exit 1; }
+          # The binaries the crash chain runs, as the gate script itself lists them.
+          claimed='[]'
+          if [[ "$CRASH_CHAIN_RUNS" == true ]]; then
+            claimed="$(./scripts/gate.sh --list-crash-binaries | jq -R . | jq -sc .)"
+          fi
+          # Every shard lists the same selected tests and places them by measured seconds
+          # (daemon-e2e-test-seconds.yaml); the planner refuses unless each test is on one shard.
+          archive="$RUNNER_TEMP/e2e-archive/e2e.tar.zst"
+          cargo nextest list --archive-file "$archive" \
+            --extract-to "$PWD" --extract-overwrite --workspace-remap "$PWD" \
+            -E "$E2E_FILTER" --message-format json > "$RUNNER_TEMP/e2e-list.json"
+          shard_filter="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/e2e-shard-plan.py shard \
+            --list "$RUNNER_TEMP/e2e-list.json" --binaries "$E2E_BINARIES" --claimed "$claimed" \
+            --shard "${{ matrix.shard }}" --shards "$SHARDS")"
+          ./scripts/gate.sh \
+            --nextest-run-archive "$archive" \
+            -E "($E2E_FILTER) & ($shard_filter)" \
+            --no-tests=pass
+
+      - name: Show daemon stderr of a failed run
+        if: ${{ failure() }}
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: python3 -I -B scripts/ci/show-daemon-stderr.py "$RYEOSD_TEST_STDERR_DIR"
 
       - name: Upload the daemon stderr files of a failed shard
         if: ${{ failure() }}
@@ -2235,16 +2428,18 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
-    if: ${{ needs.reuse.outputs.skip != 'true' && needs.classify.outputs.e2e_routed_all != '[]' && needs.classify.outputs.e2e_routed_all != 'ERROR' && ((github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed != '[]') || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && needs.classify.outputs.e2e_routed_all != '[]' && needs.classify.outputs.e2e_routed_all != 'ERROR' && ((github.event_name == 'workflow_dispatch' && inputs.routed_probe != '' && !inputs.run_tests && !inputs.merge_gates) || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed != '[]') || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.merge_gates) && needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all) }}
+        group: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.routed_probe != '' && !inputs.run_tests && !inputs.merge_gates) && needs.classify.outputs.e2e_routed_probe || ((github.event_name == 'workflow_dispatch' && inputs.merge_gates) && needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all)) }}
     env:
       RUST_MIN_STACK: 8388608
       E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
       BUNDLE_SET: ${{ matrix.group.bundle_set }}
       ISOLATION: ${{ matrix.group.isolation }}
+      SYNTHETIC_BINS: ${{ matrix.group.synthetic_bins || 'false' }}
+      CLI_BIN: ${{ matrix.group.cli_bin || 'false' }}
       TESTS: ${{ join(matrix.group.tests, ' ') }}
     steps:
       - name: Check out repository
@@ -2296,6 +2491,44 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RYEOSD_TEST_STDERR_DIR"
+          if [[ "$CLI_BIN" == true ]]; then
+            # The operator CLI a test runs against its node, where the test
+            # support looks for the prepared binary.
+            cargo build --locked -p ryeos-cli --bin ryeos
+            ls -l target/debug/ryeos
+            export RYEOS_TEST_CLI_BINARY="$PWD/target/debug/ryeos"
+          fi
+          if [[ "$SYNTHETIC_BINS" == true ]]; then
+            # The executables the group's synthetic fixtures name; a test
+            # selects them by this directory, never from PATH.
+            synthetic=(
+              ryeos-synthetic-external-lifecycle-adapter
+              ryeos-synthetic-external-candidate-supervisor
+              ryeos-synthetic-external-candidate-launcher
+              ryeos-synthetic-external-candidate-connector
+              ryeos-synthetic-codex-external-configuration
+              ryeos-synthetic-external-candidate-runtime
+              ryeos-synthetic-external-provider-runtime
+            )
+            build=(-p ryeos-synthetic-external-lifecycle-adapter)
+            for name in "${synthetic[@]}"; do build+=(--bin "$name"); done
+            cargo build --locked "${build[@]}"
+            for name in "${synthetic[@]}"; do ls -l "target/debug/$name"; done
+            export RYEOS_TEST_SYNTHETIC_BIN_DIR="$PWD/target/debug"
+            # A worker that runs contained has no system directory mounted, so
+            # the workers a test installs into a bundle are built statically,
+            # for the explicit target so the flag stays off build scripts.
+            static=(ryeos-synthetic-local-route-worker)
+            static_build=(-p ryeos-synthetic-external-lifecycle-adapter)
+            for name in "${static[@]}"; do static_build+=(--bin "$name"); done
+            RUSTFLAGS='-C target-feature=+crt-static' cargo build --locked \
+              --target x86_64-unknown-linux-gnu "${static_build[@]}"
+            for name in "${static[@]}"; do
+              ls -l "target/x86_64-unknown-linux-gnu/debug/$name"
+              file "target/x86_64-unknown-linux-gnu/debug/$name" | grep -Eq 'statically linked|static-pie linked'
+            done
+            export RYEOS_TEST_STATIC_BIN_DIR="$PWD/target/x86_64-unknown-linux-gnu/debug"
+          fi
           for t in $TESTS; do
             build_json="$RUNNER_TEMP/build-$t.jsonl"
             cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test "$t" --no-run --message-format=json > "$build_json"
@@ -2307,6 +2540,9 @@ jobs:
               sudo -n -E env "PATH=$PATH" "HOME=$HOME" "TMPDIR=$TMPDIR" "RUST_MIN_STACK=$RUST_MIN_STACK" \
                 "RYEOSD_TEST_STDERR_DIR=$RYEOSD_TEST_STDERR_DIR" \
                 "RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1" "RYEOS_TEST_SCOPE_ACCOUNT=$(id -u):$(id -g)" \
+                ${RYEOS_TEST_SYNTHETIC_BIN_DIR:+"RYEOS_TEST_SYNTHETIC_BIN_DIR=$RYEOS_TEST_SYNTHETIC_BIN_DIR"} \
+                ${RYEOS_TEST_STATIC_BIN_DIR:+"RYEOS_TEST_STATIC_BIN_DIR=$RYEOS_TEST_STATIC_BIN_DIR"} \
+                ${RYEOS_TEST_CLI_BINARY:+"RYEOS_TEST_CLI_BINARY=$RYEOS_TEST_CLI_BINARY"} \
                 "$exe" --test-threads=1 2>&1 | tee "$log"
             else
               "$exe" --test-threads=1 2>&1 | tee "$log"
@@ -2321,6 +2557,12 @@ jobs:
             fi
             if grep -Eiq 'suite skipped|: skipped:' "$log"; then echo "FAIL: $t reported a skip" >&2; exit 1; fi
           done
+
+      - name: Show daemon stderr of a failed run
+        if: ${{ failure() }}
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: python3 -I -B scripts/ci/show-daemon-stderr.py "$RYEOSD_TEST_STDERR_DIR"
 
       - name: Upload daemon stderr of a failed run
         if: ${{ failure() }}
@@ -2348,7 +2590,251 @@ jobs:
           echo "::error::classification failed (e2e_routed or e2e_routed_all is ERROR): the routed daemon tests did not run"
           exit 1
 
-  # G-11: the 21 capacity rollovers are `#[ignore]` and return early unless
+  # The ignored tests that need only local loopback and Unix-socket authority (a stock runner has it, a tool
+  # sandbox may not) ran nowhere. This runs them with `--ignored` on a stock runner and fails unless exactly the
+  # counted tests pass: `expect_ignored N cargo test ...` fails on any other count, zero included. A merge gate
+  # runs it unless the classifier proves the branch changes only Rust files of crates outside its three crates
+  # and what they depend on (so also when it touches this file or the table). The counts
+  # of its commands are what tests/development/ignored-tests.tsv sums for this job.
+  socket-authority-ignored:
+    name: Ignored socket-authority tests
+    needs: [reuse, classify]
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    timeout-minutes: 45
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.socket_authority != 'false')) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
+
+      - name: Restore cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: workspace-crates-v1
+          cache-workspace-crates: false
+          save-if: false
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh
+
+      - name: Run the ignored socket-authority tests
+        run: |
+          expect_ignored() { # expect_ignored N cargo test ...: run it and fail unless exactly N tests passed and none failed
+            local expected="$1"; shift
+            local log; log="$(mktemp)"
+            "$@" 2>&1 | tee "$log"
+            [[ "${PIPESTATUS[0]}" == 0 ]] || { echo "FAIL: '$*' failed" >&2; exit 1; }
+            local passed; passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed.*/\1/p' "$log" | tail -n 1)"
+            [[ "$passed" == "$expected" ]] || { echo "FAIL: expected $expected ignored tests to pass, saw '${passed:-none}': $*" >&2; exit 1; }
+          }
+          expect_ignored 15 cargo test -p ryeos-codex-runtime-verifier --locked --lib -- --ignored scripted_
+          expect_ignored 10 cargo test -p ryeos-external-candidate-connector --locked --test connector -- --ignored
+          expect_ignored 1 cargo test -p ryeos-app --locked --lib -- --ignored scoped_producer_authority
+
+  # The ignored daemon tests that need only the built synthetic executables ran nowhere: their
+  # `needs:pinned-binary` rows in tests/development/ignored-tests.tsv were shown, not run. This builds the
+  # executables as the routed daemon e2e jobs do and runs each file's ignored tests with `--ignored`. The count each
+  # command must pass is read from the table (`ledger_count` sums the rows whose disposition is
+  # `job:pinned-binary-ignored:<n>` for that file), so it is never typed here, and `expect_ignored` fails on any other.
+  # A full run only: a merge gate leaves it to the next full run.
+  pinned-binary-ignored:
+    name: Ignored daemon tests (synthetic binaries)
+    needs: [reuse, classify]
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    timeout-minutes: 60
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    env:
+      E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
+
+      - name: Restore cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: workspace-crates-v1
+          cache-workspace-crates: false
+          save-if: false
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh
+
+      - name: Populate the bundle set
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
+          github-token: ${{ github.token }}
+          bin-cache: "true"
+
+      - name: Run the ignored synthetic-binary daemon tests
+        run: |
+          set -euo pipefail
+          synthetic=(
+            ryeos-synthetic-external-lifecycle-adapter
+            ryeos-synthetic-external-candidate-supervisor
+            ryeos-synthetic-external-candidate-launcher
+            ryeos-synthetic-external-candidate-connector
+            ryeos-synthetic-codex-external-configuration
+            ryeos-synthetic-external-candidate-runtime
+            ryeos-synthetic-external-provider-runtime
+          )
+          build=(-p ryeos-synthetic-external-lifecycle-adapter)
+          for name in "${synthetic[@]}"; do build+=(--bin "$name"); done
+          cargo build --locked "${build[@]}"
+          for name in "${synthetic[@]}"; do ls -l "target/debug/$name"; done
+          export RYEOS_TEST_SYNTHETIC_BIN_DIR="$PWD/target/debug"
+          ledger_count() { # ledger_count <test file>: the table's count for this job's rows of that file
+            awk -F'\t' -v f="$1" '$1 == f && $5 ~ /^job:pinned-binary-ignored:/ { n += $2 } END { print n + 0 }' tests/development/ignored-tests.tsv
+          }
+          expect_ignored() { # expect_ignored N cargo test ...: run it and fail unless exactly N tests passed and none failed
+            local expected="$1"; shift
+            [[ "$expected" =~ ^[1-9][0-9]*$ ]] || { echo "FAIL: the table gives no count for: $*" >&2; exit 1; }
+            local log; log="$(mktemp)"
+            "$@" 2>&1 | tee "$log"
+            [[ "${PIPESTATUS[0]}" == 0 ]] || { echo "FAIL: '$*' failed" >&2; exit 1; }
+            local passed; passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed.*/\1/p' "$log" | tail -n 1)"
+            [[ "$passed" == "$expected" ]] || { echo "FAIL: expected $expected ignored tests to pass, saw '${passed:-none}': $*" >&2; exit 1; }
+          }
+          expect_ignored "$(ledger_count crates/bin/daemon/tests/external_adapter/external_adapter_restart_e2e.rs)" \
+            cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test external_adapter -- --ignored --exact external_adapter_restart_e2e::signed_external_adapter_remains_admitted_after_real_daemon_restart
+          expect_ignored "$(ledger_count crates/bin/daemon/tests/external_adapter/leased_session_startup_e2e.rs)" \
+            cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test external_adapter -- --ignored --test-threads=1 leased_session_startup_e2e::
+
+  # The ignored tests that run the exact Codex executable ran nowhere. This downloads the package the signed activation
+  # item names, checks the archive and the executable against the digests in that item, and runs the ledgered tests
+  # with RYEOS_TEST_PINNED_CODEX set. Counts come from the table as in pinned-binary-ignored. A full run, or a dispatch
+  # with pinned_codex_probe.
+  pinned-codex-ignored:
+    name: Ignored tests that run the pinned Codex executable
+    needs: [reuse, classify]
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    timeout-minutes: 60
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.pinned_codex_probe) }}
+    env:
+      E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
+
+      - name: Restore cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: workspace-crates-v1
+          cache-workspace-crates: false
+          save-if: false
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh
+
+      - name: Populate the bundle set
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
+          github-token: ${{ github.token }}
+          bin-cache: "true"
+
+      - name: Fetch the pinned Codex package the activation item names
+        run: |
+          set -euo pipefail
+          # The link and both digests are read from the signed activation item the tests also read, never typed here.
+          eval "$(python3 - <<'PY'
+          import yaml, shlex
+          source = yaml.safe_load(open("bundles/codex/.ryeos/config/codex/activation.yaml"))["sources"][0]
+          member = next(m for m in source["members"] if m["path"] == "bin/codex")
+          print("url=" + shlex.quote(source["url"]))
+          print("archive_sha=" + shlex.quote(source["sha256"]))
+          print("codex_sha=" + shlex.quote(member["sha256"]))
+          PY
+          )"
+          dir="$RUNNER_TEMP/codex"; mkdir -p "$dir"
+          curl --proto '=https' --tlsv1.2 --retry 5 --location --silent --show-error --fail --max-filesize 134217728 -o "$dir/package.tar.gz" "$url"
+          echo "$archive_sha  $dir/package.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/package.tar.gz" -C "$dir" --no-same-owner
+          echo "$codex_sha  $dir/bin/codex" | sha256sum -c -
+          chmod +x "$dir/bin/codex"
+          echo "RYEOS_TEST_PINNED_CODEX=$dir/bin/codex" >> "$GITHUB_ENV"
+
+      - name: Run the ignored pinned-Codex tests
+        run: |
+          set -euo pipefail
+          ledger_count() { # ledger_count <test file>: the table's count for this job's rows of that file
+            awk -F'\t' -v f="$1" '$1 == f && $5 ~ /^job:pinned-codex-ignored:/ { n += $2 } END { print n + 0 }' tests/development/ignored-tests.tsv
+          }
+          expect_ignored() { # expect_ignored N cargo test ...: run it and fail unless exactly N tests passed and none failed
+            local expected="$1"; shift
+            [[ "$expected" =~ ^[1-9][0-9]*$ ]] || { echo "FAIL: the table gives no count for: $*" >&2; exit 1; }
+            local log; log="$(mktemp)"
+            "$@" 2>&1 | tee "$log"
+            [[ "${PIPESTATUS[0]}" == 0 ]] || { echo "FAIL: '$*' failed" >&2; exit 1; }
+            local passed; passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed.*/\1/p' "$log" | tail -n 1)"
+            [[ "$passed" == "$expected" ]] || { echo "FAIL: expected $expected ignored tests to pass, saw '${passed:-none}': $*" >&2; exit 1; }
+          }
+          expect_ignored "$(ledger_count tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/adapter/protocol.rs)" \
+            cargo test -p ryeos-synthetic-external-lifecycle-adapter --locked --test adapter -- --ignored --exact protocol::pinned_codex_handshake_uses_authenticated_remote_tls_environment
+
+  # The 21 capacity rollovers are `#[ignore]` and return early unless
   # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request
   # (a dispatch with long_e2e=true), sets the variable, passes `--ignored`, and
   # fails unless exactly that one test passed and nothing skipped.
@@ -2404,6 +2890,7 @@ jobs:
         env:
           RYEOS_LONG_E2E: "1"
           RUST_MIN_STACK: 8388608
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
         run: |
           log="$RUNNER_TEMP/long-e2e.log"
           cargo test -p ryeosd --locked --features scheduling,model-provider-setup \
@@ -2423,7 +2910,13 @@ jobs:
           expected="$(seq -s ' ' 1 21) "
           [[ "$markers" == "$expected" ]] || { echo "FAIL: expected the rollover markers 1 to 21, saw: ${markers:-none}" >&2; exit 1; }
 
-  # R-56 (rulings 1.114, 1.116): a node initialised from the bundle tree
+      - name: Show daemon stderr of a failed run
+        if: ${{ failure() }}
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: python3 -I -B scripts/ci/show-daemon-stderr.py "$RYEOSD_TEST_STDERR_DIR"
+
+  # A node initialised from the bundle tree
   # survives one real orderly service-window rollover. The shipped profiles'
   # window is two hours and nothing shortens it, so this runs only on request.
   # The release workflow runs the same helper on its staged archive and
@@ -2518,10 +3011,10 @@ jobs:
     name: Workspace tests
     # Aggregates the build, shards and composition checks so the required
     # check keeps its name and fails if any part failed or was skipped.
-    needs: [reuse, bundles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions]
+    needs: [reuse, bundles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, socket-authority-ignored, pinned-binary-ignored, pinned-codex-ignored]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Require every workspace-test job to succeed
         env:
@@ -2609,6 +3102,8 @@ jobs:
         include:
           - label: directive native-resume cuts
             phase: directive
+          - label: directive compaction and continuation cuts
+            phase: compaction
           - label: explicit worker handoff cuts
             phase: handoff
           - label: project schedule deploy cuts
@@ -2619,6 +3114,12 @@ jobs:
           - label: scheduler reset cuts (2/2)
             phase: reset-scheduler
             partition: hash:2/2
+          - label: child admission lineage cuts
+            phase: child-lineage
+          - label: pending-transition quarantine cut
+            phase: pending-removal
+          - label: supervision stop and start cuts
+            phase: supervision
     env:
       RUSTC_WRAPPER: ""
     steps:
@@ -2682,6 +3183,7 @@ jobs:
       - name: Run crash recovery qualification phase
         env:
           RUST_MIN_STACK: 8388608
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
           CRASH_PHASE: ${{ matrix.phase }}
           CRASH_PARTITION: ${{ matrix.partition }}
         run: |
@@ -2702,12 +3204,18 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Show daemon stderr of a failed run
+        if: ${{ failure() }}
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: python3 -I -B scripts/ci/show-daemon-stderr.py "$RYEOSD_TEST_STDERR_DIR"
+
   crash-qualification:
     name: Crash recovery qualification
     needs: [reuse, bundles, crash-archive, crash-phase]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Require every crash qualification job to succeed
         env:
@@ -2803,6 +3311,22 @@ jobs:
           unshare -Ur --pid --fork --mount-proc --cgroup true
           echo "pid/mount/cgroup namespaces ok"
 
+      - name: Probe the guest probes' prerequisites
+        shell: bash
+        run: |
+          # Facts only: the guest relay loopback, start rehearsal and wire probes need a
+          # non-root caller with newuidmap/newgidmap and a subuid/subgid range above 0,
+          # and root for the installed owner product.
+          echo "== id";                         id
+          echo "== newuidmap / newgidmap";      command -v newuidmap newgidmap || echo "missing"
+          ls -l /usr/bin/newuidmap /usr/bin/newgidmap 2>&1 || true
+          echo "== subuid / subgid for $(id -un)"
+          grep -E "^($(id -un)|$(id -u)):" /etc/subuid /etc/subgid || echo "no range for this account"
+          echo "== all ranges";                 cat /etc/subuid /etc/subgid
+          echo "== passwordless sudo";          sudo -n id
+          echo "== /ryeos";                     ls -ld /ryeos /ryeos/guest-runtime 2>&1 || true
+          echo "GUEST-PROBE-PREREQS-PRINTED"
+
       - name: Probe and build the delegated cgroup subtree
         shell: bash
         run: |
@@ -2888,8 +3412,8 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/run-ignored" <<'RUN'
           #!/bin/bash
-          # run-ignored EXPECTED FILTER...: run exactly the #[ignore] lillux
-          # tests matching the filters and fail unless exactly EXPECTED passed
+          # run-ignored EXPECTED FILTER...: run exactly the #[ignore] lillux (or
+          # IGNORED_PACKAGE's) library tests matching the filters and fail unless exactly EXPECTED passed
           # and none failed or were filtered to nothing.
           set -euo pipefail
           expected="$1"; shift
@@ -2900,7 +3424,7 @@ jobs:
           if [[ -n "${LILLUX_TEST_BINARY:-}" ]]; then
             "$LILLUX_TEST_BINARY" --ignored --test-threads=1 "$@" 2>&1 | tee "$log"
           else
-            cargo test -p lillux --locked --lib -- --ignored --test-threads=1 "$@" 2>&1 | tee "$log"
+            cargo test -p "${IGNORED_PACKAGE:-lillux}" --locked --lib -- --ignored --test-threads=1 "$@" 2>&1 | tee "$log"
           fi
           passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed.*/\1/p' "$log" | tail -n 1)"
           # A child the tests re-execute that filters its own test out as
@@ -2927,12 +3451,15 @@ jobs:
 
       - name: Group 3 - delegated cgroup
         run: |
-          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 7 \
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 10 \
             process_control::cgroup::tests::native_scope_resource_limits_install_and_read_back \
             process_control::scope::tests::scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max \
             process_control::cgroup::tests::cgroup_native_freeze_covers_detached_nested_writers_and_recovery \
             process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence \
+            process_control::scope::tests::scope_native_retired_leaf_absent_under_its_parent_proves_the_scope_empty \
             process_control::scope::tests::scope_native_memory_limit_kills_the_allocating_job_and_spares_a_sibling \
+            process_control::scope::tests::scope_native_memory_limit_without_group_kill_kills_the_allocator_and_spares_the_worker \
+            process_control::scope::tests::scope_native_full_delegation_makes_a_second_launch_wait_until_the_first_ends \
             process_control::scope::tests::scope_native_parent_limit_kill_is_not_the_jobs_own_limit \
             process_control::scope::tests::scope_native_job_with_the_host_view_can_lift_its_own_memory_limit
 
@@ -2956,6 +3483,15 @@ jobs:
             process_control::scope::tests::controller_transition_clears_all_credentials_and_sets_no_new_privileges \
             process_control::scope::readonly_delivery_grant_preserves_read_and_executable_modes
 
+      - name: Group 5 - launcher failure record after the credential drop
+        run: |
+          # The launcher records a failed host-service launch as the dropped
+          # account: the test forks, drops to uid 65534 and writes through the
+          # slot it opened as the administrator.
+          cargo test -p ryeos-node --locked --lib --no-run
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" IGNORED_PACKAGE=ryeos-node "$RUNNER_TEMP/run-ignored" 1 \
+            supervision::launch_failure_slot_tests::a_failure_after_the_credential_drop_is_recorded_by_the_dropped_account
+
   # The e2e suites that need an exclusive session skip on every other runner
   # because a directly spawned daemon cannot qualify process scopes, and the
   # fast fixture strips the per-scope contract on purpose. This job runs them
@@ -2965,7 +3501,7 @@ jobs:
   # an unqualified host fails the test, and every suite must pass an exact
   # nonzero number of tests with none skipped.
 
-      # G-11: three native probes pass as "skipped" on a host that cannot run
+      # Three native probes pass as "skipped" on a host that cannot run
       # them and are never enabled by anything else. Here the host qualifies
       # (unprivileged namespaces above, root for the overlay probe), their
       # variable is set, and a skip line or a non-zero exit fails the step.
@@ -3004,6 +3540,13 @@ jobs:
           "$RUNNER_TEMP/run-probe" private_source_owner \
             cargo test -p lillux --locked --features test-support --test private_source_owner
 
+      - name: Native probe - project mount (unprivileged namespaces)
+        env:
+          RYEOS_PROJECT_MOUNT_NATIVE: "1"
+        run: |
+          "$RUNNER_TEMP/run-probe" project_mount_native \
+            cargo test -p ryeos-engine --locked --features test-support --test project_mount_native
+
       - name: Native probe - root overlay (root)
         env:
           LILLUX_ROOT_OVERLAY_NATIVE: "1"
@@ -3019,6 +3562,77 @@ jobs:
           sudo -n -E env "PATH=$PATH" "HOME=$HOME" LILLUX_ROOT_OVERLAY_NATIVE=1 \
             "$RUNNER_TEMP/run-probe" root_overlay_native "$bin"
 
+      - name: Build the static guest owner, supervisor and launcher
+        run: |
+          RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-feature=+crt-static" \
+            cargo build --release --locked --target x86_64-unknown-linux-gnu \
+              -p ryeos-external-guest-occurrence-owner \
+              -p ryeos-external-candidate-supervisor \
+              -p ryeos-external-candidate-launcher
+          for b in ryeos-external-guest-occurrence-owner ryeos-external-candidate-supervisor ryeos-external-candidate-launcher; do
+            test -x "target/x86_64-unknown-linux-gnu/release/$b" || { echo "FAIL: $b was not built" >&2; exit 1; }
+          done
+
+      - name: Native probe - guest relay loopback (unprivileged namespaces)
+        env:
+          RYEOS_GUEST_RELAY_LOOPBACK: "1"
+        run: |
+          build_json="$RUNNER_TEMP/build-rehearsal-host.jsonl"
+          cargo test -p ryeos-external-execution --locked --test guest_start_rehearsal_native --no-run --message-format=json > "$build_json"
+          host="$(jq -r 'select(.profile.test == true and .target.name == "guest_start_rehearsal_native" and .executable != null) | .executable' "$build_json")"
+          [[ "$(printf '%s\n' "$host" | wc -l)" == 1 && -x "$host" ]] || { echo "FAIL: expected exactly one rehearsal host executable, got: $host" >&2; exit 1; }
+          export RYEOS_GUEST_RELAY_LOOPBACK_HOST="$host"
+          export RYEOS_GUEST_RELAY_LOOPBACK_BIN_DIR="$PWD/target/x86_64-unknown-linux-gnu/release"
+          # The five synthetic cases run the real owner, supervisor and launcher. The node cases need an installed
+          # node and return at once without one, and the isolation-readiness case reports a finding that needs
+          # populated bundles, so those three are not part of this proof. Exactly five must pass.
+          # --nocapture: a passing case's printed skip line is otherwise swallowed by the harness and run-probe cannot see it.
+          log="$RUNNER_TEMP/guest-relay-loopback.log"
+          prefix=execution::persistent_session::guest_relay_loopback_tests
+          "$RUNNER_TEMP/run-probe" guest_relay_loopback \
+            bash -c "cargo test -p ryeos-executor --locked --lib -- --test-threads=1 --nocapture --exact \
+              $prefix::synthetic_loopback_reaches_ready_and_the_candidate_launch \
+              $prefix::a_corrupted_attach_response_stops_at_the_attach_response \
+              $prefix::a_controller_clock_within_the_skew_tolerance_still_attaches \
+              $prefix::a_controller_clock_far_outside_the_skew_tolerance_is_refused_by_name \
+              $prefix::an_early_supervisor_exit_reaches_the_start_failure_through_the_owner_report 2>&1 | tee '$log'; exit \${PIPESTATUS[0]}"
+          grep -q 'test result: ok. 5 passed; 0 failed' "$log" || { echo "FAIL: guest relay loopback did not pass exactly five cases" >&2; exit 1; }
+
+      - name: Native probe - guest start rehearsal (unprivileged namespaces)
+        env:
+          RYEOS_GUEST_START_REHEARSAL: "1"
+          RYEOS_GUEST_START_REHEARSAL_BIN_DIR: ${{ github.workspace }}/target/x86_64-unknown-linux-gnu/release
+        run: |
+          log="$RUNNER_TEMP/guest-start-rehearsal.log"
+          "$RUNNER_TEMP/run-probe" guest_start_rehearsal \
+            bash -c "cargo test -p ryeos-external-execution --locked --test guest_start_rehearsal_native 2>&1 | tee '$log'; exit \${PIPESTATUS[0]}"
+          grep -q 'AttachPublished\|attach_published' "$log" || { echo "FAIL: the rehearsal did not print an attach request published" >&2; exit 1; }
+
+      - name: Native probe - guest wire (root, installed owner product)
+        env:
+          RYEOS_GUEST_WIRE_NATIVE: "1"
+        run: |
+          # Install the owner product exactly as the probe measures it: bin/<owner> (0755) and the canonical owner profile (0644).
+          owner="$PWD/target/x86_64-unknown-linux-gnu/release/ryeos-external-guest-occurrence-owner"
+          sudo -n install -d -m 0750 -o root -g root /ryeos /ryeos/guest-runtime
+          sudo -n install -d -m 0755 -o root -g root /ryeos/guest-runtime/bin
+          sudo -n install -m 0755 -o root -g root "$owner" /ryeos/guest-runtime/bin/ryeos-external-guest-occurrence-owner
+          printf '%s' '{"account":{"gid":65534,"implementation":"unix","uid":65534},"owner_timeout_seconds":600,"private_source_max_bytes":1073741824,"private_source_max_inodes":4096,"schema":2}' \
+            | sudo -n tee /ryeos/guest-runtime/guest-owner-profile.json > /dev/null
+          sudo -n chmod 0644 /ryeos/guest-runtime/guest-owner-profile.json
+          build_json="$RUNNER_TEMP/build-guest-wire.jsonl"
+          cargo test -p ryeos-guest-wire-verifier --locked --features native-probe --test native --no-run --message-format=json > "$build_json"
+          bin="$(jq -r 'select(.profile.test == true and .target.name == "native" and .executable != null) | .executable' "$build_json")"
+          [[ "$(printf '%s\n' "$bin" | wc -l)" == 1 && -x "$bin" ]] || { echo "FAIL: expected exactly one guest wire probe executable, got: $bin" >&2; exit 1; }
+          log="$RUNNER_TEMP/guest-wire.log"
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" \
+            RYEOS_GUEST_WIRE_NATIVE=1 \
+            "RYEOS_GUEST_WIRE_SUPERVISOR=$PWD/target/x86_64-unknown-linux-gnu/release/ryeos-external-candidate-supervisor" \
+            "RYEOS_GUEST_WIRE_LAUNCHER=$PWD/target/x86_64-unknown-linux-gnu/release/ryeos-external-candidate-launcher" \
+            "$RUNNER_TEMP/run-probe" guest_wire "$bin" 2>&1 | tee "$log"
+          [[ "${PIPESTATUS[0]}" == 0 ]] || exit 1
+          grep -q 'guest wire probe: evidence verified' "$log" || { echo "FAIL: guest wire printed no verified-evidence line" >&2; exit 1; }
+
 
   process-scope-e2e:
     name: Process-scope e2e (real isolation) ${{ matrix.shard }}/${{ strategy.job-total }}
@@ -3027,21 +3641,22 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Shard 1 runs the session-secret suite and half of the handoff tests other
     # than the acceptance matrix (or, in a merge gate that selected only them,
-    # the authority smoke tests); shard 7 runs the other half. Shards 2 to 6
-    # split the matrix's cases. Both splits are by measured time
+    # the authority smoke tests); shard 7 runs the other half. Shards 2 to 6 and 8 to 12
+    # split the matrix's cases (each case runs under three workload profiles, about
+    # eight minutes, so ten shards keep each under about forty). Both splits are by measured time
     # (handoff-matrix-shards.py); shard 2 also runs the Claude Code follow
-    # suite. The report job below checks that every case and every test ran
+    # suite and shard 3 the launch thread acts suite. The report job below checks that every case and every test ran
     # exactly once.
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6, 7]') }}
+        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]') }}
     timeout-minutes: 60
     # A merge gate runs this job for a branch that touches operator authority or the trust store
     # (classify's process_scope_suites: then only the named smoke test), or that changes a source
     # the process-scope suites declare themselves (classify's process_scope, [full_ci] in the
     # coverage map: then the full matrix, as on next).
-    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (needs.bundles.result == 'success' || needs.bundles.result == 'skipped') && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.process_scope_suites != '[]') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && (needs.bundles.result == 'success' || needs.bundles.result == 'skipped') && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.process_scope_suites != '[]') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
     env:
       # `true` runs the full matrix (every full CI, and a merge gate whose classify selected
       # process_scope or could not decide it); `false` is a gate that runs only the authority
@@ -3084,7 +3699,7 @@ jobs:
         with:
           # The cache key carries no source hash and a saved key is immutable, so a
           # restored workspace crate can be older than the checkout and still be
-          # taken as fresh (candidate 8: lillux, without the X-35 items). Workspace
+          # taken as fresh (a restored lillux build missing items the checkout already had). Workspace
           # crates are therefore not cached here; the dependencies still are.
           key: process-scope-e2e-v2
           cache-workspace-crates: false
@@ -3236,7 +3851,7 @@ jobs:
       - name: Build the e2e test binaries
         env:
           # A merge gate builds only the suites its smoke tests name.
-          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e' || 'handoff_crash_recovery_e2e')) }}
+          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_member_pin_e2e claude_code_worker_follow_e2e opencode_session_e2e' || (matrix.shard == 3 && 'handoff_crash_recovery_e2e launch_thread_acts_e2e' || 'handoff_crash_recovery_e2e'))) }}
         run: |
           set -euo pipefail
           for suite in $SUITES; do
@@ -3372,7 +3987,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/handoff-cases"
           # Shards 2 to SHARDS-1 hold the matrix cases; shard 1 and the last shard run
           # the suite's other tests.
-          python3 -I -B "$helper" plan --shards "$((SHARDS - 2))" --index "$((SHARD - 1))" > "$RUNNER_TEMP/handoff-cases/plan"
+          # Shard 7 is the other-tests half, so the matrix shards 8 and up take the
+          # indexes after shard 6's.
+          index=$((SHARD - 1)); [[ "$SHARD" -gt 7 ]] && index=$((SHARD - 2))
+          python3 -I -B "$helper" plan --shards "$((SHARDS - 2))" --index "$index" > "$RUNNER_TEMP/handoff-cases/plan"
           echo "shard $SHARD runs: $(tr '\n' ' ' < "$RUNNER_TEMP/handoff-cases/plan")"
           while IFS= read -r case_id; do
             [[ -n "$case_id" ]] || continue
@@ -3403,6 +4021,21 @@ jobs:
         # enclosure placement, the shipped image's shape).
         run: |
           "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 12 0
+
+      - name: Claude Code member pin (real isolation)
+        if: ${{ !cancelled() && matrix.shard == 2 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'claude_code_member_pin_e2e') }}
+        run: |
+          "$RUNNER_TEMP/run-suite" claude_code_member_pin_e2e 1 0
+
+      - name: OpenCode session (real isolation)
+        if: ${{ !cancelled() && matrix.shard == 2 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'opencode_session_e2e') }}
+        run: |
+          "$RUNNER_TEMP/run-suite" opencode_session_e2e 2 0
+
+      - name: Launch thread acts (real isolation)
+        if: ${{ !cancelled() && matrix.shard == 3 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'launch_thread_acts_e2e') }}
+        run: |
+          "$RUNNER_TEMP/run-suite" launch_thread_acts_e2e 4 0
 
       - name: No suite skips on its own
         run: |
@@ -3440,13 +4073,7 @@ jobs:
 
       - name: Show daemon stderr of a failed run
         if: ${{ failure() }}
-        run: |
-          shopt -s nullglob
-          for log in "$RYEOSD_TEST_STDERR_DIR"/*.stderr.log; do
-            echo "== $log ($(wc -l < "$log") lines)"
-            sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -v 'resolved project execution context\|cache metric\|admitted kind schemas\|CAS chain\|kind profiles' \
-              | cut -c1-600 | tail -n 30
-          done
+        run: python3 -I -B scripts/ci/show-daemon-stderr.py "$RYEOSD_TEST_STDERR_DIR"
 
   # One result for the sharded real-isolation job: every shard succeeded and,
   # when the full matrix ran, every acceptance-matrix case reported exactly
@@ -3693,6 +4320,101 @@ jobs:
           sudo -n chown nobody:nogroup /var/log/lillux-host-service
           stat -c '%n %U:%G %a' /var/log/lillux-host-service
 
+      # Ubuntu 24.04 and 26.04 restrict unprivileged user namespaces
+      # (kernel.apparmor_restrict_unprivileged_userns=1). A throwaway image at a
+      # root-owned path installs its own profile through the writer host setup
+      # uses, then shows, as the unprivileged runner user: before the profile a
+      # forked child cannot create a user namespace; with it the forked child
+      # can and a program the image execs cannot; an image at another path (the
+      # red twin) still cannot; after retire the profile is gone and the child
+      # cannot again.
+      - name: User namespace profile on a restricted host
+        if: ${{ inputs.host_service_plant != 'wrong-log-owner' }}
+        run: |
+          set -euo pipefail
+          echo "kernel: $(uname -r)"
+          # The runner preparation switched the restriction off for the rest of
+          # the job; this step puts the stock value back and restores the
+          # prepared one when it ends.
+          before="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)"
+          echo "kernel.apparmor_restrict_unprivileged_userns after runner preparation: $before"
+          [ "$before" != absent ] || { echo "this kernel has no AppArmor user namespace restriction: nothing to prove" >&2; exit 1; }
+          trap 'sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns="$before"' EXIT
+          sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          [ -e /sys/kernel/security/apparmor/features/namespaces/userns_create ] || { echo "AppArmor does not mediate user namespace creation here" >&2; exit 1; }
+          cargo build -p lillux --example userns_profile_smoke
+          for name in userns-smoke userns-twin; do
+            sudo -n install -o root -g root -m 0755 target/debug/examples/userns_profile_smoke "$RYEOS_SMOKE_PREFIX/bin/$name"
+          done
+          smoke="$RYEOS_SMOKE_PREFIX/bin/userns-smoke"
+          twin="$RYEOS_SMOKE_PREFIX/bin/userns-twin"
+          echo "== stacking support on this runner"
+          ls /sys/kernel/security/apparmor/features/domain/ || true
+          cat /sys/kernel/security/apparmor/features/domain/stack
+          /usr/sbin/apparmor_parser --version | head -n 1
+          echo "== before the profile"
+          "$smoke" check "$twin" | tee /tmp/before.txt
+          grep -q '^forked child: refused' /tmp/before.txt
+          sudo -n "$smoke" install ryeos-ci-smoke
+          ls -l /etc/apparmor.d/ryeos-userns-*
+          cat /etc/apparmor.d/ryeos-userns-*
+          echo "== the profiled image, profile as written: a forked child, and an image it execs"
+          mark="$(date '+%Y-%m-%d %H:%M:%S')"
+          "$smoke" check "$twin" | tee /tmp/with.txt
+          sleep 2
+          echo "AppArmor audit lines for that check:"
+          sudo -n journalctl -k --no-pager --since "$mark" | grep 'apparmor=' || true
+          grep -q '^self label: ryeos-userns-.* (enforce)$' /tmp/with.txt
+          grep -q '^forked child: created a user namespace' /tmp/with.txt
+          # What the daemon image starts inherits its profile; a sandboxed
+          # launch's child stacks the sandboxed profile before the workload
+          # exec (the product's own request, made here before each exec), so
+          # the workload has no user namespace grant, whether it runs from a
+          # path or from a memfd.
+          grep -Eq "^exec'd> self label: ryeos-userns-[0-9a-f]{16}//&ryeos-userns-[0-9a-f]{16}-sandboxed \(enforce\)$" /tmp/with.txt
+          grep -q "^exec'd> forked child: refused" /tmp/with.txt
+          grep -Eq "^memfd exec'd> self label: ryeos-userns-[0-9a-f]{16}//&ryeos-userns-[0-9a-f]{16}-sandboxed \(enforce\)$" /tmp/with.txt
+          grep -q "^memfd exec'd> forked child: refused" /tmp/with.txt
+          # AppArmor, not the smoke, refused the workload's namespace.
+          sudo -n journalctl -k --no-pager --since "$mark" | grep 'apparmor="DENIED"' | grep -q 'operation="userns_create".*profile="ryeos-userns-[0-9a-f]*-sandboxed"'
+          echo "== fail closed: the sandboxed profile is not loaded, so the exec is refused and nothing runs"
+          profile="$(ls /etc/apparmor.d/ryeos-userns-*)"
+          python3 - "$profile" /tmp/daemon-only.profile <<'PY'
+          import re, sys
+          text = open(sys.argv[1]).read()
+          head, _, rest = text.partition("profile ")
+          blocks = ("profile " + rest).split("\n\n")
+          kept = [b for b in blocks if "-sandboxed flags" not in b.split("\n")[0]]
+          open(sys.argv[2], "w").write(head + "\n\n".join(kept))
+          PY
+          sudo -n /usr/sbin/apparmor_parser -R "$profile"
+          sudo -n /usr/sbin/apparmor_parser -r -W /tmp/daemon-only.profile
+          mark2="$(date '+%Y-%m-%d %H:%M:%S')"
+          "$smoke" check "$twin" | tee /tmp/closed.txt
+          sleep 2
+          sudo -n journalctl -k --no-pager --since "$mark2" | grep 'apparmor=' || true
+          grep -q "^exec'd program: not run" /tmp/closed.txt
+          grep -q "^memfd exec'd program: not run" /tmp/closed.txt
+          sudo -n /usr/sbin/apparmor_parser -R /tmp/daemon-only.profile
+          sudo -n /usr/sbin/apparmor_parser -r -W "$profile"
+          echo "== the parser accepts the whole text with no warning"
+          profile="$(ls /etc/apparmor.d/ryeos-userns-*)"
+          warnings="$(sudo -n /usr/sbin/apparmor_parser -QT -W "$profile" 2>&1 || true)"
+          echo "parser output: [$warnings]"
+          [ -z "$warnings" ] || { echo "the profile parser warned" >&2; exit 1; }
+          echo "== red twin: an image at another path"
+          "$twin" check "$smoke" | tee /tmp/twin.txt
+          grep -q '^forked child: refused' /tmp/twin.txt
+          # The profiled image is not the tool that retires its own profile
+          # (host retire runs from the CLI, which the real setup step below
+          # exercises); unload and delete by hand here.
+          sudo -n /usr/sbin/apparmor_parser -R "$profile"
+          sudo -n rm -f "$profile"
+          if ls /etc/apparmor.d/ryeos-userns-* 2>/dev/null; then echo "the profile file is still there" >&2; exit 1; fi
+          echo "== after remove"
+          "$smoke" check | tee /tmp/after.txt
+          grep -q '^forked child: refused' /tmp/after.txt
+
       - name: Set up, start, check and retire a host service
         env:
           PLANT: ${{ inputs.host_service_plant }}
@@ -3706,7 +4428,7 @@ jobs:
           export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
           mkdir -p "$RYEOS_APP_ROOT"
           digest="$(ryeos node substrate-digest --bin-dir "$RYEOS_SMOKE_PREFIX/bin")"
-          timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
+          timeout 120 ryeos init --non-interactive --confirm-plan --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
             --substrate-image-digest "$digest" --substrate-protocol 1
           setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500)
@@ -3722,28 +4444,203 @@ jobs:
             echo "planted directory refused, typed, and left unchanged"
             exit 0
           fi
+          # The node runs under the stock restriction: the runner preparation
+          # switched it off, so put the stock value back until this step ends.
+          restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          prepared="$(cat "$restrict")"
+          trap 'sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns="$prepared" >/dev/null' EXIT
+          sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          # Where AppArmor writes its audit lines on this runner, and proof the
+          # check below can fail: a throwaway profile that denies one read, then
+          # a read it denies, must show up as a DENIED line.
+          audit_lines() { sudo -n journalctl -k --no-pager --since "$1" 2>/dev/null | grep 'apparmor="DENIED"' || true; }
+          mark="$(date '+%Y-%m-%d %H:%M:%S')"
+          cat_real="$(readlink -f /usr/bin/cat)"
+          sudo -n sh -c 'printf "abi <abi/4.0>,\ninclude <tunables/global>\nprofile ryeos-ci-planted-denial '"$cat_real"' flags=(attach_disconnected) {\n  /** rwlkm,\n  audit deny /etc/hostname r,\n}\n" > /tmp/ryeos-planted.profile'
+          sudo -n /usr/sbin/apparmor_parser -r -W /tmp/ryeos-planted.profile
+          "$cat_real" /etc/hostname >/dev/null 2>&1 || true
+          sleep 2
+          planted="$(audit_lines "$mark")"
+          sudo -n /usr/sbin/apparmor_parser -R /tmp/ryeos-planted.profile
+          echo "planted denial seen: [$planted]"
+          grep -q 'profile="ryeos-ci-planted-denial"' <<<"$planted" || { echo "the denial check cannot see a denial here" >&2; exit 1; }
+          mark="$(date '+%Y-%m-%d %H:%M:%S')"
           timeout 120 "${setup[@]}"
+          # Host setup wrote the daemon image's user namespace profile and
+          # recorded this service in it.
+          grep -h '^# ryeos-host-service: ryeos-' /etc/apparmor.d/ryeos-userns-*
           stat -c '%n %U:%G %a' /var/log/lillux-host-service /var/log/lillux-host-service/*
-          timeout 60 ryeos start
+          if ! timeout 60 ryeos start; then
+            echo "ryeos start failed or timed out; denials since setup:" >&2
+            audit_lines "$mark" >&2
+            sudo -n journalctl -k --no-pager --since "$mark" | grep -i apparmor | tail -n 30 >&2 || true
+            sudo -n ls -la /var/log/lillux-host-service/* >&2 || true
+            sudo -n tail -n 40 /var/log/lillux-host-service/*/* >&2 || true
+            exit 1
+          fi
           deadline=$((SECONDS + 60))
           until timeout 5 ryeos node status --json 2>/dev/null | grep -Fq '"Running"'; do
             (( SECONDS < deadline )) || { echo "node did not become ready" >&2; exit 1; }
             sleep 1
           done
-          timeout 60 ryeos node doctor
+          # The daemon runs under the enforce profile.
+          daemon_pid="$(timeout 5 ryeos node status | sed -n 's/^pid: //p' | head -n 1)"
+          [ -n "$daemon_pid" ] || { echo "the node reports no pid" >&2; exit 1; }
+          label="$(sudo -n cat "/proc/${daemon_pid}/attr/current")"
+          echo "daemon label: $label"
+          echo "$label" | grep -Eq '^ryeos-userns-[0-9a-f]{16} \(enforce\)$'
+          # The doctor's isolation row is measured by the operator's own
+          # process, which the host restricts like any other: only the
+          # node's own capability report, printed with it, speaks for the
+          # daemon under its profile.
+          timeout 60 ryeos node doctor > /tmp/doctor.txt 2>&1 || true
+          cat /tmp/doctor.txt
+          grep -q "proves isolation:namespaces (measured by host): unshare of user, pid and mount namespaces is allowed" /tmp/doctor.txt
+          grep -q "proves isolation:enforced (measured by isolation)" /tmp/doctor.txt
+          # The rows that verify the node's config and bundles load the
+          # signed isolation backend without running its adapter, so they
+          # pass here although this shell may not unshare namespaces.
+          doctor_exit=0
+          timeout 60 ryeos node doctor --json > /tmp/doctor.json 2>/dev/null || doctor_exit=$?
+          echo "doctor exit: $doctor_exit"
+          python3 - <<'PY'
+          import json
+          rows = {c["name"]: c for c in json.load(open("/tmp/doctor.json"))["checks"]}
+          assert rows["node_config"]["status"] == "ok", rows["node_config"]
+          bundles = {n: c for n, c in rows.items() if n.startswith("bundle:")}
+          assert bundles, "no bundle rows"
+          failing = {n: c["detail"] for n, c in rows.items() if c["status"] == "fail"}
+          print("failing doctor rows:", sorted(failing))
+          assert not failing, failing
+          iso = rows["capabilities"]["detail"]["isolation_namespaces"]
+          assert iso["measured_by"] == "node" and iso["result"]["answer"] == "provided", iso
+          print("node_config ok; bundle rows:", {n: c["status"] for n, c in bundles.items()})
+          print("capabilities: isolation:namespaces measured by node:", iso["result"]["answer"], iso["report"])
+          PY
+          # Nothing the node or its workloads did was denied by its profiles.
+          denied="$(audit_lines "$mark" | grep 'profile="ryeos-userns-' || true)"
+          echo "denials of the node's profiles since setup: [$denied]"
+          [ -z "$denied" ] || { echo "AppArmor denied the node something" >&2; exit 1; }
           timeout 60 ryeos stop
+          # A second setup replaces the loaded pair from the unconfined CLI,
+          # although the installed daemon that runs the rest of it is now
+          # confined by that pair.
+          profiles=/sys/kernel/security/apparmor/profiles
+          sudo -n grep -c '^ryeos-userns-' "$profiles"
+          timeout 120 "${setup[@]}"
+          sudo -n grep -E '^ryeos-userns-[0-9a-f]{16} \(enforce\)$' "$profiles"
+          sudo -n grep -E '^ryeos-userns-[0-9a-f]{16}-sandboxed \(enforce\)$' "$profiles"
           timeout 60 ryeos node host retire --confirm
+          if ls /etc/apparmor.d/ryeos-userns-* 2>/dev/null; then
+            echo "retire left the user namespace profile" >&2; exit 1
+          fi
+          if sudo -n grep '^ryeos-userns-' "$profiles"; then
+            echo "retire left the user namespace profile loaded" >&2; exit 1
+          fi
           leftover="$(ls -A /var/log/lillux-host-service 2>/dev/null || true)"
           if [ -n "$leftover" ]; then
             echo "retire left service log directories: $leftover" >&2; exit 1
           fi
           echo "host setup, start, doctor and retire succeeded on ${{ matrix.os }}"
 
+  systemd-host-service:
+    name: Host service under systemd (installed restart/resume smoke)
+    needs: [reuse]
+    runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
+    # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
+    # there has shown the elevation path working end to end.
+    timeout-minutes: 120
+    if: ${{ needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.systemd_host_service != 'none' }}
+    env:
+      RYEOS_SMOKE_PREFIX: /ryeos-ci
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
+          sudo -n apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+
+      - name: Build and install standard distribution
+        run: |
+          # The runner makes /usr/share and /opt world-writable (mode 777), so
+          # Lillux refuses them as a package namespace. Install under a prefix
+          # at the filesystem root, which stays root-owned and 0755.
+          mkdir -p "$RUNNER_TEMP/ryeos-node"
+          CARGO="$CARGO_HOME/bin/cargo" sudo -n --preserve-env=CARGO ./scripts/pkg/install-local-direct.sh \
+            --prefix "$RYEOS_SMOKE_PREFIX" --app-root "$RUNNER_TEMP/ryeos-node" \
+            --populate --all --bundle-set standard --no-init --no-daemon-restart
+
+      - name: Prepare the runner
+        # The durable-root probe refuses an app root on the VM's root disk, so
+        # this places TMPDIR on a loop-mounted volume. No runit: systemd is
+        # PID 1 here and is the service manager host setup must choose.
+        run: |
+          ./scripts/ci/prepare-runner.sh
+          systemctl --version | head -n 1
+          pkaction --version
+
+      - name: Exercise installed restart and resume
+        env:
+          RYEOS_SMOKE_HOST_SERVICE: "1"
+          RYEOS_SMOKE_SERVICE_MANAGER: systemd
+          # red inverts one control assertion (restart must be refused), so
+          # the check is seen failing for its own reason.
+          RYEOS_SMOKE_RED: ${{ inputs.systemd_host_service == 'red' && '1' || inputs.systemd_host_service == 'red-environment' && 'environment' || '0' }}
+          # The manual smoke job populates bundles with the repository's dev
+          # publisher. Trust that exact document explicitly; release artifacts
+          # use the hardcoded official publisher and need no override.
+          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
+          RYEOS_SMOKE_BUNDLE_SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
+        run: |
+          if [[ "$RYEOS_SMOKE_RED" == 0 ]]; then
+            PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh
+            exit 0
+          fi
+          # The red twin counts only when it reached the control checks and
+          # the inverted restart assertion is what failed it.
+          set +e
+          PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh 2>&1 | tee "$RUNNER_TEMP/systemd-red.log"
+          status="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$status" == 0 ]]; then
+            echo "::error::the red twin passed: restart was not refused"
+            exit 1
+          fi
+          if [[ "$RYEOS_SMOKE_RED" == environment ]]; then
+            expected='SYSTEMD-ENVIRONMENT FAILED: red twin: planted variable is refused: SMOKE_PLANTED_EXTRA'
+          else
+            expected='SYSTEMD-CONTROL FAILED: red twin: restart is refused'
+          fi
+          grep -qxF "$expected" "$RUNNER_TEMP/systemd-red.log" || {
+            echo "::error::the red twin failed before its assertion, or on another one: it proves nothing"
+            exit 1
+          }
+          echo "red twin: failed at the inverted restart assertion, as it must"
+
   browser-smoke:
     name: Installed browser client smoke
     # On request, and on every push to next whose range touched a UI path. It
     # runs after the merge (merges never wait for it); back-to-back UI merges
-    # run one smoke, on the newest push.
+    # run one smoke, on the newest push. It is not part of the branch merge
+    # gate: a browser run is slower and flakier than the gate's other jobs.
+    # Its runtime budget is the job's `timeout-minutes` below (75).
     needs: [reuse]
     runs-on: ubuntu-24.04
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
@@ -3754,7 +4651,7 @@ jobs:
     concurrency:
       group: browser-smoke-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
-    # A push to next ignores reuse's skip (decision 53 a): the reused full-suite
+    # A push to next ignores reuse's skip (the reuse rule): the reused full-suite
     # dispatch did not run this job. On a push, the job's first step decides
     # whether the range touched a UI path and every later step follows it.
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.browser_smoke && needs.reuse.outputs.skip != 'true') || (github.event_name == 'push' && github.ref == 'refs/heads/next') }}
@@ -4015,3 +4912,75 @@ jobs:
             fi
           done
           exit "$failed"
+
+  # A merge gate whose static policy or lint job fails can never be green: its branch is fixed and
+  # gated again. These two jobs stop the run then, so jobs not yet started do not start and the
+  # running ones end. They hold the only write permission in the workflow, check nothing out and
+  # run nothing from the branch; `tests/development/ci_permissions_check.py` keeps it so. A red in
+  # any other job stops nothing, so a builder still sees every failing test of a run.
+  stop-after-static-policy:
+    name: Stop the run after a red static policy
+    needs: [reuse, static-policy]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && needs.static-policy.result == 'failure' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    steps:
+      - name: Cancel this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
+  stop-after-rust-policy:
+    name: Stop the run after a red lint
+    needs: [reuse, rust-policy]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && needs.rust-policy.result == 'failure' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    steps:
+      - name: Cancel this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
+  # The one check a merge into next waits on. A merge_gates dispatch on the staging tip runs the jobs its
+  # classification selects; this job fails when any of them failed or was cancelled, or when a job that every
+  # gate runs did not succeed, so the check keeps one name whatever the classifier selected. `land` in
+  # tools/merge-one.sh reads the RUN's conclusion on the exact sha and needs `success`, never this job
+  # alone. The job's `if` is `!cancelled()`, not `always()`: a run that was cancelled (by hand, or by the
+  # stopper jobs above after a red static policy or lint) does not schedule it, so the run ends at once
+  # and the ref is free to regate; the run's conclusion is then `cancelled`, which no tool reads as
+  # passed. A stopped run's reasons are the failed policy or lint job and the stopper job that stopped it.
+  merge-gate:
+    name: Merge gate
+    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, socket-authority-ignored, pinned-binary-ignored, pinned-codex-ignored, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    steps:
+      - name: Require every selected job to succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          ALWAYS: reuse classify static-policy rust-policy secrets
+          # Jobs the classifier may leave out of a gate (select_always_jobs): `job=output`. One of
+          # these is a success, or it is skipped AND the classifier said `false`; a skip with any
+          # other classifier word, and any other result, fails the gate.
+          CLASSIFIED: browser-policy=browser_policy ui-assets=ui_assets dockerfile-apt-retry=dockerfile_apt init-profiles=init socket-authority-ignored=socket_authority
+          CLASSIFY_OUTPUTS: ${{ toJSON(needs.classify.outputs) }}
+        run: |
+          printf '%s\n' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          printf '%s\n' "$NEEDS" | jq -e 'all(.[]; .result != "failure" and .result != "cancelled")' > /dev/null
+          for j in $ALWAYS; do
+            printf '%s\n' "$NEEDS" | jq -e --arg j "$j" '.[$j].result == "success"' > /dev/null || { echo "::error::$j is not a success; every merge gate runs it"; exit 1; }
+          done
+          for pair in $CLASSIFIED; do
+            j=${pair%%=*}; o=${pair#*=}
+            result=$(printf '%s\n' "$NEEDS" | jq -r --arg j "$j" '.[$j].result')
+            word=$(printf '%s\n' "$CLASSIFY_OUTPUTS" | jq -r --arg o "$o" '.[$o]')
+            if [ "$result" = success ]; then continue; fi
+            if [ "$result" = skipped ] && [ "$word" = false ]; then echo "$j: skipped by the classifier ($o=false), accepted"; continue; fi
+            echo "::error::$j is $result with classifier word $o=$word; it must succeed unless the classifier said false"; exit 1
+          done

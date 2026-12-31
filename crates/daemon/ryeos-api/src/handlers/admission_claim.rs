@@ -25,7 +25,7 @@ use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
 const CLAIM_MAX_AGE_SECS: u64 = 300;
-const ADMISSION_CLAIM_PROTOCOL_VERSION: u32 = 3;
+const ADMISSION_CLAIM_PROTOCOL_VERSION: u32 = 4;
 // Admission token format this node reads. Any other version is refused as
 // stale, because the class of a token's grant is part of the stored format.
 use ryeos_node_runtime::admission_token::{ADMISSION_TOKEN_FORMAT_VERSION, admission_tokens_dir};
@@ -33,8 +33,9 @@ use ryeos_node_runtime::admission_token::{ADMISSION_TOKEN_FORMAT_VERSION, admiss
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    /// Exact admission claim protocol. Version 3 binds the grant class and
-    /// the claimant's site identity into the self-signature.
+    /// Exact admission claim protocol. Version 4 binds the grant class, the
+    /// claimant's site identity and its stated custody into the
+    /// self-signature.
     pub protocol_version: u32,
     /// Opaque one-time admission token delivered out-of-band by the
     /// target node operator or provider/provisioner.
@@ -69,6 +70,11 @@ pub struct Request {
     pub signed_at: u64,
     /// Claimant nonce included in the claimant signature.
     pub nonce: String,
+    /// Where the claimant's private key is held, as the claimant states it.
+    /// Required when the role the token names has an entry that asks for
+    /// custody; covered by the claim signature and recorded on the grant.
+    #[serde(default)]
+    pub custody: Option<ryeos_node_runtime::condition::KeyCustody>,
     /// Base64 Ed25519 signature by `public_key` over the admission claim
     /// string produced by `claim_string`.
     pub signature: String,
@@ -80,6 +86,13 @@ struct AdmissionTokenFile {
     #[serde(rename = "version")]
     _version: u32,
     token_hash: String,
+    /// The identity that minted the token, the issuer of the grant a claim
+    /// writes.
+    minted_by: ryeos_node_runtime::identity::PrincipalId,
+    /// The key a request minted the token with; absent on a token the node
+    /// minted itself.
+    #[serde(default)]
+    minted_key: Option<String>,
     #[serde(default)]
     label: Option<String>,
     scopes: Vec<String>,
@@ -90,9 +103,8 @@ struct AdmissionTokenFile {
     expires_at_unix: u64,
     /// Class of the grant redeeming this token writes.
     class: AuthorizedKeyPrincipalClass,
-    /// Membership class the redeemed key belongs to. The claimed token file
-    /// keeps it, and request authentication reads it back from there.
-    membership_class: String,
+    /// Role the redeemed grant is issued under.
+    role: String,
     /// Site a `remote_principal` token is bound to.
     #[serde(default)]
     origin_site_id: Option<String>,
@@ -151,7 +163,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
     }
     let token_hash = token_hash(&req.token);
     let token_path = admission_token_path(&state.config.app_root, &token_hash);
-    let token = read_token_file(&token_path, &state.identity)?;
+    let (token, token_file_digest) = read_token_file(&token_path, &state.identity)?;
 
     // The file is found by the hash of the presented token; the stored hash
     // must agree, compared in constant time.
@@ -220,50 +232,109 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         return Err(HandlerError::BadRequest("label must not be empty".into()));
     }
 
+    // The grant gives the token's role, read live now: when one of its
+    // entries asks where the holder's key is held, the claimant states it,
+    // checked as a grant passed on by authorize-client is, and the statement
+    // is recorded on the grant.
+    let role = ryeos_node_runtime::role::Role::read_live(
+        &state.engine,
+        &token.role,
+        state.identity.fingerprint(),
+    )
+    .map_err(|unreadable| {
+        refusal(
+            "admission_role_unknown",
+            403,
+            format!(
+                "the token's role `{}` cannot be read on this node: {unreadable}",
+                token.role
+            ),
+        )
+    })?;
+    // The token's role is still within the node's token ceiling now: a token
+    // minted before the ceiling narrowed or the path closed admits nothing.
+    super::grant_terms::require_token_role_within_ceiling(&state, &role)?;
+    // Who passes the grant on: a request-minted token's minting key, so the
+    // grant is judged at use against what that key still holds; the node
+    // itself for a token minted on disk.
+    let evidence = format!(
+        "{}{}",
+        ryeos_node_runtime::grant_body::TOKEN_EVIDENCE_PREFIX,
+        token_hash.chars().take(12).collect::<String>()
+    );
+    // A passed-on grant carries every condition of the minting key's
+    // entries that cover the direct scopes, as a grant authorize-client
+    // passes on does.
+    // The applier reads the minter again inside its lock and refuses when
+    // the conditions it passes on are not these.
+    let passed = match token.minted_key.as_deref() {
+        Some(key) => super::grant_terms::conditions_key_passes_on(&state, key, &scopes)
+            .map_err(|error| format!("{error:?}")),
+        None => Ok(Vec::new()),
+    };
+    let passed_conditions = passed.clone().unwrap_or_default();
+    let mut carried: Vec<ryeos_node_runtime::condition::Condition> = role
+        .capabilities
+        .iter()
+        .flat_map(|capability| capability.conditions.iter().cloned())
+        .collect();
+    for condition in &passed_conditions {
+        if !carried.contains(condition) {
+            carried.push(condition.clone());
+        }
+    }
+    let custody = super::grant_terms::receiver_custody(
+        &state,
+        fingerprint.strip_prefix("fp:").unwrap_or(&fingerprint),
+        &carried,
+        req.custody,
+    )?;
+    let mut issued = match token.minted_key.as_deref() {
+        Some(key) => ryeos_node_runtime::identity::Issuance::passed_on_by_token(
+            token.minted_by.clone(),
+            key,
+            evidence,
+        ),
+        None => {
+            ryeos_node_runtime::identity::Issuance::admission(token.minted_by.clone(), evidence)
+        }
+    };
+    if let Some(custody) = custody {
+        issued = issued.with_receiver_custody(custody);
+    }
+
     // The admitted key asked for this grant by signing its claim; the token it
     // redeemed is the authority that lets the claim through. The grant takes
     // the token's class, and lives for the token's requested lifetime or the
     // class maximum, whichever the node's authorization policy allows.
+    // The token's lifetime is a request under the role's own lifetime: capped
+    // here when the role has narrowed since the token was minted.
+    let limit = super::grant_terms::role_lifetime_limit(&role)?;
     let terms = super::grant_terms::issuance_terms(
-        &state,
-        token.class,
-        token.grant_lifetime_secs,
+        &limit,
+        token.grant_lifetime_secs.map(|asked| asked.min(limit.secs)),
         ryeos_node_runtime::identity::AuthorizedBy::principal_request(
             &fingerprint,
-            Some(claim_digest),
+            Some(claim_digest.clone()),
         ),
+        issued,
     )?;
 
-    consume_token_file(&token_path)?;
-
-    // The admission is recorded durably, apart from the grant: revoking or
-    // losing the grant later never erases that this key was admitted into its
-    // membership class. A failed write gives the token back.
-    // The class is kept with the key's principal, so it outlives the key: a
-    // key that cannot be attributed to a principal is not admitted.
-    let principal = match state.engine.trust_store.owner_for(&fingerprint) {
-        Ok(owner) => owner.principal.to_string(),
-        Err(error) => {
-            restore_token_file(&token_path);
-            return Err(HandlerError::Internal(format!(
+    // The grant is held by the identity the key acts for: a key that cannot
+    // be attributed to one is not admitted.
+    let holder = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint)
+        .map(|owner| owner.principal)
+        .map_err(|error| {
+            HandlerError::Internal(format!(
                 "the admitted key's principal cannot be determined: {}",
                 error.code()
-            )));
-        }
-    };
-    if let Err(error) = ryeos_node_runtime::admission_token::record_admitted_member(
-        &state.config.app_root,
-        &state.identity,
-        &fingerprint,
-        &token.membership_class,
-        &principal,
-    ) {
-        restore_token_file(&token_path);
-        return Err(HandlerError::Internal(format!("{error:#}")));
-    }
+            ))
+        })?;
 
     let created_at = lillux::time::iso8601_now();
-    let auth_dir = state.config.authorized_keys_dir.clone();
     let subject = match (token.class, origin_site_id) {
         (AuthorizedKeyPrincipalClass::LocalClient, _) => AuthorizedKeySubject::LocalClient,
         (AuthorizedKeyPrincipalClass::RemoteNode, Some(origin_site_id)) => {
@@ -278,41 +349,65 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
             ));
         }
     };
-    let write_result = ryeos_node_runtime::identity::create_authorized_key_toml_for_subject(
-        &auth_dir,
+    if state
+        .config
+        .authorized_keys_dir
+        .join(format!("{fingerprint}.toml"))
+        .exists()
+    {
+        return Err(HandlerError::Conflict(
+            "authorized-key fingerprint already exists; admission cannot replace or reclassify it"
+                .to_string(),
+        ));
+    }
+    let grant = ryeos_node_runtime::identity::render_new_authorized_key_toml(
         &fingerprint,
         &key_b64,
-        &scopes,
-        &label,
-        &format!(
-            "admission:{}",
-            token_hash.chars().take(12).collect::<String>()
-        ),
+        &ryeos_node_runtime::identity::GrantContent {
+            roles: vec![token.role.clone()],
+            conditions: passed_conditions,
+            ..ryeos_node_runtime::identity::GrantContent::direct_any(
+                holder.clone(),
+                label.as_str(),
+                &scopes,
+            )
+        },
         &created_at,
         &terms,
         state.identity.signing_key(),
         subject,
-    );
-    // The token rename above is the single-winner point and must stay first.
-    // If the grant was not written, give the token back so the claim can be
-    // retried instead of burning the one-time token.
-    if write_result.is_err() {
-        restore_token_file(&token_path);
-    }
-    write_result
-        .map_err(|e| {
-        if matches!(
-            e.downcast_ref::<ryeos_node_runtime::identity::AuthorizedKeyCreateError>(),
-            Some(ryeos_node_runtime::identity::AuthorizedKeyCreateError::AlreadyExists)
-        ) {
-            HandlerError::Conflict(
-                "authorized-key fingerprint already exists; admission cannot replace or reclassify it"
-                    .to_string(),
-            )
-        } else {
-            HandlerError::Internal(format!("{e:#}"))
-        }
-    })?;
+    )
+    .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
+    let token_file = token_path
+        .strip_prefix(&state.config.app_root)
+        .map_err(|_| {
+            HandlerError::Internal("the admission token is not under the app root".into())
+        })?
+        .to_path_buf();
+    super::admission_claim_act::apply(super::admission_claim_act::ClaimWrite {
+        minter: super::admission_claim_act::NodeMinter {
+            state: Arc::clone(&state),
+            minted_by: token.minted_by.clone(),
+            minted_key: token.minted_key.clone(),
+            scopes: scopes.clone(),
+            passed,
+        },
+        token_file,
+        token_digest: token_file_digest,
+        token_expires_at: token.expires_at_unix,
+        claim_digest,
+        claim_signature: req.signature.clone(),
+        holder,
+        fingerprint: fingerprint.clone(),
+        scopes: scopes.clone(),
+        role: token.role.clone(),
+        expires_at: match terms.expires_at {
+            ryeos_node_runtime::identity::GrantExpiry::At(at) => Some(at),
+            ryeos_node_runtime::identity::GrantExpiry::None => None,
+        },
+        grant: grant.into_bytes(),
+    })
+    .await?;
 
     let response = Response {
         admitted: true,
@@ -338,8 +433,9 @@ fn admission_token_path(app_root: &Path, token_hash: &str) -> PathBuf {
 fn read_token_file(
     path: &Path,
     node_identity: &ryeos_node_runtime::identity::NodeIdentity,
-) -> HandlerResult<AdmissionTokenFile> {
+) -> HandlerResult<(AdmissionTokenFile, String)> {
     let raw = std::fs::read_to_string(path).map_err(|_| invalid_token_refusal())?;
+    let digest = lillux::cas::sha256_hex(raw.as_bytes());
     // A record that is unreadable, of another format version, or not signed by
     // this node is refused exactly as an unknown, spent or expired token is: one
     // refusal body, so it does not say what is wrong with the token.
@@ -348,11 +444,12 @@ fn read_token_file(
     if stored.version != ADMISSION_TOKEN_FORMAT_VERSION {
         return Err(invalid_token_refusal());
     }
-    // Only a record the node signed at mint is read: its membership class is
-    // part of what was signed.
+    // Only a record the node signed at mint is read: its role is part of what
+    // was signed.
     let body = ryeos_node_runtime::identity::verify_node_signed_toml(&raw, node_identity)
         .map_err(|_| invalid_token_refusal())?;
-    toml::from_str(&body).map_err(|_| invalid_token_refusal())
+    let token = toml::from_str(&body).map_err(|_| invalid_token_refusal())?;
+    Ok((token, digest))
 }
 
 /// Check that the claim is the one the token admits and return the origin
@@ -522,33 +619,8 @@ fn verify_origin_cosignature(
 }
 
 /// The one refusal an unknown, spent or expired token receives.
-fn invalid_token_refusal() -> HandlerError {
+pub(super) fn invalid_token_refusal() -> HandlerError {
     HandlerError::Forbidden("invalid or already-used admission token".to_string())
-}
-
-fn consume_token_file(path: &Path) -> HandlerResult<()> {
-    let claimed = path.with_extension("claimed");
-    std::fs::rename(path, &claimed).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            invalid_token_refusal()
-        } else {
-            HandlerError::Internal(format!("failed to consume admission token: {e}"))
-        }
-    })
-}
-
-/// Undo `consume_token_file` after a failed grant write. A failed rename-back
-/// is logged with the token path; the caller still returns the write error.
-fn restore_token_file(path: &Path) {
-    let claimed = path.with_extension("claimed");
-    if let Err(error) = std::fs::rename(&claimed, path) {
-        tracing::error!(
-            token_path = %path.display(),
-            claimed_path = %claimed.display(),
-            %error,
-            "admission grant write failed and the consumed token could not be restored"
-        );
-    }
 }
 
 fn hosted_admission_token_ttl_secs(state: &AppState) -> HandlerResult<u64> {
@@ -703,6 +775,7 @@ fn verify_claim_signature(
         scopes,
         req.signed_at,
         &req.nonce,
+        req.custody,
     );
     let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
     crate::signature_check::verify_base64(verifying_key, content_hash.as_bytes(), &req.signature)
@@ -719,7 +792,7 @@ fn verify_claim_signature(
 }
 
 /// Signing domain an admission claim is framed with.
-const ADMISSION_CLAIM_DOMAIN: &str = "ryeos-admission-claim-v3";
+const ADMISSION_CLAIM_DOMAIN: &str = "ryeos-admission-claim-v4";
 
 /// The exact string a claimant signs.
 pub fn claim_string(
@@ -731,9 +804,14 @@ pub fn claim_string(
     scopes: &[String],
     signed_at: u64,
     nonce: &str,
+    custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 ) -> String {
+    let custody = custody
+        .and_then(|custody| serde_json::to_value(custody).ok())
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         ADMISSION_CLAIM_DOMAIN,
         audience,
         token_hash,
@@ -743,6 +821,7 @@ pub fn claim_string(
         scopes.join(","),
         signed_at,
         nonce,
+        custody,
     )
 }
 
@@ -795,8 +874,9 @@ impl std::fmt::Display for LocalClaimRefusal {
 /// The signed `local_client` claim of `minted` for the key `public_key`
 /// (`ed25519:<base64>`), addressed to the node whose principal id is
 /// `audience`. `sign` signs bytes with that key and returns base64. The claim
-/// carries exactly the token's class, scopes and label: a claimant asks for
-/// nothing the token does not already name, and the node's verifier decides.
+/// carries exactly the token's class, scopes and label, and the custody the
+/// claimant states: a claimant asks for nothing the token does not already
+/// name, and the node's verifier decides.
 pub fn signed_local_claim(
     audience: &str,
     minted: &MintedToken,
@@ -804,6 +884,7 @@ pub fn signed_local_claim(
     sign: impl FnOnce(&[u8]) -> String,
     signed_at: u64,
     nonce: &str,
+    custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 ) -> Result<Request, LocalClaimRefusal> {
     if minted.class != AuthorizedKeyPrincipalClass::LocalClient {
         return Err(LocalClaimRefusal::ClassNotLocal(minted.class));
@@ -823,6 +904,7 @@ pub fn signed_local_claim(
         &scopes,
         signed_at,
         nonce,
+        custody,
     );
     let signature = sign(lillux::cas::sha256_hex(claim.as_bytes()).as_bytes());
     Ok(Request {
@@ -837,6 +919,7 @@ pub fn signed_local_claim(
         scopes,
         signed_at,
         nonce: nonce.to_owned(),
+        custody,
         signature,
     })
 }
@@ -856,8 +939,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:admission/claim",
     endpoint: "admission.claim",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, state).await.map_err(Into::into)

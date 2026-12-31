@@ -1,11 +1,51 @@
-# ryeos:signed:2026-12-05T04:25:25Z:e2ba5d6b10bd857fa1b2e1ab2e1f90d87615b9e1553e0be6bc2c515248dbf46e:rHmaQZ1+BO3Jn9pJAAXrRDd2BVGC1NrOgdsHu4ycNRdAJqhHTNUT48G9SlgOmf2RjkF3sQgrZIY5LxKVlg9ECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T05:49:59Z:380109af9d2e05d8ace7f095d78f70c2db331fb9e2d065c745f4f6b5218368c8:ed25519.RsJqw86FyONpLgueAxE3+bAFTUsVoDIfDkX8l8EOwXNBU7Db4naRZD3/L5wyu+UHfjv1EVbZy3GbCT06Y66lBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
   - core
   - environment-qualification
   - graph
+  - node-profiles
+# The role items the first grants name: the identity that runs first run
+# takes the full role, and the node's own key the node-own role.
+genesis_roles:
+  first_holder: full
+  node: node-own
+# The bounds on offline requests the node starts with, recorded in its signed
+# init completion. Read at init only; `node.limits.set` changes them after.
+offline_limits:
+  max_inbox_requests: 16
+  max_request_lifetime_secs: 86400
+  default_request_lifetime_secs: 3600
+# The host class a first initialization takes when none is named; an
+# explicit --host-class overrides it.
+host_class: local
+# The four numbers `ryeos node host setup` hands the host service, each
+# derived on the machine it runs on: a share of the measured memory (the
+# lower of MemTotal and the cgroup's memory.max) or process limit (the
+# lower of threads-max and pids.max), a share of the node memory ceiling
+# (for the daemon's reserve), or a stated value. A flag overrides its rule.
+host_setup:
+  node_memory: {share_of_memory: {numerator: 1, denominator: 2}}
+  node_processes: {share_of_process_limit: {numerator: 1, denominator: 2}}
+  controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
+  controller_oom_score_adj: {value: -500}
+# The sections this profile's release gives a value for their absence (derived
+# from the release's own policy table; a test holds this list to it).
+optional_sections:
+  - host_resources
+  - self_enrolment
 policies:
+  # What happens when authority changes. Each value is the profile's starting
+  # statement; a node's owner changes them as data.
+  authority_change:
+    schema: 1
+    # A run whose owner's grant is withdrawn stops at once.
+    run_on_grant_narrowing: at_once
+    # An act that would leave nobody able to issue grants or change roles is refused.
+    node_may_be_sealed: false
+    # Seconds a high-impact change signed by one key waits; 0 is no wait.
+    one_key_change_delay_secs: 0
   bundle_publication:
     schema: 2
     # Publication is disabled until the operator installs measured release authority.
@@ -60,7 +100,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root
@@ -123,68 +163,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      bundle-release:
-        - ryeos.execute.config.bundle-release/execution-environment-products
-        - ryeos.execute.config.bundle-release/execution-tool-products
-        - ryeos.execute.config.bundle-release/native-qualification
-        - ryeos.execute.config.bundle-release/portable-qualification
-        - ryeos.execute.config.release-execution/core-seed-build-products
-        - ryeos.execute.config.release-execution/core-seed-capture-products
-        - ryeos.execute.config.release-execution/native-build-products
-        - ryeos.execute.config.release-execution/portable-build-products
-        - ryeos.execute.config.release-execution/portable-signed-capture-products
-        - ryeos.execute.config.release-execution/signed-capture-products
-        - ryeos.execute.config.release-execution/substrate-build-products
-        - ryeos.execute.service.bundle-release/authority-calibrate
-        - ryeos.execute.service.bundle-release/authority-measure
-        - ryeos.execute.service.bundle-release/bootstrap
-        - ryeos.execute.service.bundle-release/catalog-remote-publish
-        - ryeos.execute.service.bundle-release/catalog-request-publication
-        - ryeos.execute.service.bundle-release/core-seed-build
-        - ryeos.execute.service.bundle-release/core-seed-capture
-        - ryeos.execute.service.bundle-release/core-seed-inspect
-        - ryeos.execute.service.bundle-release/core-seed-qualify
-        - ryeos.execute.service.bundle-release/generation-build
-        - ryeos.execute.service.bundle-release/generation-capture
-        - ryeos.execute.service.bundle-release/generation-finalize
-        - ryeos.execute.service.bundle-release/generation-qualify
-        - ryeos.execute.service.bundle-release/genesis-set-compose
-        - ryeos.execute.service.bundle-release/input-inspect
-        - ryeos.execute.service.bundle-release/request-authorization
-        - ryeos.execute.service.bundle-release/request-tree-signing
-        - ryeos.execute.service.bundle-release/set-compose
-        - ryeos.execute.service.bundle-release/status
-        - ryeos.execute.service.bundle-release/submit
-        - ryeos.execute.service.bundle-release/substrate-build
-        - ryeos.execute.service.bundle-release/substrate-qualify
-        - ryeos.execute.service.bundle-release/substrate-release-authorization
-        - ryeos.execute.service.bundle-release/substrate-release-finalize
-        - ryeos.execute.tool.ryeos/bundle-release/core-seed-build
-        - ryeos.execute.tool.ryeos/bundle-release/core-seed-capture
-        - ryeos.execute.tool.ryeos/bundle-release/core-seed-qualify
-        - ryeos.execute.tool.ryeos/bundle-release/native-build
-        - ryeos.execute.tool.ryeos/bundle-release/native-qualify
-        - ryeos.execute.tool.ryeos/bundle-release/portable-build
-        - ryeos.execute.tool.ryeos/bundle-release/portable-qualify
-        - ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture
-        - ryeos.execute.tool.ryeos/bundle-release/signed-capture
-        - ryeos.execute.tool.ryeos/bundle-release/substrate-build
-        - ryeos.execute.tool.ryeos/bundle-release/substrate-qualify
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      environment-qualification: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
   execution:
     schema: 4
     max_live_fanout: 8
@@ -215,7 +193,7 @@ policies:
         allowed_access: [deployment_visible]
       resources: []
   object_closure:
-    schema: 1
+    schema: 2
     max_roots: 256
     max_objects: 32768
     max_blobs: 32768
@@ -227,19 +205,39 @@ policies:
     max_total_blob_bytes: 738197504
     max_response_bytes: 1073741824
     max_links_per_object: 100000
+    restore_history_walk_limit: 10000
     # The verifier's retained realization jointly names Python, the vendor
     # subject and its independently qualified platform. This is a local CAS
     # verification ceiling, never an encoded remote response allowance.
     local_verification:
       max_blobs: 65536
       max_total_blob_bytes: 1073741824
-  # Bounds on staged bundles, in bytes and in stages, for the whole node and for one requesting key.
+  # Bounds on staged bundles, in bytes and in stages, for the whole node and for one owning identity.
   bundle_staging:
-    schema: 1
+    schema: 2
     max_node_bytes: 2147483648
     max_node_stages: 64
-    max_key_bytes: 536870912
-    max_key_stages: 16
+    max_owner_bytes: 536870912
+    max_owner_stages: 16
+  # What every person's own bundles may hold on this node together, in bytes (4 GiB).
+  # One person's count and bytes are limits of the role that gives the install.
+  own_bundles:
+    schema: 1
+    max_node_bytes: 4294967296
+  process_scopes:
+    schema: 1
+    # What a job's process scope is written with. `oom_group_kill: false` lets
+    # the kernel kill only the task that ran the job out of memory (normally
+    # the compiler), not the worker that started it. `swap_bytes: 0` gives a
+    # job no swap. `capacity_wait_seconds` is how long a launch that cannot
+    # get capacity waits before it is refused: 0 never waits, null waits
+    # without end. `capacity_waiters_max` is the most launches that may wait at
+    # once: a waiting launch holds a thread, and one that finds the queue full
+    # is refused.
+    oom_group_kill: false
+    swap_bytes: 0
+    capacity_wait_seconds: 0
+    capacity_waiters_max: 8
   thread_history:
     schema: 1
     default_retention: durable
@@ -259,25 +257,72 @@ policies:
     # not admitted, so with none listed no wrapper holding a capability is
     # admitted.
     wrapper_ceiling: []
+  caller_roles:
+    schema: 1
+    # The role of a caller with no key: what this profile's keyless routes
+    # reach. An unknown key's role per path: an admission token's ceiling,
+    # a listed self-enrolment and an open first contact (null: none).
+    no_key: no-key
+    # No token admits a key here: this node's key signs releases for
+    # everyone and a one-time pass can be forwarded, so a person is added by
+    # a holder's signed grant naming their key. A holder who wants passes
+    # turns them on in policy.
+    unknown_key:
+      token: null
+      listed: null
+      open: null
   public_routes:
-    schema: 1
-    # The keyless routes of the public page this node serves, by route id,
-    # with the bytes each may send in a day and the requests it may work on
-    # at once. A route not named here is not served. Empty on every node but
-    # the public node.
-    routes: {}
+    schema: 3
+    # Requests on keyless routes the node works on at once, across all of
+    # them: here the sum of the routes' own concurrent_max, so it binds only
+    # as a backstop if a route is added.
+    keyless_in_flight_max: 592
+    # Per source address: the most requests in a burst, the milliseconds to
+    # add one request back, and how many addresses are remembered at once.
+    per_address_capacity: 20
+    per_address_refill_millis: 500
+    per_address_tracked_max: 4096
+    # Every keyless route this node serves, by route id, with the bytes each
+    # may send in a rolling 24 hours (null: no limit) and the requests it may
+    # work on at once. A keyless route not named here is not served. These
+    # are the keyless routes of the bundles this profile installs.
+    routes:
+      admission/claim:
+        daily_bytes: null
+        concurrent_max: 16
+      external-execution/channel-stream:
+        daily_bytes: null
+        concurrent_max: 64
+      health/status:
+        daily_bytes: null
+        concurrent_max: 256
+      identity/public-key:
+        daily_bytes: null
+        concurrent_max: 256
   publication:
-    schema: 1
+    schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the
     # /published routes serve over a rolling 24 hours, across every publication
     # and reader: it bounds the bill, not availability, since a stranger can use
     # up the day's cap. max_lifetime_days bounds how far ahead a publication's
-    # not_after may be; code adds a hard maximum node data cannot raise.
+    # not_after may be.
     daily_bytes: 1073741824
     max_lifetime_days: 90
     # Most /published requests worked at once, node-wide; one past it is
     # answered publication_busy before any read.
     max_in_flight: 16
+    # How long the signed index this node serves stays valid after it is
+    # generated, in seconds. Code holds the bounds, at least one hour and at
+    # most max_lifetime_days.
+    index_validity_secs: 259200
+    # Most publications the store holds, live and retired together; one past
+    # it is refused. Retired ones stay, so the count only grows.
+    max_stored: 256
+    # Days the capability report lists a retired publication.
+    retired_report_days: 30
+    # Seconds a record's creation time may differ from this node's clock when
+    # it is published (the signing device's clock is its owner's).
+    clock_skew_secs: 300
   publication_lane:
     schema: 1
     # What a bundle pulled from a publication may carry. admit_activations
@@ -310,7 +355,11 @@ policies:
       - image/webp
       - text/plain
   maintenance:
-    schema: 5
+    schema: 6
+    # How long one online-GC attempt waits for a live persistent session's
+    # turn to end, and how many attempts it makes before refusing, typed.
+    gc_park_wait_millis: 60000
+    gc_park_retries: 3
     # Process-scoped native envelopes for stopped-node maintenance, keyed by
     # operation class. A class absent here is refused.
     # No authority-bearing offline operation is open to a remote signer.
@@ -367,12 +416,8 @@ policies:
     schedules: []
   hosted:
     schema: 1
-    admission_enabled: true
-    admission_token_ttl_secs: 600
+    admission_enabled: false
     allow_loopback_http: true
-  membership:
-    schema: 2
-    classes: {}
   client_address:
     schema: 1
     trusted_proxies: []
@@ -380,7 +425,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 12
+      version: 13
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -406,6 +451,9 @@ policies:
             implementation: linux-lillux
           proc_filesystem: pid_namespace_nested
           host_direct: unavailable
+          # What a launch does when the bytes of a program it has launched before
+          # have changed: refuse it, or record the new digest and run it.
+          on_program_change: record_and_run
       # Inits trusted to exit when their only child exits. When the node's
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves
@@ -450,25 +498,66 @@ policies:
         verified_artifact_file_bytes: 268435456
         verified_artifact_total_bytes: 1073741824
         verified_artifact_files: 4096
+  # The node's authority log keeps bodies body_retention_days; envelopes
+  # (the chain every identity on the node may read and pin) are kept
+  # envelope_retention_days and then dropped behind a signed checkpoint.
+  # Past max_bytes the node reports the log; it never drops an entry inside
+  # either window.
+  authority_log:
+    schema: 1
+    body_retention_days: 90
+    envelope_retention_days: 400
+    max_bytes: 268435456
+  # Which key storage satisfies each key role and each named workload. A host
+  # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
+  # secret in the host platform's secret store) and memory_only; a role whose
+  # need the host cannot meet is refused, everything else runs. A node's own
+  # keys accept platform_held; the publisher keys never do.
+  key_custody:
+    schema: 1
+    operator_recovery: none
+    roles:
+      identity:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      vault:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      authoring:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      publisher:
+        - hardware_sealed
+        - operator_unlocked
+      operator:
+        - hardware_sealed
+        - operator_unlocked
+      official_publisher:
+        - hardware_sealed
+        - operator_unlocked
+    workloads: {}
   # Operator grants of host-direct execution, per exact item. Empty by
   # default, so nothing runs on the host. Changed only by the operator-signed
   # `node.policy-apply` (`ryeos node host-access grant|revoke`).
   host_access:
     schema: 1
     grants: []
-  # Longest lifetime of an authorized-key grant per principal class, in
-  # seconds (365, 90 and 30 days). A grant request that names no lifetime
-  # receives its class maximum; the configured operator's own grant is the
-  # only one issued without an expiry. warn_before_secs (14 days) is how
-  # early `ryeos node doctor` reports a grant as expiring.
+  # The four host numbers `ryeos node host setup` provisioned, each with
+  # the profile rule, measurement or flag it came from. Nothing until host
+  # setup runs; it records them through the signed `node.policy-apply`
+  # before it provisions anything.
+  host_resources:
+    schema: 1
+    recorded: null
+  # How early `ryeos node doctor` reports an authorized-key grant as
+  # expiring (warn_before_secs, 14 days). How long a grant may live is the
+  # issuing role's own named limit, not a table here.
   authorization:
-    schema: 2
-    max_lifetime_secs:
-      local_client: 31536000
-      remote_node: 7776000
-      remote_principal: 2592000
+    schema: 4
     warn_before_secs: 1209600
-    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:
@@ -504,7 +593,7 @@ policies:
       - "__pycache__/"
       - "node_modules/"
   external_content:
-    schema: 3
+    schema: 4
     roots: {}
     limits:
       max_depth: 11
@@ -517,6 +606,14 @@ policies:
       max_total_bytes: 2147483648
       store_budget_bytes: 4294967296
       minimum_free_bytes: 2147483648
+    # The ordinary CAS-content tier's own bounds (entries, bytes of one file,
+    # bytes in total, bytes of the manifest). A figure here may be zero, and
+    # a node raising one raises it on every node that reads its objects.
+    content_tier:
+      max_entries: 10000
+      max_file_bytes: 33554432
+      max_total_bytes: 268435456
+      max_manifest_bytes: 1048576
     managed_activation:
       enabled: true
       limits:
@@ -557,8 +654,11 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 6
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -573,12 +673,15 @@ policies:
       - ryeos.execute.service.threads/input
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
+      - ryeos.act.thread.followup
+      - ryeos.act.thread.interrupt
       - ryeos.execute.service.worker-executions/approvals
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
       - ryeos.execute.service.records/kinds
       - ryeos.execute.service.worker-executions/resolve-approval
+      - ryeos.act.thread.decline
       - ryeos.execute.directive.*
       - ryeos.execute.graph.*
       - ryeos.execute.tool.ryeos/core/fetch
@@ -605,6 +708,9 @@ policies:
       kind: seat_session
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
+    frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

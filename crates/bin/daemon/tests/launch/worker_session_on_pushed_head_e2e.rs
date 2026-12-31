@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ExecutionPolicy, ExecutionResponse, PinnedRealization, PinnedSource, ProjectExecutionPolicy,
     TerminalPublication,
@@ -84,8 +84,8 @@ fn principal_of_fingerprint(fingerprint: &str) -> String {
 
 /// The second real key admitted on the node, with every scope: what refuses
 /// it is whose head it names, never a missing capability.
-fn other_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x5a; 32])
+fn other_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x5a; 32])
 }
 
 fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
@@ -96,13 +96,20 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
         .with_context(|| format!("load daemon identity {}", identity_path.display()))?;
     let signer = std::sync::Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, std::sync::Arc::new(head_trust))
 }
 
 /// Replace the node-signed `sealed_vault_names` section so that `operator` is
 /// the only recipient and writer of both delivered names.
-fn write_sealed_vault_names(state_path: &Path, node: &SigningKey, operator: &str) -> Result<()> {
+fn write_sealed_vault_names(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+    operator: &str,
+) -> Result<()> {
     let list = json!({"principals": [operator], "capabilities": []});
     let entry = |name: &str| json!({"name": name, "recipients": list, "writers": list});
     let body = serde_yaml::to_string(&json!({
@@ -158,6 +165,10 @@ fn plant_claude_code(state_path: &Path, fixture: &FastFixture) -> Result<()> {
         ])?,
         profile_id: CREDENTIAL_PROFILE_ID,
         owner_principal: &operator,
+        owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
+            .ownership_of(operator.strip_prefix("fp:").unwrap_or(&operator))
+            .unwrap()
+            .principal,
         home_id: BUNDLE_NAME,
     })?;
     Ok(())
@@ -268,7 +279,7 @@ async fn push_head(h: &DaemonHarness, project: &Path) -> Result<String> {
 fn head_key(fixture: &FastFixture) -> Result<ryeos_state::project_identity::ProjectHeadKey> {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
         .ownership_of(&lillux::signature::compute_fingerprint(
-            &fixture.user.verifying_key(),
+            &fixture.user.public_key(),
         ))
         .map_err(|refusal| anyhow::anyhow!("{refusal}"))?
         .principal;
@@ -335,7 +346,7 @@ fn turn_launch_body(project: &Path, policy: &ExecutionPolicy) -> Value {
 /// POST `body` to `route` signed by `caller` rather than the fixture user.
 async fn post_json_as(
     h: &DaemonHarness,
-    caller: &SigningKey,
+    caller: &Ed25519SigningKey,
     route: &str,
     body: &Value,
 ) -> Result<(reqwest::StatusCode, Value)> {
@@ -577,28 +588,197 @@ async fn another_principals_snapshot_hash_is_refused_before_materialisation() ->
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_dispatch_of_a_worker_item_on_a_pinned_source_is_refused_typed() -> Result<()> {
+    let node_started = std::time::Instant::now();
     let (mut daemon, _fixture) = start_node().await?;
     let project = plant_project()?;
     push_head(&daemon, project.path()).await?;
+    let before = materialised_workspaces(&daemon)?;
 
+    let refused = direct_pinned_dispatch(&daemon, project.path()).await?;
+    assert_refused_with(&mut daemon, &refused, NOT_ROOT_EXECUTABLE).await;
+    wait_for_workspaces(&daemon, &before, "a refused pinned dispatch", node_started).await
+}
+
+/// `/execute` of the worker item on the caller's pushed head, which the root
+/// preflight refuses after the pinned source has been resolved.
+async fn direct_pinned_dispatch(
+    h: &DaemonHarness,
+    project: &Path,
+) -> Result<(reqwest::StatusCode, Value)> {
     let policy = pinned_policy(current_head_source(), ExecutionResponse::Wait)?;
-    let refused = daemon
-        .post_json(
-            "/execute",
-            json!({
-                "item_ref": WORKER_ITEM,
-                "ref_bindings": {},
-                "project_path": project.path().display().to_string(),
-                "parameters": {},
-                "execution_policy": policy,
-            }),
+    h.post_json(
+        "/execute",
+        json!({
+            "item_ref": WORKER_ITEM,
+            "ref_bindings": {},
+            "project_path": project.display().to_string(),
+            "parameters": {},
+            "execution_policy": policy,
+        }),
+    )
+    .await
+}
+
+/// The node's periodic recovery pass also retires orphaned workspaces, and
+/// its first pass runs 120 s after the node starts. A refused request's own
+/// guard must have retired its workspace long before that, so every wait in
+/// a test ends by `RELEASE_BUDGET` after the node started: a count restored
+/// inside it was restored by the request's release, not by that pass.
+const RELEASE_BUDGET: Duration = Duration::from_secs(60);
+
+/// A refused request's guard retires its workspace on its own thread, after
+/// the answer is sent, so the executions directory is read until it equals
+/// `expected` or `RELEASE_BUDGET` after `node_started` has passed; the
+/// failure prints what it last held.
+async fn wait_for_workspaces(
+    h: &DaemonHarness,
+    expected: &[String],
+    what: &str,
+    node_started: std::time::Instant,
+) -> Result<()> {
+    loop {
+        let now = materialised_workspaces(h)?;
+        if now == expected {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            node_started.elapsed() < RELEASE_BUDGET,
+            "{what} left the executions directory at {now:?}, expected {expected:?}, \
+             {RELEASE_BUDGET:?} after the node started"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn n_refused_pinned_requests_leave_no_workspace() -> Result<()> {
+    let node_started = std::time::Instant::now();
+    let (mut daemon, _fixture) = start_node().await?;
+    let project = plant_project()?;
+    let head = push_head(&daemon, project.path()).await?;
+    let before = materialised_workspaces(&daemon)?;
+
+    for round in 0..4 {
+        // A refusal after the pinned source is resolved.
+        let refused = direct_pinned_dispatch(&daemon, project.path()).await?;
+        assert_refused_with(&mut daemon, &refused, NOT_ROOT_EXECUTABLE).await;
+
+        // A refusal of a named snapshot another principal cannot reach.
+        let policy = other_key_policy(PinnedSource::Snapshot { hash: head.clone() })?;
+        let refused = post_json_as(
+            &daemon,
+            &other_key(),
+            "/execute/launch",
+            &turn_launch_body(project.path(), &policy),
         )
         .await?;
-    assert_refused_with(&mut daemon, &refused, NOT_ROOT_EXECUTABLE).await;
-    // Nothing is asserted about the executions directory here. `/execute`
-    // resolves a pinned project source, materialising its workspace, before
-    // the root preflight refuses, and that workspace is left behind. That is
-    // an open defect of every refused pinned launch, not of this rule: this
-    // case neither pins it nor claims it away.
+        assert_refused_with(&mut daemon, &refused, WORKER_SESSION_SNAPSHOT_NOT_REACHABLE).await;
+
+        wait_for_workspaces(&daemon, &before, &format!("round {round}"), node_started).await?;
+    }
+    Ok(())
+}
+
+/// The chain root a launch answer names.
+fn launch_root(launch: &Value) -> Option<String> {
+    [
+        "/thread_id",
+        "/chain_root_id",
+        "/result/thread_id",
+        "/result/chain_root_id",
+        "/thread/chain_root_id",
+    ]
+    .iter()
+    .find_map(|pointer| launch.pointer(pointer).and_then(Value::as_str))
+    .map(str::to_owned)
+}
+
+/// Two requests carry one launch at the same instant. Each holds the launch's
+/// pinned workspace while it runs, and the request that loses drops its hold
+/// on the way out. That drop must release nothing the admitted launch still
+/// binds: the admitted launch finishes on its workspace, the workspace keeps
+/// its record on the pushed head, and the candidate is retained. A finished
+/// launch releases its own directory, so the directory is not asserted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_requests_for_one_launch_leave_the_admitted_workspace_bound() -> Result<()> {
+    let (mut daemon, _fixture) = start_node().await?;
+    let project = plant_project()?;
+    let head = push_head(&daemon, project.path()).await?;
+
+    let policy = pinned_policy(current_head_source(), ExecutionResponse::Accepted)?;
+    let body = turn_launch_body(project.path(), &policy);
+    let (first, second) = tokio::join!(
+        daemon.post_json("/execute/launch", body.clone()),
+        daemon.post_json("/execute/launch", body.clone()),
+    );
+    let answers = [first?, second?];
+    let admitted: Vec<&(reqwest::StatusCode, Value)> = answers
+        .iter()
+        .filter(|(status, _)| {
+            matches!(
+                *status,
+                reqwest::StatusCode::OK | reqwest::StatusCode::ACCEPTED
+            )
+        })
+        .collect();
+    if admitted.is_empty() {
+        let stderr = daemon.drain_stderr_nonblocking().await;
+        if stderr.contains("qualified node process-scope support") {
+            common::process_scopes::skip_or_fail_unqualified(
+                "concurrent launch: no qualified node process-scope support",
+            );
+            return Ok(());
+        }
+        panic!("neither request was admitted: {answers:#?}\n--- daemon stderr ---\n{stderr}");
+    }
+    let roots: std::collections::BTreeSet<String> = admitted
+        .iter()
+        .map(|(_, launch)| launch_root(launch).context("an admitted answer names no chain root"))
+        .collect::<Result<_>>()?;
+    assert_eq!(
+        roots.len(),
+        1,
+        "one launch has one root, however many requests carried it: {answers:#?}"
+    );
+    let root = roots.into_iter().next().context("no root")?;
+
+    let settled = daemon
+        .wait_for_thread_terminal_event(&root, Duration::from_secs(120))
+        .await;
+    let thread = daemon.get_thread(&root).await?.unwrap_or(Value::Null);
+    if !settled || thread.pointer("/thread/status") != Some(&json!("completed")) {
+        let stderr = daemon.drain_stderr_nonblocking().await;
+        panic!(
+            "the admitted launch did not complete (settled: {settled}): {thread:#}\n--- daemon stderr ---\n{stderr}"
+        );
+    }
+
+    let (status, session) = daemon
+        .post_execute(
+            "service:worker-executions/status",
+            ".",
+            json!({ "chain_root_id": root }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status.is_success(),
+        "worker-executions/status failed: {status} {session:#}"
+    );
+    let session = session.get("result").cloned().unwrap_or(session);
+    assert_eq!(
+        session["candidate_disposition"],
+        json!("retained_for_review"),
+        "the losing request's drop must not take the admitted candidate: {session:#}"
+    );
+    let workspace_id = session["workspace_id"]
+        .as_str()
+        .with_context(|| format!("the session names no workspace: {session:#}"))?
+        .to_owned();
+    daemon.stop_gracefully().await?;
+    let store = open_daemon_state(&daemon.state_path)?;
+    let workspace = store
+        .execution_workspace(&workspace_id)?
+        .with_context(|| format!("workspace {workspace_id} lost its record"))?;
+    assert_eq!(workspace.base_snapshot, head);
     Ok(())
 }

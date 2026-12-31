@@ -786,7 +786,7 @@ mod tests {
     struct FixtureRuntime {
         window: ryeos_state::external_execution::guest_window::GuestChannelWindow,
         binding: ExecutionChannelBinding,
-        supervisor_key: lillux::crypto::SigningKey,
+        supervisor_key: lillux::crypto::Ed25519SigningKey,
         ready: String,
         next_sequence: u64,
         previous_digest: String,
@@ -807,7 +807,7 @@ mod tests {
     impl FixtureRuntime {
         fn new(
             binding: ExecutionChannelBinding,
-            supervisor_key: lillux::crypto::SigningKey,
+            supervisor_key: lillux::crypto::Ed25519SigningKey,
         ) -> Self {
             let ready = sign(
                 &binding,
@@ -1208,7 +1208,7 @@ mod tests {
 
     struct JournalFixtureRuntime {
         binding: ExecutionChannelBinding,
-        supervisor_key: lillux::crypto::SigningKey,
+        supervisor_key: lillux::crypto::Ed25519SigningKey,
         ready: String,
         journal: ClosingJournal,
         owner_predecessor_digest: String,
@@ -1264,8 +1264,8 @@ mod tests {
     impl JournalFixtureRuntime {
         fn with_export_batch(
             binding: ExecutionChannelBinding,
-            owner_key: &lillux::crypto::SigningKey,
-            supervisor_key: lillux::crypto::SigningKey,
+            owner_key: &lillux::crypto::Ed25519SigningKey,
+            supervisor_key: lillux::crypto::Ed25519SigningKey,
         ) -> Self {
             let host = ryeos_state::test_support::shared_test_host();
             let state_root = tempfile::tempdir().unwrap();
@@ -1429,8 +1429,8 @@ mod tests {
 
         fn running(
             binding: ExecutionChannelBinding,
-            owner_key: &lillux::crypto::SigningKey,
-            supervisor_key: lillux::crypto::SigningKey,
+            owner_key: &lillux::crypto::Ed25519SigningKey,
+            supervisor_key: lillux::crypto::Ed25519SigningKey,
             output: Vec<u8>,
         ) -> Self {
             let host = ryeos_state::test_support::shared_test_host();
@@ -1655,7 +1655,7 @@ mod tests {
 
     struct AppliedAckTransport {
         binding: ExecutionChannelBinding,
-        owner_key: lillux::crypto::SigningKey,
+        owner_key: lillux::crypto::Ed25519SigningKey,
         next_owner_sequence: u64,
         previous_owner_digest: Option<String>,
         cached: BTreeMap<u64, Vec<u8>>,
@@ -1668,7 +1668,7 @@ mod tests {
     impl AppliedAckTransport {
         fn new(
             binding: ExecutionChannelBinding,
-            owner_key: lillux::crypto::SigningKey,
+            owner_key: lillux::crypto::Ed25519SigningKey,
             next_owner_sequence: u64,
             previous_owner_digest: Option<String>,
             fail_once_at_supervisor_sequence: u64,
@@ -1748,11 +1748,11 @@ mod tests {
 
     fn fixture() -> (
         ExecutionChannelBinding,
-        lillux::crypto::SigningKey,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
+        lillux::crypto::Ed25519SigningKey,
     ) {
-        let owner = lillux::crypto::SigningKey::from_bytes(&[11; 32]);
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[12; 32]);
+        let owner = lillux::crypto::Ed25519SigningKey::from_seed(&[11; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[12; 32]);
         let now = lillux::time::timestamp_millis();
         let binding = ExecutionChannelBinding {
             schema: ryeos_state::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -1768,11 +1768,11 @@ mod tests {
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "f".repeat(64),
             owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &owner.verifying_key(),
+                &owner.public_key(),
             )
             .unwrap(),
             supervisor_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor.verifying_key(),
+                &supervisor.public_key(),
             )
             .unwrap(),
             issued_at_ms: now - 1_000,
@@ -1788,8 +1788,8 @@ mod tests {
 
     fn direct_fixture() -> (
         ExecutionChannelBinding,
-        lillux::crypto::SigningKey,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
+        lillux::crypto::Ed25519SigningKey,
     ) {
         let (mut binding, owner, supervisor) = fixture();
         binding.execution_mode =
@@ -1804,8 +1804,8 @@ mod tests {
 
     fn qualification_fixture() -> (
         ExecutionChannelBinding,
-        lillux::crypto::SigningKey,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
+        lillux::crypto::Ed25519SigningKey,
     ) {
         let (mut binding, owner, supervisor) = fixture();
         binding.execution_mode =
@@ -2114,7 +2114,7 @@ mod tests {
 
     fn sign(
         binding: &ExecutionChannelBinding,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         direction: ChannelDirection,
         sequence: u64,
         previous_frame_digest: Option<String>,
@@ -2685,8 +2685,8 @@ mod tests {
         expiry_ms: i64,
     ) -> (
         ExecutionChannelBinding,
-        lillux::crypto::SigningKey,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
+        lillux::crypto::Ed25519SigningKey,
     ) {
         let (mut binding, owner, supervisor) = fixture();
         binding.issued_at_ms = lillux::time::timestamp_millis() + skew_ms;
@@ -2698,7 +2698,7 @@ mod tests {
 
     fn owner_protocol_input(
         binding: &ExecutionChannelBinding,
-        owner: &lillux::crypto::SigningKey,
+        owner: &lillux::crypto::Ed25519SigningKey,
         sequence: u64,
         previous: &str,
     ) -> AuthenticatedExecutionFrame {

@@ -1,15 +1,18 @@
-# ryeos:signed:2026-12-01T23:40:11Z:0ea1e52265ad419c7315309fbd0c780b37d6f9deae266050f83489031c8423f2:C2SNeMmdjDFyce1xKvruN+B+mJ3SDurfl3wtOPEVlSjbe/SJnTTu/Aei2kmGt+Vi7IXOO7NWib0egbZawURqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:569d10951403292fc352e8ad701a667cca855b54cca9ac735a67c6417cbfcfd9:ed25519.mSO+MPG8fp7+2Ldd6TLEepGwrCnVLEgJ3urPVHO1V0QByq27L1isUAWLfWSrgrDB3yAvQ3klIlob3yuic1sYBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: identity.authorize-key
-class: owner_filtered
+owner:
+  none: true
 issues_authority: true
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.identity/authorize-key"]
 schema:
   public_key: string
   label: string
   scopes: string[]
   lifetime_secs: number?
+  custody: string?
 description: "Authorize a public key with scoped capabilities"
 disclosure:
   principal:

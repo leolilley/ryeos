@@ -17,7 +17,7 @@ future workloads may require additional composition of existing mechanisms.
 It does not establish a new execution kind, process service, or qualification
 authority, and does not claim that the external execution backend is qualified.
 
-RyeOS already supports managed child executions, authority derivation, durable
+Ryeos already supports managed child executions, authority derivation, durable
 process attachment, cancellation and recovery. The deferred work is in specific
 combinations of those capabilities. Implement a combination only when a concrete
 workload demonstrates that the existing contracts cannot express it.
@@ -39,12 +39,12 @@ implementation and core knowledge.
 | Scoped subordinate process | Retain a process and its scope under an admitted root, with exact launch and settlement evidence | The verifier branch is extending this mechanism; it is not a replacement for ordinary child Threads |
 
 The daemon's attachment-before-execution boundary records the actual target's
-identity before releasing target code. Lillux owns process mechanics; RyeOS owns
+identity before releasing target code. Lillux owns process mechanics; ryeos owns
 admission, durable attachment, stop policy, recovery and terminal settlement.
 That split applies regardless of whether the requester is a root or child item.
 
 A compiler spawning helpers often needs only enclosing scope ownership. A tool
-invoking another independently authorized RyeOS item normally belongs on the
+invoking another independently authorized ryeos item normally belongs on the
 existing child-execution path. Independently attesting an internal helper's
 launch and behavior is an additional requirement, not an automatic consequence
 of its position in the OS process tree.

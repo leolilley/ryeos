@@ -389,8 +389,17 @@ fn drive(context: &TurnContext) -> (&'static str, Value) {
         &context.turn,
         &context.config.mcp_config_path(),
     );
+    // The program is opened and checked against the digest the node recorded
+    // for it, and the child starts from that same open file.
+    let held = match lillux::program_pin::open_checked_program(
+        &context.config.executable,
+        context.config.executable_sha256.as_deref(),
+    ) {
+        Ok(held) => held,
+        Err(refusal) => return not_started(&parser, format!("{refusal}")),
+    };
     let request = child_group::GroupChildRequest {
-        program: context.config.executable.clone(),
+        program: held.path().to_path_buf(),
         args: argv,
         env: context
             .config
@@ -403,7 +412,8 @@ fn drive(context: &TurnContext) -> (&'static str, Value) {
         stdout: child_group::GroupChildStdio::Piped,
         stderr: child_group::GroupChildStdio::Piped,
     };
-    let mut child = match child_group::spawn_in_own_group(request) {
+    let mut child = match child_group::spawn_in_own_group_held(request, std::slice::from_ref(&held))
+    {
         Ok(child) => child,
         Err(error) => return not_started(&parser, format!("spawn failed: {error}")),
     };
@@ -600,8 +610,11 @@ mod tests {
         let executable = home.join("fake-claude");
         std::fs::write(&executable, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let executable_sha256 =
+            Some(lillux::Sha256Digest::of(&std::fs::read(&executable).unwrap()).to_string());
         let config = Config {
             executable,
+            executable_sha256,
             home: home.join("config"),
             mcp_config: json!({"mcpServers": {}}),
             bare: false,
@@ -744,6 +757,36 @@ exit 3"#,
         let session = start_session(&fixture, json!({}));
         let lines = turn(&fixture, &session);
         assert_eq!(completion(&lines)["params"]["status"], "failed");
+    }
+
+    #[test]
+    fn a_program_swapped_after_the_node_recorded_its_digest_is_not_started() {
+        let fixture = fixture("touch ran-marker");
+        let executable = fixture.driver.config.executable.clone();
+        std::fs::write(&executable, "#!/bin/sh\ntouch ran-marker\n# swapped\n").unwrap();
+        let session = start_session(&fixture, json!({}));
+        let lines = turn(&fixture, &session);
+        let done = completion(&lines);
+        assert_eq!(done["params"]["status"], "failed");
+        assert!(done.to_string().contains("program_digest_mismatch"));
+        assert!(!fixture.home.join("ran-marker").exists());
+    }
+
+    #[test]
+    fn a_program_without_a_recorded_digest_is_not_started() {
+        let mut fixture = fixture("touch ran-marker");
+        let mut config = (*fixture.driver.config).clone();
+        config.executable_sha256 = None;
+        fixture.driver = Arc::new(ClaudeCodeDriver::new(
+            config,
+            Redactor::new(Vec::<String>::new()),
+        ));
+        let session = start_session(&fixture, json!({}));
+        let lines = turn(&fixture, &session);
+        let done = completion(&lines);
+        assert_eq!(done["params"]["status"], "failed");
+        assert!(done.to_string().contains("program_pin_missing"));
+        assert!(!fixture.home.join("ran-marker").exists());
     }
 
     #[test]

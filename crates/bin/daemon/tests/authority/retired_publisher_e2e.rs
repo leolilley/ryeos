@@ -18,10 +18,8 @@ use std::process::Stdio;
 
 use anyhow::{Context, Result};
 use common::DaemonHarness;
-use common::fast_fixture::{
-    FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_standard_composition,
-};
-use lillux::crypto::SigningKey;
+use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture, register_standard_composition};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::{SignerRole, SignerScope, compute_fingerprint};
 use ryeos_node::trust_registry::{Actor, Change, apply_change};
 use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
@@ -39,12 +37,12 @@ const PLANTED_REF: &str = "knowledge:retiring/held/planted";
 const PLANTED_PATH: &str = ".ryeos/knowledge/retiring/held/planted.md";
 
 /// The test publisher: pinned active, then retired.
-fn publisher_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x7a; 32])
+fn publisher_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x7a; 32])
 }
 
 /// A knowledge note under `category`, signed by `key`.
-fn signed_note(key: &SigningKey, category: &str, title: &str) -> String {
+fn signed_note(key: &Ed25519SigningKey, category: &str, title: &str) -> String {
     lillux::signature::sign_content_at(
         &format!(
             "---\ncategory: {category}\ntags: [retired-publisher]\nversion: \"1.0.0\"\ndescription: >\n  A note signed by the test publisher.\n---\n\n# {title}\n"
@@ -57,7 +55,7 @@ fn signed_note(key: &SigningKey, category: &str, title: &str) -> String {
 }
 
 /// An items-only manifest naming `name`, signed by `key`.
-fn signed_manifest(key: &SigningKey, name: &str) -> String {
+fn signed_manifest(key: &Ed25519SigningKey, name: &str) -> String {
     lillux::signature::sign_content_at(
         &format!(
             "name: {name}\nversion: 1.0.0\ndescription: items signed by a test publisher\nprovides_kinds: []\nrequires_kinds:\n  - knowledge\nuses_kinds: []\n"
@@ -99,7 +97,7 @@ fn write_new_file(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
 /// A bundle source tree in a fresh temp dir: an items-only manifest and one
 /// knowledge note at `note_path` under `category`, all signed by `key`.
 fn bundle_source(
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     name: &str,
     note_path: &str,
     category: &str,
@@ -221,16 +219,10 @@ fn whole_file_digest(path: &Path) -> Result<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor() -> Result<()> {
-    // Both bundle names hold command-registration authority in the sealed
-    // node policy, so the only reason either install can be refused is the
-    // content itself.
+    // Neither bundle carries a command, so the only reason either install can
+    // be refused is the content itself.
     let (mut h, fixture) = DaemonHarness::start_fast_with(
-        |state_path, _user_space, fixture| {
-            register_standard_composition(state_path, fixture)?;
-            authorize_fixture_bundle(state_path, HELD_BUNDLE, &fixture.node)?;
-            authorize_fixture_bundle(state_path, SUCCESSOR_BUNDLE, &fixture.node)?;
-            Ok(())
-        },
+        |state_path, _user_space, fixture| register_standard_composition(state_path, fixture),
         |_| {},
     )
     .await
@@ -241,13 +233,13 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
     // 1. Pin the test publisher as an active publisher and install a bundle
     //    it signed; the node boots and the bundle's item resolves.
     let publisher = publisher_key();
-    let publisher_fp = compute_fingerprint(&publisher.verifying_key());
+    let publisher_fp = compute_fingerprint(&publisher.public_key());
     apply_trust_change(
         &app_root,
         &fixture,
         "retired-publisher-e2e/pin",
         &Change::Pin {
-            key: publisher.verifying_key(),
+            key: publisher.public_key(),
             label: "retiring test publisher".to_owned(),
             role: SignerRole::Publisher,
             scope: SignerScope::publisher_default(),

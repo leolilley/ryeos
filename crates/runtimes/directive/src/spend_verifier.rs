@@ -130,7 +130,7 @@ pub fn verify_prepared_spend_bound(
                 })?;
                 if requested > max_provider_output_tokens_per_turn {
                     bail!(
-                        "prepared request output limit {requested} exceeds the certified \
+                        "prepared request output limit {requested} exceeds the derived spend \
                          ceiling {max_provider_output_tokens_per_turn}"
                     );
                 }
@@ -358,6 +358,11 @@ mod tests {
         ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -552,7 +557,11 @@ mod tests {
             OUTPUT_CEILING,
         )
         .unwrap_err();
-        assert!(error.to_string().contains("exceeds the certified ceiling"));
+        assert!(
+            error
+                .to_string()
+                .contains("exceeds the derived spend ceiling")
+        );
 
         // A prepared request with NO effective output limit also fails.
         let prepared = prepared_missing_limit();
@@ -604,7 +613,9 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            error.to_string().contains("exceeds the certified ceiling"),
+            error
+                .to_string()
+                .contains("exceeds the derived spend ceiling"),
             "got: {error:#}"
         );
 

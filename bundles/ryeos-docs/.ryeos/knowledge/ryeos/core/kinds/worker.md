@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:6bc3cde9ba8111214b2edd674427ad8b9c31f698b8d6b930ae46a9208d575309:LGlapDc3OSyd1xsHe4lPti0TkIXFKAGs/2WvP8Dsy0jLfhkOEGN2AGwdxZB0umss1okAnd0DCcs+M3Dv6EgqDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:6bc3cde9ba8111214b2edd674427ad8b9c31f698b8d6b930ae46a9208d575309:ed25519.xCxE0W2d9oea9ipN4d1rjeTb8Dk69JJwLm3/+IaKhTSZJ82WTr6NxL+TvZbmLSEOjtLG4VsmYmXC2kmVYx7sAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/kinds
 tags: [kind, worker, persistent-session, source]

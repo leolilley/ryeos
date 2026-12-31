@@ -960,8 +960,11 @@ impl RuntimeCallbackAPI for UdsRuntimeClient {
         })?;
         map.insert("thread_id".to_string(), json!(thread_id));
         self.inject_callback_token(&mut request);
+        // A snapshot of a large export outlasts the default transport bound
+        // and still completes daemon-side: no client timer, or the caller is
+        // told it failed while the head is written.
         self.rpc
-            .request("runtime.project_snapshot", request)
+            .request_long_running("runtime.project_snapshot", request)
             .await
             .map_err(Self::map_rpc_error)
     }

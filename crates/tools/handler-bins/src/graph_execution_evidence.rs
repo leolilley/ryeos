@@ -571,7 +571,7 @@ mod tests {
             builtin: EffectiveHookLayer::empty(),
             infrastructure: EffectiveHookLayer::empty(),
             context: EffectiveHookLayer::empty(),
-            operator: EffectiveHookLayer::empty(),
+            node: EffectiveHookLayer::empty(),
             project: EffectiveHookLayer::empty(),
             sources: Vec::new(),
         };
@@ -773,7 +773,7 @@ mod tests {
             &hooked.composed.derived[ryeos_engine::hooks::EFFECTIVE_HOOK_PLAN_DERIVED_KEY],
         )
         .unwrap();
-        plan.operator.hooks.push(ryeos_engine::hooks::HookDefinition {
+        plan.node.hooks.push(ryeos_engine::hooks::HookDefinition {
             id: "hidden".into(),
             event: "graph_started".into(),
             result: ryeos_engine::hooks::HookResultMode::Discard,
@@ -781,9 +781,9 @@ mod tests {
             steer: None,
             action: json!({"item_id":"tool:test/probe-dynamic-products","ref_bindings":{},"params":{}}),
         });
-        plan.operator.dispatch_caps = vec!["ryeos.execute.tool.test/probe-dynamic-products".into()];
+        plan.node.dispatch_caps = vec!["ryeos.execute.tool.test/probe-dynamic-products".into()];
         plan.sources.push(ryeos_engine::hooks::HookSourceEvidence {
-            layer: ryeos_engine::hooks::HookLayer::Operator,
+            layer: ryeos_engine::hooks::HookLayer::Node,
             canonical_ref: "config:test/hooks".into(),
             source_space: ryeos_engine::contracts::ItemSpace::Node,
             trust_class: ryeos_engine::resolution::TrustClass::TrustedNode,

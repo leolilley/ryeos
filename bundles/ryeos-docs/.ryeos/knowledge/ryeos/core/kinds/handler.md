@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:28:30Z:ca8a96d03da785ad210034f1fdc07f5dfb8935972561327cc114a709fa4b0b16:nL3UAVC68gaGPILP95ukKT6U9dLBD3dwMWzoHxdjEsAP9rcuYpK/YFZNcWbLMpsEfOdD5c5YtrJe2sNTfsFmCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:ca8a96d03da785ad210034f1fdc07f5dfb8935972561327cc114a709fa4b0b16:ed25519.3rwcPL175HOaZzvkFoQubl4tWuEzdXRq4IqyMju8ostkWq2iEbks7v7fEc7Jn3eo8we7IwrN3AZBh3IJqzWYAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/kinds
 tags: [kind, handler, bootstrap]

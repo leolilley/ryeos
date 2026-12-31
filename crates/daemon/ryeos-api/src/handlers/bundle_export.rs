@@ -38,7 +38,7 @@ pub struct Request {
 
 pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value, HandlerError> {
     // Validate bundle name.
-    super::bundle_install::validate_name(&req.bundle_name)
+    ryeos_node::bundle_install::validate_name(&req.bundle_name)
         .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
 
     // Find the bundle path from node config.
@@ -152,7 +152,7 @@ pub(crate) fn exported_blob_hashes(
     {
         return Ok(hashes.clone());
     }
-    super::bundle_install::validate_name(bundle_name)?;
+    ryeos_node::bundle_install::validate_name(bundle_name)?;
     let bundle_path = state
         .node_config
         .bundles
@@ -326,8 +326,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/export",
     endpoint: "bundle.export",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle/export"],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, state).await.map_err(Into::into)

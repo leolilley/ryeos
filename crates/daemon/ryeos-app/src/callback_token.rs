@@ -175,7 +175,10 @@ impl CallbackRuntimeMethodSurface {
         })
     }
 
-    pub fn authorize(&self, method: &str) -> Result<()> {
+    /// Whether the token's method list names `method`. It judges which runtime
+    /// methods a token may call, nothing about a caller's capabilities: the
+    /// capability check is `Authorizer::check`.
+    pub fn permits_runtime_method(&self, method: &str) -> Result<()> {
         let Some(methods) = self.exact.as_ref() else {
             return Ok(());
         };
@@ -251,10 +254,13 @@ pub struct AdmittedWorkloadClientGrant {
     pub max_invocations_per_boot: u32,
     pub max_lifetime_seconds: u64,
     pub max_request_bytes: u32,
+    /// Most bytes of a collected child's result and error together, fixed
+    /// at admission from the node policy.
+    pub max_collect_result_bytes: u32,
 }
 
 impl AdmittedWorkloadClientGrant {
-    pub const SCHEMA: u32 = 3;
+    pub const SCHEMA: u32 = 4;
 
     pub fn validate(&self) -> Result<()> {
         ryeos_runtime::workload_client::validate_execution_presentation(
@@ -288,7 +294,7 @@ impl AdmittedWorkloadClientGrant {
             || self
                 .owner_principal
                 .strip_prefix("fp:")
-                .is_none_or(|fingerprint| !lillux::valid_hash(fingerprint))
+                .is_none_or(|fingerprint| lillux::crypto::Fingerprint::parse(fingerprint).is_err())
             || ryeos_node_runtime::identity::validate_canonical_site_id(&self.origin_site_id)
                 .is_err()
             || self.worker_instance_id.is_empty()
@@ -297,6 +303,9 @@ impl AdmittedWorkloadClientGrant {
             || self.max_request_bytes == 0
             || self.max_request_bytes as usize
                 > ryeos_runtime::workload_client::MAX_WORKLOAD_CLIENT_FRAME_BYTES
+            || self.max_collect_result_bytes == 0
+            || self.max_collect_result_bytes as usize
+                > ryeos_runtime::workload_client::MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES
         {
             bail!("admitted workload-client grant is outside its closed structural bounds");
         }
@@ -958,6 +967,7 @@ pub const THREAD_CEILING_ALLOWED_EVENT_TYPES: &[&str] = &[
     ryeos_state::event_types::COGNITION_REASONING,
     ryeos_state::event_types::COGNITION_FRAME,
     ryeos_state::event_types::COGNITION_COMPACTION,
+    ryeos_state::event_types::COGNITION_INPUT_DROPPED,
     ryeos_state::event_types::TOOL_CALL_START,
     ryeos_state::event_types::TOOL_CALL_RESULT,
     ryeos_state::event_types::STREAM_OPENED,
@@ -2041,7 +2051,12 @@ mod tests {
     fn provenance(path: PathBuf) -> TestProvenance {
         let authority =
             crate::execution_policy::synthetic_test_live_project_authority(path.as_path());
-        ExecutionProvenance::root_live_fs(path, minimal_engine(), authority).unwrap()
+        ExecutionProvenance::root_live_fs(
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&path).unwrap(),
+            minimal_engine(),
+            authority,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -2088,12 +2103,12 @@ mod tests {
             .unwrap();
         narrowed
             .runtime_method_surface
-            .authorize(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)
+            .permits_runtime_method(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)
             .unwrap();
         assert!(
             narrowed
                 .runtime_method_surface
-                .authorize("runtime.vault_get")
+                .permits_runtime_method("runtime.vault_get")
                 .is_err()
         );
         assert!(
@@ -2122,8 +2137,8 @@ mod tests {
             "runtime.consumer_verification_observe",
             "runtime.consumer_verification_settle",
         ] {
-            remote.authorize(method).unwrap();
-            assert!(local.authorize(method).is_err());
+            remote.permits_runtime_method(method).unwrap();
+            assert!(local.permits_runtime_method(method).is_err());
         }
         for method in [
             "runtime.scoped_child_start",
@@ -2134,7 +2149,7 @@ mod tests {
             "runtime.publish_artifact",
             "runtime.provider_attempt_prepare",
         ] {
-            assert!(remote.authorize(method).is_err());
+            assert!(remote.permits_runtime_method(method).is_err());
         }
     }
 
@@ -2174,7 +2189,7 @@ mod tests {
         ];
         let remote = CallbackRuntimeMethodSurface::qualification_remote_consumer();
         for method in state_changing {
-            assert!(remote.authorize(method).is_err(), "{method}");
+            assert!(remote.permits_runtime_method(method).is_err(), "{method}");
         }
         // The only methods a captured-compatible remote verifier holds are the
         // verification methods, each joined to the admitted grant by its handler.
@@ -2184,13 +2199,13 @@ mod tests {
             "runtime.consumer_verification_observe",
             "runtime.consumer_verification_settle",
         ] {
-            remote.authorize(method).unwrap();
+            remote.permits_runtime_method(method).unwrap();
         }
         // The scoped surface drives a daemon-owned producer process; it is not
         // a captured-compatible class and must not overlap the remote surface.
         let scoped = CallbackRuntimeMethodSurface::qualification_scoped_producer();
         for method in state_changing {
-            assert!(scoped.authorize(method).is_err(), "{method}");
+            assert!(scoped.permits_runtime_method(method).is_err(), "{method}");
         }
         // The class is bound by digest to the surface the daemon issues.
         use ryeos_engine::protocols::QualificationCallbackAuthority::{
@@ -2240,7 +2255,7 @@ mod tests {
             "runtime.scoped_child_read",
             "runtime.scoped_child_close_input",
         ] {
-            surface.authorize(method).unwrap();
+            surface.permits_runtime_method(method).unwrap();
         }
         for method in [
             "runtime.dispatch_action",
@@ -2251,7 +2266,7 @@ mod tests {
             "runtime.vault_get",
         ] {
             assert!(
-                surface.authorize(method).is_err(),
+                surface.permits_runtime_method(method).is_err(),
                 "unexpected method: {method}"
             );
         }
@@ -2607,7 +2622,10 @@ mod tests {
             expires_at: MonotonicDeadline::after(Duration::from_secs(300)),
             effective_caps: vec![],
             provenance: ExecutionProvenance::root_live_fs(
-                PathBuf::from("/project"),
+                crate::live_project_path::AdmittedLiveProject::for_test_named(&PathBuf::from(
+                    "/project",
+                ))
+                .unwrap(),
                 engine.clone(),
                 crate::execution_policy::synthetic_test_live_project_authority(Path::new(
                     "/project",
@@ -2872,6 +2890,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         grant.execution_presentation = serde_json::Value::Array(
             grant
@@ -2902,6 +2921,14 @@ mod tests {
             facets: None,
             launch_window: None,
         }
+    }
+
+    #[test]
+    fn an_uppercase_owner_fingerprint_is_not_an_admitted_workload_grant() {
+        let mut grant = workload_client_grant();
+        grant.validate().unwrap();
+        grant.owner_principal = format!("fp:{}", "A".repeat(64));
+        assert!(grant.validate().is_err());
     }
 
     #[test]
@@ -3542,6 +3569,7 @@ mod tests {
                 "cognition_reasoning",
                 "cognition_frame",
                 "cognition_compaction",
+                "cognition_input_dropped",
                 "tool_call_start",
                 "tool_call_result",
                 "stream_opened",
@@ -3596,6 +3624,23 @@ mod tests {
                 ["observation", "artifact_published"]
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_bounded_thread_may_record_a_dropped_input_and_a_type_left_off_the_list_is_refused() {
+        let bounded = bounded_thread_ceiling(ryeos_state::objects::ThreadEffectCeiling::Recorded);
+        authorize_event_types_under_thread_ceiling(
+            &bounded,
+            [ryeos_state::event_types::COGNITION_INPUT_DROPPED],
+        )
+        .unwrap();
+        assert_eq!(
+            refusal_code(authorize_event_types_under_thread_ceiling(
+                &bounded,
+                ["cognition_input_dropped_unlisted"]
+            )),
+            THREAD_CEILING_EVENT_TYPE_REFUSED
         );
     }
 

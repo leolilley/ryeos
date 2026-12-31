@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T07:48:50Z:2c5d79749c0a4517df877a2c68191c53ac68b4289a564fbe670d0ba4439fe751:TMGrx0PtOz9Ue/fMwLe5dVqQILozYSUl9Jczj6QGqCxEcIiRvLxARuQ4q9LSQm5Yu7DkRwUBR7/XHHSVa1yODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T14:11:27Z:9f23277c3a763dbb46008596ee1de20cbf32a4c642eef4b85094a29a9603d80d:ed25519.2qFy+/yzm9Agd70WnfiqM2k632tUXFYtUgAcgy8HJLvJYaV/z6Xa5yoBOaWLd9/+TiQ6KZZcuOPokfaJZzq1Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "ui-development"
@@ -160,7 +160,7 @@ Canonical source owners:
   Particular resume re-resolves retained subjects and its explicit Surface ref
   against the current principal-owned library revision and admission.
 - Principal-owned saved Surface records additionally retain mandatory
-  `origin: {surface_ref, project?: {local_id}}`. This explicit authored origin
+  `origin: {surface_ref, project?: {project_key}}`. This explicit authored origin
   owns contextual dialogs, background and Surface sources. Individual ordered
   particular-set refs retain their own work/project subjects. Resume revalidates
   origin and every tab under one checked generation and locked config snapshot,
@@ -299,7 +299,7 @@ list and bounds, and an event that cannot be shaped ends the stream with a
 
 Attachment count is bounded by the signed `ui_browser_sessions` node policy.
 There is no daemon fallback value. Test fixtures must supply that policy too.
-The same policy (schema 6) bounds the picture grants a session may hold
+The same policy (schema 7) bounds the picture grants a session may hold
 (`max_art_grants`); `BrowserSessionStore::grant_art` takes the bound from the
 caller, which reads it from the policy. A node still on schema 5 needs
 `ryeos node reset policy-generation` after the new profile is installed.
@@ -449,7 +449,7 @@ Advance schema, compiler, saved records and fixtures together; per-set slot
 keys are not aliases for session mounts.
 
 Particular view sets have a separate revisioned principal-config collection.
-They retain reusable composition plus only a registered project `local_id` and
+They retain reusable composition plus only a registered project `project_key` and
 logical work `chain_root_id`. Resume reopens current project authority, compiles
 a fresh binding attachment, verifies every continuation placement against the
 same chain root, principal and project, resolves the current head, and then
@@ -763,6 +763,8 @@ Ordinary Cargo builds only embed and validate the checked-in asset generation.
 - bypassing the single FIFO reducer/effect commit path;
 - importing daemon endpoints from visual components;
 - restoring predecessor module names or fallback logic;
-- using an incomplete asset directory with `RYEOS_UI_ASSET_DIR`;
+- using an incomplete asset directory with `RYEOS_UI_ASSET_DIR`, or expecting a
+  release daemon to read it (only a daemon built with the `dev-ui-assets`
+  feature does; every other build serves its embedded, manifest-pinned assets);
 - accepting a build produced by ambient host tool versions as deterministic
   release evidence.

@@ -14,7 +14,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use common::fast_fixture::FastFixture;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
 
@@ -36,6 +37,17 @@ with open(os.path.join(project, "written-by-tool.txt"), "w") as handle:
 print("done")
 "#;
 
+const QUIET_PYTHON_TOOL: &str = r#"#!/usr/bin/env python3
+# ryeos-tool:
+#   category: "livecheck"
+#   version: "1.0.0"
+#   executor_id: "tool:ryeos/core/runtimes/python/script"
+#   execution_protocol: "protocol:ryeos/core/opaque"
+#   description: "writes nothing"
+
+print("done")
+"#;
+
 const SUBPROCESS_TOOL: &str = "category: livecheck
 executor_id: \"@subprocess\"
 execution_protocol: \"protocol:ryeos/core/opaque\"
@@ -44,7 +56,7 @@ config:
   args: [\"-c\", \"echo live > written-by-subprocess.txt\"]
 ";
 
-fn plant(project: &Path, name: &str, ext: &str, body: &str, signer: &SigningKey) {
+fn plant(project: &Path, name: &str, ext: &str, body: &str, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/tools/livecheck");
     std::fs::create_dir_all(&dir).expect("create tools dir");
     std::fs::write(
@@ -89,48 +101,43 @@ async fn a_scheduled_live_fire_of_a_source_scoped_tool_is_refused_typed() {
     plant(&project, "py", "py", PYTHON_TOOL, &fixture.user);
     let project = project.canonicalize().expect("canonical project");
 
-    let fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 8_000,
+    let (status, body) = common::schedule_at::register_at(
+        8_000,
+        json!({
+            "schedule_id": "live-guard-fire",
+            "item_ref": "tool:livecheck/py",
+            "ref_bindings": {},
+            "schedule_type": "at",
+            "expression": "",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "project_root": project.display().to_string(),
+            "capabilities": [
+                "ryeos.execute.tool.livecheck/py",
+                "ryeos.write.project.live"
+            ],
+            "execution_policy": {
+                "schema_version": 2,
+                "ownership": "daemon_owned",
+                "recovery": "restart_recoverable",
+                "response": "accepted",
+                "target": {"kind": "here"},
+                "environment": {"kind": "none"},
+                "project": {
+                    "kind": "live_direct",
+                    "access": "read_write",
+                    "child_policy": {"kind": "inherit"}
+                }
+            },
+        }),
+        |params| h.post_execute("service:scheduler/register", ".", params),
     )
-    .unwrap();
-    let (status, body) = h
-        .post_execute(
-            "service:scheduler/register",
-            ".",
-            json!({
-                "schedule_id": "live-guard-fire",
-                "item_ref": "tool:livecheck/py",
-                "ref_bindings": {},
-                "schedule_type": "at",
-                "expression": fire_at,
-                "params": {},
-                "timezone": "UTC",
-                "misfire_policy": "skip",
-                "overlap_policy": "skip",
-                "lateness_grace_secs": 60,
-                "enabled": true,
-                "project_root": project.display().to_string(),
-                "capabilities": [
-                    "ryeos.execute.tool.livecheck/py",
-                    "ryeos.write.project.live"
-                ],
-                "execution_policy": {
-                    "schema_version": 2,
-                    "ownership": "daemon_owned",
-                    "recovery": "restart_recoverable",
-                    "response": "accepted",
-                    "target": {"kind": "here"},
-                    "environment": {"kind": "none"},
-                    "project": {
-                        "kind": "live_direct",
-                        "access": "read_write",
-                        "child_policy": {"kind": "inherit"}
-                    }
-                },
-            }),
-        )
-        .await
-        .expect("register schedule");
+    .await
+    .expect("register schedule");
     assert!(status.is_success(), "register: {status}: {body}");
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
@@ -286,11 +293,17 @@ fn intent_of(thread: &Value) -> Option<&str> {
 async fn a_defaulted_live_request_runs_a_sourced_tool_in_its_private_root_and_records_default() {
     let (h, fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let project = tempfile::tempdir().expect("project tempdir");
-    plant(project.path(), "py", "py", PYTHON_TOOL, &fixture.user);
+    plant(
+        project.path(),
+        "quiet",
+        "py",
+        QUIET_PYTHON_TOOL,
+        &fixture.user,
+    );
 
     let (status, body) = run(
         &h,
-        "tool:livecheck/py",
+        "tool:livecheck/quiet",
         project.path(),
         ExecutionPolicy::local_live(ExecutionResponse::Wait),
     )
@@ -299,7 +312,7 @@ async fn a_defaulted_live_request_runs_a_sourced_tool_in_its_private_root_and_re
     assert_eq!(
         body.pointer("/thread/status"),
         Some(&json!("completed")),
-        "{body:#}"
+        "a sourced tool that writes nothing completes: {body:#}"
     );
     assert_eq!(
         intent_of(&body),
@@ -311,9 +324,123 @@ async fn a_defaulted_live_request_runs_a_sourced_tool_in_its_private_root_and_re
         Some("sparse_private"),
         "the thread records the root the sourced tool actually got: {body:#}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sourced_tool_that_writes_into_its_private_root_fails_naming_the_path() {
+    let (h, fixture) = DaemonHarness::start_fast().await.expect("start daemon");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant(project.path(), "py", "py", PYTHON_TOOL, &fixture.user);
+
+    let (status, body) = run(
+        &h,
+        "tool:livecheck/py",
+        project.path(),
+        ExecutionPolicy::local_live(ExecutionResponse::Wait),
+    )
+    .await;
+    let text = body.to_string();
+    assert!(
+        text.contains("sourced_run_discarded_writes"),
+        "the run must end with the discarded-writes code ({status}): {body:#}"
+    );
+    assert_ne!(
+        body.pointer("/thread/status"),
+        Some(&json!("completed")),
+        "{body:#}"
+    );
+    assert!(
+        text.contains("written-by-tool.txt"),
+        "the refusal must name the path written: {body:#}"
+    );
+    assert!(
+        text.contains("sourced_run_discarded_writes"),
+        "the refusal must carry its code: {body:#}"
+    );
     assert!(
         !project.path().join("written-by-tool.txt").exists(),
-        "a sourced tool's project writes land in its private root, not the live project"
+        "the write never reaches the live project"
+    );
+}
+
+/// Switch the fixture's local lane to enforced isolation through the signed
+/// Core backend, as the other enforced e2e fixtures do. A node that cannot
+/// enforce fails the test rather than skipping it.
+fn enforce_isolation(state: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
+    let path = state.join(".ryeos/node/policies/isolation.yaml");
+    let mut document: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(
+        &std::fs::read_to_string(&path)?,
+    ))?;
+    let document_policy: ryeos_engine::isolation::IsolationPolicyDocument =
+        serde_json::from_value(document["policy"].clone())?;
+    let mut isolation = document_policy
+        .into_selected_policy()
+        .map_err(anyhow::Error::msg)?;
+    isolation.mode = ryeos_engine::isolation::IsolationMode::Enforce;
+    isolation.backend = Some(ryeos_isolation_protocol::IsolationBackendSelection {
+        bundle: "core".into(),
+        implementation: "linux-lillux".into(),
+    });
+    isolation.filesystem.proc_filesystem =
+        ryeos_isolation_protocol::IsolationProcFilesystem::PidNamespace;
+    ryeos_engine::isolation::IsolationRuntime::validate_policy(&isolation)?;
+    document["policy"] = serde_json::to_value(
+        ryeos_engine::isolation::IsolationPolicyDocument::from_selected_policy(isolation),
+    )?;
+    std::fs::write(
+        path,
+        lillux::signature::sign_content(
+            &serde_yaml::to_string(&document)?,
+            &fixture.node,
+            "#",
+            None,
+        ),
+    )?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sourced_tool_that_writes_into_its_private_root_fails_naming_the_path_under_enforced_isolation()
+ {
+    let (h, fixture) = DaemonHarness::start_fast_with(
+        |state, _user, fixture| enforce_isolation(state, fixture),
+        |_| {},
+    )
+    .await
+    .expect("start a daemon with enforced isolation");
+    let mode = common::fast_fixture::node_isolation_mode(&h.state_path)
+        .expect("read the node's isolation mode");
+    assert_eq!(
+        mode, "enforce",
+        "this test judges the enforced case; the node's isolation mode is {mode}"
+    );
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant(project.path(), "py", "py", PYTHON_TOOL, &fixture.user);
+
+    let (status, body) = run(
+        &h,
+        "tool:livecheck/py",
+        project.path(),
+        ExecutionPolicy::local_live(ExecutionResponse::Wait),
+    )
+    .await;
+    let text = body.to_string();
+    assert!(
+        text.contains("sourced_run_discarded_writes"),
+        "the run must end with the discarded-writes code ({status}): {body:#}"
+    );
+    assert_ne!(
+        body.pointer("/thread/status"),
+        Some(&json!("completed")),
+        "{body:#}"
+    );
+    assert!(
+        text.contains("written-by-tool.txt"),
+        "the refusal must name the path written: {body:#}"
+    );
+    assert!(
+        !project.path().join("written-by-tool.txt").exists(),
+        "the write never reaches the live project"
     );
 }
 

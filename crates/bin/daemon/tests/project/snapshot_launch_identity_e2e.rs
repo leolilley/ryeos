@@ -13,14 +13,14 @@ use std::time::Duration;
 
 use common::DaemonHarness;
 use common::fast_fixture::write_authorized_key_with_scopes;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use ryeos_state::project_identity::LogicalProject;
 use serde_json::{Value, json};
 
 const MANIFEST: &str = "name: identity-project\n";
 
-fn plant_tool(source: &Path, signer: &SigningKey, marker: &str) {
+fn plant_tool(source: &Path, signer: &Ed25519SigningKey, marker: &str) {
     let dir = source.join(".ryeos/tools/identity");
     std::fs::create_dir_all(&dir).expect("create tools dir");
     let body = format!(
@@ -152,38 +152,33 @@ async fn a_snapshot_schedule_fires_as_the_project_it_was_registered_under() {
         .await
         .expect("push first head");
 
-    let fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 8_000,
-    )
-    .unwrap();
     let policy = ExecutionPolicy::local_pinned_snapshot_read_only(
         ExecutionResponse::Accepted,
         first.snapshot_hash.clone(),
     )
     .exclude_operator_vault();
-    let (status, body) = h
-        .post_execute(
-            "service:scheduler/register",
-            ".",
-            json!({
-                "schedule_id": "identity-snapshot-fire",
-                "item_ref": "tool:identity/noop",
-                "ref_bindings": {},
-                "schedule_type": "at",
-                "expression": fire_at,
-                "params": {},
-                "timezone": "UTC",
-                "misfire_policy": "skip",
-                "overlap_policy": "skip",
-                "lateness_grace_secs": 60,
-                "enabled": true,
-                "project_root": live_path,
-                "capabilities": ["ryeos.execute.tool.identity/noop"],
-                "execution_policy": policy,
-            }),
-        )
-        .await
-        .expect("register schedule");
+    let (status, body) = common::schedule_at::register_at(
+        8_000,
+        json!({
+            "schedule_id": "identity-snapshot-fire",
+            "item_ref": "tool:identity/noop",
+            "ref_bindings": {},
+            "schedule_type": "at",
+            "expression": "",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "project_root": live_path,
+            "capabilities": ["ryeos.execute.tool.identity/noop"],
+            "execution_policy": policy,
+        }),
+        |params| h.post_execute("service:scheduler/register", ".", params),
+    )
+    .await
+    .expect("register schedule");
     assert!(status.is_success(), "register: {status}: {body:#}");
 
     // The head moves on before the fire: only the sealed identity can state it.
@@ -233,7 +228,7 @@ async fn a_snapshot_schedule_fires_as_the_project_it_was_registered_under() {
 /// A request signed by `key` instead of the harness's own client key.
 async fn post_json_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     route: &str,
     body: &Value,
 ) -> (reqwest::StatusCode, Value) {
@@ -255,7 +250,7 @@ async fn post_json_as(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_principals_head_states_no_identity_for_the_launcher() {
-    let other = SigningKey::from_bytes(&[0x5au8; 32]);
+    let other = Ed25519SigningKey::from_seed(&[0x5au8; 32]);
     let other_for_plant = other.clone();
     let (h, fixture) = DaemonHarness::start_fast_with(
         move |state, _, fixture| {

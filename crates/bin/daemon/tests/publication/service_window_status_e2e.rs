@@ -14,14 +14,14 @@ use std::time::Duration;
 
 use common::DaemonHarness;
 use common::fast_fixture;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::Value;
 
 const MAXIMUM_OCCUPANCY_MS: u64 = 600_000;
 const CLEANUP_OCCUPANCY_MS: u64 = 60_000;
 const DRAIN_MARGIN_MS: u64 = 60_000;
 
-fn set_service_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+fn set_service_window(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);

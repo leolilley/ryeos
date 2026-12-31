@@ -3,7 +3,7 @@ name = "ryeos-client-web"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Browser launcher for RyeOS: mints a launch URL and opens the browser"
+description = "Browser launcher for ryeos: mints a launch URL and opens the browser"
 
 [[bin]]
 name = "web"

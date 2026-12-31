@@ -60,10 +60,14 @@ pub(crate) fn observe_authorized_subjects(
     caller: &crate::seat_auth::SeatCaller,
 ) -> Result<(BTreeMap<String, AuthoritativeThreadSubject>, usize, usize)> {
     let project_root = caller.project_query_identity()?;
+    // A seat with no project binding lists its own identity's threads; a seat
+    // whose key acts for no identity is refused by cause (the node's or its).
+    let owner = match &project_root {
+        None => caller.list_owner(state)?,
+        Some(_) => None,
+    };
     let filter = ryeos_app::thread_lifecycle::ThreadListFilter {
-        principal: project_root
-            .is_none()
-            .then(|| caller.principal_id().to_string()),
+        owner,
         project_roots: project_root.map(|root| vec![root]),
         // A seat is the UI's own session thread, not observed activity.
         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(state)?],
@@ -168,7 +172,7 @@ pub async fn handle_activity(
             .summarize_usage_by_subject(ryeos_state::queries::UsageSummaryFilter {
                 namespace: Some(&usage_subject.namespace),
                 subject: Some(&usage_subject.subject),
-                asserted_by: Some(caller.principal_id()),
+                asserted_by: Some(caller.principal_id()?),
                 settled_at_gte: Some(&since_iso),
                 settled_at_lt: None,
             });
@@ -326,9 +330,11 @@ pub const ACTIVITY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/node/activity",
     endpoint: "ui.ryeos.node.activity",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| {
-        Box::pin(async move { handle_activity(params, ctx, state).await })
+    handler: |params, ctx, proof, state| {
+        Box::pin(async move {
+            super::own_records::require_reaches_caller(&ctx, &proof, &state)?;
+            handle_activity(params, ctx, state).await
+        })
     },
 };
 

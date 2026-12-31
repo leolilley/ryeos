@@ -1,0 +1,43 @@
+# ryeos:signed:2026-12-25T02:33:47Z:19c4cf6bf8b322a1bd59b11f3024e8a1e3c7514ea5f007c4148fcad5df0a0b37:ed25519.hd5HGwpQvLHxx4WWOANHECguCvx0xtmn7h+ltGM4KonMS6spEyWo34C8X5nR5RtqhI0wQC8LGaVOdOnfWq3HCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, external-execution, snapshot-compose]
+description: "Compose and sign a stopped node's runtime snapshot production binding"
+help:
+  usage: "ryeos node external-execution snapshot-compose --id <ID> [--binding <BINDING>] [--backend <BACKEND>] [--account <ACCOUNT>] [--owner-id <OWNER_ID>] [--roots <ROOTS>] --provider-spec <PROVIDER_SPEC> --sandbox-group-id <SANDBOX_GROUP_ID> --region <REGION> --source-plan <SOURCE_PLAN> [--contact-timeout-seconds <CONTACT_TIMEOUT_SECONDS>] [--maximum-bootstrap-lifetime-seconds <MAXIMUM_BOOTSTRAP_LIFETIME_SECONDS>] [--maximum-upload-bytes <MAXIMUM_UPLOAD_BYTES>] [--app-root <APP_ROOT>] [--json]"
+  examples:
+    - "ryeos node external-execution snapshot-compose --help"
+  options:
+    - flag: --id
+      summary: "Production binding id (the file stem under `.ryeos/node/runtime_snapshot_production/`)"
+    - flag: --binding
+      summary: "Installed external-execution binding id to take backend, account, owner and trust from. Exclusive with --backend, --account, --owner-id and --roots"
+    - flag: --backend
+      summary: "Installed lifecycle adapter backend id"
+    - flag: --account
+      summary: "Provider account label that scopes the credential"
+    - flag: --owner-id
+      summary: "Provider owner id the source Sandbox is created under"
+    - flag: --roots
+      summary: "PEM file of the CERTIFICATE roots the provider API is served under"
+    - flag: --provider-spec
+      summary: "Snapshot production spec JSON file carried by the installed adapter"
+    - flag: --sandbox-group-id
+      summary: "Provider sandbox group the source Sandbox and snapshot live in"
+    - flag: --region
+      summary: "Provider region of the source Sandbox"
+    - flag: --source-plan
+      summary: "Provider plan of the source Sandbox"
+    - flag: --contact-timeout-seconds
+      summary: "Seconds one provider contact may take; defaults to 60"
+    - flag: --maximum-bootstrap-lifetime-seconds
+      summary: "Longest lifetime of a bootstrap source in seconds; defaults to 900"
+    - flag: --maximum-upload-bytes
+      summary: "Largest runtime upload in bytes; defaults to the protocol maximum"
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_external_execution_snapshot_compose
+  resolve: package
+  availability: any

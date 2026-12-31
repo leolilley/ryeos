@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T13:58:44Z:aa83468f56b781184a8f096d248f44f0522702a7edd7b2c1fe9c16ceb3338a0c:SHYnp6hSMveNO4MYtkCrcMm4N8dJAMws76Nf5knyisK0dSk0IWzMepSQC3OigbX0v8335KAQAeTz8279OtiZCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-28T08:06:01Z:6801947ac19cecd52d0a7cf02bbab3e24e1701839143d9d5ea8601f2695c3192:ed25519.YJl4uSlxEI7QGijHy6BRy2ghhvBse5yCcFgcgdF749Z50YughKisso5Ezevz+LVKjJO5Hx8TIXVND7pzRI99BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -114,6 +114,14 @@ those stages and their exact retained evidence during operational integration.
   attestations, immutable-tag conflicts, and required dependency availability.
 - The node-binaries archive is built by the `node-binaries-artifact` Bake target
   from the `standard-pair` stage in that same solve; do not build it separately.
+  It also carries `share/ryeos/binaries.yaml`, the signed record of its
+  `ryeosd` (`ryeos binaries record`, run in that stage with the publisher key
+  that signed the bundles); the build fails without it and `ryeos-install.sh`
+  copies it beside the bundles.
+  Under `controller/` it also holds the hosted-controller `ryeosd` and its own
+  record, recorded in the same stage: `build-controller-from-release` takes both
+  from the release, never compiling `ryeosd`, and verifies the record with
+  `ryeos binaries verify` before they enter the image.
 - One release uses one BuildKit Bake solve. Its internal, non-installable
   `release-artifacts` publication set compiles and signs the union required by
   the native archive and all release images exactly once. The archive,
@@ -198,16 +206,22 @@ Read the result per job ("<job> job green (id)") rather than per run.
 
 ## 3. Release notes
 
-Before the tag, `release-notes/pending.md` must carry, under `## Cuts`, an
-entry for every cut since the last release. `release-cuts.py report --to HEAD
+Before the tag, the files under `release-notes/pending/` must carry, under
+`## Cuts`, an entry for every cut since the last release. A row adds its notes
+and cut entries as a new file there (`release-notes/pending/<row>.md`, or
+`<row>-<slug>.md`), never in another row's file, so two branches that each add a
+note merge without a conflict. `000-carried-over.md` holds what was written
+before notes had a file each. `release-cuts.py` reads the files by file name,
+then in the order inside each file; `check` refuses a `## ` note heading or a
+`### <id>` cut entry written in two files. `release-cuts.py report --to HEAD
 --version <version>` lists them. For a stable release crossing a minor or major
 version, one `### clean-cut` entry with the reinstall steps may cover the
 range; an rc or patch range is refused that cover and needs per-cut entries.
 The release workflow refuses a release that lacks them.
 
 The GitHub release page body is the tagged tree's release notes: its
-`release-notes/v<version>.md`, or the entries of `release-notes/pending.md`
-(from its first `## ` heading on, under the title `# ryeos <version>`) while
+`release-notes/v<version>.md`, or the entries of `release-notes/pending/`
+(from each file's first `## ` heading on, under the title `# ryeos <version>`) while
 that file does not exist yet. The release job's "Publish immutable official
 bundle assets" step builds it with `release-cuts.py notes-body` and creates the
 release with `--notes-file`; a release that already exists is left as it is.
@@ -217,15 +231,15 @@ published)" in the qualify job's summary, so read it there before the tag.
 
 After the merge-back in section 6, the Coordinator moves the released
 entries to `release-notes/v<version>.md` on `next`. The released entries are
-exactly what the tagged tree's pending file carries (`git show
-vX.Y.Z[-rc.N]:release-notes/pending.md`), not next's current pending file:
+exactly what the tagged tree's pending file carries (`git ls-tree vX.Y.Z[-rc.N] release-notes/pending/`, each file read with
+`git show`), not next's current pending files:
 `next` keeps moving during the freeze, so its pending file also holds entries
 for cuts merged after the freeze, which are not in this release. Those stay in
-`next`'s `release-notes/pending.md`, under its header, for the next release;
+`next`'s `release-notes/pending/`, for the next release;
 moving them would put them in the wrong release's notes, and the next rc's
 check, which reads only pending and that rc's own notes file, would no longer
 find them. The move is made on `next`, not on the release branch, because the
-`-s ours` merge would discard a move made on the release branch. (v0.6.0-rc.1 skipped the move: `release-notes/pending.md` did
+`-s ours` merge would discard a move made on the release branch. (v0.6.0-rc.1 skipped the move: `release-notes/pending/` did
 not exist when rc.1 was cut.)
 
 ## 4. The tag is Leo's act
@@ -311,31 +325,53 @@ git ls-remote --tags origin "vX.Y.Z[-rc.N]"
 ### Taking the release on an existing node
 
 Nothing upgrades a node on its own: a new package or binary changes nothing on
-an initialized node until its operator acts. The steps for each release are in
-that release's notes (`release-notes/v<version>.md`): first its upgrade
-section (for example "Upgrading an installed node from rc.1"), then each
-`## Cuts` entry. There is no single upgrade command yet. In outline:
+an initialized node until its owner acts. One command takes a node from the
+release it runs to the release just installed, and checks the way as it goes:
+`ryeos node upgrade`. Each release's notes (`release-notes/v<version>.md`) say
+what that release changes, first in its upgrade section (for example
+"Upgrading an installed node from rc.1"), then in each `## Cuts` entry; the
+command finds what applies to this node, so the notes are what to read, not
+what to run by hand.
 
-1. install the new release's binaries and bundle tree (the package upgrade or
-   the release archive); this is the source `ryeos init` points at in step 3;
-2. stop the node (`ryeos stop`);
-3. run `ryeos init` over it with the new bundle source, adding the replace
-   flags (`--replace-substrate-identity` with
-   `--confirm-substrate-identity-replacement`, and
-   `--replace-node-policy-generation` with
-   `--confirm-node-policy-generation-replacement`) and the new
-   `--substrate-image-digest` where the notes say so;
-4. if the host-service binding schema moved, retire the host association and
-   set it up again (`ryeos node host retire`, then `ryeos node host setup`).
-   Setup needs all four values again (`--node-memory-bytes`,
+1. Install the new release's binaries and bundle tree (the package upgrade or
+   the release archive). `ryeos node upgrade` reads the bundle tree beside the
+   running `ryeos` (`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`), or the
+   one named with `--source`.
+2. Stop the node (`ryeos stop`). The apply never stops a running daemon: it
+   refuses `upgrade_node_running`.
+3. Print the plan: `ryeos node upgrade --app-root <app> --dry-run`. The
+   detectors only read. The plan lists, in a fixed order, the commands that
+   bring this node onto the new install (retire and set up the host
+   association, one `ryeos init` that replaces what the new install replaces,
+   the runtime-store epoch reset, `ryeos node doctor`, `ryeos start`), with a
+   plan digest `sha256:<hex>`. A dry run changes nothing, even with
+   `--confirm`.
+4. Apply exactly that plan: `ryeos node upgrade --app-root <app> --confirm
+   sha256:<hex>`, plus any of these the plan's steps need. Each destructive or
+   trust-bearing step has its own flag and is refused `upgrade_flag_required`
+   without it: `--reset-execution-history` (discards the node's execution
+   history), `--replace-node-policy-generation` (with `--keep-section` or
+   `--reset-section` for each section the plan names) and
+   `--replace-substrate-identity`. If the host association has to be set up
+   again, the four values of that setup (`--node-memory-bytes`,
    `--node-processes`, `--controller-reserve-bytes`,
-   `--controller-oom-score-adj`); the node does not print them, so keep the
-   values the first setup used;
-5. start it (`ryeos start`);
-6. run `ryeos node doctor`.
+   `--controller-oom-score-adj`) go on this command; the node does not print
+   them, so keep the values the first setup used. The apply holds the node's
+   upgrade lock for its length. If the node changed since the plan was
+   printed, the apply refuses `upgrade_plan_changed` and runs nothing: print
+   the plan again.
+5. The plan's last two steps are `ryeos node doctor` and `ryeos start`, so
+   the apply ends with the node started and its health report printed. Read
+   the report; a finding in it is the next thing to cure.
 
-Follow the release notes' entries in order rather than this outline whenever
-they differ.
+`ryeos start` runs the same detectors read-only before it does anything else.
+A node that needs an upgrade does not start: it refuses `node_upgrade_required`
+and names the first finding, so a node on old state is never started by
+accident.
+
+A node made with rc.1 is not upgraded this way: it has no genesis record, so
+`ryeos node reset authorization` refuses `reset_genesis_missing`. It is set up
+again, and the release notes name the steps for it.
 
 ## Interrupted release recovery
 
@@ -720,7 +756,7 @@ Before the tag:
 - [ ] Dry run on the release branch green in all four jobs: "Resolve release
       source", "Rehearse the release with the development key", "Rehearse the
       rollover gate", "Verify the rehearsal archives".
-- [ ] `release-notes/pending.md` has an entry under `## Cuts` for every cut
+- [ ] `release-notes/pending/` has an entry under `## Cuts` for every cut
       since the last release (`release-cuts.py report --to HEAD --version <v>`).
 - [ ] Leo has the exact annotated-tag command on the release branch's commit.
 
@@ -731,7 +767,7 @@ After the tag:
       release" without a further act.
 - [ ] Release branch merged into `next` with `-s ours`; the tag is reachable
       from `next`.
-- [ ] The entries the tagged tree's `release-notes/pending.md` carries moved
+- [ ] The entries the tagged tree's `release-notes/pending/` files carry moved
       to `release-notes/v<version>.md` on `next` after the merge-back; entries
       added to `next`'s pending after the freeze left in place.
 - [ ] `sync-main.sh` resumed from a green `next`.

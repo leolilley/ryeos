@@ -1,3 +1,4 @@
+<!-- ryeos:signed:2026-12-18T16:24:13Z:266cd7eafe80724ad7b37cc1397b113134c4a6dde66b109756518b7aef95be1e:ed25519.zDqhsKh42f0ALGfAbMFOy38lAASeNVCr65c+XyjlPKg8uCRYtaEThPY4I+kdfGPP16bdOK/5dGSLbagVeSlBCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: automated-offline-solve-campaigns
@@ -321,7 +322,7 @@ artifact signature or an implementer's success report.
 
 When measuring a learning benefit, retain the declared trial set, failures and
 retries; keep held-out answers out of proposals, retrieval inputs and training.
-Distinguish effect replay, retrieved knowledge, capsule continuation and actual
+Distinguish effect replay, retrieved knowledge, generation-state capsule continuation and actual
 model-state updates through matched controls. Evaluate a model replacement
 with its own treatment/control pair rather than attributing cross-model
 differences solely to memory.
@@ -460,7 +461,7 @@ The shortest coherent route is:
 9. export and freshly execute the recorded base-model solve closure offline;
 10. add corpus, recorded training, model comparison, and explicit promotion;
 11. add recorded generation-state reuse only when measurements justify it; and
-12. qualify sealed inference or capsule equivalence only for exact scopes that
+12. qualify sealed inference or generation-state capsule equivalence only for exact scopes that
     positively prove those claims.
 
 Useful solve work must not wait for a general scheduler, full federation,

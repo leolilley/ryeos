@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T21:05:20Z:9d63bd9f268766192f36a4db5b30377e14cf3f837b16b0223dca23fa75146b7c:gwiafHl0EEKMosbpf625scOUDCrKm872t/IgV4w5qi7t1N6J4SWf+Jf1LWSie6Kl0+942Z5QgOl9j71cKfGsCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T01:44:41Z:467ca7e3b7f3b463e56ba03b2f8f29e3da92b5034a57888d7d7909a78b8483aa:ed25519.Ecjfs9VRALSDf9aJrKUOYgudLnEyVfbxKW8IqYQ5JgUmSUVz4gJZdbRE3uRaP7FdYh/ipB2fTJ6R8ofgoH6oBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -57,8 +57,11 @@
 #
 # Usage: node-up.sh --name N --bind ADDR --profile P --host-class C
 #          --source DIR --ryeos BIN --ryeosd BIN --work DIR [--trust-file FILE]
+#          [--init-arg ARG]...
 #   --work is an existing directory used as this node's own directory; the
 #   app root is <work>/app.
+#   --init-arg adds one argument to `ryeos init`, after the ones named below
+#   (for example `--init-arg --holder --init-arg <key file>=file`).
 
 set -euo pipefail
 export LC_ALL=C
@@ -72,6 +75,7 @@ trust_file=""
 ryeos_src=""
 ryeosd_src=""
 work=""
+extra_init_args=()
 ready_seconds=300
 node_memory_bytes=8589934592
 node_processes=8192
@@ -101,6 +105,7 @@ while (($#)); do
         --ryeos) ryeos_src="${2:-}"; shift 2 ;;
         --ryeosd) ryeosd_src="${2:-}"; shift 2 ;;
         --work) work="${2:-}"; shift 2 ;;
+        --init-arg) extra_init_args+=("${2:-}"); shift 2 ;;
         --node-memory-bytes) node_memory_bytes="${2:-}"; shift 2 ;;
         --controller-reserve-bytes) controller_reserve_bytes="${2:-}"; shift 2 ;;
         *) printf 'unknown argument: %s\n' "$1" >&2; usage ;;
@@ -277,6 +282,12 @@ save_state
 sudo -n install -d -o root -g root -m 0755 "$install_root" "$bin_dir"
 sudo -n install -o root -g root -m 0755 "$ryeos_src" "$ryeos_bin"
 sudo -n install -o root -g root -m 0755 "$ryeosd_src" "$ryeosd_bin"
+# The package `ryeos init` installs from, where the installed binary finds it:
+# `<prefix>/share/ryeos` beside its own `<prefix>/bin`. The source tree stands
+# in for the package, so a call from this install resolves init as a person's
+# does.
+sudo -n install -d -o root -g root -m 0755 "$install_root/share"
+sudo -n ln -sfn -- "$(cd "$source_dir" && pwd)" "$install_root/share/ryeos"
 # A hosted node's own HOME, which every call into it uses from init on.
 [[ "$mode" != hosted ]] || sudo -n install -d -o root -g root -m 0700 "$node_home"
 
@@ -307,11 +318,12 @@ fi
 #   --bind                        the persisted loopback endpoint
 #   --trust-file (when given)     the publisher trust for a dev-signed tree
 printf 'node-up: initialising %s (%s, %s) at %s\n' "$name" "$profile" "$host_class" "$bind" >&2
-init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
+init_args=(init --non-interactive --confirm-plan --app-root "$app_root" --source "$source_dir"
     --substrate-image-digest "$("$ryeos_bin" node substrate-digest --bin-dir "$bin_dir")"
     --substrate-protocol 1 --node-profile "$profile" --host-class "$host_class"
     --bind "$bind")
 [[ -z "$trust_file" ]] || init_args+=(--trust-file "$trust_file")
+((${#extra_init_args[@]} == 0)) || init_args+=("${extra_init_args[@]}")
 timeout 600 "${ryeos_cmd[@]}" "${init_args[@]}" >"$work/init.log" 2>&1 || {
     sed 's/^/    /' "$work/init.log" >&2
     fail "init of the $profile profile failed"

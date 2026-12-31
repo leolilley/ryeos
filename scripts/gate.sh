@@ -11,6 +11,7 @@
 #     ./scripts/gate.sh --refresh-bundles --no-tests
 #     ./scripts/gate.sh --refresh-bundles --crash-qualification-only
 #     ./scripts/gate.sh --refresh-bundles --skip-crash-qualification
+#     ./scripts/gate.sh --list-crash-binaries   # print the test binaries the crash phases run, one a line
 #     ./scripts/gate.sh --bundle-set core --refresh-bundles
 #
 # CI-only split of the gate into one build and many shards (see
@@ -24,12 +25,16 @@
 #                                                     # build once, then one archive per shard in
 #                                                     # DIR/shard-K/workspace.tar.zst, cut by test
 #                                                     # binary (runner-host/lib/test-archive-shards.py)
+#     ./scripts/gate.sh --nextest-archive-shards DIR --archive-shards N --archive-select FILE
+#                                                     # the same, for only the test binaries the classifier's
+#                                                     # test_packages JSON in FILE selects: no shard takes "the
+#                                                     # rest", and a shard the selection leaves empty has no archive
 #     ./scripts/gate.sh --nextest-run-archive FILE [--partition hash:1/8]
 #                                                     # run an archive (or a partition of it), no compiling
 #     ./scripts/gate.sh --crash-archive FILE          # build the crash-qualification archive + CLI
 #     ./scripts/gate.sh --crash-run-archive FILE --crash-phase NAME [--crash-partition M/N]
 #                                                     # one serial crash phase from that archive
-#   NAME: directive | handoff | schedule-deploy | reset-scheduler
+#   NAME: directive | handoff | schedule-deploy | reset-scheduler | child-lineage | pending-removal
 #
 # CI/release jobs that need regenerated bundle binaries/manifests must pass
 # --refresh-bundles explicitly. Local UI/dev loops should not.
@@ -55,6 +60,31 @@ gate_info() {
 gate_fail() {
     if [[ "$gate_tty" == 1 ]]; then ryeos_term_fail "$*"; else printf 'gate: %s\n' "$*" >&2; fi
 }
+
+# The crash-qualification phases and the test binaries each one runs. The table
+# sits above the custody scan so `--list-crash-binaries` can print it without
+# any work: the CI e2e shard planner asks for it to learn which binaries the
+# crash chain runs, instead of parsing this file.
+crash_phases="directive compaction handoff schedule-deploy reset-scheduler child-lineage pending-removal supervision"
+crash_phase_test() {
+    case "$1" in
+        directive) echo directive_crash_recovery_e2e ;;
+        compaction) echo directive_compaction_crash_e2e ;;
+        handoff) echo handoff_crash_recovery_e2e ;;
+        schedule-deploy) echo project_schedule_deploy_e2e ;;
+        reset-scheduler) echo execution_history_reset_scheduler_e2e ;;
+        child-lineage) echo child_lineage_crash_e2e detached_birth_refusal_e2e ;;
+        pending-removal) echo pending_removal_crash_e2e ;;
+        supervision) echo supervision ;;
+        *) return 1 ;;
+    esac
+}
+if [[ "${1:-}" == "--list-crash-binaries" && $# -eq 1 ]]; then
+    for phase in $crash_phases; do
+        crash_phase_test "$phase"
+    done | tr ' ' '\n'
+    exit 0
+fi
 
 # The custody token ban is a text scan: it runs before any build, whatever
 # the options, so a banned token fails fast.
@@ -92,6 +122,7 @@ bundle_set="development"
 nextest_archive=""
 nextest_run_archive=""
 nextest_archive_shards=""
+archive_select=""
 archive_shards=""
 crash_archive=""
 crash_run_archive=""
@@ -123,12 +154,13 @@ while [[ $# -gt 0 ]]; do
             crash_qualification_only=1
             shift
             ;;
-        --nextest-archive|--nextest-run-archive|--nextest-archive-shards|--archive-shards|--crash-archive|--crash-run-archive|--crash-phase|--crash-partition)
+        --nextest-archive|--nextest-run-archive|--nextest-archive-shards|--archive-shards|--archive-select|--crash-archive|--crash-run-archive|--crash-phase|--crash-partition)
             [[ $# -ge 2 && -n "$2" ]] || { gate_fail "$1 requires a value"; exit 2; }
             case "$1" in
                 --nextest-archive) nextest_archive="$2" ;;
                 --nextest-archive-shards) nextest_archive_shards="$2" ;;
                 --archive-shards) archive_shards="$2" ;;
+                --archive-select) archive_select="$2" ;;
                 --nextest-run-archive) nextest_run_archive="$2" ;;
                 --crash-archive) crash_archive="$2" ;;
                 --crash-run-archive) crash_run_archive="$2" ;;
@@ -190,6 +222,10 @@ if (( archive_modes == 1 )); then
 fi
 if [[ ( -n "$nextest_archive_shards" && ! "$archive_shards" =~ ^[1-9][0-9]*$ ) || ( -z "$nextest_archive_shards" && -n "$archive_shards" ) ]]; then
     gate_fail "--nextest-archive-shards needs --archive-shards N (N a positive count), and --archive-shards goes only with it"
+    exit 2
+fi
+if [[ -n "$archive_select" && ( -z "$nextest_archive_shards" || ! -f "$archive_select" ) ]]; then
+    gate_fail "--archive-select goes with --nextest-archive-shards and names an existing file"
     exit 2
 fi
 if [[ -n "$nextest_archive_shards" && ${#selected_packages[@]} -ne 0 ]]; then
@@ -343,23 +379,15 @@ gate_unpack_extras() {
     tar --zstd -xf "$extras" -C "$archive_extract_dir/target"
 }
 
-# One serial crash-qualification phase. Each phase is a single test binary run
-# on one test thread; in the archive modes each runs in its own job.
+# One serial crash-qualification phase. Each phase is one or more test binaries
+# run on one test thread; in the archive modes each runs in its own job.
 crash_features="scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support"
-crash_phase_test() {
-    case "$1" in
-        directive) echo directive_crash_recovery_e2e ;;
-        handoff) echo handoff_crash_recovery_e2e ;;
-        schedule-deploy) echo project_schedule_deploy_e2e ;;
-        reset-scheduler) echo execution_history_reset_scheduler_e2e ;;
-        *) return 1 ;;
-    esac
-}
-
 if [[ -n "$crash_archive" ]]; then
     crash_tests=()
-    for phase in directive handoff schedule-deploy reset-scheduler; do
-        crash_tests+=(--test "$(crash_phase_test "$phase")")
+    for phase in $crash_phases; do
+        for crash_binary in $(crash_phase_test "$phase"); do
+            crash_tests+=(--test "$crash_binary")
+        done
     done
     gate_info "cargo nextest archive crash qualification (build_jobs=${build_jobs})"
     "$CARGO" nextest archive -p ryeosd --features "$crash_features" \
@@ -382,18 +410,22 @@ if [[ -n "$crash_run_archive" ]]; then
         gate_fail "unknown crash phase: $crash_phase"
         exit 2
     }
+    phase_filter=""
+    for crash_binary in $phase_test; do
+        phase_filter="${phase_filter:+$phase_filter | }binary($crash_binary)"
+    done
     gate_unpack_extras "${crash_run_archive}.extras.tar.zst"
     partition_args=()
     [[ -z "$crash_partition" ]] || partition_args=(--partition "$crash_partition")
     run_phase=("$CARGO" nextest run --archive-file "$crash_run_archive"
         --extract-to "$archive_extract_dir" --extract-overwrite --workspace-remap "$ROOT"
-        -E "binary($phase_test)" "${partition_args[@]}" --test-threads 1)
+        -E "$phase_filter" "${partition_args[@]}" --test-threads 1)
     gate_info "qualifying crash phase $crash_phase${crash_partition:+ (partition $crash_partition)}"
     case "$crash_phase" in
-        directive)
+        compaction|child-lineage|pending-removal)
             "${run_phase[@]}"
             ;;
-        schedule-deploy|reset-scheduler)
+        directive|supervision|schedule-deploy|reset-scheduler)
             RYEOS_TEST_CLI_BINARY="$archive_extract_dir/target/crash-qualification/debug/ryeos" \
                 "${run_phase[@]}"
             ;;
@@ -533,9 +565,26 @@ if [[ "$crash_qualification_only" != "1" ]]; then
                 >"$nextest_archive_shards/plan/group-$group.json"
             group_args+=(--group-listing "$group=$nextest_archive_shards/plan/group-$group.json")
         done < <(python3 -I -B "$shard_tool" groups)
+        # The binaries too heavy for one shard are cut into parts from this very build's test listing.
+        split_filterset=""
+        while IFS= read -r split_binary; do
+            split_filterset+="${split_filterset:+ | }binary_id(=$split_binary)"
+        done < <(python3 -I -B "$shard_tool" split-binaries)
+        gate_info "cargo nextest list for the binaries that may be split"
+        "$CARGO" nextest list "${workspace_args[@]}" "${feature_args[@]}" "${cargo_jobs_args[@]}" "${nextest_args[@]}" \
+            -E "${split_filterset:-none()}" --message-format json >"$nextest_archive_shards/plan/split-tests.json"
+        select_args=(--split-listing "$nextest_archive_shards/plan/split-tests.json")
+        [[ -z "$archive_select" ]] || select_args+=(--select "$archive_select")
         python3 -I -B "$shard_tool" plan --binaries "$nextest_archive_shards/plan/binaries.json" \
-            "${group_args[@]}" --shards "$archive_shards" --out-dir "$nextest_archive_shards/plan"
+            "${group_args[@]}" "${select_args[@]}" --shards "$archive_shards" --out-dir "$nextest_archive_shards/plan"
+        archived_shards=()
         for ((shard = 1; shard <= archive_shards; shard++)); do
+            # A selection can leave a shard with nothing to run: it gets no archive and no job.
+            if [[ -n "$archive_select" && ! -s "$nextest_archive_shards/plan/shard-$shard.binaries" ]]; then
+                gate_info "shard $shard/$archive_shards has no selected binary: no archive"
+                continue
+            fi
+            archived_shards+=("$shard")
             mkdir -p "$nextest_archive_shards/shard-$shard"
             gate_info "cargo nextest archive shard $shard/$archive_shards ($(wc -l <"$nextest_archive_shards/plan/shard-$shard.binaries") binaries)"
             "$CARGO" nextest archive "${workspace_args[@]}" "${feature_args[@]}" "${cargo_jobs_args[@]}" "${nextest_args[@]}" \
@@ -544,9 +593,12 @@ if [[ "$crash_qualification_only" != "1" ]]; then
             # The shard's plan travels with its archive, for the check above.
             cp "$nextest_archive_shards/plan/shard-$shard.binaries" "$nextest_archive_shards/shard-$shard/planned-binaries"
             chmod 0644 "$nextest_archive_shards/shard-$shard/planned-binaries"
+            # What the shard runs: its whole binaries and only its parts of a split binary.
+            cp "$nextest_archive_shards/plan/shard-$shard.run-filterset" "$nextest_archive_shards/shard-$shard/run-filterset"
+            chmod 0644 "$nextest_archive_shards/shard-$shard/run-filterset"
             verify_args=(--archive "$nextest_archive_shards/shard-$shard/workspace.tar.zst"
                 --planned "$nextest_archive_shards/shard-$shard/planned-binaries")
-            if ((shard == archive_shards)); then
+            if ((shard == archive_shards)) && [[ -z "$archive_select" ]]; then
                 : >"$nextest_archive_shards/shard-$shard/planned-rest"
                 chmod 0644 "$nextest_archive_shards/shard-$shard/planned-rest"
                 verify_args+=(--rest)
@@ -554,12 +606,22 @@ if [[ "$crash_qualification_only" != "1" ]]; then
             python3 -I -B "$shard_tool" verify "${verify_args[@]}" \
                 || { gate_fail "shard $shard's archive does not hold what the plan gave it"; exit 1; }
         done
+        # A matrix over no shard is a workflow error, so a selection that archives nothing fails here, named.
+        if [[ ${#archived_shards[@]} -eq 0 ]]; then
+            gate_fail "the selection holds no test binary: no shard archive was made, and the shard jobs have nothing to run"
+            exit 1
+        fi
         shard_archives=()
-        for ((shard = 1; shard <= archive_shards; shard++)); do
+        for shard in "${archived_shards[@]}"; do
             shard_archives+=("$nextest_archive_shards/shard-$shard/workspace.tar.zst")
         done
-        python3 -I -B "$shard_tool" union --binaries "$nextest_archive_shards/plan/binaries.json" "${shard_archives[@]}" \
+        union_select=()
+        [[ -z "$archive_select" ]] || union_select=(--select "$archive_select")
+        python3 -I -B "$shard_tool" union --binaries "$nextest_archive_shards/plan/binaries.json" "${union_select[@]}" \
+            --split "$nextest_archive_shards/plan/split.json" "${shard_archives[@]}" \
             || { gate_fail "the shard archives together do not hold exactly the workspace's test binaries"; exit 1; }
+        printf '%s\n' "${archived_shards[@]}" | python3 -I -c 'import json,sys; print(json.dumps([int(l) for l in sys.stdin.read().split()]))' \
+            >"$nextest_archive_shards/plan/archived-shards.json"
         mkdir -p "$nextest_archive_shards/extras"
         gate_pack_extras "$nextest_archive_shards/extras/workspace.tar.zst.extras.tar"
         exit 0
@@ -579,10 +641,30 @@ if [[ "$refresh_bundles" == "1" \
     && "$skip_crash_qualification" != "1" \
     && ${#nextest_args[@]} -eq 0 ]]; then
     crash_qualification_features="scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support"
+    # The offline reset runs in the CLI process, so the CLI beside ryeosd must
+    # carry the selected scheduler participant and its reset crash cuts. It is
+    # built into its own target directory so the normal CLI beside ryeosd is
+    # not replaced, and the tests are pointed at it explicitly. The schedule
+    # deploy phase also names it: its doctor reader runs the real CLI.
+    gate_info "building the crash-qualification ryeos CLI for scheduler reset cuts"
+    cli_jobs_args=()
+    [[ "$build_jobs" != "0" ]] && cli_jobs_args=(-j "$build_jobs")
+    crash_cli_target="$ROOT/target/crash-qualification"
+    "$CARGO" build -p ryeos-cli \
+        --target-dir "$crash_cli_target" \
+        --features scheduling,model-provider-setup,ryeos-scheduler-service/crash-qualification-test-support \
+        "${cli_jobs_args[@]}"
     gate_info "qualifying directive native-resume crash cuts"
-        "$CARGO" nextest run -p ryeosd \
+    RYEOS_TEST_CLI_BINARY="$crash_cli_target/debug/ryeos" "$CARGO" nextest run -p ryeosd \
         --features "$crash_qualification_features" \
         --test directive_crash_recovery_e2e \
+        --test supervision \
+        "${cargo_jobs_args[@]}" --test-threads 1
+
+    gate_info "qualifying directive compaction crash cuts"
+    "$CARGO" nextest run -p ryeosd \
+        --features "$crash_qualification_features" \
+        --test directive_compaction_crash_e2e \
         "${cargo_jobs_args[@]}" --test-threads 1
 
     gate_info "qualifying explicit cross-site worker handoff crash cuts"
@@ -608,19 +690,6 @@ if [[ "$refresh_bundles" == "1" \
     trap - EXIT
     gate_info "retained explicit handoff qualification report: $handoff_report"
 
-    # The offline reset runs in the CLI process, so the CLI beside ryeosd must
-    # carry the selected scheduler participant and its reset crash cuts. It is
-    # built into its own target directory so the normal CLI beside ryeosd is
-    # not replaced, and the tests are pointed at it explicitly. The schedule
-    # deploy phase also names it: its doctor reader runs the real CLI.
-    gate_info "building the crash-qualification ryeos CLI for scheduler reset cuts"
-    cli_jobs_args=()
-    [[ "$build_jobs" != "0" ]] && cli_jobs_args=(-j "$build_jobs")
-    crash_cli_target="$ROOT/target/crash-qualification"
-    "$CARGO" build -p ryeos-cli \
-        --target-dir "$crash_cli_target" \
-        --features scheduling,model-provider-setup,ryeos-scheduler-service/crash-qualification-test-support \
-        "${cli_jobs_args[@]}"
     gate_info "qualifying project schedule deploy crash cuts"
     RYEOS_TEST_CLI_BINARY="$crash_cli_target/debug/ryeos" "$CARGO" nextest run -p ryeosd \
         --features "$crash_qualification_features" \
@@ -631,5 +700,18 @@ if [[ "$refresh_bundles" == "1" \
     RYEOS_TEST_CLI_BINARY="$crash_cli_target/debug/ryeos" "$CARGO" nextest run -p ryeosd \
         --features "$crash_qualification_features" \
         --test execution_history_reset_scheduler_e2e \
+        "${cargo_jobs_args[@]}" --test-threads 1
+
+    gate_info "qualifying child admission lineage crash cuts"
+    "$CARGO" nextest run -p ryeosd \
+        --features "$crash_qualification_features" \
+        --test child_lineage_crash_e2e \
+        --test detached_birth_refusal_e2e \
+        "${cargo_jobs_args[@]}" --test-threads 1
+
+    gate_info "qualifying pending-transition quarantine crash cut"
+    "$CARGO" nextest run -p ryeosd \
+        --features "$crash_qualification_features" \
+        --test pending_removal_crash_e2e \
         "${cargo_jobs_args[@]}" --test-threads 1
 fi

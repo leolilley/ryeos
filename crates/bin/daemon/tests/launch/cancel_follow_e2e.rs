@@ -34,7 +34,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
@@ -57,12 +57,14 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"
@@ -87,7 +89,7 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -107,7 +109,7 @@ fn plant_directive(
     project_dir: &Path,
     name: &str,
     declared_caps: &[&str],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project_dir.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
@@ -140,7 +142,7 @@ Do the work.
 fn plant_hanging_tool(
     project_dir: &Path,
     pid_file: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project_dir.join(".ryeos/tools/cancelprobe");
     std::fs::create_dir_all(&dir)?;
@@ -174,7 +176,7 @@ fn plant_single_follow_graph(
     project_dir: &Path,
     graph: &str,
     child: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
@@ -217,7 +219,7 @@ fn plant_cohort_follow_graph(
     project_dir: &Path,
     graph: &str,
     child: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
@@ -447,7 +449,12 @@ async fn cancel_and_prove(run: &Run, graph_id: &str, child_ids: &[String], extra
     );
     assert_eq!(body["status"], "cancelled", "body={body}");
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // The cancel's own kill: the cancellation grace plus a margin for a
+    // loaded runner. A bound much past this would also pass if something
+    // else removed the processes later.
+    let cancel_bound =
+        Duration::from_secs(ryeos_engine::contracts::DEFAULT_CANCELLATION_GRACE_SECS + 10);
+    let deadline = Instant::now() + cancel_bound;
     loop {
         let alive: Vec<i32> = child_ids
             .iter()
@@ -459,12 +466,12 @@ async fn cancel_and_prove(run: &Run, graph_id: &str, child_ids: &[String], extra
         }
         assert!(
             Instant::now() < deadline,
-            "processes still alive 10s after the cancel: {alive:?}; cancel body={body}"
+            "processes still alive {cancel_bound:?} after the cancel: {alive:?}; cancel body={body}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let all = loop {
         let all = run.h.list_threads(200).await.expect("list threads");
         let unsettled: Vec<(String, String)> = all

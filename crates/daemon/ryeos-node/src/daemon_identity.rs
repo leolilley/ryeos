@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use lillux::PeerCredentials;
 use lillux::PeerPinMechanism;
-use lillux::crypto::{KeySignature, PublicKey, Signer, VerifyingKey};
+use lillux::crypto::{KeySignature, PublicKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -157,7 +157,7 @@ pub fn answer_identity_proof(
     let signature = signer.signing_key().sign(text.as_bytes());
     Ok(IdentityProofResponse::Proven {
         proof,
-        signature: base64_encode(&signature.to_bytes()),
+        signature: base64_encode(signature.as_bytes()),
     })
 }
 
@@ -241,7 +241,7 @@ impl std::error::Error for DaemonIdentityError {}
 /// The node's public identity, as the app root holds it.
 pub struct NodePublicIdentity {
     pub fingerprint: String,
-    pub key: VerifyingKey,
+    pub key: PublicKey,
 }
 
 impl NodePublicIdentity {
@@ -277,7 +277,7 @@ pub fn verify_identity_proof(
         .map_err(|error| DaemonIdentityError::Malformed(format!("{error:#}")))?;
     let signature = KeySignature::from_base64(&signature)
         .map_err(|_| DaemonIdentityError::Malformed("the proof signature is malformed".into()))?;
-    let public = PublicKey::from_ed25519(node.key).map_err(|_| DaemonIdentityError::WrongKey)?;
+    let public = &node.key;
     public
         .verify(text.as_bytes(), &signature)
         .map_err(|_| DaemonIdentityError::WrongKey)?;
@@ -473,7 +473,7 @@ mod tests {
     fn public_of(node: &NodeIdentity) -> NodePublicIdentity {
         NodePublicIdentity {
             fingerprint: node.fingerprint().to_owned(),
-            key: *node.verifying_key(),
+            key: node.verifying_key().clone(),
         }
     }
 

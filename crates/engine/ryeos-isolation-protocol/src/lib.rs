@@ -1,4 +1,4 @@
-//! Strict, path-authority-free wire contracts shared by RyeOS isolation
+//! Strict, path-authority-free wire contracts shared by ryeos isolation
 //! engines, signed bundle manifests, and isolation adapters.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1409,7 +1409,7 @@ pub struct AdapterWorkspaceRequest {
     pub protocol: IsolationAdapterProtocolVersion,
     pub operation: WorkspaceLifecycleOperation,
     pub workspace_id: String,
-    /// Canonical JSON form of the RyeOS LaunchOwner. The adapter treats it as
+    /// Canonical JSON form of the ryeos LaunchOwner. The adapter treats it as
     /// an opaque fencing identity and echoes it in the response.
     pub launch_owner: String,
     pub base_snapshot: String,
@@ -1551,7 +1551,7 @@ pub enum WorkspaceMutationKind {
     EnsureDirectory,
     OpaqueDirectory,
     /// An upper-layer entry the protocol cannot carry as content. It names
-    /// only its path and why; RyeOS skips it when its ignore policy excludes
+    /// only its path and why; ryeos skips it when its ignore policy excludes
     /// the path and refuses the seal when the path is included. The adapter
     /// never decides that, because the ignore policy is not its to apply.
     Unrepresentable {
@@ -1670,7 +1670,7 @@ pub struct AdapterWorkspaceResponse {
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub view_descriptor_identity: Option<String>,
     /// Adapter-declared, backend-relative root containing the bytes named by
-    /// `mutations`. Present only for `freeze_and_diff`; RyeOS resolves and pins
+    /// `mutations`. Present only for `freeze_and_diff`; ryeos resolves and pins
     /// it below the still-open opaque backend-state authority.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mutation_content_root: Option<String>,

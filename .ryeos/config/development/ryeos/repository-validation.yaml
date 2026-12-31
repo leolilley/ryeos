@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:28Z:121db80486a68541ee99259953523c06447279262f6e129fa8455893410fd184:i4wJqm0QG6JZ0JLEPWsfqOKykk5Vcmn8i1umdljUq0J8kU9AXcvP/T98mx+4chDCU9+vc7KdRyGbM33dSaSsAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T17:06:01Z:25bc3467dfbf128fce1848ebc21401c5228db89f3c883d68b3fe21fddf47e9b0:ed25519.HfcJPpq/muSs0Vso9iGr5JX+unzr/aMaY2ZRP1fGwKiAIsH5WjHrGTJvcOHw+h33yg2YoU7g+ZlEPa+5H4OiBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 {
   "category": "development/ryeos",
   "name": "repository-validation",
@@ -405,6 +405,29 @@
         ],
         "regex": true,
         "ignore_case": false
+      }
+    ],
+    "os-calls-outside-lillux": [
+      {
+        "roots": [
+          "crates"
+        ],
+        "exclude": [
+          "crates/kernel/lillux*",
+          "*/tests",
+          "*/benches",
+          "*/tests.rs",
+          "*_tests.rs"
+        ],
+        "suffixes": [
+          ".rs"
+        ],
+        "patterns": [
+          "\\blibc::|\\bnix::|\\b(libc|nix)\\s+as\\b|extern\\s+\"C\""
+        ],
+        "regex": true,
+        "ignore_case": false,
+        "ceilings": {}
       }
     ],
     "host-capability-ownership": [

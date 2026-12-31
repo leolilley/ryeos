@@ -1,11 +1,15 @@
-# ryeos:signed:2026-12-04T12:31:23Z:a4e0885acc61cb13e4a546d19a651a52ac5b64d57539f5b9965358785aa06be7:UAekfS7LPjQ/M+Cn5xI4duVt8SpaDOThbHsb64wwkc2vwp1e6C4HXYMv+d38TnBjPyPDsPM79B9JZCDi4N/eBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:b2afa74445787072fb9e1ac1f3b622602045350f59b80642888eeb68abd32fee:ed25519.8uSsAD3mHK2aqQU3llYKP+7YstvsgZBmr+uq2lKDlD1fdQ9MtfxTUnPAX8Tb7OmUl/DldzGTVk5PQRKC01GACw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "explain_fire"
 kind: service
 endpoint: scheduler.explain_fire
-class: owner_filtered
+owner:
+  record_kind: fire
+  request_field: fire_id
+non_owner_refusal: not_found
 issues_authority: false
-required_caps: []
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.scheduler/explain_fire"]
 description: "Explain one scheduler fire from its recorded history"
 disclosure:
   principal:

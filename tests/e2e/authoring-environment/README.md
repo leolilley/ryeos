@@ -5,7 +5,7 @@
 `probe_pinned_codex_external_execution.py` drives the exact pinned Codex App
 Server with a credential-free scripted Responses endpoint and an actual pinned
 exec-server. Two separate bwrap filesystem views give the same `/workspace`
-path different contents. This is an external diagnostic, not an installed RyeOS
+path different contents. This is an external diagnostic, not an installed ryeos
 worker, hosted deployment, authenticated channel or Lillux qualification.
 
 ```sh
@@ -21,7 +21,7 @@ python3 -B -m unittest discover -s tests/e2e/authoring-environment \
 
 The probe verifies all five executable artifacts against the existing activation
 declaration, uses fresh empty profiles, mounts no host home or credentials, and
-starts no paid model or RyeOS daemon. It needs Linux user/mount/PID namespaces
+starts no paid model or ryeos daemon. It needs Linux user/mount/PID namespaces
 and loopback sockets. The host's explicitly mounted utilities are fixture
 dependencies, not an admitted production runtime. The namespace views share
 the host network for the loopback endpoints: **this does not qualify egress
@@ -41,7 +41,7 @@ stdout and protocol input have finite bounds and protocol waits have deadlines.
   fixture profile. Candidate-local configuration did not add controller tools.
 - The optional selected-skills diagnostic discovered and read an exact executor
   package, then refused an existing, independently readable file outside it.
-  This diagnostic is not permission to enable selected roots in RyeOS.
+  This diagnostic is not permission to enable selected roots in ryeos.
 - Explicit `environment_id: local` was refused when local was not configured.
 - Killing the executor produced an explicit failure without local execution.
   The pinned client first attempted recovery for 25 seconds. The fixture's
@@ -56,7 +56,7 @@ guided the fixture; exact protocol behavior is tested against pinned 0.147.0.
 This establishes the narrow tool-routing mechanism, not full tool/authority
 closure. Candidate-controlled discovery/hooks, all
 registered tool paths, enforced egress, occurrence authentication, authoritative
-writer exclusion, frozen export and durable RyeOS restart remain open. Do not
+writer exclusion, frozen export and durable ryeos restart remain open. Do not
 activate the current authoring profile by simply adding an execution URL. A
 mutable `environments.toml` can override that URL; the production binding and
 effective configuration must be owned and protected by the runtime.
@@ -69,7 +69,7 @@ independent of the hooks feature; skill MCP dependency installation defaults on.
 Both authored profiles now explicitly close those paths in baseline and immutable
 argv, disable orchestrator skills/MCP, and refuse caller-supplied
 `selectedCapabilityRoots`. Selected executor roots can add MCP independently
-of the plugins feature. The separately admitted RyeOS dynamic-tool injector is
+of the plugins feature. The separately admitted ryeos dynamic-tool injector is
 unchanged; caller-supplied dynamic tools remain forbidden in the authoring route.
 
 The baseline routing diagnostic advertises six tools; the optional skills
@@ -93,7 +93,7 @@ node networking files or enable the external profile to bypass this gate.
 Fixture HTTP handling is serialized, request retention is bounded before append,
 and accepted sockets have a timeout before header parsing. A live incomplete-header
 probe waits for exact acceptance and verifies bounded teardown. These fixture
-properties are not RyeOS transport/recovery evidence. Independent reviews found
+properties are not ryeos transport/recovery evidence. Independent reviews found
 and corrected the previous missing-file escape assertion, namespace-hash omission,
 post-retention request limit, and pre-handler header timeout gap.
 

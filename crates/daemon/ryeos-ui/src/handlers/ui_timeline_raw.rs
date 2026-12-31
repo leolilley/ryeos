@@ -69,6 +69,7 @@ fn events_in_range(
         after_chain_seq: Some(from - 1),
         limit: MAX_EVENTS,
         event_types: None,
+        byte_budget: state.events.shared_replay_budget()?,
     })?;
     let mut events = Vec::new();
     for record in &page.events {
@@ -121,8 +122,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: SERVICE_REF,
     endpoint: ENDPOINT,
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
+    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
 };
 
 #[cfg(test)]

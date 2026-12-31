@@ -1,9 +1,11 @@
-# ryeos:signed:2026-12-01T23:40:12Z:50eafb4e40d0cebaec163ac8cfeb2fe796ce5c1f02ed3706504b8087ffbef58e:UR0ZptI8VyzSmU+TttMsBGB20Tu1WT08Id3CW/qmoPcyMxu+QEc8qJFN1fVE42QFyAhP1kgiu1ouswJzDiwEDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:a0272f451b3e3216f841c5c4670eeed988429009cfc6f0b15dc38bd5da67cd4c:ed25519.Sw5iT0z+CBoX3kiDDjR8e5DCK5m1r/BGn8QiYKuCEAOJJYgziqf7PrjERBAdFs9jsbkp7l1a/sn7vEDvEu+zDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: remote.vault-list
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/admin"]
 schema:
   remote: string?

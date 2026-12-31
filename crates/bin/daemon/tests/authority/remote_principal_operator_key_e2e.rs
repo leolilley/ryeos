@@ -4,7 +4,7 @@
 //! bound to one origin site, each with the same grant and each carrying a
 //! valid origin forwarding co-signature:
 //!
-//! * a key linked to the controller operator's owner, which resolves to that
+//! * a key the controller operator's principal record adds, which resolves to that
 //!   owner but is not registered as an operator signer: an operator-only
 //!   service refuses it (the execute route's generic `service_refused`, which
 //!   withholds the typed inner code from a non-operator);
@@ -13,7 +13,7 @@
 //!   the same service admits it and answers with the operator's unshaped
 //!   result;
 //! * a key registered as an Operator-role signer and then retired: refused
-//!   like the linked key.
+//!   like the added key.
 //!
 //! `credential-profiles/list` stands for the operator-only services: it
 //! answers an operator in full and refuses any other key at the operator
@@ -28,7 +28,7 @@ use anyhow::Result;
 use base64::Engine as _;
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde_json::{Value, json};
@@ -40,23 +40,23 @@ const GRANT: [&str; 3] = [
     "ryeos.write.project.live",
 ];
 
-fn linked_key() -> SigningKey {
-    SigningKey::from_bytes(&[81_u8; 32])
+fn added_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[81_u8; 32])
 }
 
-fn active_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[82_u8; 32])
+fn active_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[82_u8; 32])
 }
 
-fn retired_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[83_u8; 32])
+fn retired_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[83_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-fn site_of(node_key: &SigningKey) -> String {
+fn site_of(node_key: &Ed25519SigningKey) -> String {
     format!("site:{}", fingerprint(node_key))
 }
 
@@ -75,17 +75,18 @@ fn scope_strings(scopes: &[&str]) -> Vec<String> {
 fn authorize_forwarding_node(
     state_path: &Path,
     local: &FastFixture,
-    remote_node: &SigningKey,
+    remote_node: &Ed25519SigningKey,
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
         &public_key,
-        &scope_strings(&[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE]),
-        "remote-principal-operator-key-origin-node",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "remote-principal-operator-key-origin-node",
+            &scope_strings(&[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE]),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &site_of(remote_node),
@@ -98,12 +99,11 @@ fn authorize_forwarding_node(
 /// with the shared grant.
 fn authorize_remote_principal(
     state_path: &Path,
-    local: &FastFixture,
-    remote_principal: &SigningKey,
+    remote_principal: &Ed25519SigningKey,
     remote_site_id: &str,
 ) -> Result<()> {
-    let public_key = base64::engine::general_purpose::STANDARD
-        .encode(remote_principal.verifying_key().as_bytes());
+    let public_key =
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().raw_bytes());
     let identity = NodeIdentity::load(
         &state_path
             .join(ryeos_engine::AI_DIR)
@@ -113,11 +113,18 @@ fn authorize_remote_principal(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_principal),
         &public_key,
-        &scope_strings(&GRANT),
-        "remote-principal-operator-key-principal",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "remote-principal-operator-key-principal",
+            &scope_strings(&GRANT),
+        ),
         &lillux::time::iso8601_now(),
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &identity,
         ryeos_node_runtime::identity::WildcardPolicy::Reject,
         false,
@@ -127,36 +134,28 @@ fn authorize_remote_principal(
     Ok(())
 }
 
-/// Link `added` to the owner the controller's operator acts for. A linked key
+/// Pin the controller operator's record adding `added`. A key the record adds
 /// resolves to that owner but holds no operator standing.
-fn link_to_controller_owner(
+fn add_to_controller_record(
     state_path: &Path,
     fixture: &FastFixture,
-    added: &SigningKey,
+    added: &Ed25519SigningKey,
 ) -> Result<()> {
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)?;
-    let owner = trust
-        .owner_for(&format!("fp:{}", fingerprint(&fixture.user)))
-        .map_err(|error| anyhow::anyhow!("controller operator owner: {error}"))?
-        .principal
-        .to_string();
-    ryeos_engine::trust::pin_link_for_tests(
+    ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
         &fixture.node,
         &fixture.user,
-        added,
-        &owner,
-        3600,
+        &[added],
     )
-    .map_err(|error| anyhow::anyhow!("pin the key link: {error}"))?;
+    .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
     Ok(())
 }
 
 /// Register `key` as an Operator-role signer in the controller's registry.
-fn register_operator_signer(state_path: &Path, key: &SigningKey) -> String {
+fn register_operator_signer(state_path: &Path, key: &Ed25519SigningKey) -> String {
     common::pin_signer(
         state_path,
-        &key.verifying_key(),
+        &key.public_key(),
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope::operator_default(),
     )
@@ -167,8 +166,8 @@ fn register_operator_signer(state_path: &Path, key: &SigningKey) -> String {
 async fn post_forwarded(
     base: &str,
     audience: &str,
-    key: &SigningKey,
-    origin_node: &SigningKey,
+    key: &Ed25519SigningKey,
+    origin_node: &Ed25519SigningKey,
     path: &str,
     body: &Value,
 ) -> Result<(reqwest::StatusCode, Value)> {
@@ -182,8 +181,8 @@ async fn post_forwarded(
     let to_sign =
         format!("ryeos-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}");
     let content_hash = lillux::cas::sha256_hex(to_sign.as_bytes());
-    let signature = lillux::crypto::Signer::sign(key, content_hash.as_bytes());
-    let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+    let signature = key.sign(content_hash.as_bytes());
+    let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
     let key_id = format!("fp:{}", fingerprint(key));
     let forwarding_key_id = format!("fp:{}", fingerprint(origin_node));
     let origin_site_id = site_of(origin_node);
@@ -191,7 +190,7 @@ async fn post_forwarded(
         "ryeos-forwarded-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}\n{key_id}\n{signature_b64}\n{forwarding_key_id}\n{origin_site_id}"
     );
     let forwarded_hash = lillux::cas::sha256_hex(forwarded.as_bytes());
-    let forwarding_signature = lillux::crypto::Signer::sign(origin_node, forwarded_hash.as_bytes());
+    let forwarding_signature = origin_node.sign(forwarded_hash.as_bytes());
     let response = reqwest::Client::new()
         .post(format!("{base}{path}"))
         .header("content-type", "application/json")
@@ -203,7 +202,7 @@ async fn post_forwarded(
         .header("x-ryeos-forwarding-site-id", &origin_site_id)
         .header(
             "x-ryeos-forwarding-signature",
-            base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
         )
         .body(body_bytes)
         .send()
@@ -216,7 +215,7 @@ async fn post_forwarded(
 struct Controller {
     harness: DaemonHarness,
     fixture: FastFixture,
-    origin_node: SigningKey,
+    origin_node: Ed25519SigningKey,
 }
 
 impl Controller {
@@ -224,12 +223,12 @@ impl Controller {
         let origin_node = common::fast_fixture::node_signing_key();
         let plant_origin = origin_node.clone();
         let (harness, fixture) = DaemonHarness::start_fast_with_node_and_user_keys(
-            SigningKey::from_bytes(&[71_u8; 32]),
-            SigningKey::from_bytes(&[72_u8; 32]),
+            Ed25519SigningKey::from_seed(&[71_u8; 32]),
+            Ed25519SigningKey::from_seed(&[72_u8; 32]),
             move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> Result<()> {
                 authorize_forwarding_node(state_path, fixture, &plant_origin)?;
                 let origin_site = site_of(&plant_origin);
-                link_to_controller_owner(state_path, fixture, &linked_key())?;
+                add_to_controller_record(state_path, fixture, &added_key())?;
                 register_operator_signer(state_path, &active_operator_key());
                 let retired = register_operator_signer(state_path, &retired_operator_key());
                 ryeos_engine::test_support::set_signer_status(
@@ -237,8 +236,8 @@ impl Controller {
                     &retired,
                     ryeos_engine::trust::SignerStatus::Retired,
                 );
-                for key in [linked_key(), active_operator_key(), retired_operator_key()] {
-                    authorize_remote_principal(state_path, fixture, &key, &origin_site)?;
+                for key in [added_key(), active_operator_key(), retired_operator_key()] {
+                    authorize_remote_principal(state_path, &key, &origin_site)?;
                 }
                 Ok(())
             },
@@ -254,7 +253,7 @@ impl Controller {
     }
 
     /// Call the operator-only service as `key`, forwarded from the origin.
-    async fn call_as(&self, key: &SigningKey) -> (reqwest::StatusCode, Value) {
+    async fn call_as(&self, key: &Ed25519SigningKey) -> (reqwest::StatusCode, Value) {
         let body = json!({
             "item_ref": LIST_SERVICE,
             "ref_bindings": {},
@@ -284,12 +283,12 @@ fn is_not_operator_refusal(status: reqwest::StatusCode, body: &Value) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_linked_to_the_operators_owner_is_refused_as_not_the_operator() {
+async fn a_key_the_operators_record_adds_is_refused_as_not_the_operator() {
     let controller = Controller::start().await;
-    let (status, body) = controller.call_as(&linked_key()).await;
+    let (status, body) = controller.call_as(&added_key()).await;
     assert!(
         is_not_operator_refusal(status, &body),
-        "a linked key is not the operator: {status} {body:#}"
+        "a key the record adds is not the operator: {status} {body:#}"
     );
 }
 
@@ -308,7 +307,9 @@ async fn a_retired_operator_signer_is_refused_as_not_the_operator() {
     let controller = Controller::start().await;
     let (status, body) = controller.call_as(&retired_operator_key()).await;
     assert!(
-        is_not_operator_refusal(status, &body),
-        "a retired Operator signer is not the operator: {status} {body:#}"
+        status == reqwest::StatusCode::FORBIDDEN
+            && body["error_code"] == "owner_key_not_active"
+            && !body.to_string().contains("next_cursor"),
+        "a retired Operator signer is refused by its identity before any operator check: {status} {body:#}"
     );
 }

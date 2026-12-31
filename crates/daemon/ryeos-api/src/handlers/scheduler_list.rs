@@ -1,9 +1,11 @@
 //! `scheduler.list` — list registered schedules.
 //!
-//! Supports owner filtering: verified callers see only their schedules, and
-//! anonymous/unverified callers see none.
+//! The scope the service gate admitted the caller at decides whose schedules
+//! are listed: a scope-own caller sees its own identity's schedules, a
+//! named-owners caller those identities', and a scope-any caller every
+//! schedule, node-owned ones included. Anonymous or unverified callers see
+//! none.
 
-use std::ops::Not;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -13,7 +15,13 @@ use serde_json::Value;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
 use ryeos_scheduler::planning;
+
+use crate::owner_filter::OwnerFilter;
+
+/// The capability the gate judges a listing by.
+const CAPABILITY: &str = "ryeos.execute.service.scheduler/list";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +35,7 @@ pub struct Request {
 pub async fn handle(
     req: Request,
     ctx: crate::handler_context::HandlerContext,
+    proof: &Proof,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let Some(filter_requester) = ctx.is_present().then_some(ctx.fingerprint.as_str()) else {
@@ -46,15 +55,12 @@ pub async fn handle(
     let scheduler = crate::api_state::selected_scheduler(state.as_ref())?;
     let _read_guard = scheduler.acquire_read().await?;
     let db = scheduler.scheduler_db();
-    let sees_node_owned = operator_sees_node_owned(state.as_ref(), &ctx);
-    let mut specs = db.list_specs_filtered(
-        req.enabled_only,
-        req.schedule_type.as_deref(),
-        sees_node_owned.not().then_some(filter_requester),
-    )?;
-    if sees_node_owned {
-        specs.retain(|spec| visible_to(&spec.execution.authority, filter_requester, true));
-    }
+    // A schedule is listed to every key the caller's scope reaches its
+    // owner with, before any count or fire is read for it.
+    let scope = OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY);
+    let every_owner = scope == OwnerFilter::Every;
+    let mut specs = db.list_specs_filtered(req.enabled_only, req.schedule_type.as_deref(), None)?;
+    specs.retain(|spec| scope.admits(Some(&spec.execution.owner)));
 
     // Batch-load last fires to avoid N+1 queries
     let schedule_ids: Vec<String> = specs.iter().map(|s| s.schedule_id.clone()).collect();
@@ -63,6 +69,8 @@ pub async fn handle(
 
     // Batch-load fire counts
     let fire_counts = load_fire_counts(&schedule_ids, |id| db.count_fires(id, None))?;
+
+    let manual_fires = load_fire_counts(&schedule_ids, |id| db.count_manual_fires(id))?;
 
     let now = lillux::time::timestamp_millis();
     let schedules: Vec<Value> = specs
@@ -88,6 +96,7 @@ pub async fn handle(
                 "lateness_grace_secs": spec.lateness_grace_secs,
                 "signer_fingerprint": spec.signer_fingerprint,
                 "execution": spec.execution,
+                "node": spec.execution.authority.node(),
                 "last_scheduled_at": plan.last_scheduled_at,
                 "last_reserved_at": last_fire.map(|f| f.reserved_at),
                 "last_dispatched_at": last_fire.and_then(|f| f.dispatched_at),
@@ -106,6 +115,7 @@ pub async fn handle(
                 "decision_reason": plan.decision_reason,
                 "lifetime_exhausted": plan.lifetime_exhausted,
                 "total_fires": total_fires,
+                "manual_fires": manual_fires.get(&spec.schedule_id).copied().unwrap_or(0),
             })
         })
         .collect();
@@ -117,8 +127,8 @@ pub async fn handle(
     // "nothing scheduled" when it really means "nothing owned by you".
     let mut response = serde_json::json!({
         "schedules": schedules,
-        "identity_filtered": true,
-        "node_owned_included": sees_node_owned,
+        "identity_filtered": !every_owner,
+        "node_owned_included": every_owner,
         "your_fingerprint": filter_requester,
     });
     if response["schedules"]
@@ -126,47 +136,23 @@ pub async fn handle(
         .is_some_and(|a| a.is_empty())
     {
         response["note"] = serde_json::Value::String(format!(
-            "no schedules owned by your fingerprint ({filter_requester}); results are \
-             scoped to the calling principal. An empty list does NOT mean nothing is \
-             scheduled — node-owned schedules belong to whatever principal their signed \
-             execution block names. Query as that principal to see them."
+            "no schedules reached by your fingerprint ({filter_requester}); results are \
+             scoped to the owners your grant reaches with this capability. An empty \
+             list does NOT mean nothing is scheduled — a node-owned schedule belongs \
+             to the node's identity, which only a scope-any grant reaches."
         ));
     }
     Ok(response)
-}
-
-/// The configured local operator may read node-owned schedules (read-only:
-/// every mutating handler keeps its own owner check).
-pub(super) fn operator_sees_node_owned(
-    state: &AppState,
-    ctx: &crate::handler_context::HandlerContext,
-) -> bool {
-    ryeos_app::operator_authority::require_local_configured_operator(state, ctx).is_ok()
-}
-
-/// Whether a schedule with this execution authority is visible to `requester`.
-pub(super) fn visible_to(
-    authority: &ryeos_scheduler_contract::ScheduleExecutionAuthority,
-    requester: &str,
-    sees_node_owned: bool,
-) -> bool {
-    authority.principal_id() == requester
-        || (sees_node_owned
-            && matches!(
-                authority,
-                ryeos_scheduler_contract::ScheduleExecutionAuthority::Node { .. }
-            ))
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/list",
     endpoint: "scheduler.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await
+            handle(req, ctx, &proof, state).await
         })
     },
 };
@@ -186,21 +172,6 @@ fn load_fire_counts(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn node_authority() -> ryeos_scheduler_contract::ScheduleExecutionAuthority {
-        ryeos_scheduler_contract::ScheduleExecutionAuthority::Node {
-            principal_id: "fp:node".to_owned(),
-            effective_origin_site_id: "site:local".to_owned(),
-        }
-    }
-
-    #[test]
-    fn local_operator_sees_node_owned_schedules_others_do_not() {
-        let authority = node_authority();
-        assert!(visible_to(&authority, "fp:operator", true));
-        assert!(!visible_to(&authority, "fp:operator", false));
-        assert!(visible_to(&authority, "fp:node", false));
-    }
 
     #[test]
     fn fire_counts_are_loaded_for_every_schedule() {

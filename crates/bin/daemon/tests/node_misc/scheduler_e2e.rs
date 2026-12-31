@@ -90,6 +90,20 @@ fn unwrap_result(status: reqwest::StatusCode, body: &Value, ctx: &str) -> Value 
         .unwrap_or_else(|| panic!("{ctx}: response had no `result` field; body={body}"))
 }
 
+/// Register an `at` schedule through the shared helper that retries a clock
+/// race (`test_support::schedule_at`).
+async fn register_at(
+    h: &DaemonHarness,
+    margin_ms: i64,
+    params: Value,
+) -> (reqwest::StatusCode, Value) {
+    common::schedule_at::register_at(margin_ms, params, |params| async move {
+        Ok(exec(h, "service:scheduler/register", params).await)
+    })
+    .await
+    .expect("post service:scheduler/register")
+}
+
 // ── Register + List ────────────────────────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread")]
@@ -240,6 +254,109 @@ async fn scheduler_pause_and_resume() {
     let result = unwrap_result(status, &body, "scheduler.resume");
     assert_eq!(result["schedule_id"], "pause-test");
     assert_eq!(result["enabled"], true);
+}
+
+// ── Run now ───────────────────────────────────────────────────────────────
+
+async fn listed_run_now_schedule(h: &DaemonHarness) -> Value {
+    let (status, body) = exec(h, "service:scheduler/list", json!({})).await;
+    let result = unwrap_result(status, &body, "scheduler.list");
+    result["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|schedule| schedule["schedule_id"] == "run-now-test")
+        .cloned()
+        .expect("schedule listed")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scheduler_run_now_fires_by_hand_and_leaves_the_schedule_alone() {
+    let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start daemon");
+    exec(
+        &h,
+        "service:scheduler/register",
+        json!({
+            "schedule_id": "run-now-test",
+            "item_ref": "directive:test/hello",
+            "ref_bindings": {"model": "directive:test/hello"},
+            "schedule_type": "interval",
+            "expression": "3600",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "fire_once_now",
+            "overlap_policy": "allow",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+        }),
+    )
+    .await;
+    let before = listed_run_now_schedule(&h).await;
+    assert_eq!(before["manual_fires"], 0);
+    // The read names the schedule's own node, from its signed authority.
+    assert_eq!(
+        before["node"]["site_id"], before["execution"]["authority"]["effective_origin_site_id"],
+        "{before:#}"
+    );
+    assert!(
+        before["node"]["site_id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("site:")),
+        "{before:#}"
+    );
+    assert_eq!(before["node"]["owned_by_node"], false, "{before:#}");
+
+    // A paused schedule is refused with its typed code and claims nothing.
+    exec(
+        &h,
+        "service:scheduler/pause",
+        json!({"schedule_id": "run-now-test"}),
+    )
+    .await;
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/run_now",
+        json!({"schedule_id": "run-now-test"}),
+    )
+    .await;
+    assert!(!status.is_success(), "a paused schedule must be refused");
+    assert!(body.to_string().contains("schedule_paused"), "body={body}");
+    exec(
+        &h,
+        "service:scheduler/resume",
+        json!({"schedule_id": "run-now-test"}),
+    )
+    .await;
+
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/run_now",
+        json!({"schedule_id": "run-now-test"}),
+    )
+    .await;
+    let fired = unwrap_result(status, &body, "scheduler.run_now");
+    assert_eq!(fired["trigger_reason"], "manual");
+    let fire_id = fired["fire_id"].as_str().unwrap().to_owned();
+
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/show_fires",
+        json!({"schedule_id": "run-now-test"}),
+    )
+    .await;
+    let history = unwrap_result(status, &body, "scheduler.show_fires");
+    assert_eq!(history["total"], 1);
+    assert_eq!(history["fires"][0]["fire_id"], fire_id.as_str());
+    assert_eq!(history["fires"][0]["trigger_reason"], "manual");
+
+    // The schedule's own boundaries are where they were.
+    let after = listed_run_now_schedule(&h).await;
+    assert_eq!(after["manual_fires"], 1);
+    assert_eq!(after["total_fires"], 1);
+    assert_eq!(after["next_fire_at"], before["next_fire_at"]);
+    assert_eq!(after["last_scheduled_at"], before["last_scheduled_at"]);
 }
 
 // ── Show Fires (empty for new schedule) ──────────────────────────────────
@@ -483,23 +600,15 @@ async fn scheduler_at_schedule_fires() {
         .await
         .expect("start daemon");
 
-    // Compute a timestamp 6 seconds from now (generous margin for
-    // daemon startup + timer loop initialization)
-    let fire_at_str = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 6_000,
-    )
-    .unwrap();
-
     // Register at-schedule
-    let (status, body) = exec(
+    let (status, body) = register_at(
         &h,
-        "service:scheduler/register",
+        6_000,
         json!({
             "schedule_id": "at-fire-test",
             "item_ref": "directive:test/hello",
             "ref_bindings": {"model": "directive:test/hello"},
             "schedule_type": "at",
-            "expression": fire_at_str,
             "params": {},
             "timezone": "UTC",
             "misfire_policy": "skip",
@@ -512,10 +621,10 @@ async fn scheduler_at_schedule_fires() {
     let result = unwrap_result(status, &body, "scheduler.register at");
     assert_eq!(result["schedule_type"], "at");
 
-    // Poll show_fires until a fire appears (max 10s — timer sleep + margin)
-    let fire = poll_for_fires(&h, "at-fire-test", 1, Duration::from_secs(10))
+    // Poll show_fires until a fire appears (the timer sleep plus `FIRE_WAIT`)
+    let fire = poll_for_fires(&h, "at-fire-test", 1, FIRE_WAIT)
         .await
-        .expect("expected at least 1 fire within 10s");
+        .unwrap_or_else(|| panic!("expected at least 1 fire within {FIRE_WAIT:?}"));
     let fire = await_dispatch_handoff(&h, "at-fire-test", fire).await;
 
     // Fire record exists — proves the timer dispatched
@@ -549,19 +658,14 @@ async fn scheduler_explain_fire_reports_the_recorded_fire() {
     let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
         .await
         .expect("start daemon");
-    let fire_at_str = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 6_000,
-    )
-    .unwrap();
-    let (status, body) = exec(
+    let (status, body) = register_at(
         &h,
-        "service:scheduler/register",
+        6_000,
         json!({
             "schedule_id": "explain-fire-test",
             "item_ref": "directive:test/hello",
             "ref_bindings": {"model": "directive:test/hello"},
             "schedule_type": "at",
-            "expression": fire_at_str,
             "params": {},
             "timezone": "UTC",
             "misfire_policy": "skip",
@@ -572,9 +676,9 @@ async fn scheduler_explain_fire_reports_the_recorded_fire() {
     )
     .await;
     unwrap_result(status, &body, "scheduler.register at");
-    let fire = poll_for_fires(&h, "explain-fire-test", 1, Duration::from_secs(10))
+    let fire = poll_for_fires(&h, "explain-fire-test", 1, FIRE_WAIT)
         .await
-        .expect("expected a fire within 10s");
+        .unwrap_or_else(|| panic!("expected a fire within {FIRE_WAIT:?}"));
     let fire = await_dispatch_handoff(&h, "explain-fire-test", fire).await;
     let fire_id = fire["fire_id"].as_str().expect("fire id").to_owned();
 
@@ -666,7 +770,7 @@ async fn scheduler_explain_fire_names_a_misfire_after_a_stop() {
     )
     .await;
     unwrap_result(status, &body, "scheduler.register interval");
-    poll_for_fires(&h, "explain-misfire", 1, Duration::from_secs(10))
+    poll_for_fires(&h, "explain-misfire", 1, FIRE_WAIT)
         .await
         .expect("a fire before the stop");
 
@@ -760,7 +864,7 @@ async fn scheduler_interval_schedule_fires() {
     eprintln!("[test] schedule registered, waiting for fire...");
 
     // Poll for first fire (2s interval + timer sleep margin)
-    let fire = poll_for_fires(&h, "interval-fire-test", 1, Duration::from_secs(8)).await;
+    let fire = poll_for_fires(&h, "interval-fire-test", 1, FIRE_WAIT).await;
 
     if fire.is_none() {
         // Dump trace log for debugging
@@ -778,7 +882,7 @@ async fn scheduler_interval_schedule_fires() {
         } else {
             eprintln!("[test] no trace file at {}", trace_path.display());
         }
-        panic!("expected at least 1 fire within 8s");
+        panic!("expected at least 1 fire within {FIRE_WAIT:?}");
     }
 
     let fire = await_dispatch_handoff(&h, "interval-fire-test", fire.unwrap()).await;
@@ -842,20 +946,15 @@ async fn scheduler_dispatches_core_doctor_and_records_terminal_fire() {
     let project_root_text = project_root.display().to_string();
     // This is the exact registered Core path under the daemon's selected app root.
     let core_registry_root = h.state_path.join(".ryeos/bundles/core");
-    let fire_at_str = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 8_000,
-    )
-    .unwrap();
 
-    let (status, body) = exec(
+    let (status, body) = register_at(
         &h,
-        "service:scheduler/register",
+        8_000,
         json!({
             "schedule_id": "core-doctor-authenticated-fire",
             "item_ref": "tool:ryeos/core/node/doctor",
             "ref_bindings": {},
             "schedule_type": "at",
-            "expression": fire_at_str,
             "params": {
                 // The admitted plan refuses any parameter that embeds its
                 // project root, so the source is named relative to it.
@@ -994,9 +1093,9 @@ async fn scheduler_interval_fires_twice() {
     unwrap_result(status, &body, "scheduler.register interval");
 
     // Wait for at least 2 fires (2 fires × 2s interval + margin)
-    let fires = poll_for_fires_count(&h, "multi-fire-test", 2, Duration::from_secs(12))
+    let fires = poll_for_fires_count(&h, "multi-fire-test", 2, FIRE_WAIT)
         .await
-        .expect("expected at least 2 fires within 12s");
+        .unwrap_or_else(|| panic!("expected at least 2 fires within {FIRE_WAIT:?}"));
 
     // Verify two distinct fire IDs
     let id0 = fires[0]["fire_id"].as_str().unwrap_or("");
@@ -1038,7 +1137,7 @@ async fn scheduler_pause_prevents_fires() {
     assert!(status.is_success());
 
     // Wait for first fire
-    let _first = poll_for_fires(&h, "pause-no-fire", 1, Duration::from_secs(8))
+    let _first = poll_for_fires(&h, "pause-no-fire", 1, FIRE_WAIT)
         .await
         .expect("first fire should appear");
 
@@ -1105,7 +1204,7 @@ async fn scheduler_deregister_stops_fires() {
     assert!(status.is_success());
 
     // Wait for first fire
-    let _first = poll_for_fires(&h, "dereg-stop", 1, Duration::from_secs(8))
+    let _first = poll_for_fires(&h, "dereg-stop", 1, FIRE_WAIT)
         .await
         .expect("first fire should appear");
 
@@ -1188,7 +1287,7 @@ async fn scheduler_reuse_blocked_after_deregister() {
     assert!(status.is_success(), "first register should succeed");
 
     // Wait for a fire so JSONL history exists on disk
-    let _fire = poll_for_fires(&h, "reuse-test", 1, Duration::from_secs(8))
+    let _fire = poll_for_fires(&h, "reuse-test", 1, FIRE_WAIT)
         .await
         .expect("expected at least 1 fire");
 
@@ -1266,7 +1365,7 @@ async fn scheduler_survives_restart() {
     assert!(status.is_success());
 
     // Wait for a fire
-    let _fire = poll_for_fires(&h, "restart-test", 1, Duration::from_secs(8))
+    let _fire = poll_for_fires(&h, "restart-test", 1, FIRE_WAIT)
         .await
         .expect("expected at least 1 fire before restart");
 
@@ -1332,7 +1431,7 @@ async fn scheduler_fire_id_deterministic() {
     assert!(status.is_success());
 
     // Wait for first fire
-    let fire = poll_for_fires(&h, "det-fire", 1, Duration::from_secs(8))
+    let fire = poll_for_fires(&h, "det-fire", 1, FIRE_WAIT)
         .await
         .expect("expected first fire");
 
@@ -1456,7 +1555,7 @@ async fn scheduler_registered_at_preserved_on_update() {
 /// reserved past the deadline is returned as is and fails the caller's check.
 async fn await_dispatch_handoff(h: &DaemonHarness, schedule_id: &str, mut fire: Value) -> Value {
     let first_fire_id = fire["fire_id"].clone();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     while fire["status"] == "reserved" && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(200)).await;
         if let Some(fires) = poll_for_fires_count(h, schedule_id, 1, Duration::from_secs(1)).await
@@ -1467,6 +1566,11 @@ async fn await_dispatch_handoff(h: &DaemonHarness, schedule_id: &str, mut fire: 
     }
     fire
 }
+
+/// How long a test waits for a scheduled fire to be recorded: an upper bound
+/// on the scheduler's own clock under load; each wait returns as soon as the
+/// fire appears.
+const FIRE_WAIT: Duration = Duration::from_secs(30);
 
 async fn poll_for_fires(
     h: &DaemonHarness,

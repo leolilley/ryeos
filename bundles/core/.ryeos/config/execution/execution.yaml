@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:ccf219c9e09aec73eafe5a3309ef92d657aa947d6eeea11411b00ee7513870c2:hyE9EQqQMBGxKB1lc/pbf/gEelvgcbTnkNoYJ3AzNNvIlQIhdoaEAxZOP252RnRgNKb+dxfC7mIf14y9S/CqBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:31Z:ccf219c9e09aec73eafe5a3309ef92d657aa947d6eeea11411b00ee7513870c2:ed25519.knBiiw4+UeXy45hXB0MjQ71jN8HZnriwALX9i7dRILoIR+5kBdsJ6isLm9o73ge2b00P4mxOOsyK82JlNzMyCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Execution config — system defaults
 # Override per-project: .ryeos/config/execution/execution.yaml
 category: "execution"

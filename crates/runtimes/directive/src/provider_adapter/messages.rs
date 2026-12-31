@@ -47,12 +47,12 @@ pub fn convert_messages(
     // real user message, not at the one that carries moved images.
     let lowered = lower_images(&sendable, options.images);
     match schemas {
-        None => convert_openai(&lowered, plan.as_ref(), options.images),
+        None => convert_chat_completions(&lowered, plan.as_ref(), options.images),
         Some(s) => convert_with_schemas(&lowered, s, plan.as_ref(), options.images),
     }
 }
 
-fn convert_openai(
+fn convert_chat_completions(
     messages: &[(usize, ProviderMessage)],
     plan: Option<&ReplayPlan<'_>>,
     images: Option<&ImageRender<'_>>,
@@ -116,7 +116,7 @@ fn convert_with_schemas(
     let tc_placement = schemas.assistant_tool_calls_placement.unwrap_or_default();
     // When system_message is configured, use its declared mode.
     // When absent, system prompts stay inline as regular messages
-    // (OpenAI behavior — no extraction, no injection).
+    // (chat_completions behavior — no extraction, no injection).
     let system_mode = schemas
         .system_message
         .as_ref()
@@ -158,10 +158,10 @@ fn convert_with_schemas(
 
     for (msg_index, msg) in messages.iter().map(|(index, msg)| (*index, msg)) {
         // Extract system messages whenever they are NOT meant to ride
-        // inline as a message-role entry. Both `body_field` (Anthropic)
+        // inline as a message-role entry. Both `body_field` (content_blocks)
         // and `body_inject` (Gemini) need extraction so the adapter can
         // route the text to the right place. Only `message_role`
-        // (OpenAI) keeps the system message inline.
+        // (chat_completions) keeps the system message inline.
         if msg.role() == "system" && system_mode != SystemMessageMode::MessageRole {
             if let Some(content) = msg.content_value() {
                 let text = match content {
@@ -282,13 +282,13 @@ fn convert_with_schemas(
                         ctx.insert("name".to_string(), json!(tc.name));
                         ctx.insert("input".to_string(), tc.arguments.clone());
                         // Provide both the structured input AND a JSON-string
-                        // form, so OpenAI templates can use {input_json}.
+                        // form, so chat_completions templates can use {input_json}.
                         let input_json = serde_json::to_string(&tc.arguments)
                             .unwrap_or_else(|_| "{}".to_string());
                         ctx.insert("input_json".to_string(), json!(input_json));
                         apply_template(tmpl, &ctx)
                     } else {
-                        // Default OpenAI tool-call shape (no template).
+                        // Default chat_completions tool-call shape (no template).
                         json!({
                             "id": tc.id,
                             "type": "function",
@@ -333,7 +333,7 @@ fn convert_with_schemas(
                     obj[content_key] = json!(blocks);
                 }
                 AssistantToolCallsPlacement::TopLevelField => {
-                    // OpenAI-style: tool_calls is a top-level array field.
+                    // chat_completions-style: tool_calls is a top-level array field.
                     obj["tool_calls"] = json!(rendered);
                 }
             }

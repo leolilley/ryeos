@@ -11,7 +11,7 @@ use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
-pub type Request = ryeos_app::operator_external_content::product_program::ProductProgramRequest;
+pub type Request = ryeos_app::external_content::product_program::ProductProgramRequest;
 
 pub const REQUIRED_CAP: &str = "ryeos.execute.service.external-execution/admit-product-program";
 
@@ -19,7 +19,7 @@ pub const REQUIRED_CAP: &str = "ryeos.execute.service.external-execution/admit-p
 /// same preparation and selection admission composition uses. The selections
 /// are admitted but nothing is imported, bound or published.
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    let response = ryeos_app::operator_external_content::product_program::admit(
+    let response = ryeos_app::external_content::product_program::admit(
         state,
         ctx,
         req,
@@ -51,8 +51,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-execution/admit-product-program",
     endpoint: "external-execution.admit-product-program",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[REQUIRED_CAP],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -69,13 +68,6 @@ mod tests {
         use super::super::external_execution_candidate_program as content;
         assert_ne!(DESCRIPTOR.service_ref, content::DESCRIPTOR.service_ref);
         assert_ne!(DESCRIPTOR.endpoint, content::DESCRIPTOR.endpoint);
-        assert_eq!(DESCRIPTOR.required_caps, &[REQUIRED_CAP]);
-        assert!(
-            DESCRIPTOR
-                .required_caps
-                .iter()
-                .all(|cap| !content::DESCRIPTOR.required_caps.contains(cap))
-        );
         assert!(matches!(
             DESCRIPTOR.availability,
             ServiceAvailability::DaemonOnly

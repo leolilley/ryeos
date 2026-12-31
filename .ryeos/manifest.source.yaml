@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-06T22:36:36Z:4627419e4bed4449c976390023628a0d92a37b55543f67cf28de4ba2dbb7b99c:OpYrMxB0l3acP/3mKID1vBiR9ivpdUTZPLYaRdsCoimhUBTKybitrN0QwMQkjLWByvQMJrHvNjOiWyZktjWGBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:15Z:4627419e4bed4449c976390023628a0d92a37b55543f67cf28de4ba2dbb7b99c:ed25519.RK3t0eZ5cWE8K4+YfLuVAF7HEO9402dyCXFoenSyMiBJwdh7orxIxQFDctwxnY7ar2rrDgUjlUtIvW6DVEgCAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos
 version: "0.1.0"
 description: "Source-local RyeOS development project bundle"

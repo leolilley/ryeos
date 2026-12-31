@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:bdff920fb502385b066843e43ad73d330f527d2b2fc9f39e3bd857ca0f0f102e:2l9vMIU5f1LZBEB1eB7tDh1arWCy0J3dE5q7fyYiCuIEKKmOlic4CfG5yYH4bB5LURN+6ub+xLv13BP8OMR3AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:bdff920fb502385b066843e43ad73d330f527d2b2fc9f39e3bd857ca0f0f102e:ed25519.sI5tU/4ByKPDP8IVVd9b3qxhoZLR4dfSD3fXrMwlanfwYm3VCQmnyt+FzE4lPskNVg5Ax2RRVINtkBa9uVdODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/bundle-release
 description: Capture the admitted unsigned Core seed with only its exact publisher-signed manifest changed.

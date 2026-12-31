@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:12fa2d3231320b1ad20c25c4fef0baede38d867b5c3ed694cf56968ac600710f:MBAp1WUHGU57DDhMOsF7PpIRzfBqG9nLI4+tLmOX2+qMDBrq5E6/oK5hh+5A5X17JSqzoxqhbWlxXdEKpk35Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:12fa2d3231320b1ad20c25c4fef0baede38d867b5c3ed694cf56968ac600710f:ed25519.hKvOhdaTxX9HM4LgCUk6PcrBcOwb1eSqBJDVKTzdM+DAIk3Laim0nejn0csx50gGyzCst0wIxCRfQ7yN7zbDBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future/creative-code-spaces
 name: seeded-signed-code-spaces

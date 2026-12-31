@@ -4,7 +4,7 @@
 //! is stored, the offered origin admission is verified exactly as the pull
 //! path verifies a fetched one: against the pinned key of the remote entry
 //! configured for the authenticated origin site. Canonical objects are then
-//! stored under a durable, operator-owned upload stage that protects the
+//! stored under a durable upload stage held by the acting key that protects the
 //! closure and every large-object hash, and the response names what is still
 //! missing so the origin can resume.
 
@@ -97,24 +97,23 @@ pub(crate) fn is_canonical_hash(hash: &str) -> bool {
 /// The authenticated pushing operator and the origin it speaks for. Built
 /// only by [`authenticate_push_origin`]; no field comes from the request.
 pub(crate) struct PushAuthority {
-    /// Principal that owns the upload stage and must own the witness.
-    pub owner_principal: String,
-    pub origin_key: lillux::crypto::VerifyingKey,
+    /// The acting key's bare fingerprint: the owner of a stage this call
+    /// creates.
+    pub stage_owner: String,
+    pub origin_key: lillux::crypto::PublicKey,
     pub expected_issuer: String,
 }
 
-/// Authenticate a push-form caller, in order: admitted operator class, the
-/// operator's current node-signed grant, then the origin resolved solely from
-/// the authenticated origin site through the pinned remotes.
+/// Resolve a push-form caller's origin: the origin site the request was
+/// authenticated for, and its pinned key and issuer from the configured
+/// remotes. That the caller's grant is bound to this site is enforced where
+/// the request is authenticated, not here. Whether the caller may act on a
+/// stage is judged at the gate.
 pub(crate) fn authenticate_push_origin(
     state: &AppState,
     ctx: &HandlerContext,
 ) -> Result<PushAuthority> {
-    ryeos_app::operator_authority::require_admitted_operator(state, ctx)?;
-    let authority = ryeos_app::operator_authority::admitted_operator_authority_for_principal(
-        state,
-        &ctx.fingerprint,
-    )?;
+    let stage_owner = ryeos_app::external_content::acting_key(ctx)?;
     let site_id = ctx.authenticated_origin_site_id.as_deref().ok_or_else(|| {
         typed_refusal(
             "origin_site_required",
@@ -122,21 +121,10 @@ pub(crate) fn authenticate_push_origin(
             "product push requires an authenticated origin site",
         )
     })?;
-    if authority.origin_site_id != site_id {
-        return Err(typed_refusal(
-            "origin_site_mismatch",
-            403,
-            format!(
-                "operator grant is bound to origin site {}, not the authenticated site {site_id}",
-                authority.origin_site_id
-            ),
-        )
-        .into());
-    }
     let remotes = crate::remote::config::load_remotes(&state.config.app_root)?;
     let (origin_key, expected_issuer) = resolve_push_origin(&remotes, site_id)?;
     Ok(PushAuthority {
-        owner_principal: ctx.fingerprint.clone(),
+        stage_owner,
         origin_key,
         expected_issuer,
     })
@@ -147,7 +135,7 @@ pub(crate) fn authenticate_push_origin(
 fn resolve_push_origin(
     remotes: &std::collections::HashMap<String, RemoteConfig>,
     site_id: &str,
-) -> Result<(lillux::crypto::VerifyingKey, String)> {
+) -> Result<(lillux::crypto::PublicKey, String)> {
     let resolved = match resolve_remote_by_site_id(remotes, site_id) {
         Ok(resolved) => resolved,
         Err(error @ crate::remote::config::TargetSiteError::UnknownSite { .. }) => {
@@ -268,25 +256,69 @@ fn stage_offer(
         .acquire_with_timeout(ryeos_app::write_barrier::ONLINE_WRITE_PERMIT_TIMEOUT)
         .map_err(|error| anyhow::anyhow!("cannot acquire product offer write permit: {error:#}"))?;
     let recovery = pinned.require_recovery()?;
-    let digest = stage_request_digest(
-        &req.witness_hash,
-        &req.origin_admission_hash,
-        &authority.owner_principal,
-    )?;
+    // A continuation runs under the key that holds the stage; a new stage is
+    // the acting key's.
+    let holder = match req.staging_id.as_deref() {
+        Some(staging_id) => {
+            let holder = recovery
+                .durable_cas_upload_owner(staging_id)?
+                .ok_or_else(|| typed_refusal("upload_stage_absent", 404, "no such upload stage"))?;
+            // The call was judged at the identity the product witness's owner
+            // key acts for, or at the acting key's own identity when the
+            // witness is not stored yet; a stage held by any other identity
+            // is not this call's to continue. Keys are compared by the
+            // identity they act for, so a second key of the holder's identity
+            // continues the holder's stage. A holder key that no longer acts
+            // (retired or revoked) holds a stage nobody continues, answered
+            // as a stage that does not exist; a stage begun for a witness
+            // another identity's product then took is never continued either,
+            // and the node's retirement of unused stages clears it.
+            let judged_key =
+                ryeos_app::external_content::product_witness_key(state, &req.witness_hash)?
+                    .map(|key| key.strip_prefix("fp:").map(str::to_owned).unwrap_or(key))
+                    .unwrap_or_else(|| authority.stage_owner.clone());
+            let trust = &state.engine.trust_store;
+            let held_by = match trust.owner_for(&format!("fp:{holder}")) {
+                Ok(owner) => owner.principal,
+                Err(
+                    refusal @ (ryeos_engine::trust::OwnerRefusal::Unavailable
+                    | ryeos_engine::trust::OwnerRefusal::ChainCorrupt { .. }),
+                ) => {
+                    return Err(anyhow::anyhow!(
+                        ryeos_app::handler_context::owner_refusal_answer(&refusal)
+                    ));
+                }
+                Err(_) => {
+                    return Err(
+                        typed_refusal("upload_stage_absent", 404, "no such upload stage").into(),
+                    );
+                }
+            };
+            let judged_at = ryeos_app::handler_context::acting_identity_of_key(
+                trust,
+                &format!("fp:{judged_key}"),
+            )
+            .map_err(|error| anyhow::anyhow!(error))?;
+            if held_by != judged_at {
+                return Err(
+                    typed_refusal("upload_stage_absent", 404, "no such upload stage").into(),
+                );
+            }
+            holder
+        }
+        None => authority.stage_owner.clone(),
+    };
+    let digest = stage_request_digest(&req.witness_hash, &req.origin_admission_hash, &holder)?;
     let publication_key = ryeos_state::DurableCasPublicationKey::external_content_import(&digest)?;
     let mut stage = match req.staging_id.as_deref() {
         Some(staging_id) => {
-            let stage = recovery.open_durable_cas_upload_admitted(
-                &guard,
-                staging_id,
-                &authority.owner_principal,
-            )?;
+            let stage = recovery.open_durable_cas_upload_admitted(&guard, staging_id, &holder)?;
             stage.ensure_publication_contract(&publication_key, None)?;
             stage
         }
         None => recovery.begin_durable_cas_upload_admitted(
             &guard,
-            &authority.owner_principal,
+            &holder,
             "product-offer",
             &publication_key,
             None,
@@ -475,8 +507,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/product-offer",
     endpoint: "external-content.product-offer",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/product-offer"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { handle(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -505,10 +536,6 @@ mod tests {
         )))
         .unwrap();
         assert_eq!(descriptor["endpoint"], DESCRIPTOR.endpoint);
-        assert_eq!(
-            descriptor["required_caps"],
-            serde_json::json!(DESCRIPTOR.required_caps)
-        );
         assert_eq!(
             descriptor["schema"],
             serde_json::json!({
@@ -548,37 +575,36 @@ mod tests {
     use std::collections::HashMap;
 
     struct TestSigner {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl TestSigner {
         fn new(seed: u8) -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+            let fingerprint = lillux::crypto::fingerprint(&signing_key.public_key());
             Self {
                 signing_key,
                 fingerprint,
             }
         }
 
-        fn key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 
     impl Signer for TestSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as Ed25519Signer;
-            self.signing_key.sign(data).to_bytes().to_vec()
+            self.signing_key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 
@@ -591,7 +617,7 @@ mod tests {
             principal_id: format!("fp:{}", lillux::crypto::fingerprint(&key)),
             signing_key: format!(
                 "ed25519:{}",
-                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.as_bytes())
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.raw_bytes())
             ),
             site_id: site_id.to_owned(),
             vault_fingerprint: "sha256:test".to_owned(),
@@ -631,7 +657,7 @@ mod tests {
 
     fn authority_for(signer: &TestSigner) -> PushAuthority {
         PushAuthority {
-            owner_principal: format!("fp:{}", "11".repeat(32)),
+            stage_owner: "11".repeat(32),
             origin_key: signer.key(),
             expected_issuer: format!("fp:{}", signer.fingerprint()),
         }
@@ -655,10 +681,6 @@ mod tests {
             "service:external-content/product-offer"
         );
         assert_eq!(DESCRIPTOR.endpoint, "external-content.product-offer");
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            ["ryeos.execute.service.external-content/product-offer"]
-        );
         assert!(matches!(
             DESCRIPTOR.availability,
             ServiceAvailability::DaemonOnly
@@ -748,7 +770,7 @@ mod tests {
         );
         remotes.insert("other".to_owned(), remote("other", "site:other", &other));
         let (key, issuer) = resolve_push_origin(&remotes, "site:origin").unwrap();
-        assert_eq!(key.as_bytes(), origin.key().as_bytes());
+        assert_eq!(key.raw_bytes(), origin.key().raw_bytes());
         assert_eq!(issuer, format!("fp:{}", origin.fingerprint()));
         let error = refusal_text(&resolve_push_origin(&remotes, "site:unknown").unwrap_err());
         assert!(
@@ -821,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn push_authentication_refuses_every_non_remote_principal_shape() {
+    fn push_authentication_needs_a_verified_key_and_an_authenticated_origin_site() {
         let root = tempfile::tempdir().unwrap();
         let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
         let refusals = [
@@ -831,37 +853,16 @@ mod tests {
                 Some("site:o"),
                 false,
             ),
-            // A local client that is not the configured operator.
-            context(Some(AuthorizedKeyPrincipalClass::LocalClient), None, true),
-            // A node key is never an operator.
-            context(
-                Some(AuthorizedKeyPrincipalClass::RemoteNode),
-                Some("site:o"),
-                true,
-            ),
-            // A remote operator without the source-node forwarding proof.
+            // No authenticated origin site.
             context(
                 Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
                 None,
                 true,
             ),
-            // No class at all.
-            context(None, Some("site:o"), true),
+            context(None, None, true),
         ];
         for refused in &refusals {
             assert!(authenticate_push_origin(&state, refused).is_err());
         }
-        // A node key is never an operator, whatever its message says.
-        assert!(
-            authenticate_push_origin(
-                &state,
-                &context(
-                    Some(AuthorizedKeyPrincipalClass::RemoteNode),
-                    Some("site:o"),
-                    true,
-                ),
-            )
-            .is_err()
-        );
     }
 }

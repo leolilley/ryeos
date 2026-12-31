@@ -21,6 +21,11 @@ paths = [
   # The lease-lane e2e TLS server key for the test-only name controller.test,
   # signed by a CA that only the e2e tests trust (see lease-controller-README.md).
   '''^tests/e2e/external-execution/fixtures/lease-controller-server\.key\.pem$''',
+  # RFC 8032 section 7.1 test 1: the published Ed25519 test seed, written as PKCS#8
+  # PEM in the form OpenSSL writes (v1) and the form Lillux writes (v2). A public
+  # test vector for the byte-equality tests, not a credential. The history also holds
+  # the first, unversioned name of the OpenSSL form (test1.pem).
+  '''^crates/kernel/lillux/tests/fixtures/ed25519-rfc8032-test1(\.v[12])?\.pem$''',
 ]
 regexes = [
   '''id=publisher-key,src=''',

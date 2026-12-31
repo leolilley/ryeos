@@ -7,7 +7,9 @@
 //! match the listed row field for field before the row is shown. Candidates
 //! are narrowed only by the reader: a seat sealed to a project by that
 //! project's registered checkouts, any other seat by its own launches, a
-//! signed key not at all unless it names a project by identity. The answer
+//! signed key not at all unless it names a project by identity. A signed
+//! key's reader reaches the owners the service gate's scope reaches: every
+//! owner at scope any, the named identities at scope named owners. The answer
 //! is `observed`, never `complete`: a bounded walk cannot prove absence.
 
 use std::collections::BTreeMap;
@@ -19,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::handler_context::HandlerContext;
 use crate::handler_error::{HandlerError, HandlerResult};
+use crate::owner_filter::OwnerFilter;
 use crate::read_envelope::{
     Coverage, CoverageState, CursorCodec, Page, ReadEnvelope, SignerEntry, TotalBasis,
     authorization_digest, filter_digest, key_id, not_modified, page_limit, revision_of,
@@ -29,8 +32,12 @@ use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::seat_authority::{SeatProjectState, ThreadReader};
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
 use ryeos_state::project_identity::ProjectIdentity;
 use ryeos_state::queries::{ThreadListCursor, ThreadSort};
+
+/// The capability the gate admits this service with.
+const CAPABILITY: &str = "ryeos.execute.service.threads/list";
 
 /// The schema every answer of this read carries.
 pub const SCHEMA: &str = "ryeos.read.threads.list/v1";
@@ -127,6 +134,7 @@ struct Narrowing {
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
+    proof: &Proof,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     let (sort, order) = match req.sort.as_deref() {
@@ -168,7 +176,9 @@ pub async fn handle(
 
     // A caller that reads no thread (no key, or a raw browser session) gets
     // an empty answer, never a reader made up from its principal string.
-    let Some(reader) = ctx.thread_reader() else {
+    // The reader reaches the owners the gate's scope reaches.
+    let scope = OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY);
+    let Some(reader) = scope.thread_reader(&ctx) else {
         return empty_answer(&ctx, &state);
     };
     let narrowing = narrowing(
@@ -204,6 +214,7 @@ pub async fn handle(
     };
     let list_filter = ryeos_state::queries::ThreadListFilter {
         principal: narrowing.principal,
+        owner: None,
         status,
         kind,
         requested_by,
@@ -385,8 +396,10 @@ fn narrowing(
                     project_roots: Some(registered_checkouts(state, sealed)),
                 })
             }
-            (_, Some(_)) => Err(HandlerError::Forbidden(
-                "no_project_bound: this seat reads only the project it was opened on".to_owned(),
+            (_, Some(_)) => Err(typed_refusal(
+                "no_project_bound",
+                403,
+                "no_project_bound: this seat reads only the project it was opened on",
             )),
             (_, None) => Ok(Narrowing {
                 principal: Some(reader.key().to_owned()),
@@ -431,9 +444,10 @@ fn encode_position(cursor: &ThreadListCursor) -> String {
 
 fn decode_position(position: &str) -> HandlerResult<ThreadListCursor> {
     let invalid = || {
-        HandlerError::BadRequest(
-            "threads_list_cursor_invalid: not a cursor for this read; start again without a cursor"
-                .to_owned(),
+        typed_refusal(
+            "threads_list_cursor_invalid",
+            400,
+            "threads_list_cursor_invalid: not a cursor for this read; start again without a cursor",
         )
     };
     let (created_at, thread_id, watch_terminal): (String, String, bool) =
@@ -493,11 +507,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/list",
     endpoint: "threads.list",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await.map_err(Into::into)
+            handle(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };

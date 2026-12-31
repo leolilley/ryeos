@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T21:21:01Z:d5de0bee999aabdec89a8daecf0b571ed5348e74a9be5b097f65562b81739921:3EztdUWE2duclUGJiRQALbnQLlBJEO2z+fHNWBgB8HPg8JFcqD8fRkKlc+w/ZtGPmvAfudx143mwnFGPgWIuAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:d5de0bee999aabdec89a8daecf0b571ed5348e74a9be5b097f65562b81739921:ed25519.B/yDFUk6LguTqnMEOzfLy6GaS9y2WR/DmOn3r05WJKxEKhhQCJ3KFgL4E6/R9e8xSpg2HvxAFoY6in/ESxjLDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/dialogues
 tags: [dialogues, ryeosphere, attestations, corroboration, signed-heads]

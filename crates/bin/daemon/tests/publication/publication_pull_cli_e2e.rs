@@ -21,16 +21,15 @@ use std::process::Output;
 
 use common::DaemonHarness;
 use common::fast_fixture::{
-    FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_workflow_bundles,
-    set_fixture_bundle_modes,
+    FAST_FIXTURE_TIME, FastFixture, register_workflow_bundles, set_fixture_bundle_modes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 /// A bundle with no command registration, which the publisher installs.
-const BUNDLE: &str = "ryeos-docs";
+pub(super) const BUNDLE: &str = "ryeos-docs";
 
-fn ryeos(h: &DaemonHarness, args: &[&str]) -> Output {
+pub(super) fn ryeos(h: &DaemonHarness, args: &[&str]) -> Output {
     // The node is named by RYEOS_APP_ROOT alone: a flag after the verb of a
     // command that binds its flags as parameters is sent as a parameter.
     std::process::Command::new(common::ryeos_binary())
@@ -55,7 +54,7 @@ fn printed(output: &Output) -> String {
 }
 
 /// The JSON a successful command printed.
-fn succeeded(output: &Output, what: &str) -> Value {
+pub(super) fn succeeded(output: &Output, what: &str) -> Value {
     assert!(
         output.status.success(),
         "{what} failed: {}",
@@ -67,7 +66,7 @@ fn succeeded(output: &Output, what: &str) -> Value {
 
 /// A field of the command's answer, whether the CLI printed the service's
 /// result alone or the whole `/execute` answer around it.
-fn field<'a>(value: &'a Value, name: &str) -> &'a Value {
+pub(super) fn field<'a>(value: &'a Value, name: &str) -> &'a Value {
     match value.get(name) {
         Some(found) => found,
         None => &value["result"][name],
@@ -91,7 +90,7 @@ fn assert_refused(output: &Output, codes: &[&str]) {
 }
 
 /// Nothing was staged, installed or registered on the pulling node.
-fn assert_nothing_staged(b: &DaemonHarness) {
+pub(super) fn assert_nothing_staged(b: &DaemonHarness) {
     assert_nothing_staged_named(b, BUNDLE);
 }
 
@@ -117,7 +116,7 @@ fn assert_nothing_staged_named(b: &DaemonHarness, bundle: &str) {
     );
 }
 
-async fn start_publisher() -> (DaemonHarness, FastFixture) {
+pub(super) async fn start_publisher() -> (DaemonHarness, FastFixture) {
     start_publisher_with(|_, _| Ok(())).await
 }
 
@@ -138,25 +137,25 @@ where
 
 /// A second node with its own node and operator keys and only the
 /// Core-knowledge profile: it has never seen the published bundle.
-async fn start_puller() -> (DaemonHarness, FastFixture) {
+pub(super) async fn start_puller() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
-        SigningKey::from_bytes(&[0x6b; 32]),
-        SigningKey::from_bytes(&[0x6c; 32]),
+        Ed25519SigningKey::from_seed(&[0x6b; 32]),
+        Ed25519SigningKey::from_seed(&[0x6c; 32]),
     )
     .await
     .expect("start the pulling node")
 }
 
 /// What `ryeos publish` hands the operator to share.
-struct Shared {
-    id: String,
-    url: String,
-    node: String,
-    expect: String,
-    version: String,
+pub(super) struct Shared {
+    pub(super) id: String,
+    pub(super) url: String,
+    pub(super) node: String,
+    pub(super) expect: String,
+    pub(super) version: String,
 }
 
-fn publish(a: &DaemonHarness, not_after: &str) -> Shared {
+pub(super) fn publish(a: &DaemonHarness, not_after: &str) -> Shared {
     publish_named(a, BUNDLE, not_after)
 }
 
@@ -191,7 +190,7 @@ fn instant(unix_secs: u64) -> String {
     lillux::time::iso8601_from_unix_secs(unix_secs)
 }
 
-fn an_hour_from_now() -> String {
+pub(super) fn an_hour_from_now() -> String {
     instant(lillux::time::unix_secs_now() + 3600)
 }
 
@@ -295,7 +294,7 @@ async fn ryeos_pull_of_an_expired_publication_is_refused_and_stages_nothing() {
 
 /// Rewrite the node-signed publication policy so the day's read cap is
 /// `bytes`, before the init completion seals the generation.
-fn set_daily_cap(state_path: &Path, node: &SigningKey, bytes: u64) -> anyhow::Result<()> {
+fn set_daily_cap(state_path: &Path, node: &Ed25519SigningKey, bytes: u64) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/publication.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
@@ -336,11 +335,11 @@ async fn ryeos_pull_from_a_publisher_whose_day_is_spent_is_refused_and_stages_no
 /// the stub's address and the rebuilt record's hash, which the pull must pin.
 async fn serve_publication_with_an_unread_manifest(
     a: &DaemonHarness,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     id: &str,
 ) -> (std::net::SocketAddr, String) {
     use base64::Engine as _;
-    use lillux::crypto::Signer as _;
+
     use ryeos_engine::trust::{NODE_DOMAIN, PublicationRecord};
 
     let key_doc: Value = reqwest::get(format!("http://{}/public-key", a.bind))
@@ -362,7 +361,7 @@ async fn serve_publication_with_an_unread_manifest(
     let record: PublicationRecord =
         serde_json::from_value(described["record"].clone()).expect("the served record");
     let record_hash = record.body_hash().expect("record hash");
-    let operator_digest = described["operator_signature_digest"]
+    let operator_digest = described["owner_signature_digest"]
         .as_str()
         .expect("the answer carries the operator signature digest")
         .to_owned();
@@ -374,7 +373,7 @@ async fn serve_publication_with_an_unread_manifest(
     );
     described["record_hash"] = json!(record_hash);
     described["node_signature"] = json!(
-        base64::engine::general_purpose::STANDARD.encode(node.sign(text.as_bytes()).to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(node.sign(text.as_bytes()).as_bytes())
     );
 
     let app = axum::Router::new()
@@ -483,7 +482,7 @@ fn plant_bundle(
             FAST_FIXTURE_TIME,
         ),
     )?;
-    authorize_fixture_bundle(state_path, name, &fixture.node)
+    Ok(())
 }
 
 /// The pulling node has core and knowledge only. A bundle that uses the
@@ -907,7 +906,7 @@ async fn the_top_of_a_chain_applied_alone_is_refused_and_installs_nothing() {
 struct AlteringRegistry {
     upstream: String,
     client: reqwest::Client,
-    node: SigningKey,
+    node: Ed25519SigningKey,
     alter: Box<dyn Fn(&mut ryeos_engine::trust::ServedIndex) + Send + Sync>,
     requested: std::sync::Mutex<Vec<String>>,
 }
@@ -917,7 +916,7 @@ impl AlteringRegistry {
     /// handle that reads the recorded request paths.
     async fn start<F>(
         a: &DaemonHarness,
-        node: SigningKey,
+        node: Ed25519SigningKey,
         alter: F,
     ) -> (std::net::SocketAddr, std::sync::Arc<Self>)
     where

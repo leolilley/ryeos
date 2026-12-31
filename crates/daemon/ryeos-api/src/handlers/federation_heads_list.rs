@@ -34,7 +34,7 @@ impl Default for Request {
 
 pub async fn handle(
     req: Request,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let limit = req.limit.min(500);
@@ -48,8 +48,8 @@ pub async fn handle(
         ),
         (Some(chain_root_id), "") => {
             validate_chain_root_component(chain_root_id)?;
-            ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
-                .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
+            // The item names the chain root as its owner field, so the gate
+            // has judged the caller at the chain's owner.
             let placement_thread_id = state
                 .state_store
                 .current_chain_placement_thread_id(chain_root_id)
@@ -63,7 +63,6 @@ pub async fn handle(
             if thread.chain_root_id != chain_root_id {
                 return Err(internal("authoritative chain placement escaped its root"));
             }
-            ctx.require_owner(thread.requested_by.as_deref())?;
             let head = state
                 .state_store
                 .with_state_db(|db| db.read_generic_head_ref("chains", chain_root_id))
@@ -158,8 +157,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:federation/heads/list",
     endpoint: "federation.heads.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.federation/heads/list"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
                 Request::default()

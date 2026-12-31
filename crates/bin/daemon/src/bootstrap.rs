@@ -13,55 +13,6 @@ use ryeos_app::node_config::{NodeConfigSnapshot, NodeConfigTable};
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::node_policy::{NodePolicySnapshot, NodePolicyTable};
 
-/// Write a node-signed authorized-key TOML for the user key so the CLI
-/// can authenticate to the local daemon.
-///
-/// The daemon's `auth::load_authorized_key()` requires authorized-key
-/// Write a node-signed authorized-key TOML entry for the bootstrap
-/// operator user. Delegates to the shared `write_authorized_key_toml`
-/// so there is exactly one TOML emitter.
-fn write_operator_authorized(
-    entry_path: &Path,
-    operator_key: &lillux::crypto::VerifyingKey,
-    node_signing_key: &lillux::crypto::SigningKey,
-) -> Result<()> {
-    let fp = ryeos_engine::trust::compute_fingerprint(operator_key);
-    let key_b64 = base64::engine::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        operator_key.as_bytes(),
-    );
-
-    let auth_dir = entry_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("authorized-key path has no parent directory"))?;
-    let now = lillux::time::iso8601_now();
-
-    let _path = ryeos_node_runtime::identity::write_authorized_key_toml(
-        auth_dir,
-        &fp,
-        &key_b64,
-        &["*".to_string()],
-        "operator",
-        &fp,
-        &now,
-        // Initialization has no signed request: the operator who runs it is
-        // the principal that asks for their own grant, which never lapses.
-        &ryeos_node_runtime::identity::GrantTerms::operator(
-            ryeos_node_runtime::identity::AuthorizedBy::principal_request(&fp, None),
-        ),
-        node_signing_key,
-        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
-    )?;
-
-    tracing::info!(
-        path = %entry_path.display(),
-        fingerprint = %fp,
-        "wrote node-signed authorized-key entry for user"
-    );
-
-    Ok(())
-}
-
 // V5.2-CLOSEOUT: sign_unsigned_items + walk helpers deleted.
 // Daemon bootstrap is bootstrap-only — must NEVER mutate
 // app_root or any operator/publisher-managed bundle.
@@ -132,6 +83,27 @@ fn create_directory_layout(config: &Config) -> Result<()> {
 ///
 /// No bundle names are checked — the engine is agnostic about what's
 /// installed. Any registered bundle contributes its kinds and items.
+/// Refuse to start a node that still holds key link files. Key links no
+/// longer join a key to an owner; the refusal lists each file (the key it
+/// joined, the principal and the expiry) before anything is removed, and
+/// names the cure. The files are read for that list only and grant nothing.
+/// An absent or empty links directory passes.
+fn refuse_retired_key_links(app_root: &std::path::Path) -> Result<()> {
+    let found = ryeos_engine::trust::retired_key_links(app_root).map_err(|error| {
+        anyhow::anyhow!(
+            "{}: the retired key links directory cannot be read: {error}",
+            ryeos_engine::trust::KEY_LINKS_RETIRED
+        )
+    })?;
+    if !found.is_empty() {
+        bail!(
+            "{}",
+            ryeos_engine::trust::key_links_retired_message(app_root, &found)
+        );
+    }
+    Ok(())
+}
+
 pub fn verify_initialized(config: &Config) -> Result<()> {
     ryeos_node::require_initialized(&config.app_root)?;
     ryeos_node::verify_init_completion(&config.app_root)?
@@ -159,11 +131,11 @@ pub fn verify_initialized(config: &Config) -> Result<()> {
 ///      registry).
 ///   3. Repairs daemon-local artifacts only: daemon-local directory
 ///      layout, default config, vault X25519 keypair, public identity
-///      document, node-signed authorized-key entry for the user key.
+///      document.
 ///
-/// Signer registry records are NEVER written here.
+/// Signer registry records and grants are NEVER written here.
 pub fn repair_daemon_local(config: &Config) -> Result<()> {
-    let completion = ryeos_node::verify_init_completion(&config.app_root)?
+    ryeos_node::verify_init_completion(&config.app_root)?
         .context("node has no complete signed initialization transaction")?;
 
     if !config.node_signing_key_path.exists() {
@@ -205,20 +177,14 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
         tracing::info!(path = %identity_path.display(), "wrote node public identity");
     }
 
+    // ── 4a. Key links no longer join a key to an owner. A node that still
+    //    holds their files refuses to start, listing each, until it is cured. ──
+    refuse_retired_key_links(&config.app_root)?;
+
     // ── 4b. Signer registry. A bad record refuses startup with its typed
-    //    code. The pinned operator must have a record in it. ──
-    let trust_store = TrustStore::load_node_registry(&config.app_root)
+    //    code. ──
+    TrustStore::load_node_registry(&config.app_root)
         .map_err(|e| anyhow::anyhow!("node signer registry refused ({}): {e}", e.code()))?;
-    if trust_store
-        .signer(&completion.operator_fingerprint)
-        .is_none()
-    {
-        bail!(
-            "pinned operator {} has no signer record in the node registry at {} — run: ryeos init",
-            completion.operator_fingerprint,
-            ryeos_engine::trust::signers_dir(&config.app_root).display()
-        );
-    }
 
     // ── 5. Vault X25519 keypair (daemon-local). Decoupled from node
     //    identity so node-key rotation does not brick the vault. ──
@@ -240,35 +206,18 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
     lillux::vault::write_public_key(&vault_public_path, &vault_sk.public_key())
         .with_context(|| format!("write vault pubkey {}", vault_public_path.display()))?;
 
-    // ── 6. Node-signed authorized-key entry for the user key
-    //    (daemon-local — the file lives under
-    //    `<app_root>/.ryeos/node/auth/authorized_keys/`). ──
+    // ── 6. Authorized-key directory. The node's genesis grants are written
+    //    by its first initialization; daemon start writes none. ──
     fs::create_dir_all(&config.authorized_keys_dir).with_context(|| {
         format!(
             "create authorized_keys dir {}",
             config.authorized_keys_dir.display()
         )
     })?;
-    let user_auth_entry = config
-        .authorized_keys_dir
-        .join(format!("{}.toml", completion.operator_fingerprint));
-    if !user_auth_entry.exists() {
-        // Repair authenticates the operator from pinned public trust, never
-        // by loading operator private custody or substituting the node key.
-        let operator = trust_store
-            .get(&completion.operator_fingerprint)
-            .context("init completion operator is absent from pinned trust")?;
-        anyhow::ensure!(
-            ryeos_engine::trust::compute_fingerprint(&operator.verifying_key)
-                == completion.operator_fingerprint,
-            "pinned operator public key disagrees with initialization"
-        );
-        write_operator_authorized(
-            &user_auth_entry,
-            &operator.verifying_key,
-            node_identity.signing_key(),
-        )?;
-    }
+    tracing::info!(
+        directory = %config.authorized_keys_dir.display(),
+        "grants are read from this directory"
+    );
 
     Ok(())
 }
@@ -290,7 +239,7 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
 /// general policy is disabled.
 /// Every optional Cargo feature of this daemon, with whether it is compiled
 /// in. The capability report lists the compiled ones.
-const COMPILED_FEATURES: [(&str, bool); 6] = [
+const COMPILED_FEATURES: [(&str, bool); 7] = [
     (
         "crash-qualification-test-support",
         cfg!(feature = "crash-qualification-test-support"),
@@ -299,6 +248,7 @@ const COMPILED_FEATURES: [(&str, bool); 6] = [
         "handoff-test-support",
         cfg!(feature = "handoff-test-support"),
     ),
+    ("dev-ui-assets", cfg!(feature = "dev-ui-assets")),
     ("latency-profiling", cfg!(feature = "latency-profiling")),
     ("test-support", cfg!(feature = "test-support")),
     (
@@ -671,14 +621,21 @@ fn load_node_config_two_phase_with_socket(
             isolation: isolation.inspection(),
             host_runtime_provider: host_runtime.map(|runtime| runtime.provider),
             provider_environment: provider_environment.environment().as_ref(),
-            publications: ryeos_node::capability_report::PublicationsReport::observe(
-                app_root,
-                &node_identity.signing_key().verifying_key(),
-                node_policy
-                    .require::<ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy>()?
-                    .daily_bytes,
-                lillux::time::unix_secs_now(),
-            ),
+            publications: {
+                let publication = node_policy
+                    .require::<ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy>()?;
+                ryeos_node::capability_report::PublicationsReport::observe(
+                    app_root,
+                    &node_identity.signing_key().public_key(),
+                    publication.daily_bytes,
+                    publication.retired_report_days,
+                    lillux::time::unix_secs_now(),
+                )
+                .with_address_limits(
+                    node_policy
+                        .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>()?,
+                )
+            },
         },
     )
     .context("Phase 1: assemble node capability report")?;
@@ -772,6 +729,41 @@ mod tests {
     }
 
     #[test]
+    fn start_refuses_a_link_file_or_a_withdrawal_alone_and_passes_an_empty_directory() {
+        let root = tempfile::tempdir().unwrap();
+        refuse_retired_key_links(root.path()).unwrap();
+        let dir = ryeos_engine::trust::retired_key_links_dir(root.path());
+        std::fs::create_dir_all(dir.join("revoked")).unwrap();
+        refuse_retired_key_links(root.path()).unwrap();
+
+        std::fs::write(
+            dir.join("revoked/bb.json"),
+            "{\"link_id\":\"bb\",\"revoked_at\":\"2026-02-01T00:00:00Z\"}",
+        )
+        .unwrap();
+        let refusal = refuse_retired_key_links(root.path())
+            .unwrap_err()
+            .to_string();
+        assert!(refusal.starts_with("key_links_retired: "), "{refusal}");
+        assert!(refusal.contains("withdrawal of link bb"), "{refusal}");
+
+        std::fs::write(
+            dir.join("aa.json"),
+            "{\"link\":{\"body\":{\"key\":\"fp:11\",\"principal\":\"pid:v1:22\",\
+             \"not_after\":\"2027-01-01T00:00:00Z\"}}}",
+        )
+        .unwrap();
+        let refusal = refuse_retired_key_links(root.path())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("key fp:11 joined to pid:v1:22, until 2027-01-01T00:00:00Z"),
+            "{refusal}"
+        );
+        assert!(refusal.contains("ryeos trust principal pin"), "{refusal}");
+    }
+
+    #[test]
     fn the_daemon_digest_is_stable_for_one_executable() {
         let first = lillux::current_executable_digest().unwrap();
         assert_eq!(first.len(), 64, "{first}");
@@ -798,5 +790,52 @@ mod runtime_socket_pin_tests {
         assert_eq!(source.matches(&control).count(), 1);
         let withheld = format!("daemon_socket,{control}node_policy");
         assert!(source.contains(&withheld));
+    }
+}
+
+/// Add the recording depths installed items declare to the recorded node
+/// capability report, and record it again.
+///
+/// The report is written first by startup without them, so a node whose
+/// start fails still leaves one. The depths come from the same function the
+/// operator's listing uses, which resolves installed items through the
+/// engine's registered bundle generation; that generation is not open while
+/// the node configuration loads, so this runs once the node is built. A
+/// failure to list or to write keeps the earlier report.
+pub fn record_installed_recording_depths(
+    engine: &Engine,
+    app_root: &Path,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
+) {
+    let depths = match engine.installed_recording_depths() {
+        Ok(depths) => depths,
+        Err(error) => {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "the installed recording depths could not be listed; the node capability report carries none"
+            );
+            return;
+        }
+    };
+    let recorded =
+        ryeos_node::capability_report::SignedNodeCapabilityReport::read_verified(app_root)
+            .and_then(|signed| signed.ok_or_else(|| anyhow::anyhow!("no recorded report")))
+            .and_then(|signed| {
+                signed
+                    .report
+                    .with_recording_depths(&depths)
+                    .sign(signing_key)
+            })
+            .and_then(|signed| signed.write(app_root));
+    match recorded {
+        Ok(path) => tracing::info!(
+            report = %path.display(),
+            recording_depths = depths.declared.len(),
+            "node capability report recorded again with the installed recording depths"
+        ),
+        Err(error) => tracing::warn!(
+            error = %format!("{error:#}"),
+            "the node capability report could not be written again with the recording depths; the earlier report stands"
+        ),
     }
 }

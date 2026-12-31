@@ -12,7 +12,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
 
@@ -40,7 +40,7 @@ fn outside_interpreter(dir: &Path) -> PathBuf {
     python
 }
 
-fn plant(project: &Path, name: &str, ext: &str, body: &str, signer: &SigningKey) {
+fn plant(project: &Path, name: &str, ext: &str, body: &str, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/tools/interpcheck");
     std::fs::create_dir_all(&dir).expect("create tools dir");
     std::fs::write(

@@ -615,6 +615,10 @@ pub fn list_threads_filtered(
 #[derive(Debug, Clone, Default)]
 pub struct ThreadListFilter {
     pub principal: Option<String>,
+    /// The owner scope: only threads the projection records as owned by
+    /// this identity, matched exactly. A thread owned by no identity is in
+    /// no owner's list.
+    pub owner: Option<crate::principal_id::PrincipalId>,
     pub status: Option<String>,
     pub kind: Option<String>,
     pub requested_by: Option<String>,
@@ -724,9 +728,14 @@ fn list_threads_query_after(
         // the owned Vec outlives the borrowed params slice.
         let facet_value_bytes: Option<Vec<u8>> =
             filter.facet.as_ref().map(|(_, v)| v.as_bytes().to_vec());
+        let owner_text: Option<String> = filter.owner.as_ref().map(ToString::to_string);
         if let Some(principal) = &filter.principal {
             conditions.push("requested_by = ?".into());
             params.push(principal);
+        }
+        if let Some(owner) = &owner_text {
+            conditions.push("owner = ?".into());
+            params.push(owner);
         }
         if let Some(status) = &filter.status {
             conditions.push("status LIKE '%' || ? || '%'".into());
@@ -2605,6 +2614,34 @@ pub fn thread_facet_value_bytes(
         value_bytes
             .map(|bytes| usize::try_from(bytes).context("thread facet value length is invalid"))
             .transpose()
+    })
+}
+
+/// One facet's text, or `None` when the thread has no such facet, the value is
+/// over `max_value_bytes`, or it is not UTF-8. The length is judged in SQL
+/// before the BLOB is read.
+pub fn thread_facet_text(
+    db: &ProjectionDb,
+    thread_id: &str,
+    key: &str,
+    max_value_bytes: usize,
+) -> anyhow::Result<Option<String>> {
+    db.with_sql(|connection| {
+        let value: Option<Option<Vec<u8>>> = connection
+            .query_row(
+                "SELECT CASE WHEN length(value) <= ?3 THEN value ELSE NULL END \
+                 FROM thread_facets WHERE thread_id = ?1 AND key = ?2",
+                rusqlite::params![
+                    thread_id,
+                    key,
+                    i64::try_from(max_value_bytes).unwrap_or(i64::MAX)
+                ],
+                |row| row.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()?;
+        Ok(value
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok()))
     })
 }
 

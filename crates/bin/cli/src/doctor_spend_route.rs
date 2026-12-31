@@ -122,6 +122,8 @@ mod tests {
         let yaml = format!(
             r#"
 family: chat_completions
+capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming: {{mode: delta_merge}}

@@ -1,28 +1,25 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T22:30:29Z:7b5fb13963a0e1e5d205f0a1e490c18216dc2c1dec87abe051cc3a3f4d1cb6bb:RZ5gj+8tF51gnAh2Uarj0eDShfUBEkIgtvXV0BTbpnWSV1P2/HOXatBwBQqbSZW45wrDh2stMQVdRbGcuuL9CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T18:39:16Z:1d119c044c1725bca9699d7b0f27c59c07e987d9d908c19b23fabbb18b235df6:ed25519.Yl1P97nA3ZdHT4oERdpKiBeU6GO/mTGaWcEfCQDnpGWOwZie5ehNPzV0OuChm+yOq4RvILXXVyDJUwrvU0j8Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
 #
-# A person's second key reaches their projects (IH-29, runner reading). On
-# node 1 (member profile, hosted host class):
+# A person's state is the same from every key of the identity (IH-29, runner
+# proof). A person's pinned record names two keys, `alice` (the root) and
+# `bob` (added by an add_key event both keys sign); `carol` is another person
+# with no record. All three are admitted by token under the node role `member`,
+# whose reads of a checkout are at scope own: a key reaches a checkout only
+# when its identity owns it. Alice's checkout is registered to her identity.
+# Shown:
 #
-#   1. the operator installs a `member` class with policy-apply;
-#   2. person A's first key and person B's key are admitted by token with
-#      the real claim verb;
-#   3. on the stopped node the operator registers a checkout under A's owner
-#      (A's pid:v1 as the node reports it to A) and applies a key link made
-#      by `ryeos key link-body`, `link-sign` with both of A's keys, and
-#      `key link`; the node starts again;
-#   4. A's second key, with its own token grant (a link carries ownership,
-#      never scopes), is told the same pid:v1 by project/owner, and
-#      project/status answers on A's checkout;
-#   5. B is refused on A's checkout with the one fixed
-#      live_project_not_registered_to_caller answer, byte-identical in status
-#      and body to B's answer for a path that does not exist.
-#
-# Preferences, saved views and the projects list are seat-only surfaces and
-# are proved on the web node with a browser seat, not here.
+#   0. before the record is pinned, bob is refused alice's checkout, and the
+#      answer is byte-identical to the answer for a path that does not exist
+#      (negative control);
+#   1. with the record pinned, bob's `project/status` on alice's checkout
+#      answers as alice's does, and `project/owner` names the same owner from
+#      either key; carol is refused, byte-identical to a nonexistent path;
+#   2. after `ryeos trust principal unpin`, bob is refused alice's checkout
+#      again at his next call, with nothing copied or merged.
 #
 # Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
 # NODE_PROOF_LOGS. Writes its transcript to $NODE_PROOF_LOGS/ih29.txt.
@@ -44,96 +41,142 @@ note() { printf '%s\n' "$*" | tee -a "$transcript"; }
 failed=0
 pass() { note "PASS $*"; }
 fail_check() { note "FAIL $*"; failed=1; }
+expect_prefix() { # label want-prefix got
+    [[ "$3" == "$2"* ]] && pass "$1: ${3:0:160}" || fail_check "$1: got '${3:0:300}', want '$2...'"
+}
+expect_same() { # label a b
+    [[ "$2" == "$3" ]] && pass "$1 (byte-identical: ${2:0:160})" || fail_check "$1: '${2:0:200}' differs from '${3:0:200}'"
+}
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # shellcheck source=../lib/member.sh
 . "$here/../lib/member.sh"
 
-note "IH-29 runner proof: a second key reaches the person's projects"
+json_of() { python3 -I -c 'import json,sys; print(json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))))' "$@"; }
+
+note "IH-29 proof: a person's state is the same from every key of the identity"
 note "commit: $(git -C "$repo" rev-parse HEAD); run: ${GITHUB_RUN_ID:-local}/${GITHUB_RUN_ATTEMPT:-1}"
-for bin in "${NODE_PROOF_RYEOS_BIN:-$ryeos}" "${NODE_PROOF_RYEOSD_BIN:-$(dirname "$ryeos")/ryeosd}"; do
-    [[ -x "$bin" ]] && note "sha256 $(sha256sum -- "$bin" | awk '{print $1}') $(basename "$bin")"
-done
 note "node: $bind ($app_root)"
 
-# 1. The class.
-scopes="ryeos.execute.service.project/owner,ryeos.execute.service.project/status"
-member_policy "$scopes" >"$work/membership.json"
-"$here/../lib/policy-restart.sh" --ryeos "$ryeos" --app-root "$app_root" \
-    --work "${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}" \
-    --section membership --source "$work/membership.json" >"$work/apply.json"
-note "1. membership applied: $(cat "$work/apply.json")"
+make_key alice
+make_key bob
+make_key carol
 
-# 2. The people.
-make_key a1
-make_key a2
-make_key b
-admit_member a1 "$scopes"
-admit_member b "$scopes"
+python3 -I - "$work/alice.pem" "$work/bob.pem" "$work" <<'PY' >"$work/record.err" 2>&1 \
+    || { note "FAIL writing the records: $(tail -c 600 "$work/record.err")"; exit 1; }
+import base64, hashlib, json, subprocess, sys, tempfile
+alice_pem, bob_pem, work = sys.argv[1:4]
+def raw_public(pem):
+    run = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"], capture_output=True)
+    if run.returncode:
+        sys.exit(f"openssl could not read {pem}: {run.stderr.decode(errors='replace')[-400:]}")
+    return run.stdout[-32:]
+def sign(pem, text):
+    with tempfile.NamedTemporaryFile(dir=work) as message:
+        message.write(text.encode())
+        message.flush()
+        out = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
+                             capture_output=True, check=True).stdout
+    return base64.b64encode(out).decode()
+def compact(value): return json.dumps(value, separators=(",", ":"))
+def digest_hex(domain, body): return hashlib.sha256(f"{domain}\n{compact(body)}".encode()).hexdigest()
+alice, bob = raw_public(alice_pem), raw_public(bob_pem)
+alice_fp, bob_fp = hashlib.sha256(alice).hexdigest(), hashlib.sha256(bob).hexdigest()
+alice_public = "ed25519:" + base64.b64encode(alice).decode()
+bob_public = "ed25519:" + base64.b64encode(bob).decode()
+solo = compact({"key_fingerprint": alice_fp, "kind": "key", "schema": "ryeos/principal-inception/v1"})
+principal = "pid:v1:" + hashlib.sha256(solo.encode()).hexdigest()
+inception = {"schema": "ryeos/principal-record-inception/v1", "principal": principal,
+             "subject_public": alice_public, "custody": "file"}
+inception_hex = digest_hex("ryeos-principal-record-inception-v1", inception)
+add = {"schema": "ryeos/principal-event/v2", "principal": principal, "seq": 1,
+       "previous": "sha256:" + inception_hex, "kind": "add_key", "subject": "fp:" + bob_fp,
+       "subject_public": bob_public, "custody": "file", "signer": "fp:" + alice_fp,
+       "signer_public": alice_public}
+add_hex = digest_hex("ryeos-principal-event-v1", add)
+add_event = {"body": add, "signature": sign(alice_pem, add_hex), "subject_signature": sign(bob_pem, add_hex)}
+base = {"principal": principal, "root_public": alice_public,
+        "inception": {"body": inception, "signature": sign(alice_pem, inception_hex)}}
+with open(f"{work}/record1.json", "w") as out:
+    out.write(compact({**base, "events": [add_event]}))
+with open(f"{work}/record1.head", "w") as out:
+    out.write("sha256:" + add_hex)
+with open(f"{work}/principal", "w") as out:
+    out.write(principal)
+PY
+principal="$(cat "$work/principal")"
+note "principal $principal"
 
-owner_line="$(as_key a1 project/owner '{}')"
-note "2. A's first key, project/owner: $owner_line"
-owner="$(python3 -I -c 'import json,sys; s,_,b=sys.stdin.read().partition(" "); print(json.loads(b)["owner"] if s=="200" else "")' <<<"$owner_line")"
-[[ "$owner" == pid:v1:* ]] || { fail_check "2. A's owner is not a pid:v1 ('$owner')"; note "IH-29 proof FAILED"; exit 1; }
-
-# 3. The checkout and the link, on the stopped node.
-checkout="$work/a-project"
-mkdir -p "$checkout/.ryeos"
-printf 'name: ih29-a-project\n' >"$checkout/.ryeos/manifest.yaml"
-RYEOS_APP_ROOT="$app_root" timeout 60 "$ryeos" key link-body --linked-by "$work/a1.pem" \
-    --key "$work/a2.pem" --app-root "$app_root" </dev/null | grep -v '^#' >"$work/link-body.json"
-note "3. link body: $(python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d, sort_keys=True))' <"$work/link-body.json")"
-sig_of() {
-    RYEOS_APP_ROOT="$app_root" timeout 60 "$ryeos" key link-sign --body "$work/link-body.json" \
-        --key-file "$work/$1.pem" </dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["signature"])'
+pin_record() { # NAME
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" trust principal pin --record "$work/$1.json" \
+        --expect-head "$(cat "$work/$1.head")" --app-root "$app_root" --json \
+        >"$work/pin.json" 2>"$work/pin.err" </dev/null
 }
-sig_a1="$(sig_of a1)"
-sig_a2="$(sig_of a2)"
-offline_steps() {
-    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" project register "$checkout" \
-        --name ih29-a-project --owner "$owner" --app-root "$app_root" </dev/null >"$work/register.out" 2>&1 \
-        || { sed 's/^/    /' "$work/register.out" >>"$transcript"; note "FAIL 3. project register was refused"; return 1; }
-    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" key link --body "$work/link-body.json" \
-        --linked-by-signature "$sig_a1" --key-signature "$sig_a2" --app-root "$app_root" --json \
-        </dev/null >"$work/link.json" 2>"$work/link.err" \
-        || { sed 's/^/    /' "$work/link.err" >>"$transcript"; note "FAIL 3. key link was refused"; return 1; }
+unpin_record() {
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" trust principal unpin "$principal" --reason "ih29 proof" --app-root "$app_root" --json \
+        >"$work/unpin.json" 2>"$work/unpin.err" </dev/null
 }
-if stopped offline_steps; then
-    note "3. registered: $(tr '\n' ' ' <"$work/register.out")"
-    note "3. linked: $(cat "$work/link.json")"
-    pass "3. checkout registered under A's owner and A's second key linked"
-else
-    failed=1
-    note "IH-29 proof FAILED"
-    exit 1
-fi
+register_alice_project() {
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" project register "$work/alice-project" \
+        --name ih29-project --owner "$principal" --app-root "$app_root" --json \
+        >"$work/pin.json" 2>"$work/pin.err" </dev/null
+}
+stopped_step() { # LABEL FUNCTION
+    if stopped "${@:2}"; then
+        note "$1: $(tr -d '\n' <"$work/pin.json" | cut -c1-300)"
+    else
+        note "FAIL $1: $(tail -c 600 "$work/pin.err")"
+        exit 1
+    fi
+}
 
-# 4. A's second key: its own grant, the same owner, A's checkout answers.
-admit_member a2 "$scopes"
-owner2_line="$(as_key a2 project/owner '{}')"
-note "4. A's second key, project/owner: $owner2_line"
-owner2="$(python3 -I -c 'import json,sys; s,_,b=sys.stdin.read().partition(" "); print(json.loads(b)["owner"] if s=="200" else "")' <<<"$owner2_line")"
-[[ "$owner2" == "$owner" ]] && pass "4. A's second key is told the same owner $owner" \
-    || fail_check "4. A's second key's owner is '$owner2', want '$owner'"
-status_input="$(python3 -I -c 'import json,sys; print(json.dumps({"project_path": sys.argv[1]}))' "$checkout")"
-a2_status="$(as_key a2 project/status "$status_input")"
-note "4. A's second key, project/status on A's checkout: $a2_status"
-[[ "$a2_status" == 200\ * ]] && pass "4. project/status answers A's second key on A's checkout" \
-    || fail_check "4. project/status refused A's second key on A's checkout"
+# The role: reads of a checkout at scope own. project/owner declares no owner
+# of its own, so it is at scope any.
+member_role "ryeos.execute.service.project/owner,ryeos.execute.service.project/status@own"
+node_wide="ryeos.execute.service.project/owner"
+admit_member alice "$node_wide"
+admit_member bob "$node_wide"
+admit_member carol "$node_wide"
 
-# 5. B: A's checkout and a path that does not exist answer identically.
-missing_input="$(python3 -I -c 'import json,sys; print(json.dumps({"project_path": sys.argv[1]}))' "$work/no-such-checkout")"
-b_on_a="$(as_key b project/status "$status_input")"
-b_on_missing="$(as_key b project/status "$missing_input")"
-note "5. B on A's checkout: $b_on_a"
-note "5. B on a nonexistent path: $b_on_missing"
-[[ "$b_on_a" == 403\ *live_project_not_registered_to_caller* ]] \
-    && pass "5. B is refused live_project_not_registered_to_caller on A's checkout" \
-    || fail_check "5. B on A's checkout: got '$b_on_a'"
-[[ "$b_on_a" == "$b_on_missing" ]] \
-    && pass "5. B's answers on A's checkout and on a nonexistent path are byte-identical (status and body)" \
-    || fail_check "5. B's answers differ between A's checkout and a nonexistent path"
+mkdir -p "$work/alice-project/.ryeos"
+printf 'name: ih29-project\n' >"$work/alice-project/.ryeos/manifest.yaml"
+missing="$work/no-such-checkout"
+path_input() { json_of project_path "$1"; }
+body_of() { printf '%s' "${1#* }"; }
+
+stopped_step "alice's checkout registered to her identity" register_alice_project
+
+# 0. Negative control: bob is not yet joined to alice.
+own="$(as_key alice project/status "$(path_input "$work/alice-project")")"
+expect_prefix "0. alice on her own checkout answers" "200 " "$own"
+neg="$(as_key bob project/status "$(path_input "$work/alice-project")")"
+absent="$(as_key bob project/status "$(path_input "$missing")")"
+expect_prefix "0. no record: bob on alice's checkout is refused" "404 " "$neg"
+expect_same "0. no record: bob's refusal equals his answer for a nonexistent path" "$neg" "$absent"
+
+# 1. The record pinned: bob is alice's second key.
+stopped_step "two-key record pinned" pin_record record1
+via_bob="$(as_key bob project/status "$(path_input "$work/alice-project")")"
+expect_prefix "1. bob on alice's checkout answers" "200 " "$via_bob"
+expect_same "1. the status is the same from either key" "$(body_of "$own")" "$(body_of "$via_bob")"
+owner_alice="$(as_key alice project/owner "{}")"
+owner_bob="$(as_key bob project/owner "{}")"
+expect_prefix "1. alice's owner lookup answers" "200 " "$owner_alice"
+expect_same "1. the owner is the same from either key" "$(body_of "$owner_alice")" "$(body_of "$owner_bob")"
+carol_status="$(as_key carol project/status "$(path_input "$work/alice-project")")"
+carol_absent="$(as_key carol project/status "$(path_input "$missing")")"
+expect_prefix "1. carol (another person) is refused" "404 " "$carol_status"
+expect_same "1. carol's refusal equals her answer for a nonexistent path" "$carol_status" "$carol_absent"
+
+# 2. Unpin: the owner change applies at bob's next call.
+stopped_step "record unpinned" unpin_record
+after="$(as_key bob project/status "$(path_input "$work/alice-project")")"
+after_absent="$(as_key bob project/status "$(path_input "$missing")")"
+expect_prefix "2. after the unpin bob is refused alice's checkout" "404 " "$after"
+expect_same "2. bob's refusal equals his answer for a nonexistent path" "$after" "$after_absent"
+back="$(as_key alice project/status "$(path_input "$work/alice-project")")"
+expect_prefix "2. alice still answers on her checkout" "200 " "$back"
 
 if ((failed)); then
     note "IH-29 proof FAILED"

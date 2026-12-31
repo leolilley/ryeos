@@ -114,6 +114,16 @@ struct WorkerExecutionConfig {
     /// admission; the runtime only accepts its presence.
     #[allow(dead_code)]
     credential_subject_contract: Option<String>,
+    /// How the item's threads take an interrupt, a follow-up and a decline,
+    /// sealed with the launch and read by the daemon; the runtime only accepts
+    /// its presence.
+    #[allow(dead_code)]
+    thread_acts: Value,
+    /// The signed word of each route's act, judged by the daemon's gate
+    /// before a command reaches the runtime; the runtime only accepts its
+    /// presence.
+    #[allow(dead_code)]
+    route_acts: Value,
 }
 
 #[derive(Deserialize)]
@@ -1407,6 +1417,8 @@ mod tests {
             workload_client_delegation_caps: vec!["ryeos.execute.tool.*".to_owned()],
             credential_subject_contract: None,
             route_fixed_params: None,
+            thread_acts: serde_json::json!({}),
+            route_acts: serde_json::json!({}),
         };
         validate_runtime_mode_policy(&config).unwrap();
 
@@ -1507,6 +1519,8 @@ mod tests {
             workload_client_delegation_caps: Vec::new(),
             credential_subject_contract: None,
             route_fixed_params: None,
+            thread_acts: serde_json::json!({}),
+            route_acts: serde_json::json!({}),
         };
         validate_runtime_mode_policy(&config).unwrap();
         // A continuation that also names a session-start route is a

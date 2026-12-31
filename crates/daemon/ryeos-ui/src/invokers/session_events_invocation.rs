@@ -22,7 +22,9 @@ use ryeos_api::routes::response_modes::event_stream_mode::{
 use ryeos_engine::route_raw::RawRouteSpec;
 use tokio_stream::Stream;
 
-use crate::seat_stream_policy::{FrameMode, admit_open, shape_events};
+use crate::seat_stream_policy::{
+    FrameMode, StreamStanding, admit_open, hold_to_standing, shape_events,
+};
 use crate::state::UiState;
 
 /// The one request parameter of this stream, as a policy entry names it.
@@ -146,14 +148,13 @@ impl CompiledRouteInvocation for CompiledSessionEventsInvocation {
             .ok_or(RouteDispatchError::Unauthorized)?;
 
         // Verify the principal matches the session.
-        if let Some(ref principal) = ctx.principal {
-            let expected = format!("session:{}", session.session_id);
-            if principal.id != expected {
-                return Err(RouteDispatchError::Forbidden(format!(
-                    "session mismatch: principal {} != session {}",
-                    principal.id, expected
-                )));
-            }
+        if let Some(ref principal) = ctx.principal
+            && principal.browser_session_id() != Some(session.session_id.as_str())
+        {
+            return Err(RouteDispatchError::Forbidden(format!(
+                "session mismatch: principal {} is not session {}",
+                principal.id, session.session_id
+            )));
         }
 
         // The policy judges the request. The stream is the seat's own session
@@ -242,7 +243,15 @@ impl CompiledRouteInvocation for CompiledSessionEventsInvocation {
         };
 
         Ok(RouteInvocationResult::Stream(RouteEventStream {
-            events: shape_events(stream, admitted, FrameMode::KeepEventName),
+            events: hold_to_standing(
+                shape_events(stream, admitted, FrameMode::KeepEventName),
+                StreamStanding::of_session(
+                    self.ui.browser_sessions.clone(),
+                    &session.session_id,
+                    self.ui.stream_standing_interval(),
+                ),
+                FrameMode::KeepEventName,
+            ),
             keep_alive_secs,
         }))
     }

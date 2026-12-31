@@ -113,6 +113,10 @@ pub const ATTACHMENT_REFUSED_CODE: &str = "attachment_refused";
 #[error("attachment_refused: {0}")]
 pub struct AttachmentRefused(pub String);
 
+/// The code the daemon answers a callback with when the error behind it is
+/// not one it classifies. Any other code is a classified answer.
+pub const UNCLASSIFIED_CALLBACK_CODE: &str = "request_failed";
+
 #[derive(Debug, thiserror::Error)]
 pub enum CallbackError {
     #[error("{code}: {message}")]
@@ -158,6 +162,11 @@ impl DelegateRead {
 }
 
 pub const RUNTIME_ACTION_OUTCOME_UNKNOWN_CODE: &str = "runtime_action_outcome_unknown";
+/// The code the daemon refuses a running thread's act with when the owner's
+/// grant no longer holds what the act needs and the node's policy parks the
+/// run before that step. A runtime that gets it settles `continued` without
+/// committing the step, so the run resumes at the refused step.
+pub const RUN_WAITING_ON_CAPABILITY_CODE: &str = "run_waiting_on_capability";
 pub const RUNTIME_ACTION_RESULT_UNAVAILABLE_CODE: &str = "runtime_action_result_unavailable";
 
 impl CallbackError {
@@ -170,6 +179,12 @@ impl CallbackError {
             // failure, reissuing is unsafe.
             Self::Transport(_) => false,
         }
+    }
+
+    /// The daemon parked the run before this act's step: its owner's grant no
+    /// longer holds what the step needs.
+    pub fn run_waiting_on_capability(&self) -> bool {
+        matches!(self, Self::ActionFailed { code, .. } if code == RUN_WAITING_ON_CAPABILITY_CODE)
     }
 
     /// The request may have crossed the daemon's action boundary, but the
@@ -481,6 +496,16 @@ pub struct RuntimeFailureDiagnosticLocator {
 }
 
 impl RuntimeFailure {
+    /// Whether `code` satisfies the failure contract: non-empty, at most 64
+    /// bytes, lowercase letters, digits and underscores only.
+    pub fn code_fits(code: &str) -> bool {
+        !code.is_empty()
+            && code.len() <= 64
+            && code
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_' || byte.is_ascii_digit())
+    }
+
     /// A failure the platform itself decided (a launch refusal, say): the
     /// refusal's own code when it fits the contract, else `fallback_code`;
     /// a summary with control characters replaced and cut to the bound, never
@@ -493,11 +518,7 @@ impl RuntimeFailure {
         retryable: bool,
     ) -> Self {
         const SUMMARY_CHARS: usize = 4_096;
-        let code_fits = !code.is_empty()
-            && code.len() <= 64
-            && code
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'_' || byte.is_ascii_digit());
+        let code_fits = Self::code_fits(code);
         let cleaned: String = summary
             .chars()
             .map(|character| {
@@ -1670,7 +1691,7 @@ mod tests {
                 )
                 .with_counter_coordinate("turn", 3),
                 hook_id: "continuation-audit".to_string(),
-                layer: crate::hooks_loader::HookLayer::Operator,
+                layer: crate::hooks_loader::HookLayer::Node,
                 result_mode: crate::hooks_loader::HookResultMode::Control,
                 context_contract: ryeos_engine::hooks::HookContextContract {
                     schema: ryeos_engine::hooks::HOOK_CONTEXT_SCHEMA.to_string(),

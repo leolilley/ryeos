@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-17T01:03:00Z:20c248f0c32be6a65645d93a247f3e2ae82342c8fa6b38eeb34dadc7ffc9a79a:7RNXh5bonu2LJv48dOubqryhC+J9mxWQH5HXz33hvIjyxyadf9NKlrL/fvo7PZWgHhgMzH5jem+OSrTVrNjqBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:10Z:20c248f0c32be6a65645d93a247f3e2ae82342c8fa6b38eeb34dadc7ffc9a79a:ed25519.vZmDahAaYbXkYO+n2B7XFrrWq/HtttBB9p4oo98AvH0Lkf0+jfXKOxaHR6zhzUWQDpLb3UMs/nBDDCP/ohJJCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 schema: ryeos.remote_worker_workflow.v3
 driver: graph:ryeos/development/remote-worker-recovery

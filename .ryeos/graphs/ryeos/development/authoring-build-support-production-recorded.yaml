@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-08T10:36:32Z:64c5280e3b591014b9a17064b3e378bc5646ec86a9cde1d8459aec989d77308d:1evxHdh1MdND6tXCd7UjgLqkrLtVkJ4E4ihyf3JzOQ3qQKgPu3o1EMHkCYZ1b2N/FQXHsk8cYTxeCRfQSZzaAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:10Z:64c5280e3b591014b9a17064b3e378bc5646ec86a9cde1d8459aec989d77308d:ed25519.DhgilruJpTpOWPajIv1OVRlhkXz8WkaFt6cYk4CnR/jbEjeUpi04T4FZfWmv0ab7bXZ2aK1mFCEYoDg0g8C5DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Reuse or run the exact retained authoring build-support assembly

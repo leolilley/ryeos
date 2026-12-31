@@ -1,6 +1,10 @@
 //! Thread lists, details, results, usage and execution trees.
 use super::*;
 
+/// Largest stored title the exact thread read returns, in bytes; the stated
+/// bound is 160 scalars, so a longer stored value is not a title.
+const MAX_THREAD_TITLE_FACET_BYTES: usize = 4096;
+
 pub(super) fn thread_detail_from_committed_snapshot(
     snapshot: ThreadSnapshot,
     runtime: RuntimeInfo,
@@ -18,6 +22,8 @@ pub(super) fn thread_detail_from_committed_snapshot(
         }
     });
     ThreadDetail {
+        // Only the exact thread read carries a title.
+        title: None,
         thread_id: snapshot.thread_id,
         chain_root_id: snapshot.chain_root_id,
         kind: snapshot.kind_name,
@@ -51,13 +57,13 @@ pub(super) fn thread_detail_from_committed_snapshot(
 impl StateStore {
     /// Record why the thread's launch failed, once, at the same StateStore
     /// linearization point as the other runtime writes. Returns whether this
-    /// call wrote the document; see
+    /// call wrote the document, found one already held, or wrote nothing; see
     /// [`runtime_db::RuntimeDb::record_thread_failure_diagnostics`].
     pub fn record_thread_failure_diagnostics(
         &self,
         thread_id: &str,
         diagnostics: &runtime_db::ThreadFailureDiagnostics,
-    ) -> Result<bool> {
+    ) -> Result<runtime_db::FailureRecord> {
         let _permit = self.acquire_write_permit()?;
         self.lock()?
             .runtime_db
@@ -118,7 +124,17 @@ impl StateStore {
             None
         };
 
+        // The title is the stored `title` facet, read as stored; nothing is
+        // derived here.
+        let title = queries::thread_facet_text(
+            g.state_db.projection(),
+            thread_id,
+            crate::thread_lifecycle::TITLE_FACET_KEY,
+            MAX_THREAD_TITLE_FACET_BYTES,
+        )?;
+
         Ok(Some(ThreadDetail {
+            title,
             thread_id: thread_row.thread_id,
             chain_root_id: thread_row.chain_root_id,
             kind: thread_row.kind,
@@ -1148,6 +1164,7 @@ impl StateStore {
                 None
             };
             children.push(ThreadDetail {
+                title: None,
                 // Display projection, like the other list fields. Exact get
                 // and retained-result import perform immutable verification.
                 result_project_snapshot_hash: row.result_project_snapshot_hash,
@@ -1201,6 +1218,7 @@ impl StateStore {
                 None
             };
             threads.push(ThreadDetail {
+                title: None,
                 // Do not reread/revalidate the complete chain head per row.
                 // List data is not retained-result import authority.
                 result_project_snapshot_hash: row.result_project_snapshot_hash,
@@ -1239,6 +1257,18 @@ impl StateStore {
         Ok(threads)
     }
 
+    /// The owner of thread `thread_id` of chain `chain_root_id`: the identity
+    /// stamped on its own `thread_created` event, or, when that carries none,
+    /// the one stamped on the chain root's; `None` when neither carries one.
+    pub fn thread_owner(
+        &self,
+        chain_root_id: &str,
+        thread_id: &str,
+    ) -> Result<Option<ryeos_state::principal_id::PrincipalId>> {
+        let g = self.lock()?;
+        thread_owner_in(g.state_db.projection(), chain_root_id, thread_id)
+    }
+
     /// Every chain of the run that `start_thread_id` belongs to: its chain,
     /// then, breadth-first, each chain whose root was linked as a child of a
     /// thread in a chain already read. Children are found through the runtime
@@ -1246,14 +1276,15 @@ impl StateStore {
     /// is a member of that chain, not a new one, and a linked child with no
     /// recorded thread yet names no chain.
     ///
-    /// `admit_root_owner` receives the stored requester of the root chain's
-    /// root thread and decides whether the walk runs at all. `None` when the
-    /// start thread is unknown or the owner is not admitted: the two are
-    /// deliberately the same answer.
+    /// `admit_owner` receives the identity stamped on a chain's root thread
+    /// (none when unstamped) and judges each chain on its own. For the root
+    /// chain it decides whether the walk runs at all: `None` when the start
+    /// thread is unknown or the root's owner is not admitted, deliberately
+    /// the same answer.
     ///
-    /// A descendant chain whose root thread was requested by anyone other than
-    /// the root chain's requester is listed with `other_owner` set, carries no
-    /// head and no spawn event, and is not descended into.
+    /// A descendant chain whose root thread's owner is not admitted is
+    /// listed with `other_owner` set, carries no head and no spawn event, and
+    /// is not descended into.
     ///
     /// Snapshot: the whole walk, every chain's head and every spawn event, is
     /// read under one hold of this store's lock, so no store write lands
@@ -1267,7 +1298,7 @@ impl StateStore {
         &self,
         start_thread_id: &str,
         max_chains: usize,
-        admit_root_owner: impl FnOnce(Option<&str>) -> bool,
+        admit_owner: impl Fn(Option<&ryeos_state::principal_id::PrincipalId>) -> bool,
     ) -> Result<Option<RunChains>> {
         if max_chains == 0 {
             bail!("a run chain walk needs a chain limit of at least one");
@@ -1278,11 +1309,11 @@ impl StateStore {
             return Ok(None);
         };
         let root_chain_id = start.chain_root_id;
-        let root_thread = g.state_db.get_thread(&root_chain_id)?.ok_or_else(|| {
+        g.state_db.get_thread(&root_chain_id)?.ok_or_else(|| {
             anyhow!("chain {root_chain_id} of thread {start_thread_id} has no root thread")
         })?;
-        let root_owner = root_thread.requested_by;
-        if !admit_root_owner(root_owner.as_deref()) {
+        let root_owner = thread_owner_in(projection, &root_chain_id, &root_chain_id)?;
+        if !admit_owner(root_owner.as_ref()) {
             return Ok(None);
         }
 
@@ -1320,19 +1351,9 @@ impl StateStore {
                     }
                     let child_chain_id = child.chain_root_id;
                     seen.insert(child_chain_id.clone());
-                    let child_root_owner = if child_chain_id == child.thread_id {
-                        child.requested_by
-                    } else {
-                        g.state_db
-                            .get_thread(&child_chain_id)?
-                            .ok_or_else(|| {
-                                anyhow!(
-                                    "chain {child_chain_id} of thread {child_thread_id} has no root thread"
-                                )
-                            })?
-                            .requested_by
-                    };
-                    let other_owner = child_root_owner != root_owner;
+                    let child_root_owner =
+                        thread_owner_in(projection, &child_chain_id, &child_chain_id)?;
+                    let other_owner = !admit_owner(child_root_owner.as_ref());
                     let (spawned_event, head) = if other_owner {
                         (None, None)
                     } else {
@@ -1405,6 +1426,7 @@ impl StateStore {
                 None
             };
             details.push(ThreadDetail {
+                title: None,
                 // Reconciliation enumerates projected rows; exact authority
                 // remains with the operation that consumes the coordinate.
                 result_project_snapshot_hash: row.result_project_snapshot_hash,
@@ -1568,4 +1590,15 @@ impl StateStore {
         let g = self.lock()?;
         queries::current_graph_node(g.state_db.projection(), thread_id)
     }
+}
+
+/// [`StateStore::thread_owner`] under a held lock: the owner the thread
+/// projection records (its own birth stamp, else its chain root's, else none),
+/// so an owner check and an owner list read one answer.
+pub(super) fn thread_owner_in(
+    projection: &ryeos_state::projection::ProjectionDb,
+    chain_root_id: &str,
+    thread_id: &str,
+) -> Result<Option<ryeos_state::principal_id::PrincipalId>> {
+    ryeos_state::projection::thread_owner(projection, chain_root_id, thread_id)
 }

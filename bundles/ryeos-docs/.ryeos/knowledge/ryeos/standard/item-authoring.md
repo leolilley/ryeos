@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T12:30:14Z:191c112cff3624121c4d79949e05e8e36d25f14617d8159d30b850fe5bfe1a3f:kcokix/IR4SKUPPWEW+Xay/Xc+1VxbUPrSikY1YfAzLprrtaDSAo1grjmiQtNAI0fAaMXHQoFck2RKclnFlgDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:c7442d7158cf7753905d3958e1f23152fbe1e64d882a08682fcb89e86f1d862d:ed25519.6QcytRAcNQTgKE6iu6eM/bLYHkNVEEY5zILTL65H2VPLqu93eMqJZ2tP6xwSDIhBEgIbFAOItw7Tb4BpsOR+Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [item-authoring, runtime-authority, manifest, capabilities, author_item]
@@ -360,6 +360,11 @@ Qualified binary refs are deliberately narrow:
 
 Placed in the authoring bundle; its manifest must declare the matching
 `runtime_authority.item_authoring`:
+
+A tool's `config_schema` is the contract for its callers: the engine validates a
+call against it and the inventory advertises it. It is the only schema key a
+tool declares; a tool carrying any other schema key (`input_schema`,
+`parameters`) is refused.
 
 ```yaml
 # <authoring-bundle>/.ryeos/tools/<ns>/author-item.yaml

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-22T06:28:31Z:70fc4f6cc4a8a92644f60a5a1cea1bdcd7fd05874fe006cbad8f1590688be736:+V7aN/y47IvgXV5IJcQOgZQQBtofhFR2GmvWsUEWJULI6GLdLLbHnw0ZoargHCtKZnB6CRCL8GcqjYt7QoOAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:54Z:70fc4f6cc4a8a92644f60a5a1cea1bdcd7fd05874fe006cbad8f1590688be736:ed25519.S07AYEP7b/N/iXZAFuOzLEW5j+TaEDzs8MDe3yrjplR5OfhGCx+Kg0P3rC3vYwukxASYP5I6e83ntm40a82OAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 schema: ryeos.external_content_activation.v3
 consumer_ref: tool:ryeos/development/cargo-vendor-finalize/run

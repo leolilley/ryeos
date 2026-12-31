@@ -379,7 +379,7 @@
    "event_id": 117,
    "event_type": "cognition_in",
    "payload": {
-    "origin": "operator",
+    "origin": "input",
     "parts": [
      {
       "text": "<scrubbed steer 50 chars>",

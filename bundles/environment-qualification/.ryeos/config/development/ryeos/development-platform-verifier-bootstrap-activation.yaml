@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-21T01:02:03Z:d41d9f1eaf4cbc8ebfdf54e4245fb463e9cc36a218bb26493521c20d50691015:88aOPVKk+Ej2PJaY+O/WnL2EucLIBkeYZOpVHWCbbfYj645iTTZwte4OZjbL+HNwXRl+WjoRoCB83qoLkTPvBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:54Z:d41d9f1eaf4cbc8ebfdf54e4245fb463e9cc36a218bb26493521c20d50691015:ed25519.tTec2kBWk7xwrA9nf+hmFMLL0PLKC+u5nSQmbDIlr3LyNToHVW2UsqCneGODUuIBFEbfCrLQvkCXwVVPNpLGBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 schema: ryeos.external_content_activation.v3
 consumer_ref: tool:ryeos/environments/qualification/development-platform

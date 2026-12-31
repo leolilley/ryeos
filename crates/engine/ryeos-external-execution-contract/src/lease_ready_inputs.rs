@@ -126,7 +126,7 @@ mod tests {
             },
             signature_hex: "ab".repeat(64),
         };
-        // The delivered form is the RyeOS canonical encoding: keys sorted at
+        // The delivered form is the ryeos canonical encoding: keys sorted at
         // every level, whatever order the struct declares its fields in.
         let delivered = crate::canonical_json(&signed).unwrap();
         let canonical = lillux::canonical_json(&serde_json::to_value(&signed).unwrap())

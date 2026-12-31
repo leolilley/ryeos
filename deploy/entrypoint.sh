@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Entrypoint for RyeOS daemon containers.
+# Entrypoint for ryeos daemon containers.
 #
 # Ordinary mode seeds an absent installed generation exactly once. Subsequent
 # boots never reconcile installed bundles from image contents: native bundle
@@ -513,6 +513,7 @@ build_ryeos_init_args() {
   INIT_ARGS=(
     init
     --non-interactive
+    --confirm-plan
     --app-root "$app_root"
     --source "$source_dir"
     --bind "$bind"

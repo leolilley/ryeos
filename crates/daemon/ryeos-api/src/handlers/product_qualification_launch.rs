@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use std::{path::PathBuf, sync::Arc};
 
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
-use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::operator_external_content::qualification_launch::{
+use ryeos_app::external_content::qualification_launch::{
     PreparedQualificationLaunch, QualificationLaunchSourceRequest,
 };
+use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_executor::execution::project_source::{ProjectSource, ProjectSourceError};
 use ryeos_executor::executor::ServiceAvailability;
@@ -29,9 +29,10 @@ use crate::routes::response_modes::execute_mode::{
     ProjectRootNormalization, ResolveProjectContextRequest, create_isolated_no_project_workspace,
     resolve_project_context_off_thread,
 };
+use ryeos_app::handler_error::typed_refusal;
 
 pub type Request =
-    ryeos_app::operator_external_content::product_qualification::launch::ProductQualificationLaunchRequest;
+    ryeos_app::external_content::product_qualification::launch::ProductQualificationLaunchRequest;
 
 const REQUIRED_CAP: &str = "ryeos.execute.service.external-content/launch-product-qualification";
 const CONTENT_REQUIRED_CAP: &str =
@@ -165,8 +166,7 @@ fn require_exact_admitted_fixed_pin(
 }
 
 /// The project identity a pinned qualification may state, and the only way
-/// it is ever stated. The caller must be the node's admitted operator
-/// (checked first), and the caller's own head for the name the snapshot
+/// it is ever stated. The caller's own head for the name the snapshot
 /// declares must be exactly `head_snapshot_hash`. A path the caller names is
 /// a label only and never participates. Every refusal is typed.
 pub fn state_pinned_qualification_logical_project(
@@ -174,21 +174,22 @@ pub fn state_pinned_qualification_logical_project(
     ctx: &HandlerContext,
     head_snapshot_hash: &str,
 ) -> Result<ryeos_state::project_identity::ProjectIdentity, HandlerError> {
-    ryeos_app::operator_authority::require_admitted_operator(state, ctx).map_err(|error| {
-        HandlerError::Forbidden(format!(
-            "logical_project_requires_operator: a pinned qualification states a logical project only for the node's operator: {error:#}"
-        ))
-    })?;
     ryeos_executor::execution::project_source::current_head_logical_project(
         state,
         &ctx.fingerprint,
         head_snapshot_hash,
     )
     .map_err(|error| match error {
-        ProjectSourceError::SnapshotNotCurrentHead { .. } => {
-            HandlerError::Conflict(format!("snapshot_not_current_head: {error}"))
-        }
-        other => HandlerError::BadRequest(format!("qualification_project_unresolvable: {other}")),
+        ProjectSourceError::SnapshotNotCurrentHead { .. } => typed_refusal(
+            "snapshot_not_current_head",
+            409,
+            format!("snapshot_not_current_head: {error}"),
+        ),
+        other => typed_refusal(
+            "qualification_project_unresolvable",
+            400,
+            format!("qualification_project_unresolvable: {other}"),
+        ),
     })
 }
 
@@ -253,8 +254,6 @@ async fn handle_source(
     };
     req.validate()
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
-        .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
     state
         .authorizer
         .authorize(&ctx.scopes, &AuthorizationPolicy::require(required_cap))
@@ -367,10 +366,13 @@ async fn handle_source(
                 &policy,
                 &source,
                 &project,
+                // A pinned snapshot, read-only: no live root.
+                None,
                 None,
                 None,
                 &ctx.fingerprint,
                 &ctx.scopes,
+                ctx.caller_grant.as_ref(),
                 &state,
             )
             .map_err(|error| {
@@ -546,7 +548,7 @@ async fn handle_source(
                 "content qualification cannot use product pinned finalization".into(),
             ));
         };
-        ryeos_app::operator_external_content::product_qualification::finalize_pinned_qualification_launch(
+        ryeos_app::external_content::product_qualification::finalize_pinned_qualification_launch(
             &state,
             &ctx,
             product,
@@ -587,7 +589,7 @@ async fn handle_source(
         admitted
     };
     let producer_recipe_sources =
-        ryeos_app::operator_external_content::product_qualification::
+        ryeos_app::external_content::product_qualification::
             resolve_current_bundle_producer_recipes_for_policy(
                 &state,
                 prepared.policy_source(),
@@ -790,8 +792,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/launch-product-qualification",
     endpoint: "external-content.launch-product-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[REQUIRED_CAP],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -803,10 +804,9 @@ pub const CONTENT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/launch-content-qualification",
     endpoint: "external-content.launch-content-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[CONTENT_REQUIRED_CAP],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
-            let req: ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest = crate::handler_error::parse_request(params)?;
+            let req: ryeos_app::external_content::content_qualification::ContentQualificationLaunchRequest = crate::handler_error::parse_request(params)?;
             handle_source(
                 QualificationLaunchSourceRequest::ActivatedContent(req),
                 ctx,
@@ -825,13 +825,16 @@ pub const CONTENT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 mod tests {
     use super::*;
 
+    /// The sentence of a typed refusal's body.
+    fn error_text(body: &Value) -> &str {
+        body["error"].as_str().unwrap_or_default()
+    }
+
     #[test]
     fn content_launch_has_distinct_authority_and_no_product_coordinate_alias() {
-        use ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest;
+        use ryeos_app::external_content::content_qualification::ContentQualificationLaunchRequest;
         assert_ne!(DESCRIPTOR.service_ref, CONTENT_DESCRIPTOR.service_ref);
         assert_ne!(DESCRIPTOR.endpoint, CONTENT_DESCRIPTOR.endpoint);
-        assert_eq!(CONTENT_DESCRIPTOR.required_caps, &[CONTENT_REQUIRED_CAP]);
-        assert!(!CONTENT_DESCRIPTOR.required_caps.contains(&REQUIRED_CAP));
         let coordinates = json!({
             "launch_id": "L-0123456789abcdef0123456789abcdef",
             "activation_ref": "config:test/activation", "declaration_id": "runtime"
@@ -885,7 +888,6 @@ mod tests {
             forged[forbidden] = json!("caller-defined");
             assert!(serde_json::from_value::<Request>(forged).is_err());
         }
-        assert_eq!(DESCRIPTOR.required_caps, &[REQUIRED_CAP]);
     }
 
     /// Fields drop in declaration order: the state goes before its store
@@ -1034,23 +1036,6 @@ mod tests {
     }
 
     #[test]
-    fn gate_refuses_a_non_operator_caller_even_with_a_matching_head() {
-        ryeos_engine::skip_without_live_bundles!();
-        let fixture = gate_fixture();
-        let stranger = format!("fp:{}", "b".repeat(64));
-        write_head(&fixture.state, &stranger, &fixture.name, &fixture.head);
-        let context = HandlerContext::new(stranger, Vec::new(), true);
-        let refused =
-            state_pinned_qualification_logical_project(&fixture.state, &context, &fixture.head)
-                .unwrap_err();
-        assert!(
-            matches!(&refused, HandlerError::Forbidden(message)
-                if message.starts_with("logical_project_requires_operator:")),
-            "{refused:?}"
-        );
-    }
-
-    #[test]
     fn gate_refuses_when_only_another_principal_holds_the_head() {
         ryeos_engine::skip_without_live_bundles!();
         let fixture = gate_fixture();
@@ -1068,9 +1053,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(&refused, HandlerError::Conflict(message)
-                if message.starts_with("snapshot_not_current_head:")
-                    && message.contains("current head: none")),
+            matches!(&refused, HandlerError::Structured { code, status, body }
+                if code == "snapshot_not_current_head" && *status == 409
+                    && error_text(body).starts_with("snapshot_not_current_head:")
+                    && error_text(body).contains("current head: none")),
             "{refused:?}"
         );
     }
@@ -1086,9 +1072,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(&refused, HandlerError::Conflict(message)
-                if message.starts_with("snapshot_not_current_head:")
-                    && message.contains(&fixture.head)),
+            matches!(&refused, HandlerError::Structured { code, status, body }
+                if code == "snapshot_not_current_head" && *status == 409
+                    && error_text(body).starts_with("snapshot_not_current_head:")
+                    && error_text(body).contains(&fixture.head)),
             "{refused:?}"
         );
     }
@@ -1111,9 +1098,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(&refused, HandlerError::BadRequest(message)
-                if message.starts_with("qualification_project_unresolvable:")
-                    && message.contains("project_manifest_missing")),
+            matches!(&refused, HandlerError::Structured { code, status, body }
+                if code == "qualification_project_unresolvable" && *status == 400
+                    && error_text(body).starts_with("qualification_project_unresolvable:")
+                    && error_text(body).contains("project_manifest_missing")),
             "{refused:?}"
         );
     }
@@ -1181,8 +1169,9 @@ mod tests {
         .await
         .unwrap_err();
         assert!(
-            matches!(&refused, HandlerError::Conflict(message)
-                if message.starts_with("snapshot_not_current_head:")),
+            matches!(&refused, HandlerError::Structured { code, status, body }
+                if code == "snapshot_not_current_head" && *status == 409
+                    && error_text(body).starts_with("snapshot_not_current_head:")),
             "{refused:?}"
         );
         assert!(
@@ -1246,6 +1235,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: lillux::time::iso8601_now(),
             source: "push".to_owned(),
+            restored_from: None,
         };
         cas.store_object(&snapshot.to_value()).unwrap()
     }
@@ -1362,9 +1352,10 @@ mod tests {
         .await
         .unwrap_err();
         assert!(
-            matches!(&refused, HandlerError::Conflict(message)
-                if message.starts_with("snapshot_not_current_head:")
-                    && message.contains("current head: none")),
+            matches!(&refused, HandlerError::Structured { code, status, body }
+                if code == "snapshot_not_current_head" && *status == 409
+                    && error_text(body).starts_with("snapshot_not_current_head:")
+                    && error_text(body).contains("current head: none")),
             "{refused:?}"
         );
         // The launcher's own head for its own project passes the same gate.

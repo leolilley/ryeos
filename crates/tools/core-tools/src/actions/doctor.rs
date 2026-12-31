@@ -672,10 +672,10 @@ mod tests {
 
     fn app_root_with_signer_registry(root: &Path) -> PathBuf {
         let app_root = root.join("app");
-        let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]);
         ryeos_engine::test_support::pin_signer(
             &app_root,
-            &key.verifying_key(),
+            &key.public_key(),
             "doctor-test",
             ryeos_engine::trust::SignerRole::Publisher,
             ryeos_engine::trust::SignerScope::everywhere(),

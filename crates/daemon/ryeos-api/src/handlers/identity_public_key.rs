@@ -23,7 +23,8 @@ pub async fn handle(_req: Request, state: Arc<AppState>) -> Result<Value> {
     let fingerprint = state.identity.fingerprint().to_string();
     let signing_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(state.identity.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD
+            .encode(state.identity.verifying_key().raw_bytes())
     );
     let site_id = state.threads.site_id().to_string();
     let mut resp = serde_json::json!({
@@ -31,10 +32,14 @@ pub async fn handle(_req: Request, state: Arc<AppState>) -> Result<Value> {
         "fingerprint": fingerprint,
         "signing_key": signing_key,
         "site_id": site_id,
+        "node_name": ryeos_node_runtime::node_name::read_node_name(
+            &ryeos_engine::trust::node_public_identity_path(&state.config.app_root),
+        ),
         "version": state.daemon_build.version,
     });
     if let Some(ref vfp) = state.vault_fingerprint {
-        resp["vault_fingerprint"] = Value::String(vfp.clone());
+        resp["vault_fingerprint"] =
+            Value::String(crate::remote::descriptor::tagged_vault_fingerprint(vfp));
     }
     Ok(resp)
 }
@@ -43,8 +48,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/public_key",
     endpoint: "identity.public_key",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
                 Request::default()

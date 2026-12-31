@@ -1,11 +1,13 @@
-# ryeos:signed:2026-12-04T22:32:26Z:052ed6444d5d0b76020fc8fd6be4db8cfd17a2431f0f4606b73d5a0554055942:3otpvqRtkwpF1pX9JQf9UrCyVGKCf2xDgGtLQnfi4M+Gv/6IHybii89WhALw8tj4H1ydrO8rtGukXlE5DWxsCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:ef36a517c1b6a02af193d260be4d3991177824b9ba07551d2b10bbacf1292843:ed25519.xd/I7KtrsODf7VAksnCRsWiz23NsYd6tggr3MMccGefBEUdJwCg4a0HMuVbp+4ztb2/AO7jdTZYhsQHZHOChAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-capture
 version: "1.0.0"
 description: Capture the publisher-signed Core seed tree under its exact authorized recipe.
 endpoint: bundle-release.core-seed-capture
-class: operator_only
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

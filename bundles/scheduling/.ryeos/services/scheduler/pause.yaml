@@ -1,10 +1,14 @@
-# ryeos:signed:2026-12-01T23:40:13Z:6eaf6445ee0ee3c98987e27a194848d6df90776f0eab20d645c6bd59b77addd7:Noy4SK72iumuFd7Bl4VwfxB5nn42XAuG8LoZZnumpOVDGXd3ns24o4lJwiNAh9uqKsbF/k08VZwBmxnhJOJYBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:04Z:b8109e6258822696d098c513b2e6a6def594e1134a4a6b37a07e3701a88614f3:ed25519.iEVvVmIx71TQ49oqAKPJkJgI1KJt9xirm37BUWrzfQSva4ambR7L+YjVj9SeHWOhf28kReV7+Cti7TQMDmHCBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "pause"
 kind: service
 endpoint: scheduler.pause
-class: owner_filtered
+owner:
+  record_kind: schedule
+  request_field: schedule_id
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.scheduler/pause"]
 description: "Pause a schedule"
 disclosure:

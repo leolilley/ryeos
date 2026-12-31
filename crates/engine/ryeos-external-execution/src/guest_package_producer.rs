@@ -399,9 +399,12 @@ pub(crate) fn write_guest_package<W: Write>(
         total_regular_bytes,
         entries,
     };
+    let framed_bound = manifest.framed_bytes_bound()?;
     ensure!(
-        manifest.framed_bytes_bound()? <= expected.maximum_framed_bytes,
-        "guest package exceeds admitted framed byte bound"
+        framed_bound <= expected.maximum_framed_bytes,
+        "guest package exceeds admitted framed byte bound: framed {framed_bound}, admitted {}, regular {total_regular_bytes}, entries {}",
+        expected.maximum_framed_bytes,
+        manifest.entries.len()
     );
     let mut stream = GuestStagingStreamWriter::new(output, manifest.clone(), expected)?;
     while let Some(entry) = stream.next_file() {

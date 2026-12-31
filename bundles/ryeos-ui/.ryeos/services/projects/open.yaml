@@ -1,24 +1,26 @@
-# ryeos:signed:2026-12-01T23:40:13Z:b05419e7f5c29a42a17b4b841c6c514f8695b51bfacd392145e3ae934b938078:Jm3adKWnp0TrtZmsQ44ztVZC1y2epd0IEVDsBas4bRFwSTfCEVhZg8a7dLwECGxRG5C8QGh9/GbjAezUVnbEAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T04:10:35Z:6328fbdd6eebede20f7e8b67bd7e2f02a79d92ba2ec9d1ce99e1514f282b726e:ed25519.o9gmaE4MV4UtuFupfxZLM0R7uSwhVZNgrYEQSEePqrwTy0AlbZb+SJlR6Gi9ORLJSIDfkMDBQbDONaee2djOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.projects/open"]
 name: projects/open
 version: "1.0.0"
 description: Open an explicitly selected Surface for a registered project in the current presentation.
 endpoint: projects.open
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 record_thread: false
 ui_dispatch: session_local
 ui_result_effect: surface_opening
 schema:
-  local_id: string
+  project_key: string
   selection: object
   placement: object
   creation_request_id: string
 disclosure:
   principal:
-    - "/project/local_id"
+    - "/project/project_key"
     - "/project/added_at"
     - "/project/exists"
     - "/project/current"

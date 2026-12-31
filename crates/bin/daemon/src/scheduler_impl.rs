@@ -27,6 +27,31 @@ use ryeos_state::objects::{
     ExecutionProjectAuthority, PinnedProjectRealization, PinnedTerminalPublication,
 };
 
+/// The label a scheduler dispatch carries in the state-task tracker. Shutdown
+/// reads it to refuse closing the scheduler database under a live dispatch.
+pub const SCHEDULER_DISPATCH_TASK: &str = "scheduler.dispatch";
+
+/// Refuse to close the scheduler database while a scheduler dispatch still
+/// runs. The shutdown join gives up at its deadline and leaves such a task
+/// live; the close would then race it, so the stop fails here and names it.
+pub fn require_no_live_dispatch(state: &AppState) -> Result<()> {
+    require_no_live_dispatch_in(&state.state_tasks)
+}
+
+fn require_no_live_dispatch_in(tasks: &ryeos_app::app_state_tasks::AppStateTasks) -> Result<()> {
+    let live = tasks
+        .live_labels()
+        .into_iter()
+        .filter(|label| label == SCHEDULER_DISPATCH_TASK)
+        .count();
+    if live != 0 {
+        bail!(
+            "{live} {SCHEDULER_DISPATCH_TASK} task(s) outlived the shutdown join; the scheduler database is not closed under them"
+        );
+    }
+    Ok(())
+}
+
 /// A schedule that authors a `live_direct` project policy is demanding the
 /// live project: a scheduled launch has no operator to notice a private copy,
 /// so the policy is sealed with explicit live intent whatever it spelled.
@@ -188,16 +213,22 @@ impl AppSchedulerContext {
                 let state = self.0.as_ref().clone();
                 let principal = spec.execution.principal_id().to_owned();
                 // The path was admitted when the schedule was registered. It is
-                // judged again now against the registering key's authority, so a
-                // stored path never outlives the right to use it. The key is the
-                // operator only if it is the node's configured local operator.
-                let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-                    &state.config.app_root,
-                )
-                .map(|operator| operator.is_key(principal.as_str()))
-                .unwrap_or(false);
-                ryeos_app::live_project_path::admit_live_project_path(
-                    &state, &principal, operator, &root,
+                // judged again now against the registering key's live grant, so
+                // a stored path never outlives the right to use it: only a grant
+                // that still holds the schedule's capabilities at scope any
+                // reaches beyond the key's own registered checkouts.
+                let every_owner =
+                    ryeos_app::scheduled_execution_authority::live_grant_reaches_every_owner(
+                        &ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(
+                            &state,
+                        ),
+                        &spec.execution,
+                    );
+                let admitted = ryeos_app::live_project_path::admit_live_project_path(
+                    &state,
+                    &principal,
+                    every_owner,
+                    &root,
                 )
                 .map_err(|refusal| {
                     anyhow::anyhow!("scheduled_live_project_not_admitted: {refusal}")
@@ -219,7 +250,7 @@ impl AppSchedulerContext {
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
                 self.verify_bound_authority(spec, Some(&context.original_path), authority)?;
                 ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-                    context.effective_path,
+                    admitted,
                     context.request_engine,
                     authority.clone(),
                 )
@@ -311,6 +342,19 @@ impl SchedulerContext for AppSchedulerContext {
         self.0.state_store.admitted_launch_capsule_hash(thread_id)
     }
 
+    fn reserve_dispatch_task(
+        &self,
+    ) -> std::result::Result<ryeos_scheduler::DispatchTask, ryeos_scheduler::DispatchClosed> {
+        let place = self
+            .0
+            .state_tasks
+            .reserve_labelled(SCHEDULER_DISPATCH_TASK)
+            .map_err(|_| ryeos_scheduler::DispatchClosed)?;
+        Ok(ryeos_scheduler::DispatchTask::new(move |dispatch| {
+            place.spawn(dispatch);
+        }))
+    }
+
     fn submit_cancel(&self, thread_id: &str) -> Result<()> {
         self.0
             .commands
@@ -344,6 +388,21 @@ impl SchedulerContext for AppSchedulerContext {
         ryeos_app::recovery_execution_gate::wait_if_armed().await
     }
 
+    async fn precheck_scheduled_authority(&self, spec: &ScheduleSpecRecord) -> Result<()> {
+        let handler_context =
+            ryeos_app::scheduled_execution_authority::revalidate_scheduled_execution(
+                &self.0,
+                &spec.execution,
+            )?;
+        ryeos_api::routes::response_modes::execute_mode::preauthorize_execution_policy(
+            &spec.execution.policy,
+            &handler_context.scopes,
+            handler_context.caller_grant.as_ref(),
+            &self.0,
+        )?;
+        Ok(())
+    }
+
     async fn bind_scheduled_project_authority(
         &self,
         spec: &ScheduleSpecRecord,
@@ -359,6 +418,7 @@ impl SchedulerContext for AppSchedulerContext {
         ryeos_api::routes::response_modes::execute_mode::preauthorize_execution_policy(
             &spec.execution.policy,
             &handler_context.scopes,
+            handler_context.caller_grant.as_ref(),
             &self.0,
         )?;
 
@@ -409,6 +469,7 @@ impl SchedulerContext for AppSchedulerContext {
                         Some(&canonical),
                         None,
                         spec.execution.principal_id(),
+                        handler_context.caller_grant.as_ref(),
                         &handler_context.scopes,
                     )?,
                 )?;
@@ -497,6 +558,7 @@ impl SchedulerContext for AppSchedulerContext {
                                 Some(&context.original_path),
                                 context.current_head_destination.as_ref(),
                                 execution.principal_id(),
+                                handler_context.caller_grant.as_ref(),
                                 &handler_context.scopes,
                             )?
                         }
@@ -504,8 +566,8 @@ impl SchedulerContext for AppSchedulerContext {
                     ryeos_api::routes::response_modes::execute_mode::authorize_terminal_publication(
                         &execution.policy,
                         context.current_head_destination.as_ref(),
-                        execution.principal_id(),
                         &handler_context.scopes,
+                        handler_context.caller_grant.as_ref(),
                         context.snapshot_hash.as_deref(),
                         &state,
                     )?;
@@ -581,6 +643,7 @@ impl AppSchedulerContext {
         ryeos_api::routes::response_modes::execute_mode::preauthorize_execution_policy(
             &spec.execution.policy,
             &handler_context.scopes,
+            handler_context.caller_grant.as_ref(),
             &self.0,
         )?;
         let provenance = self
@@ -625,6 +688,7 @@ impl AppSchedulerContext {
         let exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: spec.execution.principal_id().to_owned(),
             caller_scopes: spec.execution.capabilities.clone(),
+            caller_grant: None,
             engine: provenance.request_engine().clone(),
             plan_ctx,
             requested_call: None,
@@ -634,6 +698,7 @@ impl AppSchedulerContext {
                 &self.0,
                 &handler_context,
             ),
+            handler_dispatch_refs: Vec::new(),
         };
         let project_binding = ryeos_app::thread_lifecycle::AdmittedProjectBinding::from_provenance(
             &exec_ctx.engine,
@@ -706,6 +771,7 @@ impl AppSchedulerContext {
                     ref_bindings,
                     product_selections: Vec::new(),
                     acting_principal: &acting_principal,
+                    run_owner: None,
                     project_path: &project_path,
                     provenance,
                     lifecycle_authority,
@@ -809,6 +875,19 @@ fn scheduled_launch_refusal(error: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 mod scheduled_title_tests {
     use super::*;
+
+    #[test]
+    fn a_live_dispatch_refuses_the_close_and_names_itself() {
+        let tasks = ryeos_app::app_state_tasks::AppStateTasks::default();
+        require_no_live_dispatch_in(&tasks).expect("an idle tracker allows the close");
+        let place = tasks
+            .reserve_labelled(SCHEDULER_DISPATCH_TASK)
+            .expect("an open tracker admits a dispatch");
+        let refusal = format!("{:#}", require_no_live_dispatch_in(&tasks).unwrap_err());
+        assert!(refusal.contains(SCHEDULER_DISPATCH_TASK), "{refusal}");
+        drop(place);
+        require_no_live_dispatch_in(&tasks).expect("a finished dispatch allows the close");
+    }
 
     #[test]
     fn a_fire_titles_its_thread_with_the_schedule_name() {

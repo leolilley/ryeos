@@ -12,7 +12,7 @@ use ryeosd::test_support as common;
 use common::DaemonHarness;
 use common::bundle_release_fixture::plant_release_catalog;
 use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::bundle_publication::release_records::{
     GENESIS_EXISTS_CODE, ReleaseCatalog, ReleaseRecordStore, ReleaseRunOutcome,
 };
@@ -22,8 +22,14 @@ const SERVICE: &str = "service:bundle-release/bootstrap";
 const NAMESPACE: &str = "official";
 const REMOTE: &str = "bundle-source";
 
-fn client_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x71; 32])
+fn client_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x71; 32])
+}
+
+/// A second local client, which holds the release-start capability and
+/// nothing else.
+fn holder_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x72; 32])
 }
 
 /// A node that publishes the `official` namespace and serves the
@@ -41,7 +47,7 @@ async fn start() -> (DaemonHarness, FastFixture) {
 /// node's operator).
 async fn execute_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     service: &str,
     params: Value,
 ) -> (u16, Value) {
@@ -95,9 +101,22 @@ async fn start_with_completed_genesis(
         move |state_path, _, fixture| {
             plant_release_catalog(state_path, fixture, NAMESPACE)?;
             if authorize_non_operator {
-                // A local client that is not the operator, admitted with every
-                // scope, written before the start like the rest of the state.
-                write_authorized_key_with_scopes(state_path, &client_key(), &fixture.node, &["*"])?;
+                // Two local clients that are not the operator, written before
+                // the start like the rest of the state: one holds a capability
+                // that is not the release-start one, the other holds exactly
+                // the release-start capability.
+                write_authorized_key_with_scopes(
+                    state_path,
+                    &client_key(),
+                    &fixture.node,
+                    &["ryeos.execute.service.threads/list"],
+                )?;
+                write_authorized_key_with_scopes(
+                    state_path,
+                    &holder_key(),
+                    &fixture.node,
+                    &["ryeos.execute.service.bundle-release/bootstrap"],
+                )?;
             }
             let store = ReleaseRecordStore::for_app_root(state_path);
             let genesis = store.begin_catalog_run(
@@ -120,6 +139,20 @@ async fn start_with_completed_genesis(
     )
     .await
     .expect("start a node that serves bundle-release, with a completed genesis")
+}
+
+/// Whether `value` holds an `operation_id` field equal to `operation_id`, at
+/// any depth: a field of the answer, not a message that quotes the id.
+fn names_operation(value: &Value, operation_id: &str) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, inner)| {
+            (key == "operation_id" && inner == operation_id) || names_operation(inner, operation_id)
+        }),
+        Value::Array(items) => items
+            .iter()
+            .any(|inner| names_operation(inner, operation_id)),
+        _ => false,
+    }
 }
 
 fn records(h: &DaemonHarness) -> ReleaseRecordStore {
@@ -163,6 +196,21 @@ async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
         .unwrap_or_else(|| panic!("no operation_id: {reply:#}"))
         .to_owned();
 
+    // The operation id the bootstrap answered is the one the status service
+    // reads: the caller can follow the release it started.
+    let (status, read) = execute_as(
+        &h,
+        &operator,
+        "service:bundle-release/status",
+        json!({"operation_id": operation_id}),
+    )
+    .await;
+    assert_eq!(status, 200, "{read:#}");
+    assert!(
+        names_operation(&read["result"], &operation_id),
+        "the status read names the operation in an `operation_id` field: {read:#}"
+    );
+
     let loaded = records(&h).load_all().expect("load release records");
     let run = loaded
         .iter()
@@ -198,29 +246,88 @@ async fn the_operators_bootstrap_of_a_catalog_with_a_completed_genesis_is_refuse
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator() {
+async fn a_caller_without_the_release_start_capability_is_refused_before_the_catalog_is_read() {
     let (h, _fixture) = start_with_completed_genesis(true).await;
     let intruder = client_key();
     let before = records(&h).load_all().expect("load").len();
 
     let (status, reply) = execute_as(&h, &intruder, SERVICE, request(&h)).await;
-    // The operator check's own refusal: a key that reached it was verified
-    // and admitted as a local client (an unknown key is refused before it),
-    // and is neither the configured operator key nor an Active Operator
-    // signer.
     assert_eq!(status, 403, "{reply:#}");
     assert!(
-        reply.to_string().contains("\"operator_key_required\""),
-        "the refusal is not the operator check's: {reply:#}"
+        reply
+            .to_string()
+            .contains("ryeos.execute.service.bundle-release/bootstrap"),
+        "the refusal names the missing capability: {reply:#}"
     );
     assert!(
         !reply.to_string().contains(GENESIS_EXISTS_CODE),
-        "the genesis answer reached a non-operator: {reply:#}"
+        "the genesis answer reached a caller without the capability: {reply:#}"
+    );
+    assert!(
+        !reply.to_string().contains("local_operator_required"),
+        "{reply:#}"
     );
     assert_eq!(
         records(&h).load_all().expect("load").len(),
         before,
         "a refused bootstrap wrote a record"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_holder_of_the_release_start_capability_who_is_not_the_operator_reaches_the_genesis_answer()
+ {
+    let (h, _fixture) = start_with_completed_genesis(true).await;
+    let holder = holder_key();
+    let before = records(&h).load_all().expect("load").len();
+
+    let (status, reply) = execute_as(&h, &holder, SERVICE, request(&h)).await;
+    assert_eq!(status, 409, "{reply:#}");
+    assert!(reply.to_string().contains(GENESIS_EXISTS_CODE), "{reply:#}");
+    assert_eq!(records(&h).load_all().expect("load").len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_holder_of_the_release_start_capability_who_is_not_the_operator_starts_the_first_release_and_reads_it()
+ {
+    let (h, _fixture) = DaemonHarness::start_fast_release_authority_with(
+        |state_path, _, fixture| {
+            plant_release_catalog(state_path, fixture, NAMESPACE)?;
+            write_authorized_key_with_scopes(
+                state_path,
+                &holder_key(),
+                &fixture.node,
+                &[
+                    "ryeos.execute.service.bundle-release/bootstrap",
+                    "ryeos.execute.service.bundle-release/status",
+                ],
+            )?;
+            Ok(())
+        },
+        |_| {},
+    )
+    .await
+    .expect("start a node that serves bundle-release, with a holder");
+    let holder = holder_key();
+
+    let (status, reply) = execute_as(&h, &holder, SERVICE, request(&h)).await;
+    assert_eq!(status, 200, "{reply:#}");
+    let operation_id = reply["result"]["operation_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no operation_id: {reply:#}"))
+        .to_owned();
+    let (status, read) = execute_as(
+        &h,
+        &holder,
+        "service:bundle-release/status",
+        json!({"operation_id": operation_id}),
+    )
+    .await;
+    assert_eq!(status, 200, "{read:#}");
+    assert!(names_operation(&read["result"], &operation_id), "{read:#}");
+    assert!(
+        !reply.to_string().contains("local_operator_required"),
+        "{reply:#}"
     );
 }
 

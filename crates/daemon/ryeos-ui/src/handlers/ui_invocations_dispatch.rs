@@ -39,6 +39,21 @@ struct BoundInvocation {
     /// Whether the bound entry is a source a project-authored item declared.
     /// Read from the retained compiled binding, never from the request.
     project_authored_source: bool,
+    /// Whether the bound entry is something a person did (an affordance fired
+    /// by a selection, an input or a command), read from the retained compiled
+    /// binding and never from the request. Only then does the target keep the
+    /// browser request's fresh-act fact; a route or a source never does.
+    person_event: bool,
+}
+
+/// Whether a compiled affordance producer is a person's own event. Exhaustive,
+/// so a producer added later must be decided here.
+fn producer_is_a_persons_event(producer: CompiledUiProducer) -> bool {
+    match producer {
+        CompiledUiProducer::Selection | CompiledUiProducer::Input | CompiledUiProducer::Tokens => {
+            true
+        }
+    }
 }
 
 pub(crate) fn validate_prepared_operation_binding(
@@ -145,9 +160,9 @@ fn validate_surface_open_request(
     Ok(())
 }
 
-/// Extract session_id from the handler context's fingerprint.
+/// The browser session whose cookie admitted the call.
 fn session_id_from_context(ctx: &HandlerContext) -> Option<String> {
-    ctx.fingerprint.strip_prefix("session:").map(String::from)
+    ctx.browser_session_id().map(String::from)
 }
 
 /// The context a compiled dispatch runs a service under: the session's
@@ -225,13 +240,11 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     // Every call is judged against the session policy of the Surface it
     // reaches, not only the open that attached it.
     let binding_surface = &attachment.compiled_binding.binding.surface.canonical_ref;
-    if binding_surface.starts_with("surface:") {
-        crate::session_surface_policy::require_surface_admitted(
-            &state,
-            &attachment.compiled_binding.binding.principal_id,
-            binding_surface,
-        )?;
-    }
+    crate::session_surface_policy::require_surface_admitted(
+        &state,
+        attachment.compiled_binding.binding.named_principal()?,
+        binding_surface,
+    )?;
     let project_access =
         crate::seat_auth::attachment_project_access(&attachment).map_err(|_| {
             binding_stale("the selected project path no longer names its retained authority")
@@ -249,32 +262,6 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     let markers = SessionMarkers::for_attachment(&state, &attachment, project_marker.as_deref());
     let mut bound = resolve_binding_request(&attachment, &req, &markers)?;
     let item_ref = bound.target.identity.canonical_ref.clone();
-    if !binding_surface.starts_with("surface:") {
-        // The presentation root: its services stay within the Surfaces the
-        // seat's class names.
-        let lane = if matches!(req.coordinate, UiBindingCoordinate::Source { .. })
-            || bound.target.source_safe
-        {
-            crate::session_root_policy::CeilingLane::Sources
-        } else {
-            crate::session_root_policy::CeilingLane::Affordances
-        };
-        crate::session_root_policy::require_root_target_covered(
-            &state,
-            &invocation_context_for_session(
-                &session,
-                crate::seat_auth::operator_seat_holds(
-                    &state,
-                    session.operator_seat,
-                    &session.principal_id,
-                )?,
-            ),
-            &attachment.compiled_binding.binding.principal_id,
-            binding_surface,
-            lane,
-            &item_ref,
-        )?;
-    }
     // Every read passes the node's seat read policy: parameters are pinned and
     // checked here, and the returned shaping decides what the result may
     // disclose. A read is a bound source, or any target declared read-only.
@@ -292,7 +279,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
             Some(crate::seat_read_policy::RequestFacts {
                 params: std::mem::take(&mut bound.params),
                 session: crate::seat_read_policy::SessionFacts {
-                    principal_id: &attachment.compiled_binding.binding.principal_id,
+                    principal_id: attachment.compiled_binding.binding.named_principal()?,
                     project_root: project_marker.as_deref(),
                 },
             }),
@@ -373,6 +360,16 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?,
     };
 
+    // A service owned by the project its request names reads the seat's
+    // bound project: the field is filled here, before the gate judges the
+    // project's owner, so the handler opens the project the gate judged.
+    if crate::seat_project_field::reads_named_project(&verified.resolved.metadata.extra) {
+        crate::seat_project_field::fill_seat_project(
+            &mut bound.params,
+            crate::seat_auth::attachment_project_query_identity(&attachment)?.as_deref(),
+        )?;
+    }
+
     let invocation_id = uuid::Uuid::new_v4().to_string();
     // The one place a seat's reader is attached to a call: a core thread read
     // then judges this seat, not its bare key.
@@ -380,6 +377,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         dispatch_mode(bound.target.dispatch_class),
         &ctx,
         &invocation_ctx,
+        bound.person_event,
     )
     .with_seat_reader(crate::seat_auth::seat_thread_reader(&attachment)?);
 
@@ -393,7 +391,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        let admitted = ingress.authorize(&state, &session, &producer)?;
+        let admitted = ingress.admit_ingress(&state, &session, &producer)?;
         match (
             bound.target.result_effect,
             presentation_operation_id.as_deref(),
@@ -576,7 +574,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        let admitted = fresh.authorize(&state, &session, &producer)?;
+        let admitted = fresh.admit_ingress(&state, &session, &producer)?;
         return state
             .engine
             .with_checked_bundle_generation(|generation| -> Result<Value> {
@@ -1294,6 +1292,7 @@ fn resolve_binding_request(
                 }
             }
             Ok(BoundInvocation {
+                person_event: false,
                 project_authored_source: false,
                 target: surface_route.target.clone(),
                 params: Value::Object(params.clone()),
@@ -1317,6 +1316,7 @@ fn resolve_binding_request(
                     )
                 })?;
             Ok(BoundInvocation {
+                person_event: false,
                 project_authored_source: source.project_authored,
                 target: source.target.clone(),
                 params: bind_source_parameters(source, params, markers)?,
@@ -1419,6 +1419,7 @@ fn resolve_binding_request(
                     json!({"project_path": project_root, "tokens": tokens, "arguments": args})
                 }
                 ryeos_client_base::ui::content::AffordanceInvoke::Ui { .. }
+                | ryeos_client_base::ui::content::AffordanceInvoke::Step { .. }
                 | ryeos_client_base::ui::content::AffordanceInvoke::OpenSavedViewSet { .. }
                 | ryeos_client_base::ui::content::AffordanceInvoke::SaveActiveViewSet { .. }
                 | ryeos_client_base::ui::content::AffordanceInvoke::SaveParticularViewSet {
@@ -1436,6 +1437,7 @@ fn resolve_binding_request(
             };
             let params = resolve_session_markers(&params, markers)?;
             Ok(BoundInvocation {
+                person_event: producer_is_a_persons_event(actual_producer),
                 project_authored_source: false,
                 target: target.clone(),
                 params,
@@ -1661,13 +1663,13 @@ impl<'a> SessionMarkers<'a> {
             .typed("@session:key")?
             .compiled
             .binding
-            .principal_id
-            .clone())
+            .named_principal()?
+            .to_owned())
     }
 
     fn principal(&self) -> Result<String> {
         let facts = self.typed("@session:principal")?;
-        let key = &facts.compiled.binding.principal_id;
+        let key = &facts.compiled.binding.named_principal()?;
         match facts.state.engine.trust_store.owner_for(key) {
             Ok(owner) => Ok(owner.principal.to_string()),
             Err(refusal) => Err(owner_marker_refusal(refusal)),
@@ -1761,15 +1763,20 @@ fn select_trusted_handler_context(
     dispatch_mode: UiDispatchMode,
     browser_context: &HandlerContext,
     invocation_context: &HandlerContext,
+    person_event: bool,
 ) -> HandlerContext {
+    // The target keeps the browser request's fresh-act fact only for a person's
+    // own event; this dispatch never creates the fact, it only keeps or drops
+    // what the browser-session invoker set on the request it served.
+    let fresh_act = browser_context.is_fresh_act() && person_event;
     match dispatch_mode {
         // These services intentionally operate on the transient browser
         // session and therefore need its session:<id> principal.
-        UiDispatchMode::SessionLocal => browser_context.clone(),
+        UiDispatchMode::SessionLocal => browser_context.clone().with_fresh_act(fresh_act),
         // Ordinary verified services execute under the durable principal and
         // scopes sealed into the execution context. Supplying the browser
         // session context here would create an identity mismatch.
-        UiDispatchMode::Verified => invocation_context.clone(),
+        UiDispatchMode::Verified => invocation_context.clone().with_fresh_act(fresh_act),
     }
 }
 
@@ -1803,6 +1810,7 @@ pub(crate) fn prepare_item_ref(
         logical_project: ryeos_app::project_registry::live_logical_project(
             state,
             &ctx.fingerprint,
+            ctx.caller_grant.as_ref(),
             &ctx.scopes,
             project_path,
         ),
@@ -1826,10 +1834,12 @@ pub(crate) fn prepare_item_ref(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: ctx.fingerprint.clone(),
         caller_scopes: ctx.scopes.clone(),
+        caller_grant: None,
         engine: project_ctx.request_engine.clone(),
         plan_ctx,
         requested_call: None,
         disclosure_class: ryeos_app::operator_authority::disclosure_class_for(state, ctx),
+        handler_dispatch_refs: Vec::new(),
     };
 
     Ok(PreparedInvocation {
@@ -1967,6 +1977,15 @@ fn recorded_act_authority(
     }
 }
 
+/// Whether a re-verified item is the one the dispatch verified: the same
+/// canonical ref and the same content hash.
+fn same_verified_item(
+    dispatched: (&CanonicalRef, &str),
+    reverified: (&CanonicalRef, &str),
+) -> bool {
+    dispatched == reverified
+}
+
 /// A recorded service act from a seat with no project binding. Signed
 /// required_caps against the seat's scopes, the service class, availability,
 /// disclosure, audit and recording all apply in the shared verified service
@@ -2022,15 +2041,32 @@ async fn execute_projectless_service_act(
     );
     exec_ctx.plan_ctx.subject_resolution_authority =
         ryeos_engine::contracts::SubjectResolutionAuthority::Projectless;
-    let verified = ryeos_executor::executor::resolve_and_verify(
+    let reverified = ryeos_executor::executor::resolve_and_verify(
         &exec_ctx.engine,
         &exec_ctx.plan_ctx,
         item_ref,
         None,
     )
     .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+    // The projectless re-resolution must land on the item the dispatch
+    // verified and compared with its compiled target; any other ref or
+    // content is a retarget, refused as stale.
+    if !same_verified_item(
+        (
+            &verified.resolved.canonical_ref,
+            &verified.resolved.content_hash,
+        ),
+        (
+            &reverified.resolved.canonical_ref,
+            &reverified.resolved.content_hash,
+        ),
+    ) {
+        return Err(binding_stale(
+            "the projectless re-resolution names a different item than the dispatch verified",
+        ));
+    }
     let result = ryeos_executor::executor::execute_service_verified(
-        verified,
+        reverified,
         item_ref,
         params,
         ryeos_executor::executor::ExecutionMode::Live,
@@ -2169,8 +2205,18 @@ async fn execute_prepared_item_ref(
             body,
         }
     })?;
+    // The launch is built on the directory its own admission opens. A seat
+    // reaches only the checkouts its identity registered, so the admission is
+    // judged for that identity alone.
+    let admitted = ryeos_app::live_project_path::admit_live_project_path(
+        state,
+        &exec_ctx.principal_fingerprint,
+        false,
+        &project_root,
+    )
+    .map_err(ryeos_app::live_project_path::LiveProjectPathRefusal::into_handler_error)?;
     let provenance = ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-        project_root.clone(),
+        admitted,
         exec_ctx.engine.clone(),
         resolved_authority.project,
     )
@@ -2190,6 +2236,7 @@ async fn execute_prepared_item_ref(
         ref_bindings: Default::default(),
         product_selections: Vec::new(),
         acting_principal: exec_ctx.principal_fingerprint.as_str(),
+        run_owner: None,
         project_path: &project_root,
         provenance,
         lifecycle_authority: resolved_authority.lifecycle,
@@ -2259,8 +2306,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/invocations/dispatch",
     endpoint: "ui.invocations.dispatch",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
+    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
 };
 
 #[cfg(test)]
@@ -2289,6 +2335,17 @@ mod tests {
                 "bound {bound}, resolved {resolved}, service {service}"
             );
         }
+    }
+
+    #[test]
+    fn a_projectless_re_resolution_must_name_the_dispatched_item() {
+        let service = CanonicalRef::parse("service:worker-executions/resolve-approval").unwrap();
+        let other = CanonicalRef::parse("service:worker-executions/approvals").unwrap();
+        assert!(same_verified_item((&service, "aa"), (&service, "aa")));
+        // Another ref with the same bytes, or the same ref with other bytes,
+        // is a retarget.
+        assert!(!same_verified_item((&service, "aa"), (&other, "aa")));
+        assert!(!same_verified_item((&service, "aa"), (&service, "bb")));
     }
 
     fn attach_fixture_manifest(transition: &mut Value) {
@@ -2543,7 +2600,7 @@ mod tests {
             expires_at: now + Duration::from_secs(60),
             absolute_expires_at: now + Duration::from_secs(60),
             idle_timeout: Duration::from_secs(60),
-            principal_id: "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+            principal_id: "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
                 .to_string(),
             granted_caps: vec!["ui.read".to_string()],
             user_principal_id,
@@ -2579,7 +2636,7 @@ mod tests {
             "root",
             "config:test/shared",
             json!({"kind":"shared_presentation","config":{
-                "category":"ui","shared_presentation":{"schema":2,"title":"RyeOS","launcher":"launch",
+                "category":"ui","shared_presentation":{"schema":2,"title":"Ryeos","launcher":"launch",
                     "dialogs":[{"id":"launch","title":"Launch","view":"view:test/work"}],"capabilities":{"sources":[],"affordances":[]}}
             }}),
         );
@@ -2668,7 +2725,7 @@ mod tests {
 
         assert_eq!(
             invocation_ctx.fingerprint,
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
         );
         assert!(invocation_ctx.verified);
         assert_eq!(invocation_ctx.scopes, vec!["ui.read".to_string()]);
@@ -2693,7 +2750,7 @@ mod tests {
 
         assert_eq!(
             invocation_ctx.fingerprint,
-            "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"
+            "fp:b1e3ff24afcd9ccbc606e942d4e72066e9cc2a0b913cf364e59f5e80ccc588f7"
         );
         assert!(invocation_ctx.verified);
         assert_eq!(invocation_ctx.scopes, vec!["ui.read".to_string()]);
@@ -3231,11 +3288,41 @@ mod tests {
             UiDispatchMode::Verified,
             &browser_context,
             &invocation_context,
+            false,
         );
 
         assert_eq!(selected.fingerprint, invocation_context.fingerprint);
         assert_eq!(selected.scopes, invocation_context.scopes);
         assert!(selected.verified);
+    }
+
+    #[test]
+    fn the_target_keeps_the_fresh_act_only_for_a_persons_event() {
+        let browser_context = HandlerContext::new("session:session-1".to_string(), vec![], false)
+            .with_fresh_act(true);
+        let invocation_context = HandlerContext::new(
+            "fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+            vec!["ui.read".to_string()],
+            true,
+        );
+        for mode in [UiDispatchMode::Verified, UiDispatchMode::SessionLocal] {
+            let kept =
+                select_trusted_handler_context(mode, &browser_context, &invocation_context, true);
+            assert!(kept.is_fresh_act(), "a person's event keeps the fact");
+            let dropped =
+                select_trusted_handler_context(mode, &browser_context, &invocation_context, false);
+            assert!(!dropped.is_fresh_act(), "anything else drops it");
+        }
+        // The dispatch never creates the fact: a request that carried none
+        // hands none on, even for a person's event.
+        let plain = HandlerContext::new("session:session-1".to_string(), vec![], false);
+        let selected = select_trusted_handler_context(
+            UiDispatchMode::Verified,
+            &plain,
+            &invocation_context,
+            true,
+        );
+        assert!(!selected.is_fresh_act());
     }
 
     #[test]
@@ -3251,6 +3338,7 @@ mod tests {
             UiDispatchMode::SessionLocal,
             &browser_context,
             &invocation_context,
+            false,
         );
 
         assert_eq!(selected.fingerprint, browser_context.fingerprint);
@@ -3363,7 +3451,7 @@ mod tests {
         );
         {
             let binding = &mut Arc::make_mut(&mut launch.compiled_binding).binding;
-            binding.principal_id = key;
+            binding.principal = crate::binding_principal::Principal::Named((key).to_string());
             binding.signer_project =
                 ryeos_state::project_identity::LogicalProject::Stated(identity.clone());
         }
@@ -3401,6 +3489,73 @@ mod tests {
         assert_eq!(refusal_code(&error).as_deref(), Some("unregistered"));
     }
 
+    /// The live-project owner read and the live write judgement over it: the
+    /// registered checkout names its owner, a scope-own grant holds live write
+    /// there only for that owner's identity, scope any holds it everywhere
+    /// (an unregistered path names no owner), and a grant without the
+    /// capability holds it nowhere.
+    #[test]
+    fn live_write_is_judged_at_the_registered_checkouts_owner() {
+        use ryeos_runtime::grant_check::{
+            CallerGrant, EntrySource, GrantEntry, Judged, Owner, Scope, Target,
+        };
+        let (_dir, _owner, state) = crate::test_support::build_test_state();
+        let checkout = tempfile::TempDir::new().expect("checkout");
+        let canonical = checkout.path().canonicalize().expect("canonical checkout");
+        let identity = crate::test_support::register_operator_checkout(&state, &canonical, "demo");
+        let unregistered = tempfile::TempDir::new().expect("other checkout");
+        let elsewhere = unregistered.path().canonicalize().expect("canonical");
+
+        let capability = ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY;
+        let own_of = |who: &ryeos_state::principal_id::PrincipalId| CallerGrant {
+            identity: Some(who.clone()),
+            entries: vec![GrantEntry {
+                capability: capability.to_owned(),
+                scope: Scope::Own,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        };
+        let stranger: ryeos_state::principal_id::PrincipalId =
+            format!("pid:v1:{}", "9".repeat(64)).parse().unwrap();
+        assert_ne!(identity.owner(), &stranger);
+
+        // The owner read names the registration's owner, and no owner for a
+        // path nothing registers.
+        let target = ryeos_app::project_registry::live_project_target(&state, &canonical)
+            .expect("the registry reads")
+            .expect("a registered checkout names its owner");
+        assert_eq!(target.owner, Owner::Known(identity.owner().clone()));
+        assert_eq!(
+            ryeos_app::project_registry::live_project_target(&state, &elsewhere)
+                .expect("the registry reads"),
+            None::<Target>
+        );
+
+        let holds = |grant: &CallerGrant, scopes: &[String], path: &std::path::Path| {
+            ryeos_app::project_registry::holds_live_project_write(&state, Some(grant), scopes, path)
+                .expect("the registry reads")
+        };
+        let owner_own = own_of(identity.owner());
+        let stranger_own = own_of(&stranger);
+        let any = vec![capability.to_owned()];
+        // Scope own: the owner's identity holds it at its project, another
+        // identity does not, and an unregistered path is out of reach.
+        assert!(holds(&owner_own, &[], &canonical));
+        assert!(!holds(&stranger_own, &[], &canonical));
+        assert!(!holds(&owner_own, &[], &elsewhere));
+        // Scope any: every project, registered or not.
+        assert!(holds(&stranger_own, &any, &canonical));
+        assert!(holds(&stranger_own, &any, &elsewhere));
+        // No capability: nowhere.
+        let empty = CallerGrant {
+            identity: Some(identity.owner().clone()),
+            entries: Vec::new(),
+        };
+        assert!(!holds(&empty, &[], &canonical));
+    }
+
     /// A seat whose session does not hold live project write still states the
     /// project its key registered: the seat's judgement reads the
     /// registration alone. The sealed judgement every act is admitted by is
@@ -3419,9 +3574,12 @@ mod tests {
             format!("fp:{}", operator.fingerprint)
         };
         let scopes = vec!["ryeos.execute.service.*".to_owned()];
-        assert!(!ryeos_app::project_registry::holds_live_project_write(
-            &state, &scopes
-        ));
+        assert!(
+            !ryeos_app::project_registry::holds_live_project_write(
+                &state, None, &scopes, &canonical
+            )
+            .expect("the registry reads")
+        );
         let mut launch = crate::test_support::launch_context(
             "surface:ryeos/ui/base",
             Some(&canonical.to_string_lossy()),
@@ -3431,9 +3589,10 @@ mod tests {
         {
             // The seal a launch without live write receives: no identity.
             let binding = &mut Arc::make_mut(&mut launch.compiled_binding).binding;
-            binding.principal_id = key.clone();
+            binding.principal =
+                crate::binding_principal::Principal::Named((key.clone()).to_string());
             binding.signer_project = ryeos_app::project_registry::live_logical_project(
-                &state, &key, &scopes, &canonical,
+                &state, &key, None, &scopes, &canonical,
             );
         }
         launch.granted_caps = scopes.clone();
@@ -3484,6 +3643,7 @@ mod tests {
             ryeos_app::project_registry::live_logical_project(
                 &state,
                 &key,
+                None,
                 &session.granted_caps,
                 &canonical
             ),

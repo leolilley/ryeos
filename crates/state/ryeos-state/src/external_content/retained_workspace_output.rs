@@ -89,7 +89,7 @@ impl RetainedWorkspaceOutputContent {
             }
             WorkspaceOutputCaptureState::Captured { manifest_hash, .. } => {
                 let max_bytes = match root.storage {
-                    ProductStorage::Content => crate::objects::MAX_EXTERNAL_CONTENT_MANIFEST_BYTES,
+                    ProductStorage::Content => crate::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES,
                     ProductStorage::LargeContent => {
                         crate::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES
                     }
@@ -139,6 +139,10 @@ impl RetainedWorkspaceOutputContent {
                         // In particular, links safe in the full root must
                         // remain contained after selecting/rebasing a subtree.
                         selected.validate()?;
+                        super::content_tier::ensure_manifest_within(
+                            &selected,
+                            bounds.max_manifest_bytes,
+                        )?;
                         Self::Content(selected)
                     }
                     ProductStorage::LargeContent => {
@@ -413,6 +417,7 @@ mod tests {
                 parent_hashes: Vec::new(),
                 created_at: "2026-09-08T00:00:00Z".to_owned(),
                 source: "output-selection-test".to_owned(),
+                restored_from: None,
             };
             let snapshot_hash = cas.store_object(&snapshot.to_value()).unwrap();
             let blob = cas.store_blob(b"program").unwrap();
@@ -460,6 +465,8 @@ mod tests {
                     storage,
                     declared_bounds: bounds(),
                     effective_bounds: bounds(),
+                    effective_blob_file_bytes: 32 * 1024 * 1024,
+                    effective_manifest_bytes: 1024 * 1024,
                 }],
                 products: vec![declaration.clone()],
                 partition_identity: "0".repeat(64),
@@ -525,6 +532,8 @@ mod tests {
                 max_depth: 8,
                 max_file_bytes: 1024,
                 max_total_bytes: 4096,
+                max_blob_file_bytes: 32 * 1024 * 1024,
+                max_manifest_bytes: crate::MAX_CAPTURE_MANIFEST_BYTES,
             }
         }
     }

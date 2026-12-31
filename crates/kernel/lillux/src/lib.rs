@@ -5,16 +5,23 @@ pub mod child_group;
 pub mod crypto;
 pub mod custody;
 pub mod descriptor_budget;
+pub mod descriptor_seals;
 pub mod digest;
+pub mod elf_linkage;
 pub mod environment;
 pub mod exec;
+pub mod executable_checks;
+#[cfg(unix)]
+pub mod fatal_signal;
 pub mod guest_account;
 pub mod host_floor;
+pub mod host_id_map_tools;
 pub mod host_service;
 pub mod identity;
 pub mod inherited_pipes;
 pub mod invocation;
 pub mod json;
+pub mod library_search;
 pub mod local_ipc;
 
 /// Signal numbers applications name when asking Lillux-owned process
@@ -28,24 +35,39 @@ pub mod signal {
 pub mod locks;
 pub mod loopback;
 pub mod network;
+#[cfg(unix)]
+pub mod nofollow;
+pub mod pinned_tree;
 pub mod platform;
 pub mod process_control;
+pub mod process_probe;
+mod procfs;
+pub mod program_pin;
 pub mod progress;
 /// Test support only: a spawn path without the fork barrier.
 #[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
 pub mod pty;
 pub mod root_enclosure;
 pub mod sandbox;
+#[cfg(target_os = "linux")]
+mod seal_retry;
 pub mod sealed_secret_descriptor;
 pub mod secure_fs;
+pub mod shim_path;
 pub mod signature;
 pub mod stderr_tail;
 pub mod subordinate_process;
 pub mod task;
 pub mod test_hooks;
 pub mod time;
+pub mod traversal_limit;
 pub mod tree_entry;
+#[cfg(unix)]
+pub mod tty;
+pub mod userns_probe;
 pub mod vault;
+#[cfg(target_os = "linux")]
+pub mod workload_profile;
 
 pub use character_device::{
     CharacterDeviceAccess, CharacterDeviceAuthority, CharacterDeviceIdentity, CharacterDeviceSet,
@@ -55,7 +77,7 @@ pub use custody::{
     Abandoned, AbandonedCustodyReport, Held, Settled, abandon, abandoned_custody, foreign_process,
     relinquish_in_foreign_process,
 };
-pub use digest::{DigestParseError, Sha256Digest};
+pub use digest::{DigestParseError, HASH_HEX_LEN, Sha256Digest};
 pub use environment::take_environment_values;
 pub use exec::InheritedReadonlyDocument;
 #[cfg(target_os = "linux")]
@@ -95,7 +117,7 @@ pub use sandbox::{
 pub use atomic_fs::{
     AtomicMutationError, AtomicMutationResult, atomic_exchange_paths, atomic_write,
     atomic_write_private, atomic_write_with_mode, create_dir_exact_mode, open_append_exact_mode,
-    remove_dir_all_durable, remove_file_durable, rename_path_durable,
+    remove_dir_all_durable, remove_empty_dir_durable, remove_file_durable, rename_path_durable,
     rename_path_noreplace_durable, sync_tree_durable,
 };
 #[cfg(all(unix, feature = "test-support"))]
@@ -108,11 +130,13 @@ pub use cas::{
 pub use guest_account::{GuestRuntimeAccount, effective_uid};
 pub use host_service::{
     HostServiceAssociation, HostServiceController, HostServiceInstallation, HostServiceLaunch,
-    HostServiceLogDirectoryRefused, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
+    HostServiceLogDirectoryRefused, HostServiceManager, HostServiceManagerRefusal,
+    HostServicePolicy, HostServiceProbe, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
     MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources, NodeHostResourcesRefusal,
-    discover_host_service, exec_install_transaction, host_log_root_admission, list_host_services,
+    discover_host_service, exec_install_transaction, host_log_root_admission, host_service_manager,
+    host_service_manager_for, install_host_service_profile, list_host_services,
     provision_host_service, retire_host_service, run_as_administrator,
-    validate_install_transaction,
+    settle_host_service_profiles, validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{
@@ -125,13 +149,15 @@ pub use locks::{
     ExclusiveLockWitness, SharedFileLock, with_exclusive_file_lock,
 };
 pub use process_control::{
-    ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
+    CapacityAttempt, CapacityGate, CapacityGateError, CapacityRefusal, CapacityWait,
+    CapacityWaiter, ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
     OciPreparationPhase, OciPreparationProgress, ProcessHostLifetime, ProcessScope,
-    ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
-    ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
+    ProcessScopeAllocateError, ProcessScopeAllocation, ProcessScopeCapability,
+    ProcessScopeConfiguration, ProcessScopeLaunchError, ProcessScopeMemoryPolicy,
+    ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
     ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome, ScopeMemoryVerdict,
-    StrandedLeafFacts, require_administrator,
+    StrandedLeafFacts, require_administrator, subscribe_leaf_freed,
 };
 pub use process_control::{
     ExactProcessIdentity, ExactProcessRoot, GroupBasis, GroupPresence, ProcessEndError,
@@ -142,10 +168,11 @@ pub use process_control::{
 };
 pub use secure_fs::{EmptyMountTargetReservation, EphemeralDescriptorFileLink};
 pub use subordinate_process::{
-    PinnedSubordinateProcessRequest, RootTerminalSubordinateFailure, SubordinateDiagnosticDrain,
-    SubordinateDiagnosticDrainEnd, SubordinateProcess, SubordinateProcessDiagnostics,
-    SubordinateProcessError, SubordinateProcessExit, SubordinateProcessInput,
-    SubordinateProcessOutput, SubordinateProcessRequest,
+    DetachedPinnedRequest, PinnedSubordinateProcessRequest, RootTerminalSubordinateFailure,
+    SubordinateDiagnosticDrain, SubordinateDiagnosticDrainEnd, SubordinateProcess,
+    SubordinateProcessDiagnostics, SubordinateProcessError, SubordinateProcessExit,
+    SubordinateProcessInput, SubordinateProcessOutput, SubordinateProcessRequest,
+    spawn_pinned_detached,
 };
 pub use tree_entry::{
     TreeEntryKind, TreeEntryObservation, create_directory_exact_mode, create_tree_symlink,
@@ -176,10 +203,11 @@ pub use secure_fs::{
     digest_open_regular_file_stable_exact, ensure_open_regular_file_unchanged,
     first_inventory_difference, inherited_path_pin_of_open_regular_file,
     inherited_readable_duplicate_of_open_regular_file, inspect_optional_entry_no_follow,
-    matches_pinned_regular_file_identity, matches_regular_file_identity, normalized_portable_mode,
-    normalized_portable_regular_mode, observe_open_file_identity, observe_open_regular_file,
-    open_mount_entry_kind, open_pinned_regular_file_no_follow, path_owner_ids,
-    path_pin_open_regular_file, pin_canonical_mount_source, pinned_regular_file_identity,
+    inventory_differences, is_not_a_regular_file_error, matches_pinned_regular_file_identity,
+    matches_regular_file_identity, normalized_portable_mode, normalized_portable_regular_mode,
+    observe_open_file_identity, observe_open_regular_file, open_mount_entry_kind,
+    open_pinned_regular_file_no_follow, path_owner_ids, path_pin_open_regular_file,
+    pin_canonical_mount_source, pinned_regular_file_identity,
     pinned_regular_file_identity_of_descriptor, protected_system_write_roots,
     read_open_regular_file_bounded, read_open_regular_file_exact_bounded,
     read_open_regular_file_stable_bounded, read_optional_regular_file_bounded_no_follow,

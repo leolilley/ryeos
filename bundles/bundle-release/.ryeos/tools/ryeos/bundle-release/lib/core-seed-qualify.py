@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:29Z:f73b7a5f577740e5ad7fa350096ed4d7e5285a577b962a94c168754875eac8c8:PxjJLM38A3QeDgWTJxgL6UKIe3RXOqqVnbaPrlapvUIEnZw4HXz8uIrXhsu0ftd5S5GxEmGAogSW4y5CMQbZBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:27Z:f73b7a5f577740e5ad7fa350096ed4d7e5285a577b962a94c168754875eac8c8:ed25519.yYt3E8sZ7Gpa0Lu1cae3yoIC9ZdUFaFmRmFUpCyHQc2Z3zykZWsLHY5H4muAuQG0cC/QjC/hHpzV39lOs8XYAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Qualify one exact admitted signed substrate Core seed."""
 import json
 import os

@@ -327,13 +327,9 @@ impl RemoteContinuationAuthority {
         if self.source_site_id == self.target_site_id {
             anyhow::bail!("remote continuation must change current site");
         }
-        if self.target_node_signer_fingerprint.len() != 64
-            || !self
-                .target_node_signer_fingerprint
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        if let Err(error) = lillux::crypto::Fingerprint::parse(&self.target_node_signer_fingerprint)
         {
-            anyhow::bail!("remote continuation target signer is not canonical");
+            anyhow::bail!("remote continuation target signer is not canonical: {error}");
         }
         Ok(())
     }
@@ -639,6 +635,18 @@ pub fn sorted_object_value(value: &serde_json::Value) -> serde_json::Value {
 #[cfg(test)]
 mod remote_continuation_tests {
     use super::*;
+
+    #[test]
+    fn uppercase_target_signer_fingerprint_is_refused() {
+        let mut remote = authority();
+        remote.target_node_signer_fingerprint = "AB".repeat(32);
+        let error = remote.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("remote continuation target signer is not canonical"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+    }
 
     fn authority() -> RemoteContinuationAuthority {
         RemoteContinuationAuthority {

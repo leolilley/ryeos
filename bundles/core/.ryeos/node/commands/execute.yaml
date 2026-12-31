@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T23:12:59Z:962bf71284fb373818d43e1cd5c4fc0ccdbadb6dec1e3449819f7806445d03dd:4SPetLnM+mAo/NN2c4glJH4WQv2ckiOTEM0ljb5pJKRXCg3a7lsJvFO6sktVIrBdcxBUboPF2umkhoNM57NnDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:33Z:962bf71284fb373818d43e1cd5c4fc0ccdbadb6dec1e3449819f7806445d03dd:ed25519.CVZ3Q2nxd7M/8ZRC4OECtkCgDQdaFbNMJsW4ZO+37Ho3k8EkDXA36O+cs5G/Uh+stzSh0ysJQD4PUMYM1bMQBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - execute
 description: "Execute an item (tool, directive, service, graph). On a terminal, streams the live execution log then prints the final result; --no-stream/--json print only the buffered JSON result (also the default when piped), and --stream forces streaming even when piped."

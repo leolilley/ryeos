@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T02:33:52Z:90e8e9da7efeac281e92f691c6e27f436562808ab0b2997ada29ad5d5f33f58d:aXIQ68aCUOS/SoL9U1YsTej5TPDi78aCT6pTBcCLMHk8Xyf/LzZxI4aVtU2oZSHHNXPxzqnJqwYdy1FCumFmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-24T21:55:07Z:1c199c9d4c27df3e7bfa7dbf9e9e843bd60df2427f2d9bd71b80bc01b4972014:ed25519.9VkiQEk7v4T/uWxR+HBc+c/Es31qM7+pvnHK29bpHeBdcgJaNf8o4YVwQabD50wt2bxV7pDDf8xdwTxDXo0PAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -76,6 +76,7 @@ A program that runs `ryeos` can tell these apart without reading the message.
 | 69 | The node is initialized and not running (stopped, stale lifecycle metadata, or a failed startup). Run `ryeos start`. |
 | 70 | Internal: local input or output failed, or a response could not be decoded. |
 | 75 | Try again: the node is starting or not answering, it could not be reached, a key it needs is not there yet, or it answered HTTP 429, 502, 503 or 504. |
+| 76 | A streamed run finished and the read of its final result then failed. The run is not to be repeated: read its record (`ryeos thread tail <thread>`, or `GET /threads/<thread>`). |
 | 77 | The node refused the caller (HTTP 401 or 403). |
 | 78 | Configuration: the node is not initialized, or a file or key the CLI reads is malformed. |
 
@@ -84,14 +85,52 @@ state is checked first: when it is not running, nothing is sent and the status
 is the node state's, whatever might answer at its address. With `RYEOSD_URL`
 set there is no local check, and the HTTP status decides.
 
+## Failures with `--json`
+
+A command that fails when `--json` is on writes one object as the whole of
+stdout, and nothing else, and keeps the human text on stderr. The exit status
+is the one in the table above (1 for a local refusal).
+
+```json
+{"error": {"code": "trust_node_identity_unavailable", "message": "...", "fix": "...", "details": {}}}
+```
+
+`code` is a stable snake_case name a program can branch on. It is the
+refusal's own code when the failure is a typed refusal (for example
+`bundle_resign_registry_root_required`, `client_key_unreadable`,
+`trust_node_identity_unavailable`, `policy_source_unreadable`,
+`upgrade_node_not_initialized`); a code is never read out of message text.
+Otherwise it is one of the CLI's own `cli_*` codes: `cli_config_invalid`,
+`cli_node_unavailable`, `cli_daemon_request_failed`, `cli_transport_failed`,
+`cli_signing_key_failed`, `cli_io_failed`, `cli_node_not_initialized`,
+`cli_node_not_running`, `cli_node_starting`, `cli_node_unresponsive`,
+`cli_project_resolution_failed`, `cli_project_required`, `cli_reported`, and
+`cli_internal` for a local failure that names no cause of its own. `details`
+appears only when the source refusal carried typed fields; for
+`cli_daemon_request_failed` it carries the daemon's answer when that is a JSON
+object: `http_status`, `daemon_code` (the daemon's typed code, when it sent a
+valid one) and `daemon_body`, and, when the daemon passed on a peer node's
+refusal (`remote_http_error`), `peer` with the peer's own `status`, `code`,
+`url` and `body`. Text output names the same code, and the peer's refusal as
+the peer's. `message` is the
+same text as stderr's, and `fix` is the same fix: what to do about it, which
+every failure names.
+
+A command that fails with `cli_reported` has already printed its own complete
+result or diagnostic, so it writes no error object. `--json` is read as a flag
+only before any `--`.
+
 ## Command families
 
 | File | Holds |
 |---|---|
-| [Lifecycle verbs](cli/lifecycle.md) | init, start, stop, host setup and retire, node status |
+| [Lifecycle verbs](cli/lifecycle.md) | init, start, stop, host setup and retire (under runit or systemd, chosen by probing the host), node status |
+| [Supervising a node](supervision.md) | the steps an embedding application takes: init, start, the readiness read, a planned restart as stop then start |
 | [node doctor](cli/doctor.md) | what `ryeos node doctor` checks and prints |
 | [Node maintenance verbs](cli/maintenance.md) | capacity repair, bundle-release records, execution-history reset, host access |
 | [External execution verbs](cli/external-execution.md) | `node external-execution` and `external-content` verbs |
 | [Operator and endorsement verbs](cli/operator.md) | other operator verbs and endorsement verbs |
+| [Usage and outcome events](cli/events.md) | the events an embedding application reads, their fields, capabilities and resume rule |
+| [The client contract](cli/client-contract.md) | what any client of the node does: typed errors, cancel, reconnect, lost acknowledgement, exact integers, and the CLI's exit for a lost final result |
 | [Trust verbs](cli/trust.md) | pinning, scoping, retiring and revoking signers; project registrations; key rotation |
 | [Daemon-backed verbs](cli/daemon-verbs.md) | core daemon-backed verbs, bundle management, workflow verbs, remote operations, aliases |

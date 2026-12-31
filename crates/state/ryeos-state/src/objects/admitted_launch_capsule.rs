@@ -1080,14 +1080,18 @@ impl BundleExecutorMemberSourceProofV1 {
             .ok_or_else(|| anyhow::anyhow!("BundleExecutor signed manifest header is malformed"))?;
         let expected_manifest_body =
             format!("ryeos:bundle-executor-manifest\n{executor_manifest_hash}\n");
+        let signature_base64 =
+            lillux::signature::envelope::ed25519_field_base64(&header.signature_b64).map_err(
+                |refusal| anyhow::anyhow!("signed manifest signature refused: {}", refusal.code()),
+            )?;
         let signature = base64::engine::general_purpose::STANDARD
-            .decode(&header.signature_b64)
+            .decode(signature_base64)
             .context("decode BundleExecutor signed manifest signature")?;
         if manifest_body != expected_manifest_body
             || header.signer_fingerprint != executor_manifest_signer
             || header.content_hash != lillux::signature::content_hash(manifest_body)
             || signature.len() != 64
-            || base64::engine::general_purpose::STANDARD.encode(&signature) != header.signature_b64
+            || base64::engine::general_purpose::STANDARD.encode(&signature) != signature_base64
         {
             anyhow::bail!("BundleExecutor signed manifest ref contradicts its manifest identity");
         }
@@ -1162,8 +1166,13 @@ impl BundleExecutorMemberSourceProofV1 {
             .ok_or_else(|| {
                 anyhow::anyhow!("BundleExecutor ItemSource sidecar header is malformed")
             })?;
+        let sidecar_signature_base64 =
+            lillux::signature::envelope::ed25519_field_base64(&sidecar_header.signature_b64)
+                .map_err(|refusal| {
+                    anyhow::anyhow!("sidecar signature refused: {}", refusal.code())
+                })?;
         let sidecar_signature = base64::engine::general_purpose::STANDARD
-            .decode(&sidecar_header.signature_b64)
+            .decode(sidecar_signature_base64)
             .context("decode BundleExecutor ItemSource sidecar signature")?;
         let canonical_item_source = std::str::from_utf8(&item_source)?;
         if sidecar_body != canonical_item_source
@@ -1171,7 +1180,7 @@ impl BundleExecutorMemberSourceProofV1 {
             || sidecar_header.content_hash != lillux::signature::content_hash(sidecar_body)
             || sidecar_signature.len() != 64
             || base64::engine::general_purpose::STANDARD.encode(&sidecar_signature)
-                != sidecar_header.signature_b64
+                != sidecar_signature_base64
         {
             anyhow::bail!("BundleExecutor ItemSource sidecar contradicts retained source identity");
         }
@@ -1770,83 +1779,39 @@ impl AdmittedLaunchAuthority {
     /// substitutes for `digest()` during recovery or payment settlement.
     ///
     /// `workspace_input` and `evaluator_origin_chain` are data and lineage, so
-    /// they are left out of the digest. A launch that carries a workspace
-    /// input is therefore refused here, typed, so a different input can never
-    /// reuse an accepted product by omission.
-    pub fn product_build_replay_digest(&self) -> anyhow::Result<String> {
+    /// they are left out of the digest; the lineage is left out by the shared
+    /// `replay_core`, which the dispatch-effect digest uses too. A launch that
+    /// carries a workspace input is therefore refused here, typed, so a
+    /// different input can never reuse an accepted product by omission.
+    pub fn product_build_replay_digest(
+        &self,
+        project_authority: &serde_json::Value,
+    ) -> anyhow::Result<String> {
         self.validate()?;
         if self.workspace_input.is_some() {
             return Err(anyhow::Error::new(ProductBuildReuseRefused));
         }
         #[derive(Serialize)]
-        struct AccountingAuthority<'a> {
-            budget_authority_site_id: &'a str,
-            ledger_epoch: u64,
-            directive_budget_scope_present: bool,
-        }
-        #[derive(Serialize)]
         struct ReplayAuthority<'a> {
             schema: &'static str,
-            exact_program_hash: &'a str,
-            project_authority: &'a ExecutionProjectAuthority,
-            lifecycle_authority: &'a ExecutionLifecycleAuthority,
-            launch_driver: &'a ExecutionLaunchDriver,
-            artifact_identity: &'a AdmittedLaunchArtifactIdentity,
-            execution_closure: &'a AdmittedExecutionClosure,
-            accounting_authority: Option<AccountingAuthority<'a>>,
-            thread_ceiling: &'a ThreadWorkloadCeiling,
-            effective_caps: &'a [String],
-            parent_delegation_caps: &'a Option<Vec<String>>,
-            runtime_ref: &'a str,
-            executor_ref: &'a str,
+            #[serde(flatten)]
+            core: super::launch_replay_authority::ReplayCore<'a>,
         }
-        // Exhaustive destructuring makes new authority fields a compile-time
-        // review requirement rather than silently omitting them from reuse.
-        let Self {
-            exact_program_hash,
-            project_authority,
-            lifecycle_authority,
-            launch_driver,
-            artifact_identity,
-            execution_closure,
-            accounting_scope,
-            thread_ceiling,
-            // Data and lineage inputs, not product authority: guarded above.
-            workspace_input: _,
-            evaluator_origin_chain: _,
-            effective_caps,
-            parent_delegation_caps,
-            runtime_ref,
-            executor_ref,
-        } = self;
-        let accounting_authority = accounting_scope.as_ref().map(|scope| {
-            let AdmittedAccountingScope {
-                budget_authority_site_id,
-                ledger_epoch,
-                execution_budget_id: _,
-                directive_budget_id,
-            } = scope;
-            AccountingAuthority {
-                budget_authority_site_id,
-                ledger_epoch: *ledger_epoch,
-                directive_budget_scope_present: directive_budget_id.is_some(),
-            }
-        });
-        super::canonical_value_digest(&serde_json::to_value(ReplayAuthority {
-            schema: "ryeos.product_build_replay_authority.v1",
-            exact_program_hash,
-            project_authority,
-            lifecycle_authority,
-            launch_driver,
-            artifact_identity,
-            execution_closure,
-            accounting_authority,
-            thread_ceiling,
-            effective_caps,
-            parent_delegation_caps,
-            runtime_ref,
-            executor_ref,
-        })?)
+        // The workspace input is the one field this digest refuses instead of
+        // keeping (guarded above); everything else it keeps or leaves out comes
+        // from the shared core. The project authority is the caller's reading
+        // of it as content, so a new generation of the same project is the same
+        // subject.
+        let (core, _) = self.replay_core();
+        let mut value = serde_json::to_value(ReplayAuthority {
+            schema: "ryeos.product_build_replay_authority.v2",
+            core,
+        })?;
+        value
+            .as_object_mut()
+            .context("a product-build replay authority is an object")?
+            .insert("project_authority".to_string(), project_authority.clone());
+        super::canonical_value_digest(&value)
     }
 
     pub fn execution_closure_digest(&self) -> anyhow::Result<String> {
@@ -1902,7 +1867,7 @@ impl AdmittedLaunchCapsule {
         &self,
         cas: &lillux::CasStore,
         large_store: &crate::large_object_store::LargeObjectStore,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<super::AdmittedExecutionRealization> {
         self.verify_retained_execution_realization_by(cas, large_store, |attestation| {
             attestation.verify_with_key(verifying_key)
@@ -2986,6 +2951,11 @@ fn cross_site_prepared_runtime_launch_projection(
 mod tests {
     use super::*;
 
+    /// The reuse digest over the authority's project authority as admitted.
+    fn reuse_digest(authority: &AdmittedLaunchAuthority) -> anyhow::Result<String> {
+        authority.product_build_replay_digest(&serde_json::to_value(&authority.project_authority)?)
+    }
+
     fn dependency_with_selections(
         selections: serde_json::Value,
     ) -> serde_json::Map<String, serde_json::Value> {
@@ -3087,7 +3057,7 @@ mod tests {
     };
 
     fn signed_descriptor(body: &str, seed: u8) -> (String, String, String) {
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         // A fixed signing time keeps two fixtures built in different seconds
         // byte-identical, so comparisons of their descriptors are stable.
         let document =
@@ -3330,7 +3300,12 @@ mod tests {
         let manifest_hash = lillux::sha256_hex(manifest_bytes.as_bytes());
         let manifest_body = format!("ryeos:bundle-executor-manifest\n{manifest_hash}\n");
         let content_hash = lillux::sha256_hex(manifest_body.as_bytes());
-        let signature = base64::engine::general_purpose::STANDARD.encode([0_u8; 64]);
+        // The capsule check only reads the signature field's shape; the
+        // signature itself is judged elsewhere.
+        let signature = format!(
+            "ed25519.{}",
+            base64::engine::general_purpose::STANDARD.encode([0_u8; 64])
+        );
         let signed_executor_manifest_ref = format!(
             "# ryeos:signed:2026-10-05T00:00:00Z:{content_hash}:{signature}:{}\n{manifest_body}",
             "5".repeat(64),
@@ -3904,6 +3879,84 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_replay_ignores_only_the_launch_budget_ids() {
+        let mut authority = managed_capsule(serde_json::json!({})).launch_authority();
+        authority.accounting_scope = Some(AdmittedAccountingScope {
+            budget_authority_site_id: "site:test".into(),
+            ledger_epoch: 7,
+            execution_budget_id: "budget:first".into(),
+            directive_budget_id: Some("directive:first".into()),
+        });
+        let replay = authority.replay_digest().unwrap();
+        let mut next = authority.clone();
+        let scope = next.accounting_scope.as_mut().unwrap();
+        scope.execution_budget_id = "budget:second".into();
+        scope.directive_budget_id = Some("directive:second".into());
+        assert_ne!(authority.digest().unwrap(), next.digest().unwrap());
+        assert_eq!(replay, next.replay_digest().unwrap());
+        for change in 0..11 {
+            let mut changed = authority.clone();
+            match change {
+                0 => changed.accounting_scope.as_mut().unwrap().ledger_epoch += 1,
+                1 => {
+                    changed
+                        .accounting_scope
+                        .as_mut()
+                        .unwrap()
+                        .budget_authority_site_id = "site:other".into()
+                }
+                2 => {
+                    changed
+                        .accounting_scope
+                        .as_mut()
+                        .unwrap()
+                        .directive_budget_id = None
+                }
+                3 => changed.accounting_scope = None,
+                4 => changed.effective_caps.push("ryeos.test.additional".into()),
+                5 => changed.parent_delegation_caps = Some(vec!["ryeos.test.delegate".into()]),
+                6 => changed.exact_program_hash = "f".repeat(64),
+                7 => changed.runtime_ref = "runtime:test/other".into(),
+                8 => changed.thread_ceiling = bounded_ceiling(ThreadEffectCeiling::Recorded),
+                9 => changed.executor_ref = "native:test/other".into(),
+                10 => {
+                    changed.workspace_input = Some(WorkspaceGenerationPair {
+                        snapshot_hash: "a".repeat(64),
+                        output_capture_hash: None,
+                    })
+                }
+                _ => unreachable!(),
+            }
+            assert_ne!(
+                replay,
+                changed.replay_digest().unwrap(),
+                "authority change {change}"
+            );
+        }
+        // Who evaluated the launch is lineage and does not change the answer.
+        let mut other_origin = authority.clone();
+        other_origin.evaluator_origin_chain = Some("graph:test/origin".into());
+        assert_eq!(replay, other_origin.replay_digest().unwrap());
+        assert_eq!(
+            reuse_digest(&authority).unwrap(),
+            reuse_digest(&other_origin).unwrap()
+        );
+        // A different workspace input never reuses a result, and the product
+        // digest refuses it outright.
+        let mut with_input = authority.clone();
+        with_input.workspace_input = Some(WorkspaceGenerationPair {
+            snapshot_hash: "a".repeat(64),
+            output_capture_hash: None,
+        });
+        assert_ne!(replay, with_input.replay_digest().unwrap());
+        assert!(reuse_digest(&with_input).is_err());
+        // The replay identity is its own digest, never the recovery one or the
+        // product-build one.
+        assert_ne!(replay, authority.digest().unwrap());
+        assert_ne!(replay, reuse_digest(&authority).unwrap());
+    }
+
+    #[test]
     fn product_replay_excludes_attempt_budget_ids_but_keeps_recovery_and_authority_exact() {
         let mut authority = managed_capsule(serde_json::json!({})).launch_authority();
         authority.accounting_scope = Some(AdmittedAccountingScope {
@@ -3913,13 +3966,13 @@ mod tests {
             directive_budget_id: Some("directive:first".into()),
         });
         let exact = authority.digest().unwrap();
-        let reusable = authority.product_build_replay_digest().unwrap();
+        let reusable = reuse_digest(&authority).unwrap();
         let mut next = authority.clone();
         let scope = next.accounting_scope.as_mut().unwrap();
         scope.execution_budget_id = "budget:second".into();
         scope.directive_budget_id = Some("directive:second".into());
         assert_ne!(exact, next.digest().unwrap());
-        assert_eq!(reusable, next.product_build_replay_digest().unwrap());
+        assert_eq!(reusable, reuse_digest(&next).unwrap());
         for change in 0..9 {
             let mut changed = authority.clone();
             match change {
@@ -3948,7 +4001,7 @@ mod tests {
             }
             assert_ne!(
                 reusable,
-                changed.product_build_replay_digest().unwrap(),
+                reuse_digest(&changed).unwrap(),
                 "authority change {change}"
             );
         }
@@ -3957,7 +4010,7 @@ mod tests {
             .unwrap()
             .execution_budget_id
             .clear();
-        assert!(next.product_build_replay_digest().is_err());
+        assert!(reuse_digest(&next).is_err());
     }
 
     fn bounded_ceiling(max_effect_class: ThreadEffectCeiling) -> ThreadWorkloadCeiling {
@@ -4227,13 +4280,13 @@ mod tests {
     #[test]
     fn a_launch_with_a_workspace_input_is_refused_product_build_reuse() {
         let mut authority = managed_capsule(serde_json::json!({})).launch_authority();
-        let reusable = authority.product_build_replay_digest().unwrap();
+        let reusable = reuse_digest(&authority).unwrap();
         // Lineage alone is outside the reusable digest.
         authority.evaluator_origin_chain = Some("T-session-root".to_string());
-        assert_eq!(reusable, authority.product_build_replay_digest().unwrap());
+        assert_eq!(reusable, reuse_digest(&authority).unwrap());
 
         authority.workspace_input = Some(input_pair());
-        let refused = authority.product_build_replay_digest().unwrap_err();
+        let refused = reuse_digest(&authority).unwrap_err();
         let typed = refused
             .downcast_ref::<ProductBuildReuseRefused>()
             .expect("the refusal is typed");

@@ -8,6 +8,9 @@
 
 pub mod controller;
 pub mod fixture;
+mod owner;
+#[cfg(test)]
+mod owner_tests;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -119,10 +122,10 @@ pub fn read_members(
     ))
 }
 
-fn encode_public_root(key: &lillux::crypto::VerifyingKey) -> String {
+fn encode_public_root(key: &lillux::crypto::PublicKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
     )
 }
 
@@ -354,6 +357,17 @@ pub fn execute(request: &ProbeRequest) -> Result<Vec<u8>> {
         provider_network_inputs,
     )?;
     let assignment = URL_SAFE_NO_PAD.encode(&prepared.signed_assignment);
+    // The owner starts from the measured bytes, not from the path: the runtime
+    // root now shows the probe product, which must still be the subject the
+    // lease measured, and the owner is sealed into a descriptor before it runs.
+    // The product's own pinned root was opened by its pre-namespace path, and
+    // every mount has a new identity in the namespace entered above, so the
+    // start opens the runtime root where this namespace shows it. The seal
+    // measures that root against the assigned manifest, as a restored guest's
+    // owner start does for its installed root.
+    let started_root = lillux::PinnedDirectory::open(Path::new(RUNTIME_ROOT))?
+        .context("runtime root is absent after the overlay")?;
+    let started_runtime = ObservedGuestRuntime::observe(&started_root)?;
     let remaining = request.attempt_deadline.remaining();
     ensure!(
         !remaining.is_zero(),
@@ -362,6 +376,13 @@ pub fn execute(request: &ProbeRequest) -> Result<Vec<u8>> {
     let owner_timeout = f64::from(profile.owner_timeout_seconds)
         .min(240.0)
         .min(remaining.as_secs_f64());
+    let (_owner, owner_request) = owner::owner_request(
+        &started_runtime,
+        &started_root,
+        &request.expected_subject.manifest_hash,
+        &assignment,
+        owner_timeout,
+    )?;
     let stop = std::sync::atomic::AtomicBool::new(false);
     let deadline = std::time::Instant::now()
         + std::time::Duration::from_secs_f64(owner_timeout + 30.0).min(remaining);
@@ -372,19 +393,7 @@ pub fn execute(request: &ProbeRequest) -> Result<Vec<u8>> {
                 controller.handle(request)
             })
         });
-        let result = lillux::run(lillux::SubprocessRequest {
-            cmd: format!("{RUNTIME_ROOT}/bin/{OWNER_NAME}"),
-            argv0: None,
-            args: vec!["--assignment-b64".into(), assignment.clone()],
-            cwd: None,
-            envs: Vec::new(),
-            stdin_data: None,
-            timeout: owner_timeout,
-            limits: None,
-            inherited_fds: Vec::new(),
-            inherited_fd_mappings: Vec::new(),
-            supervised_status: None,
-        });
+        let result = lillux::run(owner_request);
         stop.store(true, std::sync::atomic::Ordering::Release);
         let served = served.join();
         (result, served)
@@ -441,7 +450,7 @@ pub fn execute(request: &ProbeRequest) -> Result<Vec<u8>> {
         subject,
         probe: ProbeEvidence {
             manifest_hash: probe_manifest_hash,
-            public_key: encode_public_root(&root_key.verifying_key()),
+            public_key: encode_public_root(&root_key.public_key()),
         },
         projection: SchemaDigest {
             schema: EXTERNAL_GUEST_INPUT_PROJECTION_SCHEMA,

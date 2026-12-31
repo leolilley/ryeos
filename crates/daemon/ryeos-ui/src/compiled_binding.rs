@@ -134,7 +134,8 @@ pub struct CompiledUiArt {
 #[serde(deny_unknown_fields)]
 pub struct CompiledUiBinding {
     pub contract_revision: String,
-    pub principal_id: String,
+    /// Who the binding is for; read only through [`Principal::named`].
+    pub principal: crate::binding_principal::Principal,
     /// The project identity the binding's items were judged against at
     /// mint. Revalidation judges against the same identity, re-checking
     /// signer standing against the current trust store.
@@ -150,6 +151,10 @@ pub struct CompiledUiBinding {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub view_sets: BTreeMap<String, EmbeddedViewIdentity>,
     pub sources: BTreeMap<String, BTreeMap<String, CompiledUiSource>>,
+    /// The publication reads of a binding compiled for a caller with no key,
+    /// by owner and channel; empty in every other binding.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub published_sources: BTreeMap<String, BTreeMap<String, ryeos_api::published::PublishedRead>>,
     pub affordances: BTreeMap<String, BTreeMap<String, CompiledUiAffordance>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub surface_route: Option<CompiledUiRoute>,
@@ -168,6 +173,10 @@ pub struct CompiledUiBinding {
     /// installed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_source_ceiling_digest: String,
+    /// The form each `form` view draws, resolved from its kind's signed
+    /// schema when the binding compiled, keyed by the view's coordinate.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub forms: BTreeMap<String, ryeos_client_base::ui::form::FormSpec>,
 }
 
 /// Digest of a project-authoring source list, independent of its order.
@@ -179,6 +188,12 @@ pub fn project_source_ceiling_digest(sources: &[String]) -> Result<String> {
 }
 
 impl CompiledUiBinding {
+    /// The principal the binding was compiled for, or the typed refusal when
+    /// it has none. The one reader of [`Self::principal`].
+    pub fn named_principal(&self) -> Result<&str, crate::binding_principal::BindingHasNoPrincipal> {
+        self.principal.named()
+    }
+
     /// Every item ref this binding was compiled from: the surface, each view
     /// and view set it names, and the members of each one's extends chain. A
     /// view or view set that failed to resolve is still named, because the
@@ -234,6 +249,10 @@ pub struct BindingCompileContext<'a> {
     pub project_source_ceiling: &'a [String],
     /// The node's signed seat read policy.
     pub seat_reads: &'a ReadDisclosurePolicy,
+    /// The `form` block of each loaded kind schema, by kind name. The caller
+    /// builds it from the engine's kind registry; a view's `form` names a
+    /// kind in it.
+    pub forms: &'a BTreeMap<String, ryeos_client_base::ui::form::FormSpec>,
 }
 
 /// Name of the refusal for a source a project-authored item binds outside
@@ -244,6 +263,9 @@ pub const REFUSAL_PROJECT_SOURCE_OUTSIDE_CEILING: &str = "project_authored_sourc
 pub const REFUSAL_PROJECT_EXECUTING_AFFORDANCE: &str = "project_authored_executing_affordance";
 /// Name of the refusal for an input route on a project-authored surface.
 pub const REFUSAL_PROJECT_SURFACE_ROUTE: &str = "project_authored_surface_route";
+/// A `published:` source is a keyless source only: a compile for a caller with
+/// a key attenuates it with this code and never resolves it as a service.
+pub const REFUSAL_PUBLISHED_SOURCE_KEYLESS_ONLY: &str = "published_source_keyless_only";
 /// Name of the refusal for a target outside the composing surface's lane.
 pub const REFUSAL_TARGET_OUTSIDE_SURFACE_CEILING: &str = "target_outside_surface_ceiling";
 
@@ -279,6 +301,251 @@ impl std::fmt::Display for UiTargetRefusal {
 }
 
 impl std::error::Error for UiTargetRefusal {}
+
+/// Typed refusal of a view whose shape breaks a rule its kind schema cannot
+/// state: more than one primary affordance, a key outside the closed set, or
+/// a hero block that does not fit the view's own affordances.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UiViewShapeRefusal {
+    MoreThanOnePrimary {
+        view_ref: String,
+    },
+    KeyOutsideSet {
+        view_ref: String,
+        affordance_id: String,
+        key: String,
+    },
+    DuplicateKey {
+        view_ref: String,
+        key: String,
+    },
+    InvalidHero {
+        view_ref: String,
+        reason: String,
+    },
+    InvalidForm {
+        view_ref: String,
+        reason: String,
+    },
+}
+
+/// The keys a view's affordance may name: Enter, Esc, a digit or a letter.
+/// They are scoped to the page, so they never shadow the global keymap.
+pub fn affordance_key_in_set(key: &str) -> bool {
+    matches!(key, "enter" | "esc")
+        || (key.len() == 1
+            && key
+                .bytes()
+                .all(|b| (b'1'..=b'9').contains(&b) || b.is_ascii_lowercase()))
+}
+
+impl UiViewShapeRefusal {
+    pub const MORE_THAN_ONE_PRIMARY_CODE: &'static str = "ui_view_more_than_one_primary";
+    pub const KEY_OUTSIDE_SET_CODE: &'static str = "ui_view_key_outside_set";
+    pub const DUPLICATE_KEY_CODE: &'static str = "ui_view_duplicate_key";
+    pub const INVALID_HERO_CODE: &'static str = "ui_view_invalid_hero";
+    pub const INVALID_FORM_CODE: &'static str = "ui_view_invalid_form";
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::MoreThanOnePrimary { .. } => Self::MORE_THAN_ONE_PRIMARY_CODE,
+            Self::KeyOutsideSet { .. } => Self::KEY_OUTSIDE_SET_CODE,
+            Self::DuplicateKey { .. } => Self::DUPLICATE_KEY_CODE,
+            Self::InvalidHero { .. } => Self::INVALID_HERO_CODE,
+            Self::InvalidForm { .. } => Self::INVALID_FORM_CODE,
+        }
+    }
+}
+
+impl std::fmt::Display for UiViewShapeRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MoreThanOnePrimary { view_ref } => write!(
+                f,
+                "{}: view {view_ref} marks more than one affordance primary",
+                self.code()
+            ),
+            Self::KeyOutsideSet {
+                view_ref,
+                affordance_id,
+                key,
+            } => write!(
+                f,
+                "{}: view {view_ref} affordance `{affordance_id}` names key `{key}`, outside enter, esc, 1-9 and a-z",
+                self.code()
+            ),
+            Self::DuplicateKey { view_ref, key } => write!(
+                f,
+                "{}: view {view_ref} names key `{key}` on more than one affordance",
+                self.code()
+            ),
+            Self::InvalidHero { view_ref, reason } | Self::InvalidForm { view_ref, reason } => {
+                write!(f, "{}: view {view_ref}: {reason}", self.code())
+            }
+        }
+    }
+}
+
+impl std::error::Error for UiViewShapeRefusal {}
+
+impl UiViewShapeRefusal {
+    /// An authored view of the wrong shape is unprocessable content.
+    pub const HTTP_STATUS: u16 = 422;
+
+    /// The answer a caller matches on: the code, the message and the
+    /// refusal's own fields.
+    pub fn body(&self) -> Value {
+        let mut body = serde_json::json!({
+            "code": self.code(),
+            "error": self.to_string(),
+            "retryable": false,
+        });
+        let fields = match self {
+            Self::MoreThanOnePrimary { view_ref } => serde_json::json!({"view_ref": view_ref}),
+            Self::KeyOutsideSet {
+                view_ref,
+                affordance_id,
+                key,
+            } => {
+                serde_json::json!({"view_ref": view_ref, "affordance_id": affordance_id, "key": key})
+            }
+            Self::DuplicateKey { view_ref, key } => {
+                serde_json::json!({"view_ref": view_ref, "key": key})
+            }
+            Self::InvalidHero { view_ref, reason } | Self::InvalidForm { view_ref, reason } => {
+                serde_json::json!({"view_ref": view_ref, "reason": reason})
+            }
+        };
+        if let (Some(body), Value::Object(fields)) = (body.as_object_mut(), fields) {
+            body.extend(fields);
+        }
+        body
+    }
+}
+
+/// Answer a view-shape refusal with its own code and fields. Any other error
+/// passes through unchanged.
+pub fn view_shape_refusal_to_handler(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<UiViewShapeRefusal>() {
+        Some(refusal) => ryeos_app::handler_error::HandlerError::Structured {
+            code: refusal.code().to_owned(),
+            status: UiViewShapeRefusal::HTTP_STATUS,
+            body: refusal.body(),
+        }
+        .into(),
+        None => error,
+    }
+}
+
+/// The forms the loaded kind schemas declare, by kind name, in the shape a
+/// view draws. The kind registry is the node's signed schemas; a view's
+/// `form` block resolves against what this returns.
+pub fn kind_forms(
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+) -> Result<BTreeMap<String, ryeos_client_base::ui::form::FormSpec>> {
+    let mut forms = BTreeMap::new();
+    for kind in kinds.kinds() {
+        let Some(declared) = kinds.get(kind).and_then(|schema| schema.form.as_ref()) else {
+            continue;
+        };
+        let spec = serde_json::from_value(serde_json::to_value(declared)?)
+            .with_context(|| format!("kind `{kind}`: form does not fit the client's form"))?;
+        forms.insert(kind.to_owned(), spec);
+    }
+    Ok(forms)
+}
+
+/// The page-level rules a view's own affordances and hero block must meet.
+fn check_view_shape(
+    view_ref: &str,
+    view: &serde_json::Map<String, Value>,
+    forms: &BTreeMap<String, ryeos_client_base::ui::form::FormSpec>,
+) -> Result<Option<ryeos_client_base::ui::form::FormSpec>> {
+    let affordances = view
+        .get("affordances")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut primaries = 0;
+    let mut keys = BTreeSet::new();
+    for affordance in affordances {
+        let id = affordance
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if affordance.get("primary").and_then(Value::as_bool) == Some(true) {
+            primaries += 1;
+        }
+        if let Some(key) = affordance.get("key") {
+            let key = key.as_str().unwrap_or_default();
+            if !affordance_key_in_set(key) {
+                return Err(UiViewShapeRefusal::KeyOutsideSet {
+                    view_ref: view_ref.to_string(),
+                    affordance_id: id.to_string(),
+                    key: key.to_string(),
+                }
+                .into());
+            }
+            if !keys.insert(key) {
+                return Err(UiViewShapeRefusal::DuplicateKey {
+                    view_ref: view_ref.to_string(),
+                    key: key.to_string(),
+                }
+                .into());
+            }
+        }
+    }
+    if primaries > 1 {
+        return Err(UiViewShapeRefusal::MoreThanOnePrimary {
+            view_ref: view_ref.to_string(),
+        }
+        .into());
+    }
+    if let Some(hero) = view.get("hero") {
+        let invalid = |reason: String| UiViewShapeRefusal::InvalidHero {
+            view_ref: view_ref.to_string(),
+            reason,
+        };
+        let spec: ryeos_client_base::ui::hero::HeroSpec = serde_json::from_value(hero.clone())
+            .map_err(|error| invalid(format!("hero block: {error}")))?;
+        let ids: Vec<&str> = affordances
+            .iter()
+            .filter_map(|affordance| affordance.get("id").and_then(Value::as_str))
+            .collect();
+        spec.validate(&ids).map_err(invalid)?;
+    }
+    let Some(form) = view.get("form") else {
+        return Ok(None);
+    };
+    let invalid = |reason: String| UiViewShapeRefusal::InvalidForm {
+        view_ref: view_ref.to_string(),
+        reason,
+    };
+    let block = form
+        .as_object()
+        .ok_or_else(|| invalid("form block is not a map".into()))?;
+    if let Some(key) = block.keys().find(|key| key.as_str() != "kind") {
+        return Err(invalid(format!("form block names `{key}`; it holds only `kind`")).into());
+    }
+    let kind = block
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("form block names no `kind`".into()))?;
+    let declared = forms
+        .get(kind)
+        .ok_or_else(|| invalid(format!("kind `{kind}` is unknown or declares no form")))?;
+    if !affordances
+        .iter()
+        .any(|affordance| affordance.get("id").and_then(Value::as_str) == Some(&declared.action))
+    {
+        return Err(invalid(format!(
+            "the form of kind `{kind}` submits through affordance `{}`, which this view does not declare",
+            declared.action
+        ))
+        .into());
+    }
+    Ok(Some(declared.clone()))
+}
 
 /// Who authored a surface or view, as far as binding authority goes. Read
 /// from the engine's weakest-link trust class over the item's extends chain,
@@ -475,6 +742,7 @@ impl SessionCompiledUiBinding {
         let mut sources = BTreeMap::new();
         let mut affordances = BTreeMap::new();
         let mut art = BTreeMap::new();
+        let mut view_forms = BTreeMap::new();
         if surface_authority == Authority::Node {
             compile_art(
                 effective_surface.pointer("/chip/art"),
@@ -593,6 +861,9 @@ impl SessionCompiledUiBinding {
                 }
             }
 
+            if let Some(form) = check_view_shape(&coordinate_view_ref, view, context.forms)? {
+                view_forms.insert(coordinate_view_ref.clone(), form);
+            }
             let input_submit = view
                 .get("input")
                 .and_then(|value| value.get("submit"))
@@ -653,7 +924,7 @@ impl SessionCompiledUiBinding {
         let binding = CompiledUiBinding {
             project_source_ceiling_digest,
             contract_revision: context.contract_revision.to_string(),
-            principal_id: context.principal_id.to_string(),
+            principal: crate::binding_principal::Principal::Named(context.principal_id.to_string()),
             signer_project: context.signer_project.clone(),
             project_root: context.project_root.map(str::to_string),
             request_engine_generation_identity: context
@@ -665,10 +936,12 @@ impl SessionCompiledUiBinding {
             views: context.identities.views,
             view_sets: context.identities.view_sets,
             sources,
+            published_sources: BTreeMap::new(),
             affordances,
             surface_route,
             attenuated,
             art,
+            forms: view_forms,
         };
         let binding_digest = ryeos_state::objects::canonical_value_digest(
             &serde_json::to_value(&binding).context("serialize compiled UI binding")?,
@@ -758,6 +1031,9 @@ impl SessionCompiledUiBinding {
                     drop_unlisted_art(fields, "picture", &self.binding.art);
                 } else {
                     fields.remove("picture");
+                }
+                if let Some(form) = self.binding.forms.get(view_ref) {
+                    fields.insert("form".to_string(), serde_json::to_value(form)?);
                 }
                 mark_authorship(fields, identity, self.binding.sources.get(view_ref));
                 sanitize_sources(fields, self.binding.sources.get(view_ref));
@@ -948,6 +1224,15 @@ fn compile_sources(
             bail!("UI item {owner_ref} repeats presentation source role `{role}`");
         }
         let item_ref = authored.item_ref.as_str();
+        if item_ref.starts_with(crate::keyless_binding::PUBLISHED_FORM_PREFIX) {
+            attenuated.push(AttenuatedUiBinding {
+                coordinate,
+                reason: format!(
+                    "{REFUSAL_PUBLISHED_SOURCE_KEYLESS_ONLY}: a publication read is a source only of a binding compiled for a caller with no key"
+                ),
+            });
+            continue;
+        }
         let mut dynamic_parameters = BTreeSet::new();
         for name in &authored.dynamic_parameters {
             if !valid_parameter_name(name) {
@@ -1314,13 +1599,21 @@ fn compile_affordances(
 pub const REFUSAL_CAPABILITY_REQUIRED: &str = "capability_required";
 
 /// The capabilities `required` names that `caller_scopes` does not grant.
+/// `caller_scopes` is the browser session's own list, sealed when the session
+/// launched: the one check judges it at scope any, ahead of the service gate
+/// that judges the caller's whole grant when the bound service runs.
 pub fn missing_capabilities(caller_scopes: &[String], required: &[String]) -> Vec<String> {
+    let authorizer = ryeos_runtime::authorizer::Authorizer::new();
+    let sealed = ryeos_runtime::grant_check::ThreadCaps::from_minted(caller_scopes);
     required
         .iter()
         .filter(|required| {
-            !caller_scopes
-                .iter()
-                .any(|granted| ryeos_state::capability::grant_matches(granted, required))
+            authorizer
+                .check_thread(
+                    &sealed,
+                    &ryeos_runtime::authorizer::AuthorizationPolicy::require(required),
+                )
+                .is_err()
         })
         .cloned()
         .collect()
@@ -1455,6 +1748,40 @@ fn mark_authorship(
 mod tests {
     use super::*;
     use ryeos_engine::resolution::{EffectiveDefinitionDigest, TrustClass};
+    use serde_json::json;
+
+    #[test]
+    fn a_required_capability_in_the_sealed_list_is_admitted_and_one_outside_it_is_refused() {
+        let sealed = vec![
+            "cap.read".to_owned(),
+            "ryeos.execute.service.ui/*".to_owned(),
+        ];
+        // In the list: admitted, and a wildcard sealed name covers as the one
+        // check covers.
+        assert!(missing_capabilities(&sealed, &["cap.read".to_owned()]).is_empty());
+        assert!(
+            missing_capabilities(&sealed, &["ryeos.execute.service.ui/state".to_owned()])
+                .is_empty()
+        );
+        // Outside it: each missing name is refused, in order, with the same
+        // text as before.
+        let required = vec![
+            "cap.read".to_owned(),
+            "cap.write".to_owned(),
+            "ryeos.execute.service.other/x".to_owned(),
+        ];
+        assert_eq!(
+            missing_capabilities(&sealed, &required),
+            vec!["cap.write", "ryeos.execute.service.other/x"]
+        );
+        assert_eq!(
+            capability_refusal(&sealed, &required).as_deref(),
+            Some("capability_required: the session lacks cap.write, ryeos.execute.service.other/x")
+        );
+        assert_eq!(capability_refusal(&sealed, &["cap.read".to_owned()]), None);
+        // An empty seal admits nothing.
+        assert_eq!(missing_capabilities(&[], &required), required);
+    }
 
     #[test]
     fn result_effect_vocabulary_is_the_three_declared_effects() {
@@ -1525,6 +1852,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -1599,9 +1927,44 @@ mod tests {
     }
 
     #[test]
+    fn a_publication_source_is_refused_in_a_compile_for_a_caller_with_a_key() {
+        let mut value = surface(serde_json::json!([]));
+        value["sources"]["public"] = serde_json::json!({"ref":"published:list"});
+        value["views"]["view:test/input"]["sources"]["listing"] =
+            serde_json::json!({"ref":"published:describe","params":{"id":"x"}});
+        let compiled = compile(value);
+        let coordinates: Vec<(&str, bool)> = compiled
+            .binding
+            .attenuated
+            .iter()
+            .filter(|entry| {
+                entry.coordinate.ends_with(":public") || entry.coordinate.ends_with(":listing")
+            })
+            .map(|entry| {
+                (
+                    entry.coordinate.as_str(),
+                    entry
+                        .reason
+                        .starts_with(REFUSAL_PUBLISHED_SOURCE_KEYLESS_ONLY),
+                )
+            })
+            .collect();
+        assert_eq!(coordinates.len(), 2, "{coordinates:?}");
+        assert!(
+            coordinates.iter().all(|(_, typed)| *typed),
+            "{coordinates:?}"
+        );
+        assert!(compiled.binding.published_sources.is_empty());
+        for sources in compiled.binding.sources.values() {
+            assert!(!sources.contains_key("public") && !sources.contains_key("listing"));
+        }
+    }
+
+    #[test]
     fn each_distinct_target_is_resolved_once_with_the_same_binding() {
         let view_ref = "view:test/input";
         let scopes: [String; 2] = ["cap.read".into(), "cap.write".into()];
+        let no_forms = BTreeMap::new();
         let context = || BindingCompileContext {
             contract_revision: "test.v1",
             principal_id: "principal:test",
@@ -1611,6 +1974,7 @@ mod tests {
             node_policy_generation_digest: "policy:test",
             project_source_ceiling: &[],
             seat_reads: test_seat_reads(),
+            forms: &no_forms,
             identities: EmbeddedSurfaceIdentity {
                 view_sets: Default::default(),
                 request_engine_generation_identity: "engine:test".into(),
@@ -1725,6 +2089,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -1806,6 +2171,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -1958,6 +2324,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling,
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -2582,6 +2949,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -2813,6 +3181,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -3106,6 +3475,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets,
                     request_engine_generation_identity: "engine:test".into(),
@@ -3204,6 +3574,13 @@ mod tests {
     /// Compile `surface` under `policy` for a seat, with the
     /// stand-in registry: a service whose ref ends `/read` is read-only.
     fn compile_under_reads(surface: &Value, policy: &ReadDisclosurePolicy) -> CompiledUiBinding {
+        try_compile_under_reads(surface, policy).unwrap().binding
+    }
+
+    fn try_compile_under_reads(
+        surface: &Value,
+        policy: &ReadDisclosurePolicy,
+    ) -> Result<SessionCompiledUiBinding> {
         let view_ref = "view:test/input";
         SessionCompiledUiBinding::compile(
             BindingCompileContext {
@@ -3215,6 +3592,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: policy,
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -3230,8 +3608,6 @@ mod tests {
             surface,
             bundle_service_target,
         )
-        .unwrap()
-        .binding
     }
 
     fn reason_of<'a>(binding: &'a CompiledUiBinding, coordinate: &str) -> &'a str {
@@ -3334,6 +3710,173 @@ mod tests {
                     && entry.coordinate.contains("peek")),
             "{:?}",
             none.attenuated
+        );
+    }
+
+    fn shape(view: Value) -> std::result::Result<(), UiViewShapeRefusal> {
+        check_view_shape(
+            "view:test/page",
+            view.as_object().unwrap(),
+            &BTreeMap::new(),
+        )
+        .map(drop)
+        .map_err(|error| {
+            error
+                .downcast::<UiViewShapeRefusal>()
+                .expect("a shape refusal is typed")
+        })
+    }
+
+    #[test]
+    fn a_view_has_at_most_one_primary_and_keys_from_the_closed_set() {
+        assert!(
+            shape(json!({"affordances": [
+                {"id": "a", "primary": true, "key": "enter"},
+                {"id": "b", "key": "esc"},
+                {"id": "c", "key": "7"},
+                {"id": "d", "key": "q", "primary": false}
+            ]}))
+            .is_ok()
+        );
+        let two = shape(json!({"affordances": [
+            {"id": "a", "primary": true}, {"id": "b", "primary": true}
+        ]}))
+        .unwrap_err();
+        assert_eq!(two.code(), UiViewShapeRefusal::MORE_THAN_ONE_PRIMARY_CODE);
+        for key in ["0", "Enter", "ctrl+k", "ab", "", "tab", "Q"] {
+            let refused = shape(json!({"affordances": [{"id": "a", "key": key}]})).unwrap_err();
+            assert_eq!(
+                refused.code(),
+                UiViewShapeRefusal::KEY_OUTSIDE_SET_CODE,
+                "{key}"
+            );
+        }
+        let twice = shape(json!({"affordances": [
+            {"id": "a", "key": "x"}, {"id": "b", "key": "x"}
+        ]}))
+        .unwrap_err();
+        assert_eq!(twice.code(), UiViewShapeRefusal::DUPLICATE_KEY_CODE);
+    }
+
+    const PLANTED_KIND_FORM: &str = "
+action: create
+fields:
+  - { key: kind, label: Kind, type: choice, required: true, options: [a, b] }
+  - { key: steps, label: Steps, type: list, of: text }
+  - { key: members, label: Members, type: list, of: ref, of_kind: directive }
+  - { key: parent, label: Parent, type: ref, of_kind: directive }
+  - { key: count, label: Count, type: number, min: 1, max: 9 }
+  - { key: tags, label: Tags, type: choices, options: [x, y] }
+  - { key: name, label: Name, type: text }
+";
+
+    /// The engine's declaration, as the node copies it into a binding, must
+    /// be what the client's mirror reads back.
+    fn planted_forms() -> BTreeMap<String, ryeos_client_base::ui::form::FormSpec> {
+        let declared: ryeos_engine::kind_registry::form::FormDecl =
+            serde_yaml::from_str(PLANTED_KIND_FORM).unwrap();
+        let spec = serde_json::from_value(serde_json::to_value(&declared).unwrap()).unwrap();
+        BTreeMap::from([("thing".to_owned(), spec)])
+    }
+
+    fn form_shape(view: Value) -> std::result::Result<Option<Value>, UiViewShapeRefusal> {
+        check_view_shape(
+            "view:test/form",
+            view.as_object().unwrap(),
+            &planted_forms(),
+        )
+        .map(|form| form.map(|form| serde_json::to_value(form).unwrap()))
+        .map_err(|error| error.downcast::<UiViewShapeRefusal>().expect("typed"))
+    }
+
+    #[test]
+    fn a_form_view_resolves_its_kinds_declared_form() {
+        let resolved = form_shape(json!({
+            "widget": "form",
+            "form": {"kind": "thing"},
+            "affordances": [{"id": "create", "primary": true}]
+        }))
+        .unwrap()
+        .expect("a form");
+        assert_eq!(resolved["action"], "create");
+        assert_eq!(resolved["fields"].as_array().unwrap().len(), 7);
+        assert_eq!(resolved["fields"][2]["of"], "ref");
+        assert_eq!(resolved["fields"][2]["of_kind"], "directive");
+        assert!(form_shape(json!({"widget": "table"})).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_form_view_is_refused_when_it_does_not_fit() {
+        let affordances = json!([{"id": "create"}]);
+        for (form, affordances, why) in [
+            (json!({"kind": "nosuch"}), affordances.clone(), "unknown"),
+            (
+                json!({"kind": "thing", "action": "x"}),
+                affordances.clone(),
+                "holds only",
+            ),
+            (json!({}), affordances.clone(), "no `kind`"),
+            (json!("thing"), affordances.clone(), "not a map"),
+            (
+                json!({"kind": "thing"}),
+                json!([{"id": "other"}]),
+                "does not declare",
+            ),
+        ] {
+            let refused = form_shape(json!({
+                "widget": "form", "form": form, "affordances": affordances
+            }))
+            .unwrap_err();
+            assert_eq!(
+                refused.code(),
+                UiViewShapeRefusal::INVALID_FORM_CODE,
+                "{why}"
+            );
+            assert!(refused.to_string().contains(why), "{why}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_hero_must_fit_its_views_affordances() {
+        let hero = |actions: Value| {
+            json!({
+                "widget": "hero",
+                "hero": {"title": [{"field": "name"}], "actions": actions},
+                "affordances": [{"id": "enter", "primary": true}]
+            })
+        };
+        assert!(shape(hero(json!(["enter"]))).is_ok());
+        let unknown = shape(hero(json!(["open"]))).unwrap_err();
+        assert_eq!(unknown.code(), UiViewShapeRefusal::INVALID_HERO_CODE);
+        let malformed =
+            shape(json!({"widget": "hero", "hero": {"title": [], "mark": "x"}})).unwrap_err();
+        assert_eq!(malformed.code(), UiViewShapeRefusal::INVALID_HERO_CODE);
+    }
+
+    #[test]
+    fn a_surface_with_a_two_primary_view_is_refused_with_the_structured_code() {
+        let mut authored = surface(serde_json::json!([]));
+        authored["views"]["view:test/input"]["affordances"] = serde_json::json!([
+            {"id": "a", "primary": true}, {"id": "b", "primary": true}
+        ]);
+        let error = try_compile_under_reads(&authored, &reads_policy(vec![]))
+            .expect_err("the compile refuses the view");
+        let mapped = view_shape_refusal_to_handler(error);
+        match mapped.downcast_ref::<ryeos_app::handler_error::HandlerError>() {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, UiViewShapeRefusal::MORE_THAN_ONE_PRIMARY_CODE);
+                assert!((400..500).contains(status), "{status}");
+                assert_eq!(body["code"], UiViewShapeRefusal::MORE_THAN_ONE_PRIMARY_CODE);
+                assert_eq!(body["view_ref"], "view:test/input");
+                assert_eq!(body["retryable"], false);
+            }
+            other => panic!("not a structured refusal: {other:?} ({mapped:#})"),
+        }
+        let unrelated = view_shape_refusal_to_handler(anyhow::anyhow!("other"));
+        assert!(
+            unrelated
+                .downcast_ref::<ryeos_app::handler_error::HandlerError>()
+                .is_none()
         );
     }
 }

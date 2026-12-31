@@ -14,9 +14,9 @@ pub const PROJECT_RUNTIME_CAPS_OPERATOR_ONLY: &str = "project_runtime_caps_opera
 
 /// Whether the key a launch or preview acts for may mint runtime authority
 /// from a project's own signed manifest. Judged by key alone: the key is the
-/// node's configured operator key or an active Operator-role signer. A key
-/// linked to the operator's owner is not: a linked device key acts only on
-/// its own grant. Every caller states it; there is no default.
+/// node's configured operator key or an active Operator-role signer.
+/// Another key of the operator's principal is not: a device key its record
+/// adds acts only on its own grant. Every caller states it; there is no default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectMint {
     /// The requesting key is the node's operator key or an active

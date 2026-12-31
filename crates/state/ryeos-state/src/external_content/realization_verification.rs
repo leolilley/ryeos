@@ -38,7 +38,7 @@ pub fn verify_staged_external_realization(
     expected_bytes: u64,
 ) -> Result<()> {
     let ceiling = match manifest_kind {
-        EXTERNAL_CONTENT_MANIFEST_KIND => crate::objects::MAX_EXTERNAL_CONTENT_MANIFEST_BYTES,
+        EXTERNAL_CONTENT_MANIFEST_KIND => crate::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES,
         EXTERNAL_LARGE_CONTENT_MANIFEST_KIND => MAX_LARGE_CONTENT_MANIFEST_BYTES,
         _ => anyhow::bail!("staged realization has unsupported manifest kind"),
     };

@@ -1,11 +1,13 @@
-# ryeos:signed:2026-12-01T23:40:10Z:dbb3979c01a4ab8879721100863c46d86a3a583b4915d3b971040cdae706e345:yHXt5h0DEFtJ8o2+pb1vhCZYGYCQ544MIAtGHvdn9xQHLEwsLsnr+DrEpmQGIR2HNNaWLe7YklQw2KdnMHLcBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:28f46c3213455d1599bbe5ce60bb7dba21891385a878a1c3eabf4b0c85456fc8:ed25519.lxOedr2Lm7jEPBKlwpTJPGlonS4yiUSMaJ+HKqNTuaDLn14vA3HYWi+IYkQd6Fls4LB2x9OCkkg2/YGR/Ww7Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: substrate-release-authorization
 version: "1.0.0"
 description: Ask the constrained publisher to re-verify and attest one retained substrate release.
 endpoint: bundle-release.substrate-release-authorization
-class: operator_only
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

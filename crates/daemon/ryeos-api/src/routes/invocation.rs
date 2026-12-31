@@ -35,12 +35,12 @@ pub struct RoutePrincipal {
     pub verifier_key: &'static str,
     /// Whether the principal was cryptographically verified.
     pub verified: bool,
-    /// Closed node-signed authorized-key class. `None` for non-RyeOS
+    /// Closed node-signed authorized-key class. `None` for non-ryeos
     /// verifiers; policies must not infer this class from origin presence.
     pub authorized_key_class: Option<ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass>,
     /// Site identity cryptographically established by a remote-node request,
     /// or by a remote-principal request plus its source-node co-signature.
-    /// `None` for local clients and non-RyeOS verifiers. Execute routes must
+    /// `None` for local clients and non-ryeos verifiers. Execute routes must
     /// never populate this from request data.
     pub authenticated_origin_site_id: Option<String>,
     pub authenticated_grant_authority:
@@ -68,14 +68,30 @@ pub(crate) const SIGNED_REQUEST_DIGEST_METADATA_KEY: &str = "signed_request_dige
 /// node that forwarded a delegated request.
 pub(crate) const DELEGATED_VIA_METADATA_KEY: &str = "delegated_via";
 
-/// Metadata key under which the `ryeos_signed` verifier records the
-/// membership class it resolved for the caller.
-pub(crate) const MEMBER_CLASS_METADATA_KEY: &str = "member_class";
 /// Metadata key under which the `ryeos_signed` verifier records, as a JSON
 /// array, the scopes the forwarding node's own grant holds.
 pub(crate) const FORWARDING_SCOPES_METADATA_KEY: &str = "forwarding_scopes";
+/// Metadata key under which the `ryeos_signed` verifier records the identity
+/// the caller's key acts for.
+pub(crate) const IDENTITY_METADATA_KEY: &str = "identity";
+/// Metadata key under which the `ryeos_signed` verifier records, as JSON, the
+/// verified facts of the request.
+pub(crate) const REQUEST_FACTS_METADATA_KEY: &str = "request_facts";
+
+/// Metadata key under which the `ryeos_signed` verifier records the caller's
+/// grant as the one authority check reads it, when the key acts on this node
+/// in its own right.
+pub(crate) const CALLER_GRANT_METADATA_KEY: &str = "caller_grant";
 
 impl RoutePrincipal {
+    /// The browser session whose cookie admitted this principal. Only the
+    /// session verifier sets it, so the principal string is never read for it.
+    pub fn browser_session_id(&self) -> Option<&str> {
+        self.minted_session_grant
+            .as_ref()
+            .map(|grant| grant.session_id.as_str())
+    }
+
     /// Convenience constructor with empty scopes + metadata.
     pub fn anonymous(id: String, verifier_key: &'static str) -> Self {
         Self {
@@ -121,22 +137,50 @@ impl RoutePrincipal {
                 self.authenticated_origin_site_id.clone(),
             ),
         };
-        context
+        // The call is the person's own act when an entry authenticated this
+        // very request: a signed invoker (it records the request's digest) or
+        // the browser-session invoker (the only one that mints a session
+        // grant). Nothing else sets it, and narrowing clears it.
+        let fresh_act = signed_request_digest.is_some() || self.minted_session_grant.is_some();
+        let context = context
             .with_minted_session_grant(self.minted_session_grant.clone())
             .with_signed_request_digest(signed_request_digest)
+            .with_fresh_act(fresh_act)
             .with_delegated_via(self.metadata.get(DELEGATED_VIA_METADATA_KEY).cloned())
             .with_source_address(self.source_address)
-            .with_member_class(self.metadata.get(MEMBER_CLASS_METADATA_KEY).cloned())
             .with_forwarding_scopes(
                 self.metadata
                     .get(FORWARDING_SCOPES_METADATA_KEY)
                     .and_then(|encoded| serde_json::from_str(encoded).ok()),
             )
+            .with_identity(
+                self.metadata
+                    .get(IDENTITY_METADATA_KEY)
+                    .and_then(|text| text.parse().ok()),
+            )
+            .with_request_facts(
+                self.metadata
+                    .get(REQUEST_FACTS_METADATA_KEY)
+                    .and_then(|encoded| serde_json::from_str(encoded).ok())
+                    .unwrap_or_default(),
+            )
+            .with_caller_grant(
+                self.metadata
+                    .get(CALLER_GRANT_METADATA_KEY)
+                    .and_then(|encoded| serde_json::from_str(encoded).ok()),
+            );
+        // Only the `none` verifier's principal arrives without a key; the
+        // mark is refused to any context that carries a session.
+        if self.verifier_key == "none" && !self.verified {
+            context.arriving_without_a_key()
+        } else {
+            context
+        }
     }
 }
 
 /// Select execution origin exclusively from authenticated route authority.
-/// Remote request payloads never participate; local and non-RyeOS principals
+/// Remote request payloads never participate; local and non-ryeos principals
 /// resolve to the serving node.
 pub(crate) fn authenticated_execution_origin(
     principal: Option<&RoutePrincipal>,
@@ -192,6 +236,9 @@ pub struct RouteInvocationContext {
     /// auth verifiers when a route configures dedupe. Plumbed here
     /// because it lives on `ApiState` (not `AppState`).
     pub webhook_dedupe: Arc<crate::routes::webhook_dedupe::WebhookDedupeStore>,
+    /// How the request reached the node, from its extensions; only the
+    /// operator socket's entry point records anything but the network.
+    pub arrival: crate::auth::RequestArrival,
 }
 
 // ── Invocation result (output) ─────────────────────────────────────────────
@@ -449,6 +496,23 @@ mod origin_tests {
 mod source_address_tests {
     use super::*;
     use ryeos_node_runtime::node_policy::sections::client_address::SourceAddress;
+
+    #[test]
+    fn only_the_none_verifiers_principal_arrives_without_a_key() {
+        let keyless = RoutePrincipal::anonymous("route:probe".into(), "none");
+        assert!(keyless.handler_context().arrived_without_a_key());
+        let mut session = RoutePrincipal::anonymous("session:s".into(), "browser_session");
+        session.minted_session_grant = Some(ryeos_app::handler_context::MintedSessionGrant {
+            session_id: "s".into(),
+            granted_caps: Vec::new(),
+        });
+        assert!(!session.handler_context().arrived_without_a_key());
+        let mut none_with_session = session.clone();
+        none_with_session.verifier_key = "none";
+        assert!(!none_with_session.handler_context().arrived_without_a_key());
+        let signed = RoutePrincipal::anonymous("fp:local".into(), "ryeos_signed");
+        assert!(!signed.handler_context().arrived_without_a_key());
+    }
 
     #[test]
     fn handler_context_carries_the_typed_source_address() {

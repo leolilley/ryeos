@@ -289,7 +289,6 @@ impl ManagedExternalContentActivation {
             match &component.shape {
                 ManagedActivationComponentShape::Mapped { members } => {
                     validate_mapped_component(
-                        component,
                         members,
                         &source_members,
                         &mut consumed_imports,
@@ -306,7 +305,7 @@ impl ManagedExternalContentActivation {
                     if prefix.len() > ryeos_state::objects::MAX_EXTERNAL_CONTENT_PATH_BYTES {
                         bail!("whole-tree activation prefix exceeds the portable path bound");
                     }
-                    validate_component_bounds(bounds, component.storage)?;
+                    validate_component_bounds(bounds)?;
                     let source_recipe = self.source_by_id(source)?;
                     if !source_recipe.members.is_empty() {
                         bail!("whole-tree activation source cannot also select members");
@@ -475,7 +474,6 @@ impl ManagedExternalContentActivation {
 }
 
 fn validate_mapped_component<'a>(
-    component: &'a ManagedActivationComponent,
     members: &'a [ManagedActivationComponentMember],
     source_members: &BTreeMap<(&'a str, &'a str), &'a ManagedActivationMember>,
     consumed_imports: &mut BTreeSet<(&'a str, &'a str)>,
@@ -510,15 +508,9 @@ fn validate_mapped_component<'a>(
                 bail!("activation tree component repeats a target path");
             }
             insert_tree_namespace(target, &mut tree_entries);
-            let maximum_entries = match component.storage {
-                ManagedComponentStorage::Content => {
-                    ryeos_state::objects::MAX_EXTERNAL_CONTENT_ENTRIES
-                }
-                ManagedComponentStorage::LargeContent => {
-                    ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES
-                }
-            };
-            if tree_entries.len() > maximum_entries {
+            // The format's own bound; the node's `content_tier` figures apply
+            // where the component's content is captured.
+            if tree_entries.len() > ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES {
                 bail!("activation tree component exceeds the portable entry bound");
             }
         }
@@ -532,39 +524,21 @@ fn validate_mapped_component<'a>(
         component_maximum_bytes = component_maximum_bytes
             .checked_add(member.maximum_bytes)
             .ok_or_else(|| anyhow::anyhow!("activation component byte bound overflow"))?;
-        if component.storage == ManagedComponentStorage::Content
-            && member.maximum_bytes > ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES
-        {
-            bail!("ordinary-content activation member has a large-content byte bound");
-        }
         if !consumed_imports.insert((mapping.source.as_str(), mapping.member.as_str())) {
             bail!("an imported activation member is consumed more than once");
         }
     }
-    if component.storage == ManagedComponentStorage::Content
-        && component_maximum_bytes > ryeos_state::objects::MAX_EXTERNAL_CONTENT_TOTAL_BYTES
-    {
-        bail!("ordinary-content activation component has an excessive aggregate byte bound");
-    }
     Ok(())
 }
 
-fn validate_component_bounds(
-    bounds: &ManagedActivationComponentBounds,
-    storage: ManagedComponentStorage,
-) -> anyhow::Result<()> {
-    let (maximum_entries, maximum_file_bytes, maximum_total_bytes) = match storage {
-        ManagedComponentStorage::Content => (
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_ENTRIES,
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES,
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_TOTAL_BYTES,
-        ),
-        ManagedComponentStorage::LargeContent => (
-            ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES,
-            ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES,
-            ryeos_state::objects::MAX_LARGE_CONTENT_TOTAL_BYTES,
-        ),
-    };
+fn validate_component_bounds(bounds: &ManagedActivationComponentBounds) -> anyhow::Result<()> {
+    // The format's own bounds for either tier; the node's `content_tier`
+    // figures apply where the component's content is captured.
+    let (maximum_entries, maximum_file_bytes, maximum_total_bytes) = (
+        ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES,
+        ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES,
+        ryeos_state::objects::MAX_LARGE_CONTENT_TOTAL_BYTES,
+    );
     if bounds.maximum_entries == 0
         || bounds.maximum_entries > maximum_entries
         || bounds.maximum_depth == 0
@@ -702,6 +676,73 @@ impl ManagedExternalContentActivation {
     }
 }
 
+/// A managed activation the node does not hold is the caller's to hear about
+/// as a typed 404 naming the ref; any other failure of the lookup stays the
+/// node's own.
+fn activation_lookup_refusal(
+    error: ryeos_engine::error::EngineError,
+    activation_ref: &str,
+) -> anyhow::Error {
+    use ryeos_engine::error::EngineError;
+    match error {
+        EngineError::ItemNotFound { .. } | EngineError::EffectiveItemNotFound { .. } => {
+            crate::handler_error::typed_refusal(
+                "managed_activation_not_found",
+                404,
+                format!("this node holds no managed activation `{activation_ref}`"),
+            )
+            .into()
+        }
+        other => anyhow::Error::from(other),
+    }
+}
+
+#[cfg(test)]
+mod activation_lookup_tests {
+    use super::activation_lookup_refusal;
+    use ryeos_engine::error::EngineError;
+
+    fn refusal(error: EngineError) -> Option<(String, u16)> {
+        match crate::handler_error::extract_handler_error(&activation_lookup_refusal(
+            error,
+            "config:proof/none",
+        ))? {
+            crate::handler_error::HandlerError::Structured { code, status, .. } => {
+                Some((code, status))
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_activation_the_node_does_not_hold_is_a_typed_404() {
+        let missing = EngineError::EffectiveItemNotFound {
+            canonical_ref: "config:proof/none".into(),
+        };
+        assert_eq!(
+            refusal(missing),
+            Some(("managed_activation_not_found".to_owned(), 404))
+        );
+        let absent = EngineError::ItemNotFound {
+            canonical_ref: "config:proof/none".into(),
+            searched_spaces: Vec::new(),
+        };
+        assert_eq!(
+            refusal(absent),
+            Some(("managed_activation_not_found".to_owned(), 404))
+        );
+    }
+
+    #[test]
+    fn another_lookup_failure_is_not_made_a_refusal() {
+        let other = EngineError::BinNotFound {
+            bin: "x".into(),
+            searched: "y".into(),
+        };
+        assert_eq!(refusal(other), None);
+    }
+}
+
 pub fn resolve_activation(
     state: &crate::state::AppState,
     activation_ref: &str,
@@ -771,10 +812,15 @@ fn resolve_activation_with_policy(
         ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord,
     >()?;
     let policy = import_policy.managed_activation.require_enabled()?;
+    let ref_invalid = |message: String| -> anyhow::Error {
+        crate::handler_error::typed_refusal("managed_activation_ref_invalid", 400, message).into()
+    };
     let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(activation_ref)
-        .map_err(|error| anyhow::anyhow!("invalid activation ref: {error}"))?;
+        .map_err(|error| ref_invalid(format!("invalid activation ref: {error}")))?;
     if canonical.to_string() != activation_ref || canonical.kind != "config" {
-        bail!("managed activation requires one canonical config ref");
+        return Err(ref_invalid(
+            "managed activation requires one canonical config ref".to_owned(),
+        ));
     }
     if acquisition_mode == AcquisitionMode::Online {
         policy.refuse_online_activation(activation_ref)?;
@@ -792,7 +838,8 @@ fn resolve_activation_with_policy(
                     project_root: None,
                     subject_resolution_authority:
                         ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
-                })?;
+                })
+                .map_err(|error| activation_lookup_refusal(error, activation_ref))?;
             require_trusted_bundle_item(&effective, "managed activation config")?;
             let publisher_fingerprint = item_publisher(&effective, "managed activation config")?;
             let document = ManagedExternalContentActivation::from_value(&effective.composed_value)?;
@@ -821,7 +868,7 @@ fn resolve_activation_with_policy(
                 allowance.validate()?;
                 anyhow::ensure!(allowance.activation_ref == activation_ref,
                     "qualification consumer selected a different activation");
-                let source = crate::operator_external_content::product_qualification::resolve_current_bundle_qualification_policy_in_generation(generation, &allowance.policy_ref)?;
+                let source = crate::external_content::product_qualification::resolve_current_bundle_qualification_policy_in_generation(generation, &allowance.policy_ref)?;
                 allowance.validate_policy_source(&source)?;
                 let activation_definition = ryeos_state::external_content::products::qualification::ProductQualificationBundleDefinitionIdentity {
                     canonical_ref: effective.canonical_ref.clone(),
@@ -1168,6 +1215,7 @@ mod tests {
             .nth(3)
             .expect("ryeos-app lives below the repository root");
         let policy_table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
+        // The qwen3-0.6b routes named here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
         for worker_profile in ["qwen3-0.6b-cpu-4096", "qwen3-0.6b-cpu-2048"] {
             let activation_path = repository
                 .join("bundles/local-inference/.ryeos/config/ryeos-runtime")

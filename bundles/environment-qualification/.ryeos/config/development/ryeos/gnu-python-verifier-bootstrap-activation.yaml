@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-21T01:02:03Z:3789a4558f764daada0bdace115a952cfb8ac17051dec538af8717b355ad16fe:SZsEUgGqR+xKZr9wYTWccb58F2eOAyJY4Wb+WG6WdDpzcSUnWd0oBN0jqPPqeeGpKk2uipZmWuVFXqs7it0mBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:54Z:3789a4558f764daada0bdace115a952cfb8ac17051dec538af8717b355ad16fe:ed25519.oMgZYY4+dUer2CcKIN/qfCtGRcGxNKjT8Q+Cb41su8tmpG/I1s3n9LxrCH+LB1wv70ut6bEteYjnNXouOZ5hDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 schema: ryeos.external_content_activation.v3
 consumer_ref: tool:ryeos/environments/qualification/gnu-python

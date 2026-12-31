@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use base64::Engine as _;
-use lillux::crypto::EncodePrivateKey as _;
+
 use serde_json::Value;
 
 fn ryeos(app_root: &Path, home: &Path, args: &[&str]) -> Output {
@@ -63,32 +63,39 @@ fn text(path: &Path) -> &str {
 }
 
 fn init(app_root: &Path, home: &Path, key: &Path) -> Output {
+    init_stating(app_root, home, key, Some("file"))
+}
+
+/// `ryeos init` with the supplied key and, when given, the custody stated for it.
+fn init_stating(app_root: &Path, home: &Path, key: &Path, custody: Option<&str>) -> Output {
     let bundles = common::workspace_root().join("bundles");
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
-    ryeos(
-        app_root,
-        home,
-        &[
-            "init",
-            "--app-root",
-            text(app_root),
-            "--source",
-            text(&bundles),
-            "--node-profile",
-            "core",
-            "--host-class",
-            "local",
-            "--trust-file",
-            text(&trust),
-            "--substrate-image-digest",
-            &format!("sha256:{}", "a".repeat(64)),
-            "--substrate-protocol",
-            "1",
-            "--operator-key",
-            text(key),
-            "--json",
-        ],
-    )
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let mut args = vec![
+        "init",
+        "--confirm-plan",
+        "--app-root",
+        text(app_root),
+        "--source",
+        text(&bundles),
+        "--node-profile",
+        "core",
+        "--host-class",
+        "local",
+        "--trust-file",
+        text(&trust),
+        "--substrate-image-digest",
+        &digest,
+        "--substrate-protocol",
+        "1",
+        "--operator-key",
+        text(key),
+        "--json",
+    ];
+    if let Some(custody) = custody {
+        args.extend(["--operator-custody", custody]);
+    }
+    ryeos(app_root, home, &args)
 }
 
 fn init_report(app_root: &Path, home: &Path, key: &Path) -> Value {
@@ -99,13 +106,15 @@ fn init_report(app_root: &Path, home: &Path, key: &Path) -> Value {
 }
 
 /// Every byte sequence of the key's private material a file could hold.
-fn private_material(key: &lillux::crypto::SigningKey) -> Vec<Vec<u8>> {
-    let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
+fn private_material(key: &lillux::crypto::Ed25519SigningKey) -> Vec<Vec<u8>> {
+    let pem = key.to_pkcs8_pem().expect("encode key");
     let body: String = pem
         .lines()
         .filter(|line| !line.starts_with("-----"))
         .collect();
-    let secret = key.to_bytes();
+    let der = key.to_pkcs8_der().expect("encode key");
+    assert_eq!(&der[14..16], &[0x04, 0x20], "PKCS#8 Ed25519 seed header");
+    let secret: [u8; 32] = der[16..48].try_into().expect("32-byte seed");
     vec![
         body.into_bytes(),
         secret.to_vec(),
@@ -132,7 +141,7 @@ fn files_under(root: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn assert_no_private_material(app_root: &Path, key: &lillux::crypto::SigningKey) {
+fn assert_no_private_material(app_root: &Path, key: &lillux::crypto::Ed25519SigningKey) {
     let needles = private_material(key);
     let mut files = Vec::new();
     files_under(app_root, &mut files);
@@ -155,7 +164,7 @@ fn one_supplied_operator_key_initialises_two_nodes_each_with_its_own_issuance() 
     let held = tempfile::tempdir().expect("the operator's own key directory");
     let key_path = held.path().join("roadmap-operator.pem");
     let key = lillux::crypto::create_signing_key(&key_path).expect("operator key");
-    let operator = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+    let operator = ryeos_engine::trust::compute_fingerprint(&key.public_key());
 
     let mut node_fingerprints = Vec::new();
     let mut roots = Vec::new();
@@ -282,6 +291,41 @@ fn a_supplied_key_inside_the_app_root_or_beside_another_volume_key_is_refused() 
     );
 }
 
+/// A supplied key with no stated custody is refused before anything is
+/// written, and the stated custody is what the node's genesis records.
+#[test]
+fn a_supplied_key_needs_its_custody_stated_and_genesis_records_it() {
+    let held = tempfile::tempdir().expect("the operator's own key directory");
+    let key_path = held.path().join("roadmap-operator.pem");
+    lillux::crypto::create_signing_key(&key_path).expect("operator key");
+    let home = tempfile::tempdir().expect("home");
+
+    let refused_root = tempfile::tempdir().expect("app root");
+    let refused = init_stating(refused_root.path(), home.path(), &key_path, None);
+    assert!(
+        !refused.status.success() && printed(&refused).contains("genesis_holder_custody_missing"),
+        "{}",
+        printed(&refused)
+    );
+    assert!(
+        !refused_root
+            .path()
+            .join(".ryeos/node/genesis.json")
+            .exists(),
+        "no genesis is written"
+    );
+
+    let app_root = tempfile::tempdir().expect("app root");
+    init_report(app_root.path(), home.path(), &key_path);
+    let genesis: Value = serde_json::from_slice(
+        &std::fs::read(app_root.path().join(".ryeos/node/genesis.json")).expect("genesis"),
+    )
+    .expect("genesis parses");
+    let holder = &genesis["body"]["holders"][0];
+    assert_eq!(holder["custody"], "file", "{genesis:#}");
+    assert_eq!(holder["role"], "full", "{genesis:#}");
+}
+
 /// A stopped-node command signed with the supplied key applies, and a selected
 /// key that is not an active operator signer of the node is refused.
 #[test]
@@ -310,7 +354,8 @@ fn a_stopped_node_command_signed_with_the_supplied_key_applies() {
         ],
     );
     assert!(
-        !refused.status.success() && printed(&refused).contains("operator_key_required"),
+        !refused.status.success()
+            && printed(&refused).contains("offline_operation_signer_ungranted"),
         "{}",
         printed(&refused)
     );
@@ -368,7 +413,7 @@ fn a_different_supplied_key_over_a_completed_node_is_refused() {
 }
 
 /// A node whose operator key is held off its volume starts, and answers an
-/// operator-only service to that key with no key link. The fast fixture node
+/// operator-only service to that key with no principal record. The fast fixture node
 /// is a real daemon whose operator genesis is public; moving the operator's
 /// private key off the volume is the state a node initialised with a supplied
 /// key is in.

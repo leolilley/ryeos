@@ -47,7 +47,7 @@ impl Header {
     /// Build a sensitive header from bytes that are zeroized when dropped.
     ///
     /// The value remains available to the HTTP parser while the request is
-    /// prepared. This scrubs RyeOS-owned copies; internal copies made by
+    /// prepared. This scrubs ryeos-owned copies; internal copies made by
     /// `ureq-proto` are outside this type's control.
     pub fn new_sensitive(name: impl Into<String>, mut value: Zeroizing<Vec<u8>>) -> Self {
         Self {

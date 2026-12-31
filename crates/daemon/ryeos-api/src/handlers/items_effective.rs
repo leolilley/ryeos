@@ -54,6 +54,7 @@ use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::event_store_service::EventReplayParams;
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::engine::{EffectiveItem, EffectiveItemDiagnostic, EffectiveItemRequest};
@@ -109,7 +110,8 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
                 &ctx,
                 std::path::Path::new(requested),
             )?
-            .canonical,
+            .into_parts()
+            .0,
         ),
         None => None,
     };
@@ -118,6 +120,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         Some(root) => ryeos_app::project_registry::live_logical_project(
             &state,
             &ctx.fingerprint,
+            ctx.caller_grant.as_ref(),
             &ctx.scopes,
             root,
         ),
@@ -368,6 +371,7 @@ fn read_launch_digest(
         after_chain_seq: None,
         limit: 500,
         event_types: None,
+        byte_budget: state.events.shared_replay_budget()?,
     })?;
     let launch_type = RuntimeEventType::AsLaunchedResolution.as_str();
     for record in replay.events {
@@ -378,73 +382,115 @@ fn read_launch_digest(
     Ok(None)
 }
 
+/// The structured 422 for a contract violation. `code` is `contract_violation`
+/// for a composed value and `source_contract_violation` for a source value,
+/// which also names the layer the item was read from.
+fn contract_violation_error(
+    code: &str,
+    canonical_ref: &str,
+    layer: Option<&str>,
+    report: &ryeos_engine::contracts::InstanceValidationReport,
+) -> HandlerError {
+    let error_count = report.errors.len();
+    let warn_count = report.warnings.len();
+    let error_suffix = if error_count == 1 { "" } else { "s" };
+    let warning_suffix = if warn_count == 1 { "" } else { "s" };
+    let layer_text = layer
+        .map(|layer| format!(" in the {layer} layer"))
+        .unwrap_or_default();
+    let summary = format!(
+        "{code}: `{canonical_ref}`{layer_text} ({error_count} error{error_suffix}, {warn_count} warning{warning_suffix})",
+    );
+
+    let violations_to_json = |violations: &[ryeos_engine::contracts::InstanceViolation]| {
+        violations
+            .iter()
+            .map(|v| {
+                serde_json::json!({
+                    "path": v.path,
+                    "code": v.code.to_string(),
+                    "expected": v.expected,
+                    "found": v.found,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let mut body = serde_json::json!({
+        "error": summary,
+        "error_code": code,
+        "details": {
+            "errors": violations_to_json(&report.errors),
+            "warnings": violations_to_json(&report.warnings),
+        }
+    });
+    if let Some(layer) = layer {
+        body["layer"] = Value::String(layer.to_owned());
+    }
+
+    HandlerError::Structured {
+        code: code.into(),
+        status: axum::http::StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
+        body,
+    }
+}
+
 /// Map typed engine errors to HTTP-appropriate handler errors with
 /// stable error codes. Renderers can branch on these instead of
 /// parsing error messages.
 fn map_engine_error(e: EngineError) -> HandlerError {
+    // An item a signer's standing refuses answers its own code and status
+    // and its own wording, as it does on a launch.
+    if let Some(trust) = e.trust_refusal()
+        && trust.is_signer_standing()
+    {
+        return HandlerError::Structured {
+            code: trust.code().to_owned(),
+            status: trust.signer_standing_status(),
+            body: serde_json::json!({ "code": trust.code(), "error": trust.to_string() }),
+        };
+    }
     match &e {
         EngineError::EffectiveItemNotFound { canonical_ref: _ } => HandlerError::NotFound,
         EngineError::EffectiveItemWrongKind {
             expected,
             found,
             canonical_ref,
-        } => HandlerError::BadRequest(format!(
-            "wrong_kind: expected `{expected}`, got `{found}` for `{canonical_ref}`"
-        )),
+        } => typed_refusal(
+            "wrong_kind",
+            400,
+            format!("wrong_kind: expected `{expected}`, got `{found}` for `{canonical_ref}`"),
+        ),
         EngineError::EffectiveItemUntrusted {
             canonical_ref,
             fingerprint,
-        } => HandlerError::Forbidden(format!(
-            "untrusted: `{canonical_ref}` (fingerprint: {fingerprint})"
-        )),
-        EngineError::EffectiveItemCompositionFailed { reason, .. } => {
-            HandlerError::BadRequest(format!("composition_failed: {reason}"))
-        }
+        } => typed_refusal(
+            "untrusted",
+            403,
+            format!("untrusted: `{canonical_ref}` (fingerprint: {fingerprint})"),
+        ),
+        EngineError::EffectiveItemCompositionFailed { reason, .. } => typed_refusal(
+            "composition_failed",
+            400,
+            format!("composition_failed: {reason}"),
+        ),
         EngineError::EffectiveItemParseFailed { reason, .. } => {
-            HandlerError::BadRequest(format!("parse_failed: {reason}"))
+            typed_refusal("parse_failed", 400, format!("parse_failed: {reason}"))
         }
         EngineError::ComposedValueContractViolation {
             canonical_ref,
             report,
-        } => {
-            let error_count = report.errors.len();
-            let warn_count = report.warnings.len();
-            let error_suffix = if error_count == 1 { "" } else { "s" };
-            let warning_suffix = if warn_count == 1 { "" } else { "s" };
-            let summary = format!(
-                "contract_violation: `{canonical_ref}` ({error_count} error{error_suffix}, {warn_count} warning{warning_suffix})",
-            );
-
-            let violations_to_json =
-                |violations: &[ryeos_engine::contracts::InstanceViolation]| {
-                    violations
-                        .iter()
-                        .map(|v| {
-                            serde_json::json!({
-                                "path": v.path,
-                                "code": v.code.to_string(),
-                                "expected": v.expected,
-                                "found": v.found,
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                };
-
-            let body = serde_json::json!({
-                "error": summary,
-                "error_code": "contract_violation",
-                "details": {
-                    "errors": violations_to_json(&report.errors),
-                    "warnings": violations_to_json(&report.warnings),
-                }
-            });
-
-            HandlerError::Structured {
-                code: "contract_violation".into(),
-                status: axum::http::StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
-                body,
-            }
-        }
+        } => contract_violation_error("contract_violation", canonical_ref, None, report),
+        EngineError::SourceValueContractViolation {
+            canonical_ref,
+            layer,
+            report,
+        } => contract_violation_error(
+            "source_contract_violation",
+            canonical_ref,
+            Some(layer.as_str()),
+            report,
+        ),
         _ => HandlerError::Internal(e.to_string()),
     }
 }
@@ -453,8 +499,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:items/effective",
     endpoint: "items.effective",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -464,6 +509,30 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_item_a_signers_standing_refuses_answers_its_code_status_and_wording() {
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let (code, status, wording) = (
+                refusal.code(),
+                refusal.signer_standing_status(),
+                refusal.to_string(),
+            );
+            let shared = EngineError::Shared(std::sync::Arc::new(EngineError::Trust(refusal)));
+            match map_engine_error(shared) {
+                super::HandlerError::Structured {
+                    code: got,
+                    status: got_status,
+                    body,
+                } => {
+                    assert_eq!(got, code);
+                    assert_eq!(got_status, status);
+                    assert_eq!(body["error"], wording);
+                }
+                _ => panic!("{code} did not answer a structured refusal"),
+            }
+        }
+    }
+
     use ryeos_engine::contracts::{
         InstanceValidationReport, InstanceViolation, InstanceViolationCode, ItemSourceRoot,
     };
@@ -671,6 +740,38 @@ mod tests {
             code,
             expected: expected.to_string(),
             found: found.to_string(),
+        }
+    }
+
+    #[test]
+    fn source_contract_violation_maps_to_its_own_code_and_names_item_layer_and_field() {
+        let report = InstanceValidationReport {
+            errors: vec![violation(
+                "owner",
+                InstanceViolationCode::MissingRequiredField,
+                "string",
+                "absent",
+            )],
+            warnings: vec![],
+        };
+        let err = EngineError::SourceValueContractViolation {
+            canonical_ref: "node:child".into(),
+            layer: "project".into(),
+            report,
+        };
+        match map_engine_error(err) {
+            crate::handler_error::HandlerError::Structured { code, body, .. } => {
+                assert_eq!(code, "source_contract_violation");
+                assert_eq!(body["error_code"], "source_contract_violation");
+                assert_eq!(body["layer"], "project");
+                let text = body["error"].as_str().unwrap();
+                assert!(
+                    text.contains("node:child") && text.contains("project layer"),
+                    "{text}"
+                );
+                assert_eq!(body["details"]["errors"][0]["path"], "owner");
+            }
+            other => panic!("expected Structured, got {other:?}"),
         }
     }
 

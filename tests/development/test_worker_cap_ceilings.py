@@ -1,4 +1,4 @@
-"""A worker may reach RyeOS only through the tools its signed ceiling names.
+"""A worker may reach ryeos only through the tools its signed ceiling names.
 
 No shipped worker execution and no shipped init profile may let a worker's
 workload client call the candidate-disposition services (evaluate, qualify,

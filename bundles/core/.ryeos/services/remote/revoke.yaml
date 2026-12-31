@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:12Z:76929595ab951c883eae45c5ade3bfeb9cc0aa46e3eeafa8e6e73b0e494fe7f0:BKAfz8oaEyVX1y7dWyTA5bhNBrkszT7aQgBmIIve3xx1y23+TzwQy5IHaOYkdLqO2nx/O+nbSLI868/kwhS/Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:6b9f99dc965f842e511974406c85763e37caccf5c4ec934c5e23740c667cfe20:ed25519.F0qdL/KJYisnbZR6vJrYYH2Ofoi1TrQdbU0YT9wrrhVzelqAklfaG1s0n8nJ+w/3r1QOseNX/g+cTPyu8zd1Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.revoke
-class: owner_filtered
+owner:
+  none: true
 issues_authority: true
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.remote/admin"]
 schema:
   remote: string?

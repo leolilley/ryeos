@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-06T01:55:09Z:101a4cb738f7a4c83967611a29dd5c1b04d4b25ca0cb7e40bf2f0c5dec4fa6b7:Qn+NiAYd7qfMeXZAlZ/Dj238lRujv/saOoV7M7TTQfrtxlu9KHwpIXlEv9Sv3/5d/rMWYQovMTFB3B/wvEkaDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:101a4cb738f7a4c83967611a29dd5c1b04d4b25ca0cb7e40bf2f0c5dec4fa6b7:ed25519.43qnNZWg3bPjd1QKx9XOAPCSLMNYxMKwT0cxk8c/hUmOprPkOUjL3ESlXL97GSHAAuoDb6p9YyJskEELlldPAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/handlers
 tags: [handler, composer, identity]

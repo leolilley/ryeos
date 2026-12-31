@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-13T21:47:42Z:f134298f062300e2c8a33c87eeaec56aadc220e46f64dea558404ca6a97a81c7:ologozpYIZ7JzUwVKnFDHuEK5hFZTL5tbr+SAqY5L2Q17/Z9txStIOUfpl/26zLhOVk0G8qC64siSu+csPmSCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:f134298f062300e2c8a33c87eeaec56aadc220e46f64dea558404ca6a97a81c7:ed25519.FUIcYOcvNGROj5cfzcQCGNvGDlTu677982lOq6scGr8ciYj3STDuW1IYNtXPcLC5rjSNdXHn/canUmPQL7mhDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: hosted-node-trust-boundaries

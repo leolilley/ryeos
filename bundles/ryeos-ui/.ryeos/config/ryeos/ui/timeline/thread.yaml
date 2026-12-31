@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T22:22:09Z:3f9756bf2f73605d8d27d24e8749b227caf5f93fbc7f7ad551d7b9fbf93c9ba7:VKbFhbAL5loj3jm/Pn6K9bxVAFwsf1GIc9IN53geHMe0CtNuit24z+lBTbx+ZnczqIS+75xLjMbP2IF1h+hrAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T22:54:26Z:1d06aa81c7275155542e18117f0503477b3d303d43e5718e9f5c04dd7183fd9c:ed25519.58TcC49WFXzYgNKlMP0zyIjVuS17p2CUQueFBWq653VKGSq+oERta+Yt1jDnmTFYpkalmc4W6brCZjrKOrtdBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -31,9 +31,22 @@ lane:
   - {type: activity, state: running, label: Working}
   - {status: running, label: Working}
 
+# The words and tone of each status a thread read returns. A status not listed
+# here is drawn as its raw name, marked unworded.
+statuses:
+  - {status: created, label: Created, tone: neutral}
+  - {status: running, label: Running, tone: accent}
+  - {status: completed, label: Completed, tone: good}
+  - {status: failed, label: Failed, tone: danger}
+  - {status: cancelled, label: Cancelled, tone: warn}
+  - {status: killed, label: Killed, tone: danger}
+  - {status: timed_out, label: Timed out, tone: warn}
+  - {status: continued, label: Continued, tone: neutral}
+
 events:
   # Bookkeeping that contributes no entry, declared deliberately.
   thread_created: [{drop: true}]
+  graph_state_recorded: [{drop: true}]  # read with `threads/graph-state`, not watched
   thread_started: [{drop: true}]
   job_attested: [{drop: true}]  # the node's signed record of who launched the thread; read with `ryeos thread verify-attestation`, not watched
   as_launched_resolution: [{drop: true}]
@@ -63,6 +76,7 @@ events:
   resource_budget_transition_v1: [{drop: true}]  # accounting evidence
   resource_precontact_budget_transition_v1: [{drop: true}]  # accounting evidence
   attention_acknowledged: [{drop: true}]  # triage record for the attention queue, not part of the run's story
+  act_queued: [{drop: true}]  # the admission record of a queued act; its outcome is what the run's story shows
   # Live stream fragments: the finished cognition_out and tool events carry the content.
   token_delta: [{drop: true}]
   stream_snapshot: [{drop: true}]
@@ -74,7 +88,7 @@ events:
   # An entry marked text_streamed has its text in the live event stream (the
   # event's text parts), so a consumer printing that stream does not print it
   # again. A chunked input's chunks are not text parts and so are not marked.
-  # Input the model is given. An operator or launch input opens an exchange with
+  # Input the model is given. An input or launch input opens an exchange with
   # its first text part; later text parts continue it and images draw a line.
   # Harness input is a notice, a compaction input a divider; context and the
   # turn marker add nothing to draw.
@@ -83,12 +97,12 @@ events:
     - when: {has: payload.content_chunk}
       emit:
         - type: message
-          when: {eq: [payload.chunk_index, 0], one_of: [payload.origin, [operator, launch]]}
+          when: {eq: [payload.chunk_index, 0], one_of: [payload.origin, [input, launch]]}
           starts_exchange: true
           project:
             body: payload.content_chunk
             detail: {join: [{path: payload.chunk_count, prefix: "chunks: "}]}
-    - when: {one_of: [payload.origin, [operator, launch]]}
+    - when: {one_of: [payload.origin, [input, launch]]}
       over: payload.parts
       emit:
         - type: message
@@ -128,6 +142,16 @@ events:
       emit:
         - type: marker
           project: {headline: {join: [{path: payload.origin, prefix: "context "}]}}
+    # The correction a malformed empty reply earns. Its entry is keyed by its
+    # recorded kind and stays carried until the run records that it stopped
+    # carrying it (cognition_input_dropped).
+    - when: {eq: [payload.origin, harness], starts_with: [payload.kind, empty_reply_turn_]}
+      emit:
+        - type: activity
+          key: [thread_id, payload.kind]
+          state: carried
+          tone: [{default: warn}]
+          project: {headline: {join: [payload.origin, payload.kind]}}
     - when: {has: payload.origin}
       emit:
         - type: marker
@@ -167,6 +191,31 @@ events:
         - type: marker
           project: {headline: {join: [{path: payload.reason, prefix: "context compacted · "}]}}
 
+  # The run stopped carrying one of its recorded inputs: the entry the input
+  # opened, keyed by its recorded kind, is answered and no longer carried.
+  cognition_input_dropped:
+    - when: {eq: [payload.reason, answered]}
+      emit:
+        - type: activity
+          key: [thread_id, payload.kind]
+          state: answered
+          tone: [{default: good}]
+    - drop: true
+
+  # What became of a queued follow-up, interrupt or decline: delivered, or
+  # refused with its typed code. The owner reads it here.
+  act_outcome:
+    - when: {has: payload.result}
+      emit:
+        - type: marker
+          project:
+            headline:
+              join:
+                - {path: payload.act, prefix: "queued act "}
+                - {path: payload.result, prefix: ": "}
+                - {path: payload.code, prefix: " · "}
+    - drop: true
+
   # What the launch prepared the run with: the model and provider it was bound
   # to. A quiet row; a run with no model binding draws nothing.
   runtime_launch_facts:
@@ -191,7 +240,7 @@ events:
             target: payload.successor_thread_id
     - drop: true
 
-  # An operator continued the thread on different bindings. The successor
+  # A person continued the thread on different bindings. The successor
   # records each change: a changed model names the model it now runs, and
   # any other binding is named as changed.
   launch_binding_rebound:
@@ -270,6 +319,18 @@ events:
   # draws it.
   thread_stop_observed: [{drop: true}]
 
+  run_stopped:
+    - emit:
+        - type: marker
+          tone: [{default: warn}]
+          project: {headline: {join: [{path: payload.capability, prefix: "paused: the owner's grant no longer holds "}]}}
+
+  run_resumed:
+    - emit:
+        - type: marker
+          tone: [{default: accent}]
+          project: {headline: {join: [{path: payload.capability, prefix: "resumed: the owner's grant holds "}]}}
+
   # A failed thread writes one terminal event, the daemon's finalization; its
   # `error` carries the typed failure, so the reason reads `payload.error.summary`.
   # `payload.message` is kept as the first choice for older recorded chains.
@@ -283,12 +344,12 @@ events:
           project:
             headline: {first: [payload.outcome_code, payload.message]}
             reason: {first: [payload.message, payload.error.reason, payload.error.error, payload.error.summary, payload.error]}
-            # What a retry would resend: the text of this thread's latest operator or
+            # What a retry would resend: the text of this thread's latest input or
             # launch input.
             retry_input:
               lookup:
                 event: cognition_in
-                when: {one_of: [payload.origin, [operator, launch]]}
+                when: {one_of: [payload.origin, [input, launch]]}
                 array: payload.parts
                 find: {field: type, equals: text}
                 get: text
@@ -594,7 +655,10 @@ events:
           key: [payload.approval_id]
           state: {from: payload.decision, map: {accept: accepted, decline: declined}, default: decided}
           tone: [{default: accent}]
-          project: {decision: payload.decision}
+          # The bounded reason of a decline, as the daemon recorded it after
+          # checking it against the item's signed limit; the owner reads it
+          # here, and it is never worker text.
+          project: {decision: payload.decision, reason: payload.reason, decided_by_owner: payload.decider_is_owner}
   hosted_approval.delivery_contacting:
     - emit:
         - {type: ask, key: [payload.approval_id], state: delivering}
@@ -608,30 +672,31 @@ events:
     - emit:
         - {type: ask, key: [payload.approval_id], state: delivery_expired, tone: [{default: warn}]}
   # A command sent to a hosted worker is one entity, keyed by its sequence in
-  # the session: it is committed, then contacts the worker, then settles, fails
+  # the session and the placement thread that hosts it (a sequence restarts at 1
+  # on each placement thread): it is committed, then contacts the worker, then settles, fails
   # before any contact (safe to retry) or ends with an unknown outcome.
   hosted_command.committed:
     - emit:
         - type: activity
-          key: [payload.command_sequence]
+          key: [payload.placement_thread_id, payload.command_sequence]
           state: committed
           tone: [{default: accent}]
           project: {headline: {join: [{path: payload.command_kind, prefix: "command "}]}, route: payload.route_id}
   hosted_command.contacting:
     - emit:
-        - {type: activity, key: [payload.command_sequence], state: contacting}
+        - {type: activity, key: [payload.placement_thread_id, payload.command_sequence], state: contacting}
   hosted_command.settled:
     - emit:
         - type: activity
-          key: [payload.command_sequence]
+          key: [payload.placement_thread_id, payload.command_sequence]
           state: {from: payload.succeeded, map: {"true": settled, "false": failed}, default: settled}
           tone: [{default: good}]
   hosted_command.failed_uncontacted:
     - emit:
-        - {type: activity, key: [payload.command_sequence], state: not_sent, tone: [{default: warn}]}
+        - {type: activity, key: [payload.placement_thread_id, payload.command_sequence], state: not_sent, tone: [{default: warn}]}
   hosted_command.outcome_unknown:
     - emit:
-        - {type: activity, key: [payload.command_sequence], state: unknown, tone: [{default: danger}]}
+        - {type: activity, key: [payload.placement_thread_id, payload.command_sequence], state: unknown, tone: [{default: danger}]}
   worker_session.restored:
     - emit:
         - type: marker
@@ -647,6 +712,15 @@ events:
   hosted_candidate.qualified:
     - emit:
         - {type: activity, key: [payload.candidate_evaluation.candidate_snapshot_hash], state: qualified, tone: [{default: good}]}
+  # The one sealed integration process exited successfully; the candidate it
+  # integrated is the entry's key, and the outcome code rides beside it.
+  hosted_candidate.integration_process_completed:
+    - emit:
+        - type: activity
+          key: [payload.source_candidate_snapshot_hash]
+          state: integrated
+          tone: [{default: good}]
+          project: {detail: payload.terminal_outcome_code}
   hosted_candidate.publication_reserved:
     - emit:
         - {type: activity, key: [payload.candidate_snapshot_hash], state: publishing}

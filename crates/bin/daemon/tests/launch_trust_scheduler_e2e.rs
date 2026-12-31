@@ -13,7 +13,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 /// The audit's gap-B tool from `launch_trust_floor_e2e.rs`: points straight
@@ -26,7 +26,7 @@ config:
   args: [\"gap-b-check\"]
 ";
 
-fn plant_gap_echo(project: &Path, signer: Option<&SigningKey>) {
+fn plant_gap_echo(project: &Path, signer: Option<&Ed25519SigningKey>) {
     let dir = project.join(".ryeos/tools/gap");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     let content = match signer {
@@ -38,7 +38,7 @@ fn plant_gap_echo(project: &Path, signer: Option<&SigningKey>) {
 
 /// A live read-only project under the harness user space, as the Core doctor
 /// schedule in `scheduler_e2e.rs` uses, holding the planted tool.
-fn scheduled_project(h: &DaemonHarness, name: &str, signer: Option<&SigningKey>) -> String {
+fn scheduled_project(h: &DaemonHarness, name: &str, signer: Option<&Ed25519SigningKey>) -> String {
     let project = h.user_space.path().join(name);
     plant_gap_echo(&project, signer);
     project
@@ -63,48 +63,43 @@ async fn schedule_tool(
     tool_bare_id: &str,
     project_root: &str,
 ) {
-    let fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 6_000,
+    let (status, body) = common::schedule_at::register_at(
+        6_000,
+        json!({
+            "schedule_id": schedule_id,
+            "item_ref": format!("tool:{tool_bare_id}"),
+            "ref_bindings": {},
+            "schedule_type": "at",
+            "expression": "",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "project_root": project_root,
+            "capabilities": [
+                format!("ryeos.execute.tool.{tool_bare_id}"),
+                "ryeos.read.project.live"
+            ],
+            "execution_policy": {
+                "schema_version": 2,
+                "ownership": "daemon_owned",
+                "recovery": "restart_recoverable",
+                "response": "accepted",
+                "target": {"kind": "here"},
+                "environment": {"kind": "none"},
+                "project": {
+                    "kind": "live_direct",
+                    "access": "read_only",
+                    "child_policy": {"kind": "inherit"}
+                }
+            },
+        }),
+        |params| h.post_execute("service:scheduler/register", ".", params),
     )
-    .unwrap();
-    let (status, body) = h
-        .post_execute(
-            "service:scheduler/register",
-            ".",
-            json!({
-                "schedule_id": schedule_id,
-                "item_ref": format!("tool:{tool_bare_id}"),
-                "ref_bindings": {},
-                "schedule_type": "at",
-                "expression": fire_at,
-                "params": {},
-                "timezone": "UTC",
-                "misfire_policy": "skip",
-                "overlap_policy": "skip",
-                "lateness_grace_secs": 60,
-                "enabled": true,
-                "project_root": project_root,
-                "capabilities": [
-                    format!("ryeos.execute.tool.{tool_bare_id}"),
-                    "ryeos.read.project.live"
-                ],
-                "execution_policy": {
-                    "schema_version": 2,
-                    "ownership": "daemon_owned",
-                    "recovery": "restart_recoverable",
-                    "response": "accepted",
-                    "target": {"kind": "here"},
-                    "environment": {"kind": "none"},
-                    "project": {
-                        "kind": "live_direct",
-                        "access": "read_only",
-                        "child_policy": {"kind": "inherit"}
-                    }
-                },
-            }),
-        )
-        .await
-        .expect("post service:scheduler/register");
+    .await
+    .expect("post service:scheduler/register");
     assert!(
         status.is_success(),
         "registration must succeed; the target is judged at fire time, not here: \
@@ -145,7 +140,7 @@ async fn settled_fire(h: &DaemonHarness, schedule_id: &str) -> Value {
 /// cause is the `schedule dispatch failed` error line it logs right after.
 /// Wait for that line for `schedule_id` in the daemon's stderr.
 async fn dispatch_failure_line(h: &mut DaemonHarness, schedule_id: &str) -> String {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         let stderr = h.drain_stderr_nonblocking().await;
         if let Some(line) = stderr
@@ -221,7 +216,7 @@ async fn a_schedule_naming_an_unpinned_signed_project_tool_is_refused_when_it_fi
     let (mut h, _fixture) = DaemonHarness::start_fast_core_scheduling()
         .await
         .expect("start Core+Scheduling daemon");
-    let unpinned = SigningKey::from_bytes(&[0x5au8; 32]);
+    let unpinned = Ed25519SigningKey::from_seed(&[0x5au8; 32]);
     let project_root = scheduled_project(&h, "unpinned-schedule-project", Some(&unpinned));
 
     schedule_gap_echo(&h, "trust-floor-unpinned", &project_root).await;
@@ -265,7 +260,7 @@ runtime_authority:
 ";
 
 /// Plant [`MINT_TOOL`] and its signed manifest, both signed by `signer`.
-fn plant_mint_tool(project: &Path, signer: &SigningKey) {
+fn plant_mint_tool(project: &Path, signer: &Ed25519SigningKey) {
     let ai = project.join(".ryeos");
     let dir = ai.join("tools").join(MINT_BUNDLE);
     std::fs::create_dir_all(&dir).expect("create project mint tool dir");

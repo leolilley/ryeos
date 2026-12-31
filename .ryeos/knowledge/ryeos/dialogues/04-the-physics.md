@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T21:21:01Z:2715015a4941d4550e92519afc3e34b0cb358b8a2a59d02d60c14ee0440b1d8a:AhtaH8SsxWroDWaWew6X4kx3CzeNjWPaqur2RsVoo0+zB4E8vfGl+f8lOjdVZsdlBrIYZdYReF56dJcyMQNPCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:2715015a4941d4550e92519afc3e34b0cb358b8a2a59d02d60c14ee0440b1d8a:ed25519.9MxRn9OzLXxBsVLNbCHWAppPPsTwgAGS+7LgcJ4NJ088uKmjecy30RSLpKd3gdkU9Gh5Wq6JYc403Okz8l9VAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/dialogues
 tags: [dialogues, invariants, forgetting, recording-depth, compiled-context]

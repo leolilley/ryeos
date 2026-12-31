@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:11Z:b971dd505ceb2abad008038ae3f46451eaa941817e23b6b6f5d26247bd17ed27:2odp1t7c1JAK912ApH4vwyUtF9XLPXcoKLY8m222EJzvHnVS1gO+V/ILXFy4OPbcNRq7zodMHXGeoHbtoRTbDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:53Z:74850b2de67b37630c1b59ba3bcb8479d1b466c87365c3ed0c719c3c40c995c1:ed25519.69LZm1Qp4hxbyu8BhGeRcuciFfZRQjXEsjRI2IV0eyyG3Y95xeJ2MV7U0/AH49sD4ZmyM8kISG/jVsXtqROcCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.launch-content-qualification
-class: operator_only
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/launch-content-qualification"]
 schema:
   launch_id: string

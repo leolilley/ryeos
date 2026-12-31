@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:12Z:25af165e480841df5a592b25f9bb2d24d752420c14790571f2c906955441d59e:L5seA1uuK5JgvnKPR7HyxF/nPJ6SUJqw9yJ5MaVIFhowy+y8iXLm4Fkhbs/kny933c0CSrtSEJdrwl675SXqDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:0187a8b815283a7f942fec442d1b3a2fa2abb12ccf96fcfb32dc887c6dd45d68:ed25519.+wLSvHT11+rbGkVo2sa1DOc7bAF3PkKXghqgCIaAuZDqfL0b+tkMQjkSdxdwttPZSMcdTeV8LrYvtgoZA6z2Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.bind-project
-class: operator_only
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/bind-project"]
 schema:
   remote: string?

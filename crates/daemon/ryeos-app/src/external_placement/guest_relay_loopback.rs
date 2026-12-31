@@ -658,7 +658,7 @@ pub fn compose_guest_relay_loopback_session(
     // are the signed profiles' values.
     let maintenance: ryeos_scheduler_contract::NodeMaintenancePolicy =
         serde_json::from_value(serde_json::json!({
-            "schema": 5,
+            "schema": 6,
             "schedules": [],
             "offline_reset": null,
             "offline_native": {
@@ -672,6 +672,8 @@ pub fn compose_guest_relay_loopback_session(
                 },
             },
             "remote_offline_operations": [],
+            "gc_park_wait_millis": 60000,
+            "gc_park_retries": 3,
         }))?;
     // Issuing windows consults the node's execution admission policy; none
     // of its optional requirements apply to a loopback.

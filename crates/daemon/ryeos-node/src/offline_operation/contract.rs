@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -24,12 +24,6 @@ pub const CHECKPOINT_SCHEMA: &str = "ryeos/offline-operation-ledger-checkpoint/v
 pub const MAX_REQUEST_BYTES: u64 = 64 * 1024;
 /// A receipt embeds its request, so it is bounded a little above one.
 pub const MAX_RECEIPT_BYTES: u64 = 192 * 1024;
-/// The inbox holds at most this many requests; the rest wait outside it.
-pub const MAX_INBOX_REQUESTS: usize = 16;
-/// Longest a signer may let a request live.
-pub const MAX_REQUEST_LIFETIME_SECS: u64 = 24 * 60 * 60;
-/// How long a request lives when its signer names no other lifetime.
-pub const DEFAULT_REQUEST_LIFETIME_SECS: u64 = 60 * 60;
 /// How far ahead of this node's clock a request's `issued_at` may be before
 /// it counts as being from the future. Signers and nodes are different hosts.
 pub const CLOCK_SKEW_ALLOWANCE_SECS: u64 = 2 * 60;
@@ -62,21 +56,16 @@ pub fn digest_of<T: Serialize>(value: &T) -> Result<String> {
     Ok(lillux::sha256_hex(&canonical_bytes(value)?))
 }
 
-pub fn encode_signature(signature: &Signature) -> String {
+pub fn encode_signature(signature: &lillux::crypto::KeySignature) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
     )
 }
 
-pub fn decode_signature(encoded: &str) -> Result<Signature> {
-    let encoded = encoded
-        .strip_prefix("ed25519:")
-        .context("signature is not `ed25519:<base64>`")?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .context("signature is not base64")?;
-    Signature::from_slice(&bytes).context("signature is not an Ed25519 signature")
+pub fn decode_signature(encoded: &str) -> Result<lillux::crypto::KeySignature> {
+    lillux::crypto::TaggedSignature::parse_ed25519(encoded)
+        .context("signature is not `ed25519:<base64>` of an Ed25519 signature")
 }
 
 /// An instant in the one encoding Lillux emits, `YYYY-MM-DDTHH:MM:SSZ`.
@@ -105,6 +94,9 @@ impl CanonicalInstant {
     }
 }
 
+/// The refusal code of a request that names no grant digest.
+pub const GRANT_MISSING: &str = "offline_request_grant_missing";
+
 /// The body of a request: everything the signer commits to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,13 +105,12 @@ pub struct RequestBody {
     /// The node this request is for.
     pub node_fingerprint: String,
     pub signer_fingerprint: String,
-    /// Digest of the signer's grant file as it stood at signing time. Present
-    /// for a remote operator, whose authority is that grant; absent for the
-    /// node's local operator, whose authority is the key on the node's volume
-    /// and who must be able to act when every grant is broken.
+    /// Digest of the signer's grant file as it stood at signing time. Every
+    /// request names it; the field is optional on the wire only so a request
+    /// signed without one is refused with `offline_request_grant_missing`.
     pub signer_grant_digest: Option<String>,
-    /// The origin site the signer's grant is bound to. Present exactly when
-    /// the grant digest is.
+    /// The origin site the signer's grant is bound to. Present only for a
+    /// request signed for delivery from outside the node's own machine.
     pub signer_origin_site_id: Option<String>,
     pub operation: String,
     pub arguments: Value,
@@ -146,14 +137,17 @@ impl RequestBody {
             is_digest(&self.node_fingerprint) && is_digest(&self.signer_fingerprint),
             "request fingerprints are not SHA-256 digests"
         );
-        match (&self.signer_grant_digest, &self.signer_origin_site_id) {
-            (Some(digest), Some(site)) => {
-                ensure!(is_digest(digest), "signer grant digest is not a digest");
-                ryeos_node_runtime::identity::validate_canonical_site_id(site)
-                    .context("signer origin site id is not canonical")?;
-            }
-            (None, None) => {}
-            _ => bail!("signer grant digest and origin site are given together or not at all"),
+        let Some(digest) = &self.signer_grant_digest else {
+            bail!(
+                "{GRANT_MISSING}: the request names no grant digest; every request names the \
+                 grant its signer holds on the node. Read the signer's grant with `ryeos node \
+                 offline-operation facts --json` and sign the request again with this build"
+            );
+        };
+        ensure!(is_digest(digest), "signer grant digest is not a digest");
+        if let Some(site) = &self.signer_origin_site_id {
+            ryeos_node_runtime::identity::validate_canonical_site_id(site)
+                .context("signer origin site id is not canonical")?;
         }
         ensure!(
             self.arguments.is_object(),
@@ -185,15 +179,15 @@ impl RequestBody {
         CanonicalInstant::parse("not_after", &self.not_after)
     }
 
-    /// The lifetime window must be positive and within the maximum.
-    pub fn validate_lifetime(&self) -> Result<()> {
+    /// The lifetime window must be positive and within `max_secs`, the node's
+    /// recorded maximum.
+    pub fn validate_lifetime(&self, max_secs: u64) -> Result<()> {
         let issued = self.issued_at()?;
         let not_after = self.not_after()?;
         ensure!(not_after > issued, "`not_after` is not after `issued_at`");
         ensure!(
-            not_after.unix_secs() - issued.unix_secs() <= MAX_REQUEST_LIFETIME_SECS,
-            "request lifetime exceeds {} hours",
-            MAX_REQUEST_LIFETIME_SECS / 3600
+            not_after.unix_secs() - issued.unix_secs() <= max_secs,
+            "request lifetime exceeds {max_secs} seconds"
         );
         Ok(())
     }
@@ -225,7 +219,7 @@ pub struct SignedRequest {
 }
 
 impl SignedRequest {
-    pub fn sign(body: RequestBody, key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: RequestBody, key: &Ed25519SigningKey) -> Result<Self> {
         let signature = key.sign(&canonical_bytes(&body)?);
         Ok(Self {
             body,
@@ -259,9 +253,8 @@ impl SignedRequest {
         Ok(request)
     }
 
-    pub fn verify_signature(&self, key: &VerifyingKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            key,
+    pub fn verify_signature(&self, key: &PublicKey) -> Result<()> {
+        key.verify(
             &canonical_bytes(&self.body)?,
             &decode_signature(&self.signature)?,
         )
@@ -290,6 +283,13 @@ pub struct ReceiptBody {
     /// Digest of every grant an authorization reset discarded, recorded
     /// before the grants were replaced. Empty for every other operation.
     pub discarded_grant_digests: Vec<String>,
+    /// The signer's public key as the grant held it when the request was
+    /// applied, tagged `<algorithm>:<base64>`. Set by operations whose
+    /// applied effect later stands for the signer's consent, so a reader can
+    /// verify the request itself without the signer's grant. Absent on every
+    /// other receipt, which keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_public_key: Option<String>,
     pub recorded_at: String,
 }
 
@@ -302,7 +302,7 @@ pub struct SignedReceipt {
 }
 
 impl SignedReceipt {
-    pub fn sign(body: ReceiptBody, node_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: ReceiptBody, node_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = node_key.sign(&canonical_bytes(&body)?);
         let receipt = Self {
             body,
@@ -319,13 +319,13 @@ impl SignedReceipt {
         digest_of(&self.body)
     }
 
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("receipt signature does not verify")
+    pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("receipt signature does not verify")
     }
 }
 
@@ -352,7 +352,7 @@ pub struct SignedCheckpoint {
 }
 
 impl SignedCheckpoint {
-    pub fn sign(body: CheckpointBody, node_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: CheckpointBody, node_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = node_key.sign(&canonical_bytes(&body)?);
         Ok(Self {
             body,
@@ -360,13 +360,13 @@ impl SignedCheckpoint {
         })
     }
 
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("checkpoint signature does not verify")
+    pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("checkpoint signature does not verify")
     }
 }
 
@@ -379,11 +379,14 @@ pub enum RefusalReason {
     Malformed,
     /// Written for another node.
     WrongNode,
-    /// The signer is neither the local operator nor a granted key.
+    /// The signer holds no grant on the node.
     UnknownSigner,
     /// The grant of a signer whose class may not sign offline operations.
     SignerClassNotPermitted,
     BadSignature,
+    /// The request names no grant digest.
+    #[serde(rename = "offline_request_grant_missing")]
+    GrantMissing,
     /// The grant on disk is not the one the request was signed under.
     GrantChanged,
     /// The grant names another origin site than the request.
@@ -391,25 +394,10 @@ pub enum RefusalReason {
     UnknownOperation,
     /// The grant lacks the operation's exact scope.
     ScopeNotGranted,
-    /// Only the local operator may sign this operation.
-    LocalSignerOnly,
+    /// A condition of the signer's grant is not met.
+    ConditionUnmet,
     /// Authority-bearing, and the node's signed profile does not delegate it.
     NotDelegable,
-    /// The operation requires a constrained grant and the grant carries no
-    /// constraint for its scope.
-    GrantConstraintMissing,
-    /// A constraint on the grant does not hold for the request.
-    GrantConstraintViolated,
-    /// The argument that must name the request's own signer names another key.
-    SignerBoundArgumentMismatch,
-    /// The grant has no uses left.
-    GrantUsesExhausted,
-    /// A single-use grant is presented while the node carries no ceiling on
-    /// how long such a grant may last.
-    GrantCeilingUnavailable,
-    /// The grant was not issued by an active key of the principal that owns
-    /// the node's operator key.
-    KeyLinkGrantNotOperatorIssued,
     Expired,
     FromTheFuture,
     InvalidLifetime,
@@ -425,10 +413,16 @@ pub enum RefusalReason {
     InputOversized,
     ExpectedResultMismatch,
     HandlerFailed,
+    /// A receipt-first handler refused the request before any receipt was
+    /// written, with a typed code of its own in the detail.
+    HandlerRefused,
     /// The handler failed, or the node died inside it, three startups running.
     Stuck,
     /// The inbox of a running node holds as many requests as it may.
     InboxFull,
+    /// The node's init completion records no offline limits, so it cannot
+    /// judge any request's lifetime or inbox.
+    OfflineLimitsUnconfigured,
 }
 
 impl RefusalReason {
@@ -439,18 +433,13 @@ impl RefusalReason {
             Self::UnknownSigner => "unknown_signer",
             Self::SignerClassNotPermitted => "signer_class_not_permitted",
             Self::BadSignature => "bad_signature",
+            Self::GrantMissing => GRANT_MISSING,
             Self::GrantChanged => "grant_changed",
             Self::OriginMismatch => "origin_mismatch",
             Self::UnknownOperation => "unknown_operation",
             Self::ScopeNotGranted => "scope_not_granted",
-            Self::LocalSignerOnly => "local_signer_only",
+            Self::ConditionUnmet => "condition_unmet",
             Self::NotDelegable => "not_delegable",
-            Self::GrantConstraintMissing => "grant_constraint_missing",
-            Self::GrantConstraintViolated => "grant_constraint_violated",
-            Self::SignerBoundArgumentMismatch => "signer_bound_argument_mismatch",
-            Self::GrantUsesExhausted => "grant_uses_exhausted",
-            Self::GrantCeilingUnavailable => "grant_ceiling_unavailable",
-            Self::KeyLinkGrantNotOperatorIssued => "key_link_grant_not_operator_issued",
             Self::Expired => "expired",
             Self::FromTheFuture => "from_the_future",
             Self::InvalidLifetime => "invalid_lifetime",
@@ -464,8 +453,10 @@ impl RefusalReason {
             Self::InputOversized => "input_oversized",
             Self::ExpectedResultMismatch => "expected_result_mismatch",
             Self::HandlerFailed => "handler_failed",
+            Self::HandlerRefused => "handler_refused",
             Self::Stuck => "stuck",
             Self::InboxFull => "inbox_full",
+            Self::OfflineLimitsUnconfigured => "offline_limits_unconfigured",
         }
     }
 }
@@ -482,6 +473,18 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    /// The refusal of a document that did not parse as a request: one that
+    /// names no grant digest has its own reason, any other is malformed.
+    pub fn unparsed(error: &anyhow::Error) -> Self {
+        let detail = format!("{error:#}");
+        let reason = if detail.starts_with(GRANT_MISSING) {
+            RefusalReason::GrantMissing
+        } else {
+            RefusalReason::Malformed
+        };
+        Self::new(reason, detail)
+    }
+
     pub fn new(reason: RefusalReason, detail: impl Into<String>) -> Self {
         Self {
             reason,
@@ -556,7 +559,7 @@ pub struct SignedRefusal {
 }
 
 impl SignedRefusal {
-    pub fn sign(body: RefusalBody, node_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: RefusalBody, node_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = node_key.sign(&canonical_bytes(&body)?);
         Ok(Self {
             body,
@@ -564,13 +567,13 @@ impl SignedRefusal {
         })
     }
 
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("refusal signature does not verify")
+    pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("refusal signature does not verify")
     }
 }
 
@@ -583,7 +586,7 @@ mod tests {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: "a".repeat(64),
             signer_fingerprint: "b".repeat(64),
-            signer_grant_digest: None,
+            signer_grant_digest: Some("c".repeat(64)),
             signer_origin_site_id: None,
             operation: "node.allow-restart".to_owned(),
             arguments: serde_json::json!({}),
@@ -602,7 +605,7 @@ mod tests {
         let pretty = serde_json::to_vec_pretty(&request).unwrap();
         let reparsed = SignedRequest::parse(&pretty).unwrap();
         assert_eq!(request.digest().unwrap(), reparsed.digest().unwrap());
-        reparsed.verify_signature(&key.verifying_key()).unwrap();
+        reparsed.verify_signature(&key.public_key()).unwrap();
     }
 
     #[test]
@@ -610,28 +613,44 @@ mod tests {
         let key = lillux::crypto::generate_signing_key();
         let mut request = SignedRequest::sign(body(), &key).unwrap();
         request.body.operation = "node.reset.authorization".to_owned();
-        assert!(request.verify_signature(&key.verifying_key()).is_err());
+        assert!(request.verify_signature(&key.public_key()).is_err());
     }
 
     #[test]
-    fn grant_digest_and_origin_come_together() {
-        let mut half = body();
-        half.signer_grant_digest = Some("c".repeat(64));
-        assert!(half.validate_shape().is_err());
-        half.signer_origin_site_id = Some("site:origin".to_owned());
-        half.validate_shape().unwrap();
+    fn every_request_names_its_grant_and_the_origin_site_is_optional() {
+        // A grant digest and no site: a request signed on the node's own
+        // machine.
+        body().validate_shape().unwrap();
+        // The same with the site the grant is bound to.
+        let mut remote = body();
+        remote.signer_origin_site_id = Some("site:origin".to_owned());
+        remote.validate_shape().unwrap();
+        // No grant digest is refused with its code and cure, with or without
+        // a site.
+        for site in [None, Some("site:origin".to_owned())] {
+            let mut missing = body();
+            missing.signer_grant_digest = None;
+            missing.signer_origin_site_id = site;
+            let error = missing.validate_shape().unwrap_err().to_string();
+            assert!(error.starts_with(GRANT_MISSING), "{error}");
+            assert!(error.contains("sign the request again"), "{error}");
+        }
+        // A digest that is not a digest is refused.
+        let mut bad = body();
+        bad.signer_grant_digest = Some("not-a-digest".to_owned());
+        assert!(bad.validate_shape().is_err());
     }
 
     #[test]
     fn lifetime_is_bounded() {
         let mut long = body();
         long.not_after = "2026-10-29T00:00:01Z".to_owned();
-        assert!(long.validate_lifetime().is_err());
+        assert!(long.validate_lifetime(24 * 60 * 60).is_err());
         long.not_after = "2026-10-29T00:00:00Z".to_owned();
-        long.validate_lifetime().unwrap();
+        long.validate_lifetime(24 * 60 * 60).unwrap();
         let mut backwards = body();
         backwards.not_after = backwards.issued_at.clone();
-        assert!(backwards.validate_lifetime().is_err());
+        assert!(backwards.validate_lifetime(24 * 60 * 60).is_err());
     }
 
     #[test]

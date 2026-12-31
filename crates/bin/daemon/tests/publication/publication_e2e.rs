@@ -15,10 +15,10 @@ use ryeosd::test_support as common;
 
 use common::DaemonHarness;
 use common::fast_fixture::{
-    FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_config_fixture_bundle,
-    register_workflow_bundles, set_fixture_bundle_modes,
+    FAST_FIXTURE_TIME, FastFixture, register_config_fixture_bundle, register_workflow_bundles,
+    set_fixture_bundle_modes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::bundle_publication::release_records::{
     CasOutput, GENESIS_EXISTS_CODE, RELEASE_STEP_UNROOTED_CODE, ReleaseCatalog, ReleaseRecordStore,
     ReleaseRunOutcome,
@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 
 const BUNDLE: &str = "knowledge";
 
-async fn service(h: &DaemonHarness, service: &str, params: Value) -> (u16, Value) {
+pub(crate) async fn service(h: &DaemonHarness, service: &str, params: Value) -> (u16, Value) {
     let (status, body) = h
         .post_execute(service, ".", params)
         .await
@@ -40,7 +40,7 @@ async fn service(h: &DaemonHarness, service: &str, params: Value) -> (u16, Value
     (status.as_u16(), body)
 }
 
-async fn get(h: &DaemonHarness, path: &str) -> (u16, Vec<u8>) {
+pub(crate) async fn get(h: &DaemonHarness, path: &str) -> (u16, Vec<u8>) {
     let (status, _, body) = h
         .raw_request(reqwest::Method::GET, path)
         .await
@@ -59,15 +59,15 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-struct Frozen {
+pub(crate) struct Frozen {
     bundle: String,
-    manifest_hash: String,
+    pub(crate) manifest_hash: String,
     node_fingerprint: String,
     version: String,
     read_bound: u64,
 }
 
-async fn freeze(h: &DaemonHarness) -> Frozen {
+pub(crate) async fn freeze(h: &DaemonHarness) -> Frozen {
     freeze_named(h, BUNDLE).await
 }
 
@@ -100,7 +100,7 @@ fn now_plus(secs: i64) -> u64 {
     lillux::time::unix_secs_now().saturating_add_signed(secs)
 }
 
-fn record(frozen: &Frozen, id_seed: u8, not_after_in_secs: u64) -> PublicationRecord {
+pub(crate) fn record(frozen: &Frozen, id_seed: u8, not_after_in_secs: u64) -> PublicationRecord {
     record_at(frozen, id_seed, now_plus(not_after_in_secs as i64))
 }
 
@@ -119,12 +119,20 @@ fn record_at(frozen: &Frozen, id_seed: u8, not_after: u64) -> PublicationRecord 
     )
 }
 
-async fn publish(h: &DaemonHarness, record: &PublicationRecord, key: &SigningKey) -> (u16, Value) {
-    let signature = record.sign_operator(key).expect("sign");
+pub(crate) async fn publish(
+    h: &DaemonHarness,
+    record: &PublicationRecord,
+    key: &Ed25519SigningKey,
+) -> (u16, Value) {
+    let signature = record.sign_as_owner(key).expect("sign");
     service(
         h,
         "service:publication/publish",
-        json!({ "record": record, "signature": signature }),
+        json!({
+            "record": record,
+            "signature": signature,
+            "signer": format!("fp:{}", compute_fingerprint(&key.public_key())),
+        }),
     )
     .await
 }
@@ -149,7 +157,7 @@ fn report(h: &DaemonHarness) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     let (h, fixture) = start().await;
-    let operator_fp = compute_fingerprint(&fixture.user.verifying_key());
+    let operator_fp = compute_fingerprint(&fixture.user.public_key());
 
     // Nothing is published yet, and the report says so.
     let (status, listed) = get_json(&h, "/published").await;
@@ -161,11 +169,12 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     let record = record(&frozen, 0x11, 3600);
     let id = record.id.clone();
 
-    // Only the operator's signature publishes: another key's is refused.
+    // Only a key of the identity that owns the bundle publishes: another
+    // identity's key is refused before its signature is read.
     let (status, refused) = publish(&h, &record, &fixture.authoring).await;
     assert_eq!(status, 403, "{refused:#}");
     assert!(
-        refused.to_string().contains("publication_bad_signature"),
+        refused.to_string().contains("publication_signer_not_owner"),
         "{refused:#}"
     );
     // A past not_after and one beyond the node's maximum are refused.
@@ -187,7 +196,9 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     );
     // A record naming a manifest this node never froze is refused.
     let mut unfrozen = record.clone();
-    unfrozen.root.manifest_hash = "d".repeat(64);
+    unfrozen.root = ryeos_engine::trust::PublicationRoot::BundleExport {
+        manifest_hash: "d".repeat(64),
+    };
     let (status, _) = publish(&h, &unfrozen, &fixture.user).await;
     assert_ne!(status, 200);
 
@@ -222,11 +233,11 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     served.as_object_mut().unwrap().remove("manifest");
     let served: ServedPublication = serde_json::from_value(served).expect("served form");
     served
-        .verify(&fixture.node.verifying_key())
+        .verify(&fixture.node.public_key())
         .expect("the node countersignature verifies under the node key");
     assert_eq!(served.record_hash, record_hash);
     assert!(
-        served.verify(&fixture.user.verifying_key()).is_err(),
+        served.verify(&fixture.user.public_key()).is_err(),
         "only the node key verifies the countersignature"
     );
 
@@ -288,7 +299,23 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     assert_eq!(live[0]["id"], json!(id), "{live:#}");
     assert_eq!(live[0]["manifest_hash"], json!(frozen.manifest_hash));
     let facts = report(&h);
-    assert_eq!(facts["per_address_limits"], false);
+    assert_eq!(facts["per_address_limits"], true);
+    let limits = &facts["address_limits"];
+    for field in [
+        "keyless_in_flight_max",
+        "per_address_capacity",
+        "per_address_refill_millis",
+        "per_address_tracked_max",
+    ] {
+        assert!(limits[field].as_u64().unwrap() > 0, "{field}: {limits:#}");
+    }
+    assert!(
+        limits["keyless_routes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("health/status")),
+        "{limits:#}"
+    );
     assert!(facts["daily_byte_cap"].as_u64().unwrap() > 0);
     assert!(
         facts["node_key_rotation_note"]
@@ -308,7 +335,7 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     let (status, gone) = get_json(&h, &format!("/published/{id}")).await;
     assert_eq!(status, 410, "{gone:#}");
     assert_eq!(gone["error"]["code"], "publication_retired");
-    assert_eq!(gone["error"]["reason"], "operator");
+    assert_eq!(gone["error"]["reason"], "retired");
     assert!(gone["error"]["retired_at"].is_string());
     let (status, gone) = get_json(
         &h,
@@ -324,7 +351,7 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     let facts = report(&h);
     assert_eq!(facts["live"], json!([]));
     assert_eq!(facts["retired"][0]["id"], json!(id));
-    assert_eq!(facts["retired"][0]["reason"], "operator");
+    assert_eq!(facts["retired"][0]["reason"], "retired");
     // The same id cannot be published again.
     let (status, _) = publish(&h, &record, &fixture.user).await;
     assert_eq!(status, 409);
@@ -665,7 +692,7 @@ async fn a_second_bootstrap_for_a_catalog_is_refused_and_writes_no_record() {
 /// before the init completion seals the generation.
 fn set_daily_cap(
     state_path: &std::path::Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     bytes: u64,
 ) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/publication.yaml");
@@ -814,7 +841,7 @@ fn plant_bundle(
             FAST_FIXTURE_TIME,
         ),
     )?;
-    authorize_fixture_bundle(state_path, name, &fixture.node)
+    Ok(())
 }
 
 async fn read_index(h: &DaemonHarness, fixture: &FastFixture) -> ServedIndex {
@@ -822,8 +849,19 @@ async fn read_index(h: &DaemonHarness, fixture: &FastFixture) -> ServedIndex {
     assert_eq!(status, 200, "{value:#}");
     let index: ServedIndex = serde_json::from_value(value).expect("the index parses");
     index
-        .verify(&fixture.node.verifying_key(), lillux::time::unix_secs_now())
+        .verify(&fixture.node.public_key(), lillux::time::unix_secs_now())
         .expect("the index verifies against the node key");
+    // How long it stays valid is the node's signed policy, which every shipped
+    // profile sets the same.
+    let generated = lillux::time::unix_secs_from_iso8601(&index.body.generated_at).unwrap();
+    let valid_until = lillux::time::unix_secs_from_iso8601(&index.body.valid_until).unwrap();
+    assert_eq!(
+        valid_until - generated,
+        ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy::as_shipped()
+            .index_validity_secs,
+        "{:#?}",
+        index.body
+    );
     index
 }
 

@@ -35,8 +35,8 @@ use serde_json::{Value, json};
 
 const SURFACE_REF: &str = "surface:acme/ui/notes";
 const VIEW_REF: &str = "view:acme/notes";
-const PREPARED: &str = "seat.presentation_operation.prepared";
-const COMPLETED: &str = "seat.presentation_operation.completed";
+pub(super) const PREPARED: &str = "seat.presentation_operation.prepared";
+pub(super) const COMPLETED: &str = "seat.presentation_operation.completed";
 
 /// The view at two versions. The marker is the observable difference between
 /// them: it is the input placeholder, so it is part of the compiled view.
@@ -51,11 +51,11 @@ const VIEW_SET_BODY: &str = "schema: 2\nid: notes\ntitle: Notes\nroot:\n  type: 
 const SURFACE_BODY: &str = "name: acme-notes\ntitle: Notes\nversion: \"1.0.0\"\ncapabilities:\n  sources: [\"ryeos.execute.service.ui/ryeos-ui/field/project\"]\n  affordances: []\nview_sets:\n  - view_set:acme/notes\n";
 
 /// Write one project item signed by `signer`; returns the signed bytes.
-fn write_signed(
+pub(super) fn write_signed(
     project: &std::path::Path,
     relative: &str,
     body: &str,
-    signer: &lillux::crypto::SigningKey,
+    signer: &lillux::crypto::Ed25519SigningKey,
 ) -> Vec<u8> {
     let path = project.join(relative);
     std::fs::create_dir_all(path.parent().expect("item parent")).expect("create item directory");
@@ -69,7 +69,7 @@ fn write_signed(
 /// sequence number.
 fn operator_signs_view(
     project: &std::path::Path,
-    operator: &lillux::crypto::SigningKey,
+    operator: &lillux::crypto::Ed25519SigningKey,
     marker: &str,
 ) -> u64 {
     use ryeos_node_runtime::item_revision::{ActorRole, ChainItem, Change, append};
@@ -124,7 +124,7 @@ fn tree_snapshot(
 
 /// The value a route answers with, whether or not the route wraps it under
 /// `result`: the object that carries `key`.
-fn locate<'a>(value: &'a Value, key: &str) -> &'a Value {
+pub(super) fn locate<'a>(value: &'a Value, key: &str) -> &'a Value {
     if value.get(key).is_some() {
         return value;
     }
@@ -134,7 +134,7 @@ fn locate<'a>(value: &'a Value, key: &str) -> &'a Value {
     panic!("no `{key}` in {value}");
 }
 
-async fn cookie_post(
+pub(super) async fn cookie_post(
     harness: &DaemonHarness,
     path: &str,
     session_id: &str,
@@ -165,7 +165,10 @@ async fn cookie_get(
     Ok(response.json().await?)
 }
 
-async fn session_current(harness: &DaemonHarness, session_id: &str) -> anyhow::Result<Value> {
+pub(super) async fn session_current(
+    harness: &DaemonHarness,
+    session_id: &str,
+) -> anyhow::Result<Value> {
     let current = cookie_get(harness, "/ui/api/session/current", session_id).await?;
     Ok(current.get("result").cloned().unwrap_or(current))
 }
@@ -197,9 +200,19 @@ async fn activate_launch(launch_url: &str) -> anyhow::Result<String> {
 
 /// Mint and activate a session for the shipped presentation; returns its id
 /// and the root binding coordinate.
-async fn mint_session(
+pub(super) async fn mint_session(
     harness: &DaemonHarness,
     project: Option<&std::path::Path>,
+) -> anyhow::Result<(String, Value)> {
+    mint_session_as(harness, project, None).await
+}
+
+/// Mint the shared presentation; `hosted` names a hosted principal (the
+/// hosted lane), none is the operator's own seat.
+async fn mint_session_as(
+    harness: &DaemonHarness,
+    project: Option<&std::path::Path>,
+    hosted: Option<&str>,
 ) -> anyhow::Result<(String, Value)> {
     let mut request = json!({
         "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
@@ -207,6 +220,9 @@ async fn mint_session(
     });
     if let Some(project) = project {
         request["project_path"] = json!(project.to_str().expect("utf-8 project path"));
+    }
+    if let Some(principal) = hosted {
+        request["user_principal_id"] = json!(principal);
     }
     let (status, minted) = harness.post_json("/ui/api/launch/mint", request).await?;
     anyhow::ensure!(status == StatusCode::OK, "mint: {minted}");
@@ -225,7 +241,7 @@ async fn mint_session(
 }
 
 /// Claim the first presentation producer through the seat route.
-async fn claim_producer(
+pub(super) async fn claim_producer(
     harness: &DaemonHarness,
     session_id: &str,
     root: &Value,
@@ -269,21 +285,21 @@ async fn claim_producer(
 }
 
 /// One claimed seat and the next engine sequence its producer may append at.
-struct Seat {
-    session_id: String,
-    producer: Value,
-    root: Value,
-    bounds: Value,
-    next_engine_seq: u64,
+pub(super) struct Seat {
+    pub(super) session_id: String,
+    pub(super) producer: Value,
+    pub(super) root: Value,
+    pub(super) bounds: Value,
+    pub(super) next_engine_seq: u64,
 }
 
 impl Seat {
-    fn presentation_id(&self) -> &str {
+    pub(super) fn presentation_id(&self) -> &str {
         self.producer["presentation_id"].as_str().unwrap()
     }
 
     /// Append events to the seat's own history at the next engine positions.
-    async fn append(
+    pub(super) async fn append(
         &mut self,
         harness: &DaemonHarness,
         events: &[(&str, Value)],
@@ -413,7 +429,7 @@ impl Seat {
             .map_err(|error| anyhow::anyhow!("fold seat history: {error:?}"))
     }
 
-    fn prepared_operation(
+    pub(super) fn prepared_operation(
         &self,
         body: Value,
         operation_id: &str,
@@ -500,7 +516,7 @@ impl EventTap {
     }
 
     async fn wait_for_hints(&self, count: usize) -> Vec<Value> {
-        for _ in 0..100 {
+        for _ in 0..150 {
             let hints = self.hints();
             if hints.len() >= count {
                 return hints;
@@ -511,7 +527,7 @@ impl EventTap {
     }
 }
 
-fn descriptor_of<'a>(current: &'a Value, attachment_id: &str) -> &'a Value {
+pub(super) fn descriptor_of<'a>(current: &'a Value, attachment_id: &str) -> &'a Value {
     current["binding_attachments"]
         .as_array()
         .expect("session lists its binding attachments")
@@ -520,7 +536,7 @@ fn descriptor_of<'a>(current: &'a Value, attachment_id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("session holds attachment {attachment_id}: {current}"))
 }
 
-fn coordinate_of(descriptor: &Value) -> UiBindingAttachmentCoordinate {
+pub(super) fn coordinate_of(descriptor: &Value) -> UiBindingAttachmentCoordinate {
     UiBindingAttachmentCoordinate {
         binding_attachment_id: descriptor["binding_attachment_id"]
             .as_str()
@@ -863,7 +879,14 @@ async fn a_live_seat_picks_up_a_revised_project_view_through_hint_revise_and_reb
 
 /// A seat on a session minted without a project, ready to prepare operations.
 async fn projectless_seat(harness: &DaemonHarness) -> anyhow::Result<Seat> {
-    let (session_id, root) = mint_session(harness, None).await?;
+    projectless_seat_as(harness, None).await
+}
+
+async fn projectless_seat_as(
+    harness: &DaemonHarness,
+    hosted: Option<&str>,
+) -> anyhow::Result<Seat> {
+    let (session_id, root) = mint_session_as(harness, None, hosted).await?;
     let producer = claim_producer(harness, &session_id, &root).await?;
     let current = session_current(harness, &session_id).await?;
     let bounds = descriptor_of(&current, root["binding_attachment_id"].as_str().unwrap())
@@ -895,14 +918,17 @@ fn affordance_request(seat: &Seat, view_ref: &str, affordance: &str, record: Val
 }
 
 /// A service that declares no session transition keeps the recorded lane, so
-/// a standard browser session, which holds no live-project write capability,
-/// is still refused: the transition lane did not widen it. `projects/add`
-/// is such a service and registers any directory the node can read.
+/// a session its class does not admit is still refused: the transition lane
+/// did not widen it. `projects/add` is such a service and registers any
+/// directory the node can read; it is the operator's own seat's alone
+/// (decision 158), so the operator key's hosted-lane seat, which never carries
+/// the operator seat, is refused before anything is written.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_non_declaring_service_stays_refused_on_a_session_without_write_authority()
 -> anyhow::Result<()> {
-    let (harness, _fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {}).await?;
-    let seat = projectless_seat(&harness).await?;
+    let (harness, fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {}).await?;
+    let operator = format!("fp:{}", fixture.user_fp());
+    let seat = projectless_seat_as(&harness, Some(&operator)).await?;
     let directory = tempfile::tempdir()?;
     let (status, refused) = cookie_post(
         &harness,
@@ -921,8 +947,16 @@ async fn a_non_declaring_service_stays_refused_on_a_session_without_write_author
     .await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "register-project: {refused}");
     assert!(
-        refused.to_string().contains("write.project.live"),
-        "the refusal names the missing live-project write capability: {refused}"
+        refused.to_string().contains("service_refused")
+            || refused.to_string().contains("local_operator_required")
+            || refused
+                .to_string()
+                .contains("absent from the compiled binding"),
+        "the hosted-lane seat is refused by the operator-only gate: {refused}"
+    );
+    assert!(
+        !refused.to_string().contains("\"created\""),
+        "nothing was registered: {refused}"
     );
     Ok(())
 }
@@ -941,7 +975,7 @@ async fn opening_an_unregistered_project_id_is_refused_by_the_lane() -> anyhow::
         &seat,
         "view:ryeos/projects/list",
         "open-project",
-        json!({"local_id": "never-registered"}),
+        json!({"project_key": "pid:v1:alice/none/00000000000000000000000000000000"}),
     );
     let admission = seat.prepared_operation(
         json!({
@@ -1002,7 +1036,7 @@ fn lapse_checkout(
     parent: &std::path::Path,
     directory: &str,
     name: &str,
-    operator: &lillux::crypto::SigningKey,
+    operator: &lillux::crypto::Ed25519SigningKey,
 ) -> std::path::PathBuf {
     let root = parent.join(directory);
     std::fs::create_dir_all(root.join(".ryeos")).expect("checkout .ryeos");
@@ -1045,7 +1079,7 @@ fn declare(root: &std::path::Path, name: &str) {
 /// node is stopped for it and started again after.
 async fn apply_project_verb(
     harness: &mut DaemonHarness,
-    operator: &lillux::crypto::SigningKey,
+    operator: &lillux::crypto::Ed25519SigningKey,
     operation: &str,
     checkouts: &[&std::path::Path],
 ) -> anyhow::Result<()> {

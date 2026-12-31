@@ -47,8 +47,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use base64::Engine as _;
-use lillux::crypto::Signature;
+
 use lillux::{PinnedDirectory, PinnedDirectoryIdentity, PinnedRegularFileIdentity};
 use ryeos_node_runtime::node_policy::sections::native_capacity::NodeNativeCapacityPolicy;
 use ryeos_node_runtime::state_lock::StateLock;
@@ -158,6 +157,10 @@ struct ReanchorDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request: Option<SignedRequest>,
     signature: String,
+    /// The node's seal over the canonical body, written as it installs a
+    /// document a key signed; a node-signed document carries none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    node_seal: Option<String>,
 }
 
 fn document_name(document_digest: &str) -> String {
@@ -214,6 +217,7 @@ fn verify_document(
             MOVE_OPERATIONS
         },
         &body.operator_fingerprint,
+        document.node_seal.as_deref(),
     )?;
     Ok(body)
 }
@@ -276,14 +280,9 @@ fn issued_binding(
         "capacity issuance is foreign"
     );
     let operator = lineage.issuing().1;
-    let encoded = document
-        .signature
-        .strip_prefix("ed25519:")
+    let signature = lillux::crypto::TaggedSignature::parse_ed25519(&document.signature)
         .context("capacity signature encoding invalid")?;
-    let signature =
-        Signature::from_slice(&base64::engine::general_purpose::STANDARD.decode(encoded)?)?;
-    lillux::crypto::verify_ed25519(
-        operator,
+    operator.verify(
         lillux::canonical_json(&serde_json::to_value(&document.body)?)?.as_bytes(),
         &signature,
     )?;
@@ -542,12 +541,9 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
         "a capacity re-anchor needs the operator's consent: sign it with the operator key or \
          apply it under the operator's signed request",
     )?;
-    ensure!(
-        operator_fingerprint == report.operator_fingerprint,
-        "operator differs from the one that initialized this node"
-    );
+    // Who may act was judged by the key's grant (or, for a queued request, by
+    // the request's envelope); no check here asks which kind of signer it is.
     let lineage = super::OperatorLineage::load(app_root)?;
-    lineage.require_member(&operator_fingerprint)?;
     let prior = report.capacity_account;
     let measured = prior.measured_at(app_root)?;
     let onboarding = onboarding(app_root)?;
@@ -652,6 +648,7 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
             let document = ReanchorDocument {
                 request: signer.request(),
                 signature: signer.sign(canonical.as_bytes()),
+                node_seal: signer.node_seal(canonical.as_bytes()),
                 body,
             };
             let document_bytes = serde_json::to_vec(&document)?;
@@ -676,6 +673,9 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
     };
     // The completion now embeds the re-anchored binding and names the
     // document; until it is resealed boot still honours the previous one.
+    // The reseal carries the recorded offline limits forward, as every other
+    // completion operation's does; a seal path of its own would need its own
+    // survive test.
     crate::init::seal_current_init_completion(app_root, None, signer, None)?;
     append_evidence_once(
         &state,
@@ -863,8 +863,9 @@ struct AmendmentInputs {
 
 fn amendment_inputs(app_root: &Path, operator_fingerprint: &str) -> Result<AmendmentInputs> {
     let operator_fingerprint = operator_fingerprint.to_owned();
+    // Who may act was judged by the key's grant (or, for a queued request, by
+    // the request's envelope); no check here asks which kind of signer it is.
     let lineage = super::OperatorLineage::load(app_root)?;
-    lineage.require_member(&operator_fingerprint)?;
     let node_identity_path = app_root
         .join(ryeos_engine::AI_DIR)
         .join("node/identity/public-identity.json");
@@ -1126,6 +1127,7 @@ fn publish_or_adopt(
     let document = ReanchorDocument {
         request: identity.signer.request(),
         signature: identity.signer.sign(canonical.as_bytes()),
+        node_seal: identity.signer.node_seal(canonical.as_bytes()),
         body,
     };
     let document_bytes = serde_json::to_vec(&document)?;
@@ -1319,7 +1321,8 @@ mod controls {
     //! admission.
 
     use super::*;
-    use lillux::crypto::{Signer as _, SigningKey};
+    use base64::Engine as _;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_node_runtime::node_policy::sections::native_capacity::{
         NativeCapacityUnits, NativeIncarnationEnvelope, NativeRecoveryEnvelope,
         NativeRenewalEnvelope, NodeNativeCapacityPolicy,
@@ -1387,7 +1390,7 @@ mod controls {
     struct Fixture {
         _temporary: tempfile::TempDir,
         onboarding: PinnedDirectory,
-        operator: SigningKey,
+        operator: Ed25519SigningKey,
         operator_fingerprint: String,
         original: NativeCapacityAccountBinding,
     }
@@ -1396,12 +1399,12 @@ mod controls {
         fn new() -> Self {
             let temporary = tempfile::tempdir().unwrap();
             let onboarding = PinnedDirectory::open(temporary.path()).unwrap().unwrap();
-            let operator = SigningKey::from_bytes(&[7; 32]);
+            let operator = Ed25519SigningKey::from_seed(&[7; 32]);
             Self {
                 _temporary: temporary,
                 onboarding,
                 operator_fingerprint: ryeos_engine::trust::compute_fingerprint(
-                    &operator.verifying_key(),
+                    &operator.public_key(),
                 ),
                 operator,
                 original: original(),
@@ -1435,11 +1438,14 @@ mod controls {
                 policy: None,
                 reason: "controls".to_owned(),
                 anchored_at: "fixture".to_owned(),
-                authority: Authority::Operator,
+                authority: Authority::Key {
+                    key_fingerprint: self.operator_fingerprint.clone(),
+                    grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
+                },
             }
         }
 
-        fn sign_with(key: &SigningKey, body: ReanchorBody) -> Vec<u8> {
+        fn sign_with(key: &Ed25519SigningKey, body: ReanchorBody) -> Vec<u8> {
             let canonical = lillux::canonical_json(&serde_json::to_value(&body).unwrap()).unwrap();
             let signature = key.sign(canonical.as_bytes());
             serde_json::to_vec(&ReanchorDocument {
@@ -1447,8 +1453,9 @@ mod controls {
                 request: None,
                 signature: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
                 ),
+                node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
             })
             .unwrap()
         }
@@ -1476,10 +1483,7 @@ mod controls {
                 &self.onboarding,
                 &self.original,
                 tip,
-                &OperatorLineage::single(
-                    &self.operator_fingerprint,
-                    &self.operator.verifying_key(),
-                ),
+                &OperatorLineage::single(&self.operator_fingerprint, &self.operator.public_key()),
             )
         }
 
@@ -1487,10 +1491,7 @@ mod controls {
             best_chain(
                 &self.onboarding,
                 &self.original,
-                &OperatorLineage::single(
-                    &self.operator_fingerprint,
-                    &self.operator.verifying_key(),
-                ),
+                &OperatorLineage::single(&self.operator_fingerprint, &self.operator.public_key()),
             )
             .unwrap()
         }
@@ -1542,6 +1543,7 @@ mod controls {
             let bytes = serde_json::to_vec(&ReanchorDocument {
                 request: signer.request(),
                 signature: signer.sign(canonical.as_bytes()),
+                node_seal: signer.node_seal(canonical.as_bytes()),
                 body,
             })
             .unwrap();
@@ -1565,7 +1567,8 @@ mod controls {
         assert_eq!(
             document.body.authority,
             Authority::NodeUnderRequest {
-                request_digest: request.digest().unwrap()
+                request_digest: request.digest().unwrap(),
+                proof_digest: None,
             }
         );
         assert_eq!(document.request.as_ref(), Some(&request));
@@ -1592,7 +1595,7 @@ mod controls {
     fn a_document_whose_request_is_not_operator_signed_is_refused_and_never_a_tip() {
         let f = Fixture::new();
         let node = OperatorLineage::test_node_key();
-        let stranger = SigningKey::from_bytes(&[9; 32]);
+        let stranger = Ed25519SigningKey::from_seed(&[9; 32]);
         let by_stranger =
             crate::apply_authority::test_request(&node, &stranger, "node.capacity.reanchor");
         let digest = f.publish_under(f.body(&f.original, None, 2, 1, 0), &by_stranger);
@@ -1602,15 +1605,6 @@ mod controls {
             "{error:#}"
         );
         assert!(f.best().is_none());
-        // A request under a delegated grant is not the operator's consent.
-        let mut delegated =
-            crate::apply_authority::test_request(&node, &f.operator, "node.capacity.reanchor");
-        delegated.body.signer_grant_digest = Some("a".repeat(64));
-        delegated =
-            crate::offline_operation::contract::SignedRequest::sign(delegated.body, &f.operator)
-                .unwrap();
-        let digest = f.publish_under(f.body(&f.original, None, 2, 1, 0), &delegated);
-        assert!(f.chain(&digest).is_err());
     }
 
     #[test]
@@ -1620,6 +1614,7 @@ mod controls {
             body: f.body(&f.original, None, 2, 1, 0),
             request: None,
             signature: "ed25519:AA==".to_owned(),
+            node_seal: None,
         })
         .unwrap();
         body["body"]["schema"] = "ryeos/native-capacity-reanchor/v2".into();
@@ -1633,7 +1628,7 @@ mod controls {
     #[test]
     fn a_foreign_operator_is_refused_and_never_a_tip() {
         let f = Fixture::new();
-        let foreign = SigningKey::from_bytes(&[9; 32]);
+        let foreign = Ed25519SigningKey::from_seed(&[9; 32]);
         let body = f.body(&f.original, None, 2, 1, 0);
         let digest = f.publish_bytes(&Fixture::sign_with(&foreign, body));
         let error = f.chain(&digest).err().expect("signed by another key");
@@ -1670,7 +1665,7 @@ mod controls {
         tampered["body"]["sequence"] = 99.into();
         let error = verify_document(
             &serde_json::to_vec(&tampered).unwrap(),
-            &OperatorLineage::single(&f.operator_fingerprint, &f.operator.verifying_key()),
+            &OperatorLineage::single(&f.operator_fingerprint, &f.operator.public_key()),
             &f.original.node_fingerprint,
         )
         .expect_err("tampered field");
@@ -1776,7 +1771,7 @@ mod controls {
         onboarding: PinnedDirectory,
         state: PinnedDirectory,
         binding: NativeCapacityAccountBinding,
-        operator: SigningKey,
+        operator: Ed25519SigningKey,
         operator_fingerprint: String,
     }
 
@@ -1860,7 +1855,7 @@ mod controls {
                 )
                 .unwrap()
                 .unwrap();
-            let operator = SigningKey::from_bytes(&[7; 32]);
+            let operator = Ed25519SigningKey::from_seed(&[7; 32]);
             let lock = StateLock::acquire(&temporary.path().join("operator.lock")).unwrap();
             Self {
                 places: AmendmentPlaces {
@@ -1873,7 +1868,7 @@ mod controls {
                 onboarding,
                 state,
                 operator_fingerprint: ryeos_engine::trust::compute_fingerprint(
-                    &operator.verifying_key(),
+                    &operator.public_key(),
                 ),
                 binding,
                 operator,
@@ -1895,11 +1890,13 @@ mod controls {
                 prior,
                 policy,
                 &AmendmentIdentity {
-                    signer: DocumentSigner::Operator(&self.operator),
+                    signer: DocumentSigner::Key(
+                        &crate::apply_authority::JudgedKey::unjudged_for_tests(&self.operator),
+                    ),
                     operator_fingerprint: self.operator_fingerprint.clone(),
                     lineage: OperatorLineage::single(
                         &self.operator_fingerprint,
-                        &self.operator.verifying_key(),
+                        &self.operator.public_key(),
                     ),
                     node_fingerprint: self.binding.node_fingerprint.clone(),
                 },
@@ -1938,10 +1935,7 @@ mod controls {
             best_chain(
                 &self.onboarding,
                 &self.binding,
-                &OperatorLineage::single(
-                    &self.operator_fingerprint,
-                    &self.operator.verifying_key(),
-                ),
+                &OperatorLineage::single(&self.operator_fingerprint, &self.operator.public_key()),
             )
             .unwrap()
             .map(|(_, chain)| chain.effective)

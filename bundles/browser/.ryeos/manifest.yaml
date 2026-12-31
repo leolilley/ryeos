@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T02:33:22Z:0bf213ef21c6e1cbbb75fbe0ca32fbfa3e2e522887293af4eaf548125feaf6dc:KyYJX79HV7A6gBJu2ypp/H1YI2sa4MJ+2NiAqwStCRLg3hdJe+d1jkUs/jg6enypi3GcGo8NRf4EWwrNpskJDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:24Z:0bf213ef21c6e1cbbb75fbe0ca32fbfa3e2e522887293af4eaf548125feaf6dc:ed25519.CZwAEqTSqsgx0tEZuSPjs0C0iwEMoft3Oe8J3hlVqTJg91ogQtOuWGLcJTsW7vLGXaHjEB9Yv/9mT6xqNMYPBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: browser
 version: 0.1.0
 description: Optional browser automation tools

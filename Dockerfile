@@ -63,7 +63,7 @@ FROM debian:trixie-slim@sha256:28de0877c2189802884ccd20f15ee41c203573bd87bb6b883
 # Node 22 for TS-authored project tools (e.g. backend-client.js), and Python
 # for the bundled python/function and python/script runtimes. Include venv/pip
 # so project images can install their own Python tool dependencies without
-# rebuilding the RyeOS base from scratch.
+# rebuilding the ryeos base from scratch.
 RUN set -e; \
     for attempt in 1 2 3 4; do \
         if apt-get update; then break; fi; \
@@ -108,7 +108,7 @@ RUN groupadd --gid 10000 ryeos && \
 RUN install -d -m 0700 /root/.ssh && \
     usermod -p "$(openssl rand -base64 48 | openssl passwd -6 -stdin)" root
 
-# Daemon + ops CLI + core tools (authorize-client, sign, identity, etc.).
+# Daemon + ops CLI + core tools (sign, identity, etc.).
 COPY --from=builder /build/target/release/ryeosd             /usr/local/bin/ryeosd
 COPY --from=builder /build/target/release/ryeos              /usr/local/bin/ryeos
 COPY --from=builder /build/target/release/ryeos-core-tools   /usr/local/bin/ryeos-core-tools
@@ -116,6 +116,7 @@ COPY --from=builder /build/target/release/ryeos-core-tools   /usr/local/bin/ryeo
 # Bundles with rebuilt CAS, baked into /opt (read-only template).
 COPY --from=builder /build/bundles/.ryeos       /opt/ryeos/.ryeos
 COPY --from=builder /build/bundles/core      /opt/ryeos/core
+COPY --from=builder /build/bundles/node-profiles      /opt/ryeos/node-profiles
 COPY --from=builder /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=builder /build/bundles/knowledge /opt/ryeos/knowledge
 COPY --from=builder /build/bundles/directive /opt/ryeos/directive
@@ -127,7 +128,7 @@ COPY --from=builder /build/bundles/ryeos-ui  /opt/ryeos/ryeos-ui
 COPY --from=builder /build/bundles/codex     /opt/ryeos/codex
 COPY --from=builder /build/bundles/opencode  /opt/ryeos/opencode
 
-# Entrypoint runs ryeos init --non-interactive every boot (idempotent) then starts daemon.
+# Entrypoint runs ryeos init --non-interactive --confirm-plan every boot (idempotent) then starts daemon.
 # /data/app persists across redeploys.
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh

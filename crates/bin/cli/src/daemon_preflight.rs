@@ -12,6 +12,7 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
     let env = ryeos_node::LocalLifecycleEnv::load(Some(app_root.to_path_buf())).map_err(|e| {
         CliError::Local {
             detail: format!("resolve local node lifecycle env: {e:#}"),
+            fix: crate::error::fix::NODE.into(),
         }
     })?;
     let controller = ryeos_node::LifecycleController::from_env(env);
@@ -24,30 +25,28 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
     for attempt in 1..=BUSY_ATTEMPTS {
         match controller.status().await.map_err(|e| CliError::Local {
             detail: format!("read lifecycle status: {e:#}"),
+            fix: crate::error::fix::NODE.into(),
         })? {
             ryeos_node::LifecycleStatus::Running { .. } => return Ok(()),
             ryeos_node::LifecycleStatus::NotInitialized { diagnostics } => {
                 return Err(CliError::NodeState {
                     state: NodeUnready::NotInitialized,
-                    detail: format!(
-                        "ryeos is not initialized. Run: ryeos init\nDetail: {}",
-                        diagnostics.message
-                    ),
+                    detail: format!("ryeos is not initialized\n{}", diagnostics.message),
+                    fix: "run `ryeos init`".into(),
                 });
             }
             ryeos_node::LifecycleStatus::Stopped { .. } => {
                 return Err(CliError::NodeState {
                     state: NodeUnready::NotRunning,
-                    detail: "ryeos is initialized but not running. Run: ryeos start".into(),
+                    detail: "ryeos is initialized but not running".into(),
+                    fix: "run `ryeos start`".into(),
                 });
             }
             ryeos_node::LifecycleStatus::Stale { diagnostics, .. } => {
                 return Err(CliError::NodeState {
                     state: NodeUnready::NotRunning,
-                    detail: format!(
-                        "ryeos daemon metadata is stale: {}\nRun: ryeos start",
-                        diagnostics.message
-                    ),
+                    detail: format!("ryeos daemon metadata is stale: {}", diagnostics.message),
+                    fix: "run `ryeos start`".into(),
                 });
             }
             ryeos_node::LifecycleStatus::Starting {
@@ -60,11 +59,13 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
                 return Err(CliError::NodeState {
                     state: NodeUnready::Starting,
                     detail: format!(
-                        "ryeos daemon (pid {pid}) is starting: {} ({}ms elapsed) — \
-                         wait for `ryeos node status` to report running, then retry",
+                        "ryeos daemon (pid {pid}) is starting: {} ({}ms elapsed)",
                         startup.phase.as_str(),
                         startup.elapsed_ms,
                     ),
+                    fix: "wait for `ryeos node status` to report running, then retry; do not \
+                          start a second daemon"
+                        .into(),
                 });
             }
             ryeos_node::LifecycleStatus::Failed { metadata, startup } => {
@@ -82,6 +83,7 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
                             .as_deref()
                             .unwrap_or("unknown startup failure"),
                     ),
+                    fix: "run `ryeos node doctor` for the cause, then `ryeos start`".into(),
                 });
             }
             ryeos_node::LifecycleStatus::Unresponsive { diagnostics, .. } => {
@@ -94,11 +96,10 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
     }
     Err(CliError::NodeState {
         state: NodeUnready::Unresponsive,
-        detail: format!(
-            "ryeos daemon control is live but unusable ({busy_message}); retry shortly \
-             if it is busy, otherwise inspect or stop the existing daemon — never start \
-             a replacement against the same state"
-        ),
+        detail: format!("ryeos daemon control is live but unusable ({busy_message})"),
+        fix: "retry shortly if it is busy; otherwise stop it with `ryeos stop` — never start a \
+              second daemon against the same state"
+            .into(),
     })
 }
 

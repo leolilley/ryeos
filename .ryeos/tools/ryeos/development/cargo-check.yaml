@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-26T23:17:07Z:d12951172d3e30819cf0ac0192bda37b7549cef3002ec1f1cc2c8322322c2ead:Ihzj2JGuZJRpm33fgeK+pQaiuOup+IZhnmzOrfRF/jTZfxMc6t32JeLcvFRTeUFsiyJ5AsF36Xz3RjGfe44lAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:16Z:d12951172d3e30819cf0ac0192bda37b7549cef3002ec1f1cc2c8322322c2ead:ed25519.gdx1YMfdjwW7/KjNYj1rZC6P84y9A8B4xR6kuf/1nlti+DYdV7m83W/DQBX72zCEyBW0P389ePC7Vx0Q1qJTBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/development
 name: cargo-check
 version: "1.0.1"

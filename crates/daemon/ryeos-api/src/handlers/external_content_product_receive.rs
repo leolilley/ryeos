@@ -58,7 +58,7 @@ impl Request {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
     req.validate()?;
     let policy = state
         .node_policy
@@ -86,7 +86,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             subject_hash: req.witness_hash.clone(),
             policy: ryeos_state::admission::LOCAL_ADMISSION_POLICY.into(),
             expected_issuer: format!("fp:{}", lillux::crypto::fingerprint(&key)),
-            expected_key: key,
+            expected_key: key.clone(),
             expected_attestation_hash: Some(req.origin_admission_hash.clone()),
             source_peer: Some(remote.name.clone()),
             job_id: None,
@@ -110,7 +110,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     let acceptance_state = Arc::clone(&state);
     let (accepted, product) = tokio::task::spawn_blocking(move || {
         require_local_large_object_dependencies(&acceptance_state, &large_hashes)?;
-        ryeos_app::operator_external_content::product_receipt::accept_imported_product(
+        ryeos_app::external_content::product_receipt::accept_imported_product(
             &acceptance_state,
             &ctx,
             &req.origin_admission_hash,
@@ -296,8 +296,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/receive-product",
     endpoint: "external-content.receive-product",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/receive-product"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { handle(crate::handler_error::parse_request(params)?, ctx, state).await },
         )

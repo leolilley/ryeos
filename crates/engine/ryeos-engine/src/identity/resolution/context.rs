@@ -434,6 +434,20 @@ pub(crate) fn load_item_at(
         source: Box::new(source),
     })?;
 
+    // Source contract: the parsed value, before composition. A kind
+    // without one has no source check.
+    if let Some(contract) = &kind_schema.source_value_contract {
+        let report = contract.validate_instance(&parsed);
+        if !report.is_ok() {
+            return Err(ResolutionError::SourceValueContractViolation {
+                kind: ref_.kind.to_string(),
+                item_ref: ref_.to_string(),
+                layer: raw.source_space,
+                report,
+            });
+        }
+    }
+
     Ok(LoadedItem {
         source_path: raw.source_path,
         source_space: raw.source_space,
@@ -617,9 +631,16 @@ fn read_and_verify_item(
                     roots.signer_project(),
                 ),
             )
-            .map_err(|e| ResolutionError::IntegrityFailure {
-                item_ref: ref_.to_string(),
-                reason: e.to_string(),
+            .map_err(|e| {
+                let record_revoked = matches!(
+                    &e,
+                    crate::error::EngineError::Trust(trust) if trust.is_signer_standing()
+                );
+                ResolutionError::IntegrityFailure {
+                    item_ref: ref_.to_string(),
+                    reason: e.to_string(),
+                    refusal: record_revoked.then(|| std::sync::Arc::new(e)),
+                }
             })?;
 
             let trust_class = match (contract_trust, result.winner_space) {

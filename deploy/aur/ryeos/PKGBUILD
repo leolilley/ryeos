@@ -17,7 +17,7 @@ install=ryeos.install
 options=('!strip' '!lto')
 
 # SQLite is bundled (libsqlite3-sys) and TLS uses rustls. Process-confinement
-# launchers are delivered inside signed RyeOS bundles.
+# launchers are delivered inside signed ryeos bundles.
 depends=('gcc-libs' 'glibc' 'python')
 
 # cc needed for bundled libsqlite3-sys C compilation

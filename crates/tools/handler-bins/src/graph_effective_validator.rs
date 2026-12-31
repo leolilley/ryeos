@@ -1,6 +1,6 @@
 use ryeos_engine::resolution::KindComposedView;
 use ryeos_handler_protocol::{
-    EffectiveValidateRequest, EffectiveValidateResponse, HandlerResponse,
+    EffectiveValidateRequest, EffectiveValidateResponse, HandlerResponse, RecordedCallee,
 };
 
 pub fn validate(request: EffectiveValidateRequest) -> HandlerResponse {
@@ -31,6 +31,14 @@ pub fn validate(request: EffectiveValidateRequest) -> HandlerResponse {
                 normalized: serde_json::to_value(validation.summary)
                     .expect("validation summary is serializable"),
                 effect_authorizations: validation.effect_authorizations,
+                recorded_callees: validation
+                    .recorded_callees
+                    .into_iter()
+                    .map(|callee| RecordedCallee {
+                        node: callee.node,
+                        callee_ref: callee.callee_ref,
+                    })
+                    .collect(),
             },
         },
         Err(error) => invalid("invalid_effective_graph", format!("{error:#}")),
@@ -87,7 +95,7 @@ mod tests {
             builtin: empty.clone(),
             infrastructure: empty.clone(),
             context: empty.clone(),
-            operator: empty.clone(),
+            node: empty.clone(),
             project: empty,
             sources: Vec::new(),
         };
@@ -125,6 +133,7 @@ mod tests {
                 EffectiveValidateResponse::Valid {
                     normalized,
                     effect_authorizations,
+                    ..
                 },
         } = validate(request())
         else {

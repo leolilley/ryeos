@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:c4ac9dabc074b19f39eda7338b929810fc5627ec3ba91f9678e54d18fe9ec05f:Y+pBClpmyIzydeNdsPIQV6WBMRGLhCyLKWq009iaNdWrwXcJohxKKRnO0+xiCnLS/75qsgVvTV6rRKxqKnuVAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:c4ac9dabc074b19f39eda7338b929810fc5627ec3ba91f9678e54d18fe9ec05f:ed25519.NJ8sAgBn2w9EvWPoLPzRWB3RSzYYIIqBN5TzEQm6CrSGMARiXRnW/cr1aFiRNzLpDOmmOeVW9/QuDrmOTlYSBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/bundle-release
 description: Materialize exactly one portable data-only bundle without compiler or Cargo authority.

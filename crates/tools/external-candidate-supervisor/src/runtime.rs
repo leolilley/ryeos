@@ -1866,7 +1866,7 @@ mod tests {
             guest_input_identity,
             guest_inputs,
             owner_public_key: encode_channel_public_key(
-                &lillux::crypto::SigningKey::from_bytes(&[51; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).public_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode([7_u8; 32]),
@@ -1893,7 +1893,7 @@ mod tests {
 
     fn binding(
         bootstrap: &ExternalSupervisorBootstrap,
-        supervisor: &lillux::crypto::SigningKey,
+        supervisor: &lillux::crypto::Ed25519SigningKey,
     ) -> ExecutionChannelBinding {
         let issued_at_ms = lillux::time::timestamp_millis();
         ExecutionChannelBinding {
@@ -1910,7 +1910,7 @@ mod tests {
             candidate_program_digest: bootstrap.candidate_program.digest().unwrap(),
             channel_nonce: "f".repeat(64),
             owner_public_key: bootstrap.owner_public_key.clone(),
-            supervisor_public_key: encode_channel_public_key(&supervisor.verifying_key()).unwrap(),
+            supervisor_public_key: encode_channel_public_key(&supervisor.public_key()).unwrap(),
             issued_at_ms,
             execution_deadline_ms: issued_at_ms + 30_000,
             expires_at_ms: issued_at_ms + 60_000,
@@ -2917,10 +2917,11 @@ mod tests {
 
     #[test]
     fn fresh_roots_judge_freshness_with_the_declared_tolerance_for_a_skewed_guest_clock() {
-        let now = lillux::time::timestamp_millis();
         // `offset` is where the controller's deadline stands relative to this
         // guest's wall clock: positive means the guest clock is behind the
-        // controller's, negative that it is ahead by that much.
+        // controller's, negative that it is ahead by that much. The wall clock
+        // is read again for each case, so a slow case cannot move the next
+        // one's offset past the tolerance it is testing.
         for (offset_ms, fresh) in [
             (3_600_000, true),
             (60_000, true),
@@ -2931,7 +2932,7 @@ mod tests {
             (-3_600_000, false),
         ] {
             let root = private_root();
-            let original = bootstrap("skewed-guest", now + offset_ms);
+            let original = bootstrap("skewed-guest", lillux::time::timestamp_millis() + offset_ms);
             let outcome = with_test_native(|_host, native| {
                 match ProtectedSupervisorState::open_or_create(
                     pinned(root.path()),
@@ -3001,7 +3002,7 @@ mod tests {
                 let key = match state.journal.as_ref().unwrap() {
                     RetainedSupervisorJournal::Prepared(prepared) => {
                         ryeos_state::external_execution::encode_channel_public_key(
-                            &prepared.supervisor_signing_key().verifying_key(),
+                            &prepared.supervisor_signing_key().public_key(),
                         )
                         .unwrap()
                     }
@@ -3350,7 +3351,7 @@ mod tests {
     fn handshake_frames() -> HandshakeFrames {
         use ryeos_state::external_execution::{ChannelDirection, ExecutionFrame};
 
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[61; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[61; 32]);
         let bootstrap = bootstrap("lease-handshake", lillux::time::timestamp_millis() + 60_000);
         let binding = binding(&bootstrap, &supervisor);
         let boot_id = "01234567-89ab-cdef-0123-456789abcdef".to_owned();

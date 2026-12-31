@@ -100,7 +100,8 @@ pub async fn handle(
             // operator).
             let canonical =
                 ryeos_app::live_project_path::admit_handler_live_path(&state, &ctx, path)?
-                    .canonical;
+                    .into_parts()
+                    .0;
             let ref_str = config::local_project_identity(&canonical)
                 .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?
                 .to_owned();
@@ -257,6 +258,8 @@ fn remote_execute_response(forward_result: forward::RemoteForwardResult) -> Valu
             "tree_entries": forward_result.push_summary.tree_entries,
             "blobs_uploaded": forward_result.push_summary.blobs_uploaded,
             "blobs_skipped": forward_result.push_summary.blobs_skipped,
+            "objects_uploaded": forward_result.push_summary.objects_uploaded,
+            "objects_skipped": forward_result.push_summary.objects_skipped,
         },
         "remote": {
             "snapshot_hash": forward_result.result_snapshot_hash,
@@ -332,12 +335,15 @@ fn authorize_execution_refs(
             "execute",
         );
         let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-        state
-            .authorizer
-            .authorize(&ctx.scopes, &policy)
-            .map_err(|_| {
-                HandlerError::Forbidden(format!("missing required capability: {required}"))
-            })?;
+        let grant = ctx.caller_grant.as_ref();
+        crate::routes::caller_check::check_caller(
+            &state.authorizer,
+            grant,
+            &ctx.scopes,
+            &policy,
+            &crate::routes::caller_check::launch_target(grant),
+        )
+        .map_err(|_| HandlerError::Forbidden(format!("missing required capability: {required}")))?;
     }
     Ok(())
 }
@@ -402,8 +408,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/execute",
     endpoint: "remote.execute",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/admin"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -425,6 +430,8 @@ mod tests {
                 tree_entries: 1,
                 blobs_uploaded: 1,
                 blobs_skipped: 0,
+                objects_uploaded: 3,
+                objects_skipped: 0,
             },
             result_snapshot_hash: Some("sha256:result".to_string()),
             pull_summary: Some(forward::PullSummary {

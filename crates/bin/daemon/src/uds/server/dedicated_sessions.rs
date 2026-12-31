@@ -134,30 +134,33 @@ fn release_credential_after_unadmitted_start(
 fn require_start_authority(state: &AppState, cap: &CallbackCapability) -> Result<()> {
     state
         .authorizer
-        .authorize(
-            &cap.effective_caps,
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
             &AuthorizationPolicy::require(START_CAPABILITY),
         )
+        .map(|_| ())
         .map_err(|error| anyhow!(error.to_string()))
 }
 
 fn require_command_authority(state: &AppState, cap: &CallbackCapability) -> Result<()> {
     state
         .authorizer
-        .authorize(
-            &cap.effective_caps,
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
             &AuthorizationPolicy::require(COMMAND_CAPABILITY),
         )
+        .map(|_| ())
         .map_err(|error| anyhow!(error.to_string()))
 }
 
 fn require_terminate_authority(state: &AppState, cap: &CallbackCapability) -> Result<()> {
     state
         .authorizer
-        .authorize(
-            &cap.effective_caps,
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
             &AuthorizationPolicy::require(TERMINATE_CAPABILITY),
         )
+        .map(|_| ())
         .map_err(|error| anyhow!(error.to_string()))
 }
 
@@ -303,6 +306,8 @@ struct AdmittedSession {
     subject_contract: Option<String>,
     /// The item's signed per-route request pins, empty when it states none.
     route_fixed_params: ryeos_engine::route_fixed_params::RouteFixedParams,
+    /// The item's signed word for each route of its route set.
+    route_acts: ryeos_engine::route_acts::RouteActs,
 }
 
 fn admitted_session_capsule(
@@ -394,12 +399,27 @@ fn admitted_session_capsule(
         Some(value) => ryeos_engine::route_fixed_params::parse_route_fixed_params(value)
             .context("admitted worker execution route_fixed_params is invalid")?,
     };
+    let route_acts = prepared
+        .runtime_data
+        .get("worker_execution")
+        .and_then(|value| value.get("route_acts"))
+        .ok_or_else(|| {
+            anyhow!(
+                "{}: the admitted worker execution names no route_acts",
+                ryeos_engine::route_acts::SESSION_ROUTE_ACT_MISSING
+            )
+        })
+        .and_then(|value| {
+            ryeos_engine::route_acts::parse_route_acts(value)
+                .context("admitted worker execution route_acts is invalid")
+        })?;
     Ok(AdmittedSession {
         capsule_hash,
         bounded_turn,
         continuation,
         subject_contract,
         route_fixed_params,
+        route_acts,
     })
 }
 
@@ -558,6 +578,7 @@ fn require_structured_session_route_effect_contract(
     allowed_effect_classes: &[String],
     recover_upstream_session: bool,
     route_fixed_params: &ryeos_engine::route_fixed_params::RouteFixedParams,
+    route_acts: &ryeos_engine::route_acts::RouteActs,
 ) -> Result<()> {
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
@@ -589,6 +610,13 @@ fn require_structured_session_route_effect_contract(
         &profile.contract,
         route_set,
         route_fixed_params,
+    )?;
+    // Every route of the set names its act, so a profile that gained a route
+    // the item never signed a word for is refused before any worker starts.
+    ryeos_engine::route_acts::check_route_acts_against_profile(
+        &profile.contract,
+        route_set,
+        route_acts,
     )?;
     // A start always binds a credential profile, so only the profile's
     // requirements for that credential kind are judged against this node's
@@ -994,13 +1022,21 @@ pub(super) async fn wait(
     if request.timeout_ms == 0 || request.timeout_ms > 300_000 {
         bail!("dedicated-session wait timeout is outside its bound");
     }
-    let session = ryeos_app::dedicated_session_service::wait_for_projection_change(
-        state,
-        &request.thread_id,
-        request.observed_updated_at_ms,
-        lillux::time::Duration::from_millis(request.timeout_ms),
-    )
-    .await?;
+    // A wait writes nothing, so shutdown may end it at any moment: it wakes
+    // when the tracker closes, and answers with the typed shutdown refusal
+    // instead of holding the application state to the end of its own timeout.
+    let session = state
+        .state_tasks
+        .unless_closed(
+            ryeos_app::dedicated_session_service::wait_for_projection_change(
+                state,
+                &request.thread_id,
+                request.observed_updated_at_ms,
+                lillux::time::Duration::from_millis(request.timeout_ms),
+            ),
+        )
+        .await
+        .map_err(anyhow::Error::new)??;
     attach_exact_pending_approval(state, session, &request.thread_id)
 }
 
@@ -1010,6 +1046,15 @@ pub(super) async fn command(
     cap: &CallbackCapability,
 ) -> Result<Value> {
     require_command_authority(state, cap)?;
+    // Feature-only qualification boundary: a selected stop holds this admitted
+    // command until shutdown's join begins, then it answers with an error
+    // having executed nothing.
+    #[cfg(feature = "crash-qualification-test-support")]
+    ryeos_app::app_state_tasks::phase_hold::reach(
+        ryeos_app::app_state_tasks::phase_hold::DEDICATED_COMMAND_PHASE,
+        &state.state_tasks,
+    )
+    .await?;
     let request: DedicatedSessionCommandRequest = serde_json::from_value(params.clone())?;
     if request.thread_id != cap.thread_id {
         bail!("dedicated-session command is restricted to the callback root");
@@ -1141,14 +1186,9 @@ pub(super) async fn start(
     credentials: Option<ryeos_app::DedicatedWorkerCredentialTransport>,
 ) -> Result<Value> {
     require_start_authority(state, cap)?;
-    // A member's session worker passes the membership launch gate, judged
-    // on the key the starting job acts for.
-    ryeos_app::membership_judgement::admit_member_callback_start(
-        state,
-        &cap.thread_id,
-        &cap.effective_caps,
-    )
-    .map_err(|error| anyhow!("{error}"))?;
+    // Every key is judged by the one check on its live grant.
+    ryeos_app::launch_authority::admit_callback_start(state, &cap.thread_id, &cap.effective_caps)
+        .map_err(|error| anyhow!("{error}"))?;
     if cap
         .provenance
         .project_authority()
@@ -1250,6 +1290,7 @@ pub(super) async fn start(
         continuation,
         subject_contract,
         route_fixed_params,
+        route_acts,
     } = admitted_session_capsule(state, &request.thread_id, &request.dependency_ref)?;
     if continuation != request.continue_from.is_some() {
         bail!(
@@ -1354,6 +1395,7 @@ pub(super) async fn start(
         &request.allowed_effect_classes,
         request.recover_upstream_session,
         &route_fixed_params,
+        &route_acts,
     )?;
     // A continuation's predecessor is judged before any secret, claim, lock or
     // worker exists, so a refusal leaves nothing to settle.
@@ -1516,7 +1558,7 @@ pub(super) async fn start(
         &profile.home_id,
     )?;
     // The pinned upstream currently owns authentication, refresh, rollout and
-    // thread state beneath one workload home. RyeOS therefore admits the exact
+    // thread state beneath one workload home. Ryeos therefore admits the exact
     // profile-generation home as the worker state root and serializes it with
     // the profile lock. We do not invent a second per-session home that the
     // upstream process would never use.

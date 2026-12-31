@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T02:25:57Z:8698e46539863374a2cc9dd0ab84526eb92084f39417b82871d6432001563419:ChH/8W7J8gD+nbIaET2LPzQKZ+DIJMo63T+eJ6m76hUzttV2McgWVpIVlmdnigo7rXxUDDxS3THavBbXh/sbBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T06:34:28Z:9b0ffd3f226682f95967d95a71861c3545b0c1fa914a554a1274a1629414e91f:ed25519.PJ0Xh7FQu3iJ7IPSbDDzKCQUY+XrJWc/RBKkvUduD7IpaiKBQa15YH/MsW4hD1LrXYVYCSGxCD1pBBJiWFSNCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -274,7 +274,7 @@ PY
         operator_args=(--operator-key "${operator_keys_dir%/}/roadmap-operator.pem")
         printf '%s operator-key roadmap-operator fingerprint %s\n' "$(date -u +%FT%TZ)" "$operator_fingerprint" >> "$log"
     fi
-    "$ryeos" init --non-interactive \
+    "$ryeos" init --non-interactive --confirm-plan \
         --source "$prefix/share/ryeos" \
         "${trust_args[@]}" \
         "${operator_args[@]}" \

@@ -71,16 +71,19 @@ pub(crate) enum ResignError {
     },
     #[error(
         "bundle_resign_registry_publisher_invalid: --registry-publisher must be 64 hex \
-         characters, optionally prefixed `fp:`, got `{0}`"
+         characters, optionally prefixed `fp:`, got `{named}`: {reason}"
     )]
-    RegistryPublisherInvalid(String),
+    RegistryPublisherInvalid { named: String, reason: String },
     #[error(
         "bundle_resign_source_in_node_state: --source {source_path} is, holds or sits inside a \
          node's state or installed bundles; nothing was written"
     )]
     SourceInNodeState { source_path: PathBuf },
-    #[error("signing_key_fingerprint_invalid: --fingerprint must be 64 hex characters, got `{0}`")]
-    FingerprintInvalid(String),
+    #[error(
+        "signing_key_fingerprint_invalid: --fingerprint must be 64 lowercase hex characters, got \
+         `{named}`: {reason}"
+    )]
+    FingerprintInvalid { named: String, reason: String },
     /// The key path broke the client key rules; keeps the transport's own
     /// `client_key_unreadable` text and type.
     #[error("{0}")]
@@ -102,7 +105,6 @@ pub(crate) enum ResignError {
 
 impl ResignError {
     /// The stable code at the head of the message.
-    #[cfg(test)]
     pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::RegistryRootRequired => "bundle_resign_registry_root_required",
@@ -114,9 +116,9 @@ impl ResignError {
             Self::RegistryPublisherKeyMismatch { .. } => {
                 "bundle_resign_registry_publisher_key_mismatch"
             }
-            Self::RegistryPublisherInvalid(_) => "bundle_resign_registry_publisher_invalid",
+            Self::RegistryPublisherInvalid { .. } => "bundle_resign_registry_publisher_invalid",
             Self::SourceInNodeState { .. } => "bundle_resign_source_in_node_state",
-            Self::FingerprintInvalid(_) => "signing_key_fingerprint_invalid",
+            Self::FingerprintInvalid { .. } => "signing_key_fingerprint_invalid",
             Self::KeyPath(_) => "client_key_unreadable",
             Self::KeyUnreadable { .. } => "signing_key_unreadable",
             Self::FingerprintMismatch { .. } => "signing_key_fingerprint_mismatch",
@@ -130,9 +132,10 @@ impl ResignError {
     name = "ryeos bundle resign",
     about = "Re-sign every signed item of a bundle source tree under a replacement publisher key",
     long_about = "Signs the bundle source tree again with the key at --signing-key and rebuilds its binary manifest, as one atomic generation, exactly as a fresh bundle build does. Every item the old key signed is signed by the new key, and the manifest's signer is the new key. --fingerprint names the key you mean: if the key file's fingerprint is not that one, the command is refused and nothing is written. The key file must be an absolute path, readable by its owner only, outside every node's state; it is never taken from the operator key or RYEOS_CLIENT_KEY. The verb reads no node: each --registry-root supplies kind schemas and parsers and its own PUBLISHER_TRUST.toml (at the root, as publish writes it) is the trust for them: naming a registry root trusts the publisher in its own PUBLISHER_TRUST.toml for this signing only, and runs the named roots' signed parsers as you. --registry-publisher fp:<hex> (repeatable) names the publisher of each --registry-root; every root's publisher must be named, except the official publisher's, which needs no flag. A root whose publisher is not named, a named publisher that is the publisher of no root, or a PUBLISHER_TRUST.toml whose public_key does not hash to its fingerprint is refused before the signing key is loaded or any parser starts. It writes the source tree and, beside it, a staging directory and a .publisher-locks/ directory. A source inside a node's state or installed bundles is refused.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ResignArgs {
+pub(crate) struct ResignArgs {
     /// The bundle source tree to re-sign.
     #[arg(long)]
     source: PathBuf,
@@ -171,14 +174,20 @@ pub(crate) struct ResignOutcome {
     pub validated: usize,
 }
 
-/// The fingerprint a caller names: 64 hex characters, with an optional `fp:`
-/// prefix, lowercased.
+/// The fingerprint a caller names: 64 lowercase hex characters, with an
+/// optional `fp:` prefix. Uppercase is refused, not folded.
 fn named_fingerprint(named: &str) -> Result<String, ResignError> {
-    let hex = named.strip_prefix("fp:").unwrap_or(named).to_lowercase();
-    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(ResignError::FingerprintInvalid(named.to_owned()));
+    let (prefix, hex) = match named.strip_prefix("fp:") {
+        Some(hex) => ("fp:", hex),
+        None => ("", named),
+    };
+    if let Some(reason) = crate::error::typed_fingerprint_refusal(hex, prefix) {
+        return Err(ResignError::FingerprintInvalid {
+            named: named.to_owned(),
+            reason,
+        });
     }
-    Ok(hex)
+    Ok(hex.to_owned())
 }
 
 /// Bind each registry root's publisher to the caller's explicit naming,
@@ -189,7 +198,7 @@ fn named_fingerprint(named: &str) -> Result<String, ResignError> {
 /// files, each once: the checked documents are returned and are the only trust
 /// the signing step is built from, so a file swapped after the check is never
 /// read.
-fn bind_registry_publishers(
+pub(crate) fn bind_registry_publishers(
     registry_roots: &[PathBuf],
     publishers: &[String],
     official: &str,
@@ -200,14 +209,16 @@ fn bind_registry_publishers(
     let named = publishers
         .iter()
         .map(|publisher| {
-            let hex = publisher
-                .strip_prefix("fp:")
-                .unwrap_or(publisher)
-                .to_lowercase();
-            if hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
-                Ok(hex)
-            } else {
-                Err(ResignError::RegistryPublisherInvalid(publisher.clone()))
+            let (prefix, hex) = match publisher.strip_prefix("fp:") {
+                Some(hex) => ("fp:", hex),
+                None => ("", publisher.as_str()),
+            };
+            match crate::error::typed_fingerprint_refusal(hex, prefix) {
+                None => Ok(hex.to_owned()),
+                Some(reason) => Err(ResignError::RegistryPublisherInvalid {
+                    named: publisher.clone(),
+                    reason,
+                }),
             }
         })
         .collect::<Result<Vec<String>, ResignError>>()?;
@@ -263,14 +274,17 @@ fn bind_registry_publishers(
 /// A registry root whose `PUBLISHER_TRUST.toml` passed the publisher binding,
 /// with the document exactly as it was checked.
 #[derive(Debug)]
-struct BoundRegistryRoot {
+pub(crate) struct BoundRegistryRoot {
     root: PathBuf,
     doc: ryeos_engine::trust::PublisherTrustDoc,
 }
 
 /// Load the replacement key from its explicit path and check it is the key the
 /// caller named. Nothing is written before this returns.
-fn load_named_key(key_path: &Path, named: &str) -> Result<lillux::crypto::SigningKey, ResignError> {
+pub(crate) fn load_named_key(
+    key_path: &Path,
+    named: &str,
+) -> Result<lillux::crypto::Ed25519SigningKey, ResignError> {
     let named = named_fingerprint(named)?;
     let path = crate::transport::signing::explicit_signing_key_path(key_path)?;
     let key =
@@ -278,7 +292,7 @@ fn load_named_key(key_path: &Path, named: &str) -> Result<lillux::crypto::Signin
             path: path.clone(),
             detail: format!("{error:#}"),
         })?;
-    let actual = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let actual = lillux::signature::compute_fingerprint(&key.public_key());
     if actual != named {
         return Err(ResignError::FingerprintMismatch {
             path,
@@ -302,7 +316,7 @@ fn is_node_root(dir: &Path) -> bool {
 /// own `.ryeos`. A source under a node's `.ryeos/node` or `.ryeos/bundles`
 /// would put those files and signatures there; a source that is an app root
 /// (or a node's `.ryeos` directory) would re-sign the node's own items.
-fn refuse_node_state_source(source: &Path) -> Result<(), ResignError> {
+pub(crate) fn refuse_node_state_source(source: &Path) -> Result<(), ResignError> {
     let Ok(real) = std::fs::canonicalize(source) else {
         return Ok(());
     };
@@ -324,7 +338,7 @@ fn refuse_node_state_source(source: &Path) -> Result<(), ResignError> {
 /// Dependency trust from the registry roots alone: the `PUBLISHER_TRUST.toml`
 /// each root carries at its bundle root, as the publisher binding checked it.
 /// Nothing is read again here. No node registry, ledger or pin is read.
-fn registry_trust(bound: &[BoundRegistryRoot]) -> Result<TrustStore, ResignError> {
+pub(crate) fn registry_trust(bound: &[BoundRegistryRoot]) -> Result<TrustStore, ResignError> {
     let Some(first) = bound.first() else {
         return Err(ResignError::RegistryRootRequired);
     };
@@ -370,7 +384,7 @@ pub(crate) fn resign(
     refuse_node_state_source(source)?;
     let key = load_named_key(key_path, named)?;
     let base_trust = registry_trust(&bound)?;
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     // With registry roots named the signer never looks at an app root, so the
     // source stands in for it.
     let report = ryeos_core_tools::actions::sign_bundle::run_bundle_sign_with_trust(
@@ -398,9 +412,9 @@ pub(crate) fn resign(
 
 /// A bundle with binaries carries a signed executor manifest ref; after a
 /// re-sign it must verify with the new key as its signer.
-fn verify_manifest_signer(
+pub(crate) fn verify_manifest_signer(
     source: &Path,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     fingerprint: &str,
 ) -> Result<()> {
     let manifest_ref = source
@@ -415,10 +429,10 @@ fn verify_manifest_signer(
             return Err(error).with_context(|| format!("read {}", manifest_ref.display()));
         }
     };
-    let verifying = key.verifying_key();
+    let verifying = key.public_key();
     let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
         &text,
-        |candidate| (candidate == fingerprint).then_some(verifying),
+        |candidate| (candidate == fingerprint).then_some(verifying.clone()),
         ryeos_engine::resolution::TrustClass::TrustedBundle,
     )
     .map_err(|error| {
@@ -462,18 +476,21 @@ pub fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A throwaway key file under `dir`, mode 0600, and its key.
-    fn throwaway_key(dir: &Path, name: &str) -> (PathBuf, lillux::crypto::SigningKey) {
+    pub(crate) fn throwaway_key(
+        dir: &Path,
+        name: &str,
+    ) -> (PathBuf, lillux::crypto::Ed25519SigningKey) {
         let path = dir.join(name);
         let key = lillux::crypto::create_signing_key(&path).unwrap();
         (path, key)
     }
 
-    fn fingerprint_of(key: &lillux::crypto::SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    pub(crate) fn fingerprint_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     /// A registry root that holds only the `PUBLISHER_TRUST.toml` of `key`,
@@ -481,7 +498,7 @@ mod tests {
     fn trust_only_root(
         dir: &Path,
         name: &str,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) -> (PathBuf, String) {
         let root = dir.join(name);
         std::fs::create_dir_all(&root).unwrap();
@@ -496,7 +513,7 @@ mod tests {
     }
 
     /// Every file under `root` with its bytes, for before/after comparison.
-    fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    pub(crate) fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut found = Vec::new();
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
@@ -514,7 +531,7 @@ mod tests {
         found
     }
 
-    fn source_tree(dir: &Path) -> PathBuf {
+    pub(crate) fn source_tree(dir: &Path) -> PathBuf {
         let source = dir.join("source");
         let ai = source.join(ryeos_engine::AI_DIR);
         std::fs::create_dir_all(ai.join("node/schedules")).unwrap();
@@ -570,8 +587,9 @@ mod tests {
         let keys = tempfile::tempdir().unwrap();
         let (path, key) = throwaway_key(keys.path(), "b.pem");
         let named = fingerprint_of(&key);
-        let code =
-            |result: Result<lillux::crypto::SigningKey, ResignError>| result.unwrap_err().code();
+        let code = |result: Result<lillux::crypto::Ed25519SigningKey, ResignError>| {
+            result.unwrap_err().code()
+        };
 
         // A relative path is refused.
         assert_eq!(
@@ -672,7 +690,25 @@ mod tests {
         assert_eq!(named_fingerprint(&format!("fp:{hex}")).unwrap(), hex);
     }
 
-    fn host_triple() -> String {
+    #[test]
+    fn an_uppercase_fingerprint_is_refused_with_the_lowercased_fix() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        let error = named_fingerprint(&format!("fp:{upper}")).unwrap_err();
+        assert_eq!(error.code(), "signing_key_fingerprint_invalid");
+        let text = error.to_string();
+        assert!(text.contains("64 lowercase hex"), "{text}");
+        assert!(
+            text.contains(&format!("did you mean `fp:{lower}`?")),
+            "{text}"
+        );
+        assert_eq!(
+            named_fingerprint(&upper).unwrap_err().code(),
+            "signing_key_fingerprint_invalid"
+        );
+    }
+
+    pub(crate) fn host_triple() -> String {
         let output = std::process::Command::new("rustc")
             .args(["-vV"])
             .output()
@@ -717,7 +753,10 @@ printf '%s\n' "$response"
     /// A publish-shaped dependency root: a copy of the core bundle whose
     /// manifest is signed by `publisher`, with the publisher's
     /// `PUBLISHER_TRUST.toml` at its root as the publish pipeline writes it.
-    fn publish_shaped_registry(dir: &Path, publisher: &lillux::crypto::SigningKey) -> PathBuf {
+    pub(crate) fn publish_shaped_registry(
+        dir: &Path,
+        publisher: &lillux::crypto::Ed25519SigningKey,
+    ) -> PathBuf {
         let registry = dir.join("core");
         copy_dir_recursive(
             &ryeos_engine::test_support::workspace_root().join("bundles/core"),
@@ -759,14 +798,17 @@ printf '%s\n' "$response"
         registry
     }
 
-    fn trusted_entry(key: &lillux::crypto::SigningKey, label: &str) -> TrustedSignerEntry {
+    pub(crate) fn trusted_entry(
+        key: &lillux::crypto::Ed25519SigningKey,
+        label: &str,
+    ) -> TrustedSignerEntry {
         TrustedSignerEntry {
             fingerprint: fingerprint_of(key),
             public_key: format!(
                 "ed25519:{}",
                 base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    key.verifying_key().as_bytes()
+                    key.public_key().raw_bytes()
                 )
             ),
             label: label.to_owned(),
@@ -878,6 +920,17 @@ printf '%s\n' "$response"
         )
         .unwrap_err();
         assert_eq!(invalid.code(), "bundle_resign_registry_publisher_invalid");
+        let uppercase = bind_registry_publishers(
+            std::slice::from_ref(&root),
+            &[format!("fp:{}", "AB".repeat(32))],
+            &"0".repeat(64),
+        )
+        .unwrap_err();
+        assert_eq!(uppercase.code(), "bundle_resign_registry_publisher_invalid");
+        assert!(
+            uppercase.to_string().contains("64 lowercase hex"),
+            "{uppercase}"
+        );
 
         let bound = bind_registry_publishers(&[root], &[publisher], &"0".repeat(64)).unwrap();
         assert_eq!(bound.len(), 1);
@@ -917,6 +970,7 @@ printf '%s\n' "$response"
     #[test]
     fn resign_succeeds_against_a_publish_shaped_registry_and_every_item_verifies_under_the_new_key()
     {
+        ryeos_engine::skip_without_live_bundles!();
         let workspace = ryeos_engine::test_support::workspace_root();
         if !workspace
             .join("bundles/core")

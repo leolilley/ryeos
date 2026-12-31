@@ -2,7 +2,7 @@
 //! for the signed offline operations that activate one staged bundle, or the
 //! stages of a pull's plan in order.
 //!
-//! The command signs the request with the node's own operator key and queues
+//! The command signs the request with this machine's client key and queues
 //! it in the node's inbox; it applies nothing. The daemon applies it at its
 //! next start, before any other startup check, and the receipt (applied or
 //! refused, with its closed code) is read with
@@ -22,23 +22,25 @@ use ryeos_node::offline_operation::deliver::{
     Accepted, DeliveryError, accept_local, local_facts_report,
 };
 use ryeos_node::offline_operation::facts::MANDATORY_FACTS;
-use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now};
+use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now, signer_authority};
 use ryeos_node::offline_operation::table::lookup;
 use serde_json::{Value, json};
 
 use crate::lifecycle_commands::parse_or_render_help;
 
-const OPERATION: &str = "node.bundle.apply-staged";
-const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
+use ryeos_node::offline_operation::bundle_apply_plan::{
+    APPLY_STAGED_OPERATION as OPERATION, APPLY_STAGED_PLAN_OPERATION as PLAN_OPERATION,
+};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "ryeos node bundle-staging apply",
     about = "Queue the signed request that activates a staged bundle at the node's next start",
-    long_about = "Signs a `node.bundle.apply-staged` request with this node's operator key and queues it. Nothing is applied now. At its next start the node reads the stage, verifies its node-signed record and evidence, copies the tree into its own install staging directory, recomputes the tree digest on that copy, verifies the bundle's signers against its trust store as it stands then, installs it by the same path as `bundle install`, checks the digest again after the tree is in place, and removes the stage. The request pins the bundle set that results, so a bundle installed or removed in between refuses it. A refusal is a receipt with a closed code (see `ryeos node offline-operation list`), the stage stays and shows as apply_refused to the operator, and the node boots without the bundle. Only the node's own operator key can sign this operation. A stage that will not be applied is removed while the node runs with `ryeos bundle stage-clear`. With `--now` the command then stops the node gracefully within `--wait-secs` (running threads get their grace and are recovered at restart, as on any `ryeos stop`), starts it so its startup applies the request, and prints the receipt; a node that does not stop in time, or does not start, is left with the request queued and the command exits non-zero.",
-    no_binary_name = true
+    long_about = "Signs a `node.bundle.apply-staged` request with this machine's client key and queues it. Nothing is applied now. At its next start the node reads the stage, verifies its node-signed record and evidence, copies the tree into its own install staging directory, recomputes the tree digest on that copy, verifies the bundle's signers against its trust store as it stands then, installs it by the same path as `bundle install`, checks the digest again after the tree is in place, and removes the stage. The request pins the bundle set that results, so a bundle installed or removed in between refuses it. A refusal is a receipt with a closed code (see `ryeos node offline-operation list`), the stage stays and shows as apply_refused to the operator, and the node boots without the bundle. The node judges the signing key's grant: only a key holding the operation's exact scope can queue it. A stage that will not be applied is removed while the node runs with `ryeos bundle stage-clear`. With `--now` the command then stops the node gracefully within `--wait-secs` (running threads get their grace and are recovered at restart, as on any `ryeos stop`), starts it so its startup applies the request, and prints the receipt; a node that does not stop in time, or does not start, is left with the request queued and the command exits non-zero.",
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ApplyArgs {
+pub(crate) struct ApplyArgs {
     /// The bundle's name, as `bundle list` shows it for the stage.
     #[arg(long)]
     name: String,
@@ -57,8 +59,8 @@ struct ApplyArgs {
     #[arg(long)]
     signing_key: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 
@@ -315,7 +317,7 @@ fn request_outcome(report: &Value, request_digest: &str) -> RequestOutcome {
     RequestOutcome::StillQueued
 }
 
-/// Sign `arguments` for `operation` with the node's own operator key and
+/// Sign `arguments` for `operation` with this machine's client key and
 /// queue the request in the node's inbox.
 fn sign_and_queue(
     app_root: &Path,
@@ -324,20 +326,16 @@ fn sign_and_queue(
     operation: &str,
     arguments: Value,
 ) -> Result<Accepted> {
-    let key_path = crate::lifecycle_offline_operation::operator_key_path(
+    let key_path = crate::lifecycle_offline_operation::client_key_path(
         Some(app_root.to_path_buf()),
         signing_key,
     )?;
     let key = lillux::crypto::load_signing_key(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let signer = lillux::signature::compute_fingerprint(&key.public_key());
 
     let report = local_facts_report(app_root, Some(&signer))?;
-    if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
-        bail!(
-            "{signer} is not this node's own operator key; only the local operator may sign {operation}"
-        );
-    }
+    let grant = signer_authority(&report, &signer)?;
     let node_fingerprint = report
         .get("node_fingerprint")
         .and_then(Value::as_str)
@@ -365,8 +363,9 @@ fn sign_and_queue(
             inputs: BTreeMap::new(),
             expected_result: BTreeMap::new(),
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes,
-            remote: None,
+            grant,
         },
         &key,
     )?;
@@ -383,9 +382,10 @@ fn sign_and_queue(
     name = "ryeos node bundle-staging apply-plan",
     about = "Queue the signed request that activates the stages of a pull's plan, in order, at the node's next start",
     long_about = "Signs a `node.bundle.apply-staged-plan` request with this node's operator key and queues it. Nothing is applied now. Give one `--stage` per bundle of the plan in the order `ryeos pull <bundle>@<version>` listed them, dependencies first: each as `<name>:<tree digest>:<record hash>`, from the pull's `stages` (`bundle_name`, `tree_digest`, `record_hash`). A stage from `ryeos pull <bundle>@<version> --replace true` is an update of the publication-lane bundle the node holds under that name: name it again with `--replace <name>` so the signed stage states `replace`, and add `--allow-rollback <name>` only to let a version that does not order above the installed one through (it needs `--replace` for the same name, and lifts only that version order). Every other stage is signed with replace and allow_rollback both false. At its next start the node applies each stage by the same path as `node bundle-staging apply`, in order. The request pins the bundle set the whole plan leaves, so a bundle installed or removed in between refuses it. A stage that is refused stops the plan: the stages before it stay installed, it and the stages after it stay staged, and the receipt is `partially_applied` with the refusal (see `ryeos node offline-operation list`). Only the node's own operator key can sign this operation.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ApplyPlanArgs {
+pub(crate) struct ApplyPlanArgs {
     /// One stage of the plan, as `<name>:<tree digest>:<record hash>`; repeat
     /// it for each bundle, dependencies first.
     #[arg(long = "stage", required = true)]
@@ -408,8 +408,8 @@ struct ApplyPlanArgs {
     #[arg(long)]
     signing_key: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 
@@ -556,12 +556,41 @@ pub fn run_apply_plan(argv: &[String], console: &crate::tty::Console) -> Result<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_plan_reads_command_line_is_the_one_this_command_parses() {
+        use clap::CommandFactory;
+        use ryeos_node::offline_operation::bundle_apply_plan::{
+            APPLY_COMMAND, FLAG_DIGEST, FLAG_NAME, FLAG_REPLACE, apply_command,
+        };
+        let command = ApplyArgs::command();
+        assert_eq!(command.get_name(), APPLY_COMMAND.join(" "));
+        let flags: Vec<String> = command
+            .get_arguments()
+            .filter_map(|argument| argument.get_long().map(|long| format!("--{long}")))
+            .collect();
+        for flag in [FLAG_NAME, FLAG_DIGEST, FLAG_REPLACE] {
+            assert!(flags.iter().any(|known| known == flag), "{flag}");
+        }
+        let digest = "a".repeat(64);
+        let words = apply_command("tools", &digest, true);
+        let parsed = ApplyArgs::try_parse_from(&words[APPLY_COMMAND.len()..])
+            .expect("the plan's command line parses");
+        assert_eq!(parsed.name, "tools");
+        assert_eq!(parsed.digest, digest);
+        assert!(parsed.replace && !parsed.now);
+        assert!(
+            words
+                .iter()
+                .all(|word| word != "--now" && word != "--signing-key")
+        );
+    }
+
     use super::*;
 
     #[test]
     fn the_operation_the_sugar_signs_is_in_the_compiled_table() {
         let spec = lookup(OPERATION).unwrap();
-        assert!(spec.local_signer_only);
+        assert!(spec.local_socket_only);
     }
 
     #[test]
@@ -674,7 +703,7 @@ mod tests {
     #[test]
     fn the_plan_operation_is_in_the_compiled_table_and_local_only() {
         let spec = lookup(PLAN_OPERATION).unwrap();
-        assert!(spec.local_signer_only);
+        assert!(spec.local_socket_only);
     }
 
     #[test]

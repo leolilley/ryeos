@@ -98,16 +98,18 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     Ok(answer)
 }
 
-/// Unscoped read for the node operator. The configured operator already
-/// owns the node's CAS; nothing else may name a hash without a root.
+/// Unscoped read: a hash with no root reaches every owner's objects, so only
+/// a call the gate admitted at scope any, and not a browser seat's, may name
+/// one.
 pub async fn handle_any(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).map_err(|_| {
-        ryeos_app::handler_error::typed_refusal(
-            "operator_required",
+    if !ctx.reaches_every_owner() {
+        return Err(ryeos_app::handler_error::typed_refusal(
+            "scope_any_required",
             403,
-            "objects/get-any is restricted to the node operator",
+            "objects/get-any reads every owner's objects and needs its capability at scope any",
         )
-    })?;
+        .into());
+    }
     if req.root.is_some() {
         return Err(crate::handler_error::HandlerError::BadRequest(
             "objects/get-any reads unscoped and takes no root; use objects/get to read under a root"
@@ -377,8 +379,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:objects/get",
     endpoint: "objects.get",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.objects/get"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -390,8 +391,7 @@ pub const ANY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:objects/get-any",
     endpoint: "objects.get-any",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.objects/get-any"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle_any(req, ctx, state).await

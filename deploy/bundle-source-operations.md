@@ -7,7 +7,7 @@ first complete bundle set and one subsequent single-bundle successor have run
 end to end on the actual target; compilation and registration remain
 insufficient evidence.
 
-Native bundle publication is initiated from an admitted RyeOS development
+Native bundle publication is initiated from an admitted ryeos development
 project. The first release of a catalog (Core, the substrate release, the
 first bundle set and the first catalog head) starts through
 `service:bundle-release/bootstrap`, which invokes
@@ -21,7 +21,7 @@ source coordinate, invoke this service, and mirror the resulting coordinates.
 
 The normal topology keeps the release authority and bundle-source node
 separate. After the publisher authorizes the exact successor, the release
-authority transports its complete bounded CAS closure through a pinned RyeOS
+authority transports its complete bounded CAS closure through a pinned ryeos
 named remote (normally `bundle-source`) and the
 authorized-uploader `service:bundle-catalog/upload` boundary on the
 bundle-source node. It then requests `service:bundle-catalog/publish` using the
@@ -103,7 +103,7 @@ captured source), and `local` (enforced sandbox) or `local_unconfined` on a
 host the operator runs:
 
 ```sh
-ryeos init --non-interactive --node-profile bundle-source --host-class hosted \
+ryeos init --non-interactive --confirm-plan --node-profile bundle-source --host-class hosted \
   --substrate-image-digest sha256:<64-lowercase-hex> \
   --substrate-protocol 1
 ```

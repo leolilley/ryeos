@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:12Z:6d54d8602cce057bec2348a1315a628781de95f41fb265ea6ab0aede99da2d34:+ClLNvInWjJVxVHeG4oiJvke4aDY6FwI+j7T3738aSjWz+00laqww03aJ9MxfPLgigCtmnc+XZu9+StqfHZ7Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:89027429e9f9bfc99da1a1b231e7388a58227ab487e28975069b4573fe0a6ef3:ed25519.kfHanY90N2PluuA683uumSzJSN7tvIzn7bIl6W0nILY4EdJgINKjnUjeS+Y33G9PQR2njz5v3AVjvWyuKO40DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.admit-principal
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/admit-principal"]
 schema:
   remote: string?

@@ -29,7 +29,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, ensure};
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ChildProjectPolicy, ExecutionEnvironmentPolicy, ExecutionPolicy, ExecutionResponse,
     PinnedRealization, PinnedSource, ProjectExecutionPolicy,
@@ -142,7 +142,7 @@ fn write_interpreter_tree(inputs: &Path) -> Result<()> {
 /// changes the Tool's signed bytes without changing what it declares.
 fn write_tool(
     project: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     manifest_hash: &str,
     member: &str,
     revision: u32,
@@ -262,9 +262,9 @@ impl Scenario {
 
         let imported = service(
             &h,
-            "service:external-content/import",
+            "service:external-content/import-filesystem",
             json!({
-                "source": "filesystem", "root": IMPORT_ROOT, "path": TREE_NAME,
+                "root": IMPORT_ROOT, "path": TREE_NAME,
                 "shape": "tree", "storage": "content", "maximum_bytes": MAXIMUM_BYTES,
             }),
         )
@@ -307,11 +307,11 @@ impl Scenario {
             );
             let bound = service(
                 &h,
-                "service:external-content/bind",
+                "service:external-content/bind-project-product",
                 json!({
                     "staging_id": imported["staging_id"],
                     "request_digest": imported["request_digest"],
-                    "manifest_hash": manifest_hash, "consumer_kind": "project_product",
+                    "manifest_hash": manifest_hash,
                     "project_identity": project_identity,
                 }),
             )

@@ -1,8 +1,12 @@
-# ryeos:signed:2026-12-01T23:40:11Z:67f9da8b92f2581bac58bea73901dba33eea41cbd1cf553853745d7889546df0:zbmrlG6kEsb9wARmIOiq6xPtiGULJzk6WJpNWgBa23wFMjv4kWsNKyJBe6wcFHA2/AjdzBQlB9TirDL9X6E0Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:4c8282236842185bdc7cf89d52b84ab8a3b47b81ce7c374f93996b8e6406e590:ed25519.q0Q1vjtBYLAXRyQJhz4GqnzRuQ11HfU4ZX/BnBtODc7YiHgtN8IXPxcm/lOTK8BQlMvFItyOXV5BDX0cddI5Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote-worker-workflows.query
-class: operator_only
+owner:
+  record_kind: remote_worker_workflow
+  request_field: source_work_id
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 record_thread: false
 state_access: read_only_existing
@@ -10,5 +14,5 @@ required_caps: ["ryeos.execute.service.remote/admin"]
 schema:
   source_work_id: string
 description: "Read the compact local projection for one operator-owned remote-worker workflow, including its closed allowed_next_action. This service never advances recovery, contacts the target, or pulls a candidate."
-# Reads an operator-owned workflow; requires the local configured operator.
+# Reads a workflow owned by the identity whose key started it; another identity's is not found.
 disclosure: {}

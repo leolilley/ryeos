@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T12:31:32Z:47dcd48a6fe21361834b772ed2672f41f1ba664afbcc16b61654f0db4b1fc702:6sPTT7VCFNpxiqnJ2DQUMJio6h/nH4zvqujK/3hh5NfyXnsGpJiCKCoo/7F4X0rMBaR5u2eLrq+/6xjhZCD0Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-30T23:00:39Z:f7a0afcf0449b87918a66189fe8fd8de6ff175db92f1305ead17e5441a434b11:ed25519.lb3TChFOKrS6REHfk86CeKSs41+GPjZ4z7PdrsGOMvYgWGsypWCh1Yrlp4XDfwBc7PYL1m5qI1fxasPO9bPECg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, scheduler, cron, scheduling]
 version: "1.0.0"
@@ -9,9 +9,10 @@ description: >
 
 # Scheduler
 
-The independently selected scheduling capability registers capsule-producing
-subprocess tools for one-shot or recurring execution. In-process services and
-method dispatch are not eligible dispatch targets. Selecting scheduling grants
+The independently selected scheduling capability registers items for one-shot
+or recurring execution. A scheduled item must run as its own process and
+produce an admitted launch capsule: directives, graphs and subprocess tools do.
+In-process services and method dispatch are not eligible dispatch targets. Selecting scheduling grants
 no execution authority; authenticated registration and each fire still require
 their exact capability grants.
 
@@ -23,6 +24,7 @@ their exact capability grants.
 | `scheduler/list`       | `scheduler.list`      | List all registered schedules  |
 | `scheduler/deregister` | `scheduler.deregister`| Remove a schedule              |
 | `scheduler/pause`      | `scheduler.pause`     | Pause a schedule               |
+| `scheduler/run_now`    | `scheduler.run_now`   | Fire one occurrence now         |
 | `scheduler/resume`     | `scheduler.resume`    | Resume a paused schedule       |
 | `scheduler/reauthorize` | `scheduler.reauthorize` | Re-pin a schedule to the owner's current grant generation |
 | `scheduler/explain`     | `scheduler.explain`   | Explain schedule timing and policy |
@@ -56,6 +58,7 @@ ryeos scheduler list                # List all schedules
 ryeos scheduler deregister <id>     # Remove a schedule
 ryeos scheduler pause <id>          # Pause execution
 ryeos scheduler resume <id>         # Resume after pause
+ryeos scheduler run-now <id>        # Fire one occurrence now
 ryeos scheduler reauthorize <id>    # Re-pin to the current grant generation
 ryeos scheduler explain <id>        # Inspect timing and policy
 ryeos scheduler explain-fire <fire_id>  # One fire: why it exists, what happened, which thread
@@ -262,6 +265,34 @@ by itself when its lifetime bounds are reached (see Bounds); it records the
 reason as `paused_reason`, which an operator pause leaves absent and resume
 clears.
 
+### A paused schedule is dormant, not queued
+
+A paused schedule keeps its record and its fire history and holds no running
+authority: nothing fires for it while it is paused, on any boundary.
+
+Resume is judged against the grant as it stands when `scheduler.resume` is
+called, never against the grant the schedule was registered under. If the
+owner's grant was replaced by one that no longer covers a capability the
+schedule declares, the schedule stays paused and `scheduler.resume` answers
+409 `schedule_authority_invalid`; `scheduler.reauthorize` answers 409
+`schedule_reauthorize_not_covered`. The owner's answer carries the typed code
+and a fixed sentence, not the name of the missing capability. Only a grant that
+covers what the schedule declares lets `scheduler.reauthorize` seal a new
+generation, after which `scheduler.resume` succeeds and the next boundary
+fires. The grant may cover less than the owner's earlier grant, as long as it
+covers what this schedule declares.
+
+A schedule that ended because its own lifetime ran out is not renewed by
+anything else. After `max_fires_reached` or `expired`, `ryeos renew-key` leaves
+it paused, and `scheduler.resume` answers 409 `schedule_lifetime_exhausted`; to
+run it again, register a schedule with a new bound. Renewing a key re-seals to the
+new grant every schedule pinned to the old one whose declared capabilities it
+still covers, without resuming any that are paused, and pauses with
+`authority_narrowed` the ones it no longer covers.
+
+This page states the rule for schedules only. It names no mechanism for other
+retained goals, such as a persistent worker session or a paused approval.
+
 ## Use Cases
 
 - **Periodic health checks** — run the Core doctor subprocess Tool every hour
@@ -271,7 +302,7 @@ clears.
   in-process maintenance/gc service cannot be dispatched by this capsule path
 
 Service and command descriptors are owned by the scheduling bundle. This
-reference remains with the existing Standard knowledge content owner; reading
+reference lives in the `ryeos-docs` bundle; reading
 it is not a runtime dependency of scheduling. Source configuration and this
 example do not establish signed admission, filesystem confinement or a
 qualified operation. The source-only composition migration leaves generated

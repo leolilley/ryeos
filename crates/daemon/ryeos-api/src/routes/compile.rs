@@ -47,6 +47,19 @@ pub trait ResponseMode: Send + Sync {
     fn allows_zero_timeout(&self) -> bool {
         false
     }
+    /// Whether this mode serves pages that can carry the UI frame policy
+    /// (`response.frame_policy`). A route that asks for it under a mode that
+    /// cannot is refused when the routes compile.
+    fn carries_frame_policy(&self) -> bool {
+        false
+    }
+    /// Whether this mode answers without reaching a service, so no item
+    /// names what its caller must hold. Such a route names it in its own
+    /// `required_caps`, and a route of this mode without them is refused
+    /// when the routes compile.
+    fn reaches_no_service(&self) -> bool {
+        false
+    }
     fn compile(
         &self,
         raw: &RawRouteSpec,

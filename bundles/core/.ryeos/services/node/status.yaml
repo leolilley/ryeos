@@ -1,16 +1,19 @@
-# ryeos:signed:2026-12-01T23:40:11Z:603c8dfeaa8cd9d86f3a1d885db547ab6302eb76a2970660e5a5e01b10177132:IksMC+sJ9HXp4Wx2zq/xbrwSrq5rUUdKd0W1w+iQt1XfkvoSSvoERXtnE3dBwqJAJLad/oy1SLgPXf9hrH3vAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T01:53:15Z:a10ceb93c97ac84944f62088a8455864a588cb78bac8ba2f139cef886d13ab17:ed25519.Cdcb0sBW10zH4z60nGYfzK/MFe/7Al6sRRMyKqZAL/uxVcHrxzzi02SBqF4DDC3M/8ZzCRKtbr7FITkuxH2eAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.status
-class: node_public
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.node/status"]
 description: "Daemon status: version, uptime, bind address, active threads"
 disclosure:
   principal:
     - "/node_id"
+    - "/node_name"
     - "/version"
     - "/revision"
     - "/build_date"

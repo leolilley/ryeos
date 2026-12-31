@@ -19,6 +19,7 @@ use ryeos_app::dedicated_session_service::{
     verify_candidate_publication_reservation, verify_candidate_publication_result,
     verify_candidate_publication_superseded,
 };
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::persistent_session::ExclusiveRetirementOutcome;
 use ryeos_app::state::AppState;
 use ryeos_app::worker_handoff::WORKER_SESSION_HANDOFF_PEER_CALL_TIMEOUT;
@@ -171,6 +172,22 @@ fn owned_session(
     // timing do not turn owner rows into an accidental multi-tenant boundary.
     ryeos_app::operator_authority::require_admitted_operator(state, ctx)
         .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
+    let session = chain_session(state, chain_root_id)?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
+    )?;
+    Ok(session)
+}
+
+/// The hosted session of chain `chain_root_id`: the chain's current
+/// placement and its session record. It judges nothing: a service whose item
+/// names the chain as its owner record is judged by the gate before its
+/// handler loads the session here.
+fn chain_session(
+    state: &AppState,
+    chain_root_id: &str,
+) -> Result<ryeos_app::state_store::DedicatedSessionRecord, HandlerError> {
     let placement_thread_id = state
         .state_store
         .current_chain_placement_thread_id(chain_root_id)
@@ -186,7 +203,6 @@ fn owned_session(
             "hosted execution projection contradicts its authoritative chain",
         ));
     }
-    ctx.require_owner(Some(&session.owner_principal))?;
     Ok(session)
 }
 
@@ -214,7 +230,10 @@ fn owned_session_placement(
     {
         return Err(HandlerError::NotFound);
     }
-    ctx.require_owner(Some(&session.owner_principal))?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
+    )?;
     Ok(session)
 }
 
@@ -249,14 +268,20 @@ async fn status(
                 "hosted execution projection contradicts its authoritative chain",
             ));
         }
-        ctx.require_owner(Some(&session.owner_principal))?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::session_owner(&state, session)?.as_ref(),
+        )?;
     }
     let handoff = state
         .state_store
         .with_state_db(|db| latest_handoff_job_for_chain(db, &req.chain_root_id))
         .map_err(internal)?;
     if let Some((_job, operation)) = &handoff {
-        ctx.require_owner(Some(&operation.owner_principal))?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::handoff_owner(&state, operation)?.as_ref(),
+        )?;
     }
     if session.is_none() && handoff.is_none() {
         return Err(HandlerError::NotFound);
@@ -316,7 +341,7 @@ fn owner_base_head_key(
     let name = ryeos_state::project_identity::ProjectDeclaration::declared_name_in_tree(&cas, &tree)
         .map_err(internal)?
         .ok_or_else(|| {
-            HandlerError::BadRequest(format!(
+            typed_refusal("project_manifest_missing", 400, format!(
                 "project_manifest_missing: base {base_snapshot_hash} has no {}; a project's name is the `name:` of its manifest",
                 ryeos_state::project_identity::PROJECT_DECLARATION_PATH
             ))
@@ -368,9 +393,13 @@ fn require_sealed_identity_matches(
     if ryeos_state::project_identity::ProjectHeadKey::for_project(sealed) == *head {
         return Ok(());
     }
-    Err(HandlerError::Conflict(format!(
-        "candidate_project_identity_mismatch: the generation sealed project {sealed}, which is not the owner's head this candidate targets"
-    )))
+    Err(typed_refusal(
+        "candidate_project_identity_mismatch",
+        409,
+        format!(
+            "candidate_project_identity_mismatch: the generation sealed project {sealed}, which is not the owner's head this candidate targets"
+        ),
+    ))
 }
 
 /// Whether a hosted session's pinned terminal publication is consistent with
@@ -3296,6 +3325,7 @@ async fn handoff_preflight(
                     job_id: Some(job_id.clone()),
                 },
                 &ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type:
                         ryeos_app::worker_handoff::WORKER_SESSION_HANDOFF_PREFLIGHT_OPERATION
@@ -3391,6 +3421,7 @@ fn retain_preflight_read_grant(
     );
     state.state_store.with_state_db(|db| {
         db.create_sync_job(&ryeos_state::NewSyncJob {
+            project_identity: None,
             job_id: job_id.clone(),
             operation_type: PREFLIGHT_READ_GRANT_OPERATION.to_owned(),
             operation: json!({
@@ -3853,6 +3884,7 @@ async fn handoff(
         binding.remote_project_path.clone(),
         route_digest.clone(),
         req.target_credential_profile_id.clone(),
+        super::worker_placements::handoff_workload_profile_id(&state, &source_capsule)?,
         preflight_evidence
             .follow_delivery_reservation_attestation_hash
             .clone(),
@@ -3876,6 +3908,7 @@ async fn handoff(
         .create_worker_handoff_source_job(
             &prepared_transfer,
             &ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: ryeos_app::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION
                     .to_owned(),
@@ -4541,7 +4574,10 @@ async fn resume_committed_handoff_locked(
         .with_state_db(|db| source_handoff_job_for_request(db, req))
         .map_err(internal)?
     {
-        ctx.require_owner(Some(&operation.owner_principal))?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::handoff_owner(state, &operation)?.as_ref(),
+        )?;
         if let Some(terminal) =
             fold_rooted_source_handoff_terminal(state, &job, &operation).map_err(internal)?
         {
@@ -4657,7 +4693,10 @@ async fn resume_committed_handoff_locked(
             "handoff retry differs from the committed source operation".into(),
         ));
     }
-    ctx.require_owner(Some(&operation.owner_principal))?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::handoff_owner(state, &operation)?.as_ref(),
+    )?;
     if let Some(terminal) =
         fold_rooted_source_handoff_terminal(state, &job, &operation).map_err(internal)?
     {
@@ -6220,6 +6259,26 @@ fn verify_target_placement_attestation(
     Ok(())
 }
 
+/// The route's word was judged at the placement the gate read; a chain that
+/// has moved to another placement since is not the execution the word was
+/// judged for, so the command is refused and the caller sends it again.
+fn judged_at_this_placement(
+    ctx: &HandlerContext,
+    placement_thread_id: &str,
+) -> Result<(), HandlerError> {
+    if ctx.declared_at.as_deref() == Some(placement_thread_id) {
+        return Ok(());
+    }
+    Err(HandlerError::Structured {
+        code: "worker_execution_placement_moved".to_owned(),
+        status: 409,
+        body: json!({
+            "error": "the chain moved to another placement after its route was judged; send the command again",
+            "error_code": "worker_execution_placement_moved",
+        }),
+    })
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandRequest {
@@ -6257,7 +6316,8 @@ async fn command(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let session = chain_session(&state, &req.chain_root_id)?;
+    judged_at_this_placement(&ctx, &session.placement_thread_id)?;
     if req.route_id.is_empty()
         || req.route_id.len() > 256
         || req.route_id.chars().any(char::is_control)
@@ -6496,6 +6556,16 @@ fn repair_approval_outbox_for_session(
                 decision,
                 decision_digest,
                 decision_principal,
+                // A fact lost before its append is rebuilt from the retained
+                // decision, which carries no reason: the reason was never
+                // retained beside it, and a rebuilt fact says none.
+                None,
+                decider_is_thread_owner(
+                    state,
+                    &session.chain_root_id,
+                    &session.placement_thread_id,
+                    decision_principal,
+                )?,
             )?,
         )?;
         // No worker contact was possible yet. Retain the reservation until
@@ -7018,6 +7088,15 @@ pub fn accept_refusal_error(
     }
 }
 
+/// A typed 409 refusal of an approval decision, named by `code`.
+fn approval_refusal(code: &str, error: &str) -> HandlerError {
+    HandlerError::Structured {
+        code: code.to_owned(),
+        status: 409,
+        body: json!({"code": code, "error": error}),
+    }
+}
+
 /// The typed refusal for a decision naming an option set other than the one
 /// the approval recorded when it arrived, or `None` when they agree.
 pub fn approval_option_set_refusal(
@@ -7066,7 +7145,7 @@ pub fn approval_decision_control(
 }
 
 /// The `hosted_approval.decision_reserved` payload for a retained decision
-/// object: RyeOS's own decision, and beside it the option set, the chosen
+/// object: ryeos's own decision, and beside it the option set, the chosen
 /// reply's digest, the worker's label for that option and its scope.
 pub fn decision_reserved_fact_payload(
     chain_root_id: &str,
@@ -7074,6 +7153,8 @@ pub fn decision_reserved_fact_payload(
     decision: &Value,
     decision_digest: &str,
     decision_principal: &str,
+    reason: Option<&str>,
+    decider_is_owner: bool,
 ) -> Result<Value, HandlerError> {
     let field = |key: &str| {
         decision
@@ -7087,7 +7168,7 @@ pub fn decision_reserved_fact_payload(
             "approval decision is outside its fixed vocabulary",
         ));
     }
-    Ok(json!({
+    let mut fact = json!({
         "schema":1,
         "origin":"owner_authorized",
         "chain_root_id":chain_root_id,
@@ -7102,7 +7183,88 @@ pub fn decision_reserved_fact_payload(
         "reply_digest":field("reply_digest")?,
         "worker_option_label":field("worker_option_label")?,
         "worker_option_scope":field("worker_option_scope")?,
-    }))
+        "decider_is_owner":decider_is_owner,
+    });
+    // The bounded reason of a decline: recorded for the owner to read, and
+    // never sent to a worker on a non-owner's word (see
+    // `ryeos_app::thread_acts::decline_for_worker`).
+    if let Some(reason) = reason {
+        fact["reason"] = json!(reason);
+    }
+    Ok(fact)
+}
+
+/// The reason this decision carries, bounded by the thread's item: `None` for
+/// an accept (a reason belongs to a decline only) and for no or blank text.
+fn decline_reason_for(
+    state: &AppState,
+    placement_thread_id: &str,
+    req: &ApprovalResolveRequest,
+) -> Result<(Option<String>, bool), HandlerError> {
+    if req.accept {
+        return match req
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            Some(_) => Err(approval_refusal(
+                "decline_reason_on_accept",
+                "a reason goes with a decline; an accept carries none",
+            )),
+            None => Ok((None, false)),
+        };
+    }
+    let acts = match state
+        .state_store
+        .admitted_launch_capsule(placement_thread_id)
+        .map_err(internal)?
+    {
+        Some(capsule) => {
+            ryeos_app::thread_acts::SealedThreadActs::from_capsule(&capsule).map_err(internal)?
+        }
+        None => None,
+    };
+    match (acts, req.reason.as_deref()) {
+        (Some(acts), reason) => {
+            let bounded = acts.bound_decline_reason(reason)?;
+            let next_prompt = bounded.is_some() && acts.decline == "next_prompt";
+            Ok((bounded, next_prompt))
+        }
+        (None, reason) => match reason.map(str::trim).filter(|text| !text.is_empty()) {
+            Some(_) => Err(ryeos_app::handler_error::typed_refusal(
+                ryeos_app::thread_acts::DECLINE_REASON_NOT_TAKEN,
+                409,
+                "this thread sealed no decline block, so it takes no reason with a decline",
+            )),
+            None => Ok((None, false)),
+        },
+    }
+}
+
+/// Whether the key deciding acts for the thread's owner. A decision by anyone
+/// else is recorded under that identity and its reason never reaches the
+/// worker.
+fn decider_is_thread_owner(
+    state: &AppState,
+    chain_root_id: &str,
+    thread_id: &str,
+    decider_fingerprint: &str,
+) -> Result<bool, HandlerError> {
+    let owner = state
+        .state_store
+        .thread_owner(chain_root_id, thread_id)
+        .map_err(internal)?;
+    let key = decider_fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(decider_fingerprint);
+    let decider = state
+        .engine
+        .trust_store
+        .owner_for(key)
+        .ok()
+        .map(|owner| owner.principal);
+    Ok(matches!((owner, decider), (Some(owner), Some(decider)) if owner == decider))
 }
 
 #[derive(Debug, Deserialize)]
@@ -7115,6 +7277,11 @@ pub struct ApprovalResolveRequest {
     /// approval's request fact records it.
     option_set_digest: String,
     accept: bool,
+    /// Why the decider declines, for an item whose signed `decline` block takes
+    /// a reason. Bounded by that item's limit; refused, never cut, when over
+    /// it, and refused when the item takes none.
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 async fn resolve_approval(
@@ -7122,7 +7289,7 @@ async fn resolve_approval(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let initial_session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let initial_session = chain_session(&state, &req.chain_root_id)?;
     let placement_thread_id = initial_session.placement_thread_id.clone();
     let _delivery_guard = approval_delivery_lock(&placement_thread_id)
         .lock_owned()
@@ -7139,7 +7306,7 @@ async fn resolve_approval(
     )
     .await
     .map_err(internal)?;
-    let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let session = chain_session(&state, &req.chain_root_id)?;
     if session.placement_thread_id != placement_thread_id {
         return Err(HandlerError::BadRequest(
             "hosted execution placement changed while approval delivery was reserved".into(),
@@ -7151,15 +7318,21 @@ async fn resolve_approval(
         .map_err(internal)?
         .into_iter()
         .find(|approval| approval.approval_id == req.approval_id && approval.state == "pending")
-        .ok_or(HandlerError::NotFound)?;
+        .ok_or_else(|| {
+            approval_refusal(
+                "approval_not_pending",
+                "this approval is not pending: it was already decided, expired or never existed on this session; read the approvals again",
+            )
+        })?;
     if session.worker_boot_epoch != Some(approval.worker_boot_epoch) {
         return Err(HandlerError::BadRequest(
             "approval belongs to a stale worker epoch".into(),
         ));
     }
     if approval.request_digest != req.request_digest {
-        return Err(HandlerError::BadRequest(
-            "approval request digest does not match pending authority".into(),
+        return Err(approval_refusal(
+            "approval_request_stale",
+            "the decision is bound to a request other than the one this approval now records; read the approval again and decide on what it records",
         ));
     }
     if let Some(refusal) = approval_option_set_refusal(&approval, &req.option_set_digest) {
@@ -7184,6 +7357,30 @@ async fn resolve_approval(
         .get("request_id")
         .cloned()
         .ok_or_else(|| internal("pending approval has no upstream request id"))?;
+    let (reason, reason_for_next_prompt) = decline_reason_for(&state, &placement_thread_id, &req)?;
+    // A `next_prompt` reason travels as a queued act: it is recorded now with
+    // the grant it was admitted on and judged again at the boundary that takes
+    // it, through the one hook, like a follow-up.
+    let queued_decline = if reason_for_next_prompt {
+        Some(
+            ryeos_app::queued_acts::record_queued(
+                &state,
+                &session.chain_root_id,
+                &placement_thread_id,
+                &ctx.fingerprint,
+                ryeos_app::queued_acts::QueuedActKind::Decline,
+            )
+            .map_err(queued_act_refusal)?,
+        )
+    } else {
+        None
+    };
+    let decider_is_owner = decider_is_thread_owner(
+        &state,
+        &session.chain_root_id,
+        &placement_thread_id,
+        &ctx.fingerprint,
+    )?;
     let reservation_token = ryeos_app::thread_lifecycle::new_thread_id();
     let decision = approval_decision_control(&approval, req.accept, &reservation_token)?;
     let decision_digest =
@@ -7200,7 +7397,19 @@ async fn resolve_approval(
             &decision_digest,
             &reservation_token,
         )
-        .map_err(internal)?;
+        .map_err(|error| {
+            if error
+                .downcast_ref::<ryeos_app::runtime_db::ApprovalDecisionLostCas>()
+                .is_some()
+            {
+                approval_refusal(
+                    "approval_decision_lost",
+                    "another decision, an expiry or a changed request reached this approval first; read the approvals again",
+                )
+            } else {
+                internal(error)
+            }
+        })?;
     let decision_operation_id = ryeos_state::objects::canonical_value_digest(&json!({
         "schema":"ryeos.hosted_approval_decision_fact.v1",
         "chain_root_id":session.chain_root_id,
@@ -7221,6 +7430,8 @@ async fn resolve_approval(
             &decision,
             &decision_digest,
             &ctx.fingerprint,
+            reason.as_deref(),
+            decider_is_owner,
         )?,
     )?;
     let contacting_operation_id = ryeos_state::objects::canonical_value_digest(&json!({
@@ -7345,7 +7556,7 @@ async fn resolve_approval(
     let exact_expiry = unresolved_testimony("expired");
     let exact_absent = unresolved_testimony("absent");
     if exact_absent {
-        // The worker forgets an expired approval once RyeOS acknowledges its
+        // The worker forgets an expired approval once ryeos acknowledges its
         // expiry, so a decision reserved before that expiry was projected can
         // arrive after it. Only this worker's own acknowledged expiry of this
         // exact request explains the absence; it settles like a typed expiry.
@@ -7553,7 +7764,17 @@ async fn resolve_approval(
         "decision": if req.accept { "accepted" } else { "denied" },
         "delivery_state": "settled",
         "delivery": delivery,
+        "queued_decline_chain_seq": queued_decline,
     }))
+}
+
+/// A refusal `record_queued` named is the answer; anything else is the node's
+/// own fault.
+fn queued_act_refusal(error: anyhow::Error) -> HandlerError {
+    match error.downcast::<HandlerError>() {
+        Ok(refusal) => refusal,
+        Err(error) => internal(format!("record the queued act: {error:#}")),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -7722,17 +7943,18 @@ fn authorize_candidate_operation_refs(
             &canonical.bare_id,
             "execute",
         );
-        state
-            .authorizer
-            .authorize(
-                &ctx.scopes,
-                &ryeos_runtime::authorizer::AuthorizationPolicy::require(&capability),
-            )
-            .map_err(|_| {
-                HandlerError::Forbidden(format!(
-                    "candidate operation requires capability `{capability}`"
-                ))
-            })?;
+        crate::routes::caller_check::check_caller(
+            &state.authorizer,
+            ctx.caller_grant.as_ref(),
+            &ctx.scopes,
+            &ryeos_runtime::authorizer::AuthorizationPolicy::require(&capability),
+            &crate::routes::caller_check::launch_target(ctx.caller_grant.as_ref()),
+        )
+        .map_err(|_| {
+            HandlerError::Forbidden(format!(
+                "candidate operation requires capability `{capability}`"
+            ))
+        })?;
     }
     Ok(())
 }
@@ -10360,11 +10582,11 @@ fn immutable_base_program_evidence(
                 "trusted candidate-operation contributor has no signer identity".into(),
             )
         })?;
-        if !lillux::valid_hash(signer) {
-            return Err(HandlerError::BadRequest(
-                "trusted candidate-operation contributor has a non-canonical signer identity"
-                    .into(),
-            ));
+        if let Err(error) = lillux::crypto::Fingerprint::parse(signer) {
+            return Err(HandlerError::BadRequest(format!(
+                "trusted candidate-operation contributor has a non-canonical signer identity: \
+                 {error}"
+            )));
         }
         signers.insert(signer.to_owned());
     }
@@ -11760,25 +11982,33 @@ fn publication_not_applied(
     })
 }
 
+/// The publication writes the head's project: the caller's whole grant,
+/// judged at that head's owner.
+fn check_publication_target(
+    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
+    scopes: &[String],
+    head_owner: &ryeos_state::principal_id::PrincipalId,
+) -> Result<ryeos_runtime::grant_check::Proof, ryeos_runtime::grant_check::Refusal> {
+    crate::routes::caller_check::check_caller(
+        authorizer,
+        grant,
+        scopes,
+        &ryeos_runtime::authorizer::AuthorizationPolicy::require(
+            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+        ),
+        &ryeos_runtime::grant_check::Target {
+            owner: ryeos_runtime::grant_check::Owner::Known(head_owner.clone()),
+            resource: None,
+        },
+    )
+}
+
 async fn publish(
     req: PublishRequest,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    state
-        .authorizer
-        .authorize(
-            &ctx.scopes,
-            &ryeos_runtime::authorizer::AuthorizationPolicy::require(
-                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-            ),
-        )
-        .map_err(|_| {
-            HandlerError::Forbidden(format!(
-                "candidate publication requires fixed capability `{}`",
-                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
-            ))
-        })?;
     let initial = owned_session(&state, &ctx, &req.chain_root_id)?;
     let invocation_root_id = ctx
         .recorded_service_root_id()
@@ -11823,6 +12053,18 @@ async fn publish(
         publication_authority.project_hash.as_str(),
     )
     .map_err(internal)?;
+    check_publication_target(
+        &state.authorizer,
+        ctx.caller_grant.as_ref(),
+        &ctx.scopes,
+        head_key.owner(),
+    )
+    .map_err(|_| {
+        HandlerError::Forbidden(format!(
+            "candidate publication requires fixed capability `{}`",
+            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
+        ))
+    })?;
     let candidate_evaluation_hash = publication_authority.candidate_evaluation_hash.as_str();
     let published_result = format!("published:{candidate}");
     let already_published =
@@ -11956,6 +12198,10 @@ async fn publish(
             &publication_operation_id,
         )
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+    // The candidate is staged: the reservation fact is rooted and the session
+    // is `publishing`, but HEAD has not been contacted.
+    #[cfg(feature = "crash-qualification-test-support")]
+    reach_candidate_publication_crash_cut("publishing_reserved");
     let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(&state.identity);
     let current = state
         .state_store
@@ -12045,6 +12291,10 @@ async fn publish(
             "candidate publication outcome is unknown after HEAD contact: {error}"
         )));
     }
+    // HEAD names the candidate, but neither the rooted result fact nor the
+    // session settlement is written.
+    #[cfg(feature = "crash-qualification-test-support")]
+    reach_candidate_publication_crash_cut("head_advanced");
     ryeos_app::authoritative_root_fact::append_once(
         &state,
         &invocation_root_id,
@@ -12080,6 +12330,26 @@ async fn publish(
         "candidate_evaluation_hash":candidate_evaluation_hash,
         "published":true,
     }))
+}
+
+/// Park the publishing request forever at `boundary` when the qualification
+/// environment selects it, after announcing it on stderr. The harness SIGKILLs
+/// the daemon there, so nothing after the boundary's durable effects runs and
+/// only startup reconciliation can settle the publication. The park blocks the
+/// worker thread: the request holds a store guard that must not cross an await.
+#[cfg(feature = "crash-qualification-test-support")]
+fn reach_candidate_publication_crash_cut(boundary: &'static str) {
+    let selected = std::env::var_os(ryeos_app::env_contract::CANDIDATE_PUBLICATION_TEST_CUT_ENV);
+    if selected.as_deref() != Some(std::ffi::OsStr::new(boundary)) {
+        return;
+    }
+    eprintln!(
+        "{}candidate_publication:{boundary}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    loop {
+        std::thread::park();
+    }
 }
 
 /// Whether a disposition operation (qualification or discard) runs inside
@@ -12236,8 +12506,7 @@ pub const STATUS_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/status",
     endpoint: "worker-executions.status",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/status"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: StatusRequest = crate::handler_error::parse_request(params)?;
             status(req, ctx, state).await.map_err(Into::into)
@@ -12249,8 +12518,7 @@ pub const CANDIDATE_RESULT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/candidate-result",
     endpoint: "worker-executions.candidate-result",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/candidate-result"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ryeos_app::hosted_candidate_result::HostedCandidateResultRequest =
                 crate::handler_error::parse_request(params)?;
@@ -12263,8 +12531,7 @@ pub const CHECKPOINT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/checkpoint",
     endpoint: "worker-executions.checkpoint",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/checkpoint"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: CheckpointRequest = crate::handler_error::parse_request(params)?;
             checkpoint(req, ctx, state).await.map_err(Into::into)
@@ -12276,8 +12543,7 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/resume",
     endpoint: "worker-executions.resume",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/resume"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ResumeRequest = crate::handler_error::parse_request(params)?;
             resume(req, ctx, state).await.map_err(Into::into)
@@ -12289,8 +12555,7 @@ pub const HANDOFF_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/handoff",
     endpoint: "worker-executions.handoff",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/handoff"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: HandoffRequest = crate::handler_error::parse_request(params)?;
             handoff(req, ctx, state).await.map_err(Into::into)
@@ -12302,8 +12567,7 @@ pub const HANDOFF_PREFLIGHT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/handoff-preflight",
     endpoint: "worker-executions.handoff-preflight",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/handoff-preflight"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: HandoffPreflightRequest = crate::handler_error::parse_request(params)?;
             handoff_preflight(req, ctx, state).await.map_err(Into::into)
@@ -12315,8 +12579,7 @@ pub const COMMAND_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/command",
     endpoint: "worker-executions.command",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/command"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: CommandRequest = crate::handler_error::parse_request(params)?;
             command(req, ctx, state).await.map_err(Into::into)
@@ -12328,8 +12591,7 @@ pub const COMMAND_OBSERVATION_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor 
     service_ref: "service:worker-executions/command-observation",
     endpoint: "worker-executions.command-observation",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/command-observation"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: CommandObservationRequest = crate::handler_error::parse_request(params)?;
             command_observation(req, ctx, state)
@@ -12343,8 +12605,7 @@ pub const APPROVALS_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/approvals",
     endpoint: "worker-executions.approvals",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/approvals"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ApprovalListRequest = crate::handler_error::parse_request(params)?;
             approvals(req, ctx, state).await.map_err(Into::into)
@@ -12356,8 +12617,7 @@ pub const RESOLVE_APPROVAL_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/resolve-approval",
     endpoint: "worker-executions.resolve-approval",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/resolve-approval"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ApprovalResolveRequest = crate::handler_error::parse_request(params)?;
             resolve_approval(req, ctx, state).await.map_err(Into::into)
@@ -12369,8 +12629,7 @@ pub const TERMINATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/terminate",
     endpoint: "worker-executions.terminate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/terminate"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: TerminateRequest = crate::handler_error::parse_request(params)?;
             terminate(req, ctx, state).await.map_err(Into::into)
@@ -12382,11 +12641,7 @@ pub const PUBLISH_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/publish",
     endpoint: "worker-executions.publish",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.service.worker-executions/publish",
-        ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-    ],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: PublishRequest = crate::handler_error::parse_request(params)?;
             publish(req, ctx, state).await.map_err(Into::into)
@@ -12398,8 +12653,7 @@ pub const VALIDATE_CANDIDATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/validate-candidate-closure-and-base",
     endpoint: "worker-executions.validate-candidate-closure-and-base",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/validate-candidate-closure-and-base"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ValidateCandidateRequest = crate::handler_error::parse_request(params)?;
             validate_candidate_closure_and_base(req, ctx, state)
@@ -12413,8 +12667,7 @@ pub const START_CANDIDATE_EVALUATION_DESCRIPTOR: ServiceDescriptor = ServiceDesc
     service_ref: "service:worker-executions/start-candidate-evaluation",
     endpoint: "worker-executions.start-candidate-evaluation",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/start-candidate-evaluation"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: StartCandidateEvaluationRequest = crate::handler_error::parse_request(params)?;
             start_candidate_evaluation(req, ctx, state)
@@ -12428,8 +12681,7 @@ pub const START_CANDIDATE_INTEGRATION_DESCRIPTOR: ServiceDescriptor = ServiceDes
     service_ref: "service:worker-executions/start-candidate-integration",
     endpoint: "worker-executions.start-candidate-integration",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/start-candidate-integration"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: StartCandidateIntegrationRequest =
                 crate::handler_error::parse_request(params)?;
@@ -12444,8 +12696,7 @@ pub const QUALIFY_CANDIDATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/qualify-candidate",
     endpoint: "worker-executions.qualify-candidate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/qualify-candidate"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: QualifyCandidateRequest = crate::handler_error::parse_request(params)?;
             qualify_candidate(req, ctx, state).await.map_err(Into::into)
@@ -12457,8 +12708,7 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/discard",
     endpoint: "worker-executions.discard",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/discard"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: DiscardRequest = crate::handler_error::parse_request(params)?;
             discard(req, ctx, state).await.map_err(Into::into)
@@ -12467,8 +12717,23 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 };
 
 #[cfg(test)]
+#[path = "dedicated_sessions/candidate_ref_check_tests.rs"]
+mod candidate_ref_check_tests;
+#[cfg(test)]
+#[path = "dedicated_sessions/ceiling_preflight_tests.rs"]
+mod ceiling_preflight_tests;
+#[cfg(test)]
 #[path = "dedicated_sessions/evaluator_contract_tests.rs"]
 mod evaluator_contract_tests;
+#[cfg(test)]
+#[path = "dedicated_sessions/handler_directive_owner_tests.rs"]
+mod handler_directive_owner_tests;
+#[cfg(test)]
+#[path = "dedicated_sessions/publication_target_tests.rs"]
+mod publication_target_tests;
+#[cfg(test)]
+#[path = "dedicated_sessions/writing_callee_finding_tests.rs"]
+mod writing_callee_finding_tests;
 
 #[cfg(test)]
 mod tests {
@@ -12620,6 +12885,7 @@ mod tests {
     /// refused by the evaluation service itself, and nothing is launched.
     #[tokio::test]
     async fn an_evaluation_naming_its_own_snapshot_hash_is_refused_and_launches_nothing() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
         let state = std::sync::Arc::new(state);
         for name in ["candidate_snapshot_hash", "base_snapshot_hash"] {
@@ -12837,10 +13103,12 @@ mod tests {
         .unwrap();
         for mismatch in [sealed(&owner, "renamed"), sealed(&other, "demo")] {
             match super::require_sealed_identity_matches(&mismatch, &head) {
-                Err(super::HandlerError::Conflict(message)) => assert!(
-                    message.starts_with("candidate_project_identity_mismatch:"),
-                    "{message}"
-                ),
+                Err(super::HandlerError::Structured { code, status, .. }) => {
+                    assert_eq!(
+                        (code.as_str(), status),
+                        ("candidate_project_identity_mismatch", 409)
+                    );
+                }
                 other => panic!("a sealed mismatch must refuse by code: {other:?}"),
             }
         }
@@ -12935,7 +13203,7 @@ mod tests {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy,
-            owner: None,
+            owner: Some(ryeos_app::state_store::fixture_owner()),
         }
     }
 
@@ -12964,6 +13232,7 @@ mod tests {
                 }],
                 &metadata,
                 &owner,
+                serde_json::json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
             )
             .expect("publish in-process child");
         owner
@@ -12971,6 +13240,7 @@ mod tests {
 
     #[test]
     fn disposition_placement_is_refused_before_any_durable_write() {
+        ryeos_engine::skip_without_live_bundles!();
         use super::{DispositionOperation, require_disposition_placement};
         use ryeos_app::state_store::RecordedThreadPlacement;
         let root = tempfile::tempdir().expect("tempdir");
@@ -13519,6 +13789,7 @@ mod tests {
             "/target/project".to_owned(),
             hash(7_001),
             "credential:target".to_owned(),
+            "worker:handoff-fixture/portable".to_owned(),
             None,
         )
         .unwrap()
@@ -13540,6 +13811,7 @@ mod tests {
             };
             let operation = status_handoff_operation(index, &chain_root_id);
             db.create_sync_job(&NewSyncJob {
+                project_identity: None,
                 job_id: format!("worker-handoff-target:{}", operation.operation_id),
                 operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
                 operation: operation.to_value().unwrap(),
@@ -13653,6 +13925,55 @@ mod tests {
             >(invalid)
             .is_err()
         );
+    }
+
+    /// A chain whose placement hosts no dedicated session declares no route
+    /// word, so the gate answers the route as absent (400 naming `route_id`)
+    /// rather than as an unavailable node; the placement the word was read
+    /// at is named for the handler all the same.
+    #[test]
+    fn a_chain_with_no_hosted_session_declares_no_route_word_at_its_placement() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (_store_owner, state) =
+            ryeos_app::state::test_support::build(root.path()).expect("test application");
+        state
+            .state_store
+            .create_thread_for_test(&placement_thread("T-root", "T-root"))
+            .expect("root thread");
+        let resolve = crate::value_resolvers::registry()
+            .get("session_route")
+            .expect("registered");
+        assert_eq!(
+            resolve(&state, "T-root", "turn.start").unwrap(),
+            ryeos_app::value_resolvers::Resolved {
+                word: None,
+                at: Some("T-root".to_owned()),
+            }
+        );
+        assert_eq!(
+            resolve(&state, "T-unknown", "turn.start").unwrap(),
+            ryeos_app::value_resolvers::Resolved::default()
+        );
+    }
+
+    /// The command runs at the placement its route word was judged at, or not
+    /// at all.
+    #[test]
+    fn a_command_judged_at_another_placement_is_refused() {
+        let ctx = |at: Option<&str>| {
+            super::HandlerContext::new("fp:caller".to_owned(), Vec::new(), true)
+                .with_declared_at(at.map(str::to_owned))
+        };
+        super::judged_at_this_placement(&ctx(Some("T-placement")), "T-placement").unwrap();
+        for judged in [Some("T-earlier"), None] {
+            match super::judged_at_this_placement(&ctx(judged), "T-placement") {
+                Err(super::HandlerError::Structured { code, status, .. }) => {
+                    assert_eq!(code, "worker_execution_placement_moved");
+                    assert_eq!(status, 409);
+                }
+                other => panic!("{judged:?}: {other:?}"),
+            }
+        }
     }
 
     #[test]
@@ -14052,6 +14373,7 @@ mod integration_admission_tests {
 
     #[test]
     fn a_tree_that_fails_verified_load_is_refused_with_the_paths_code() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
         let error = refuse_unadmissible_integration_paths(
             &state,
@@ -14135,6 +14457,7 @@ mod integration_admission_tests {
 
     #[test]
     fn the_shipped_ceiling_refuses_a_wrapper_holding_authority_with_a_typed_403() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
         let composed = ryeos_engine::resolution::KindComposedView::identity(json!({
             "requires": {"capabilities": {"declared": ["ryeos.execute.tool.example"]}}

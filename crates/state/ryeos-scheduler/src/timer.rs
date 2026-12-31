@@ -55,7 +55,11 @@ where
                 tokio::select! {
                     _ = &mut shutdown => return Ok(()),
                     _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
-                    Some(_) = reload.recv() => {}
+                    Some(signal) = reload.recv() => {
+                        if let Some(request) = signal.run_now {
+                            request.answer(Ok(types::RunNowOutcome::RuntimeBusy));
+                        }
+                    }
                 }
                 continue;
             };
@@ -115,12 +119,100 @@ where
         tokio::select! {
             _ = &mut shutdown => return Ok(()),
             _ = tokio::time::sleep(sleep_duration) => {}
-            Some(_) = reload.recv() => {
+            Some(signal) = reload.recv() => {
                 tracing::debug!("scheduler: reload requested");
+                if let Some(request) = signal.run_now {
+                    serve_run_now(&ctx, signal.schedule_id.as_deref(), &request).await;
+                }
                 continue;
             }
         }
     }
+}
+
+/// Answer one run-now request from the timer loop, which owns dispatch.
+async fn serve_run_now<Ctx: SchedulerContext>(
+    ctx: &Arc<Ctx>,
+    schedule_id: Option<&str>,
+    request: &types::RunNowRequest,
+) {
+    let outcome = async {
+        let schedule_id = schedule_id.context("run-now names no schedule")?;
+        let spec = ctx
+            .scheduler_db()
+            .get_spec(schedule_id)?
+            .with_context(|| format!("schedule {schedule_id} is not registered"))?;
+        run_now(ctx, &spec).await
+    }
+    .await
+    .map_err(|error| format!("{error:#}"));
+    request.answer(outcome);
+}
+
+/// Fire one schedule now, at its owner's request, through the same
+/// `dispatch_fire` every timed fire takes: the same claim, the same live
+/// authority revalidation, the same launch refusals. The fire is recorded with
+/// `trigger_reason` `manual`, which the planner, the cursor and fire
+/// retention's watermark never read, so the schedule's own boundaries,
+/// `max_fires` and next fire are unchanged. The overlap policy applies as it
+/// does to a timed fire. An authority that cannot hold is refused before the
+/// claim: no fire row, no auto-pause.
+pub async fn run_now<Ctx: SchedulerContext>(
+    ctx: &Arc<Ctx>,
+    spec: &ScheduleSpecRecord,
+) -> anyhow::Result<types::RunNowOutcome> {
+    run_now_at(ctx, spec, lillux::time::timestamp_millis()).await
+}
+
+/// [`run_now`] at a given instant, so the claim's id is testable.
+async fn run_now_at<Ctx: SchedulerContext>(
+    ctx: &Arc<Ctx>,
+    spec: &ScheduleSpecRecord,
+    now: i64,
+) -> anyhow::Result<types::RunNowOutcome> {
+    use types::RunNowOutcome;
+    if !spec.enabled {
+        return Ok(RunNowOutcome::Paused);
+    }
+    if !overlap::check_overlap(spec, ctx.as_ref()).await? {
+        return Ok(RunNowOutcome::OverlapSkip);
+    }
+    if let Err(error) = ctx.precheck_scheduled_authority(spec).await {
+        return match ScheduledAuthorityRefusal::find(&error) {
+            Some(refusal) => Ok(RunNowOutcome::AuthorityRefused {
+                outcome: refusal.kind.fire_outcome().to_owned(),
+            }),
+            None => Err(error.context("check the schedule's authority before a manual fire")),
+        };
+    }
+    let fire_id = types::manual_fire_id(&spec.schedule_id, now);
+    let thread_id = types::thread_id_from_fire(&fire_id);
+    Ok(
+        match dispatch_fire(
+            ctx,
+            &fire_id,
+            spec,
+            now,
+            ryeos_state::gc::retention::MANUAL_TRIGGER_REASON,
+            false,
+        )
+        .await?
+        {
+            FireDispatchOutcome::Enqueued => RunNowOutcome::Dispatched { fire_id, thread_id },
+            FireDispatchOutcome::AlreadyClaimed | FireDispatchOutcome::AlreadyClassified => {
+                RunNowOutcome::Collision
+            }
+            FireDispatchOutcome::ShuttingDown => RunNowOutcome::ShuttingDown,
+            FireDispatchOutcome::ClassifiedFailure => {
+                let outcome = ctx
+                    .scheduler_db()
+                    .get_fire(&fire_id)?
+                    .and_then(|fire| fire.outcome)
+                    .unwrap_or_else(|| "not_recorded".to_owned());
+                RunNowOutcome::Refused { fire_id, outcome }
+            }
+        },
+    )
 }
 
 /// Repair sweep: finalize dispatched fires whose threads have completed.
@@ -390,7 +482,7 @@ async fn process_spec<Ctx: SchedulerContext>(
             .await?;
             break; // stop processing this batch, later fires reappear next tick
         }
-        dispatch_fire(
+        let outcome = dispatch_fire(
             ctx,
             &pending.fire_id,
             spec,
@@ -400,6 +492,10 @@ async fn process_spec<Ctx: SchedulerContext>(
         )
         .await
         .with_context(|| format!("admit scheduler fire {}", pending.fire_id))?;
+        if outcome == FireDispatchOutcome::ShuttingDown {
+            // Shutdown owns the rest: the timer's own stop signal ends the loop.
+            break;
+        }
     }
     Ok(())
 }
@@ -410,6 +506,9 @@ pub enum FireDispatchOutcome {
     AlreadyClaimed,
     AlreadyClassified,
     ClassifiedFailure,
+    /// Shutdown had closed the daemon's task tracker, so nothing was written
+    /// and nothing was started.
+    ShuttingDown,
 }
 
 pub async fn dispatch_fire<Ctx: SchedulerContext>(
@@ -422,6 +521,11 @@ pub async fn dispatch_fire<Ctx: SchedulerContext>(
 ) -> anyhow::Result<FireDispatchOutcome> {
     ctx.ensure_dispatch_available()?;
     types::validate_schedule_spec_record(spec)?;
+    // The place is held before the fire is written: a refusal leaves nothing
+    // durable, and shutdown waits for the place before it closes the database.
+    let Ok(dispatch_task) = ctx.reserve_dispatch_task() else {
+        return Ok(FireDispatchOutcome::ShuttingDown);
+    };
     let thread_id = types::thread_id_from_fire(fire_id);
     let mut reserved = if skip_claim {
         ctx.scheduler_db()
@@ -489,7 +593,7 @@ pub async fn dispatch_fire<Ctx: SchedulerContext>(
     let ctx = Arc::clone(ctx);
     let spec = spec.clone();
     let fire_id = fire_id.to_string();
-    tokio::spawn(async move {
+    dispatch_task.spawn(async move {
         if !ctx.wait_for_recovery_execution_release().await {
             tracing::info!(
                 fire_id = %fire_id,
@@ -727,15 +831,18 @@ async fn dispatch_recovery_fire_inner<Ctx: SchedulerContext>(
 ) -> anyhow::Result<FireDispatchOutcome> {
     ctx.ensure_dispatch_available()?;
     if matches!(intent.kind, super::reconcile::ResumeIntentKind::DispatchNew) {
-        return dispatch_fire(
-            &ctx,
+        return recovered_dispatch(
+            dispatch_fire(
+                &ctx,
+                &intent.fire_id,
+                &intent.spec,
+                intent.scheduled_at,
+                intent.trigger_reason,
+                false,
+            )
+            .await?,
             &intent.fire_id,
-            &intent.spec,
-            intent.scheduled_at,
-            intent.trigger_reason,
-            false,
-        )
-        .await;
+        );
     }
 
     // Attempt to reclaim the fire for redispatch.
@@ -765,15 +872,30 @@ async fn dispatch_recovery_fire_inner<Ctx: SchedulerContext>(
         );
     }
 
-    dispatch_fire(
-        &ctx,
+    recovered_dispatch(
+        dispatch_fire(
+            &ctx,
+            &intent.fire_id,
+            &intent.spec,
+            intent.scheduled_at,
+            intent.trigger_reason,
+            true,
+        )
+        .await?,
         &intent.fire_id,
-        &intent.spec,
-        intent.scheduled_at,
-        intent.trigger_reason,
-        true,
     )
-    .await
+}
+
+/// Startup recovery runs while the daemon's task tracker is open, so a refusal
+/// there is a fault, never a shutdown.
+fn recovered_dispatch(
+    outcome: FireDispatchOutcome,
+    fire_id: &str,
+) -> anyhow::Result<FireDispatchOutcome> {
+    if outcome == FireDispatchOutcome::ShuttingDown {
+        anyhow::bail!("recovered fire {fire_id} was refused a dispatch place during startup");
+    }
+    Ok(outcome)
 }
 
 async fn record_skip<Ctx: SchedulerContext>(
@@ -847,9 +969,27 @@ mod tests {
         refuse_launch: Mutex<Option<&'static str>>,
         /// Thread ids `dispatch_scheduled_item` was asked to launch.
         dispatched: Mutex<Vec<String>>,
+        /// The places held for detached dispatches, joined by a test the way
+        /// the daemon's shutdown joins its task tracker.
+        places: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+        places_closed: Arc<std::sync::atomic::AtomicBool>,
+        /// When true, `dispatch_scheduled_item` signals `dispatch_started`,
+        /// waits on `dispatch_release`, then fails as an unknown kind does.
+        park_then_fail: std::sync::atomic::AtomicBool,
     }
 
     impl MockContext {
+        /// Close admission to new places and wait for every held one, as the
+        /// daemon's shutdown does before it closes the database.
+        async fn close_and_join_places(&self) {
+            self.places_closed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let held = std::mem::take(&mut *self.places.lock().unwrap());
+            for place in held {
+                place.await.expect("a held dispatch place must not panic");
+            }
+        }
+
         fn new(db: Arc<crate::db::SchedulerDb>) -> Self {
             let app_root = tempfile::tempdir().unwrap();
             std::fs::create_dir_all(app_root.path().join(ryeos_engine::AI_DIR).join("state"))
@@ -871,6 +1011,9 @@ mod tests {
                 refuse_authority: Mutex::new(None),
                 refuse_launch: Mutex::new(None),
                 dispatched: Mutex::new(Vec::new()),
+                places: Arc::new(Mutex::new(Vec::new())),
+                places_closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                park_then_fail: std::sync::atomic::AtomicBool::new(false),
             }
         }
     }
@@ -909,6 +1052,32 @@ mod tests {
 
         fn submit_cancel(&self, _thread_id: &str) -> anyhow::Result<()> {
             Ok(())
+        }
+
+        fn reserve_dispatch_task(
+            &self,
+        ) -> std::result::Result<crate::DispatchTask, crate::DispatchClosed> {
+            if self.places_closed.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(crate::DispatchClosed);
+            }
+            let places = Arc::clone(&self.places);
+            Ok(crate::DispatchTask::new(move |dispatch| {
+                places.lock().unwrap().push(tokio::spawn(dispatch));
+            }))
+        }
+
+        async fn precheck_scheduled_authority(
+            &self,
+            _spec: &ScheduleSpecRecord,
+        ) -> anyhow::Result<()> {
+            let refusal = *self.refuse_authority.lock().unwrap();
+            match refusal {
+                Some(kind) => Err(anyhow::Error::new(ScheduledAuthorityRefusal::new(
+                    kind,
+                    "the pinned grant is gone",
+                ))),
+                None => Ok(()),
+            }
         }
 
         async fn bind_scheduled_project_authority(
@@ -957,6 +1126,14 @@ mod tests {
             if self.hang_dispatch.load(std::sync::atomic::Ordering::SeqCst) {
                 self.dispatch_started.notify_one();
             }
+            if self
+                .park_then_fail
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                self.dispatch_started.notify_one();
+                self.dispatch_release.notified().await;
+                anyhow::bail!("schema misconfigured for kind 'directive': unsupported kind");
+            }
             Ok(crate::ScheduledDispatchReceipt {
                 thread_id: thread_id.to_owned(),
                 admitted_capsule_hash: "44".repeat(32),
@@ -1002,6 +1179,9 @@ mod tests {
 
     fn projectless_execution() -> ryeos_scheduler_contract::ScheduleExecution {
         ryeos_scheduler_contract::ScheduleExecution {
+            owner: "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                .parse()
+                .unwrap(),
             authority: ryeos_scheduler_contract::ScheduleExecutionAuthority::Node {
                 principal_id: format!("fp:{}", "33".repeat(32)),
                 effective_origin_site_id: "site:test".to_string(),
@@ -1488,6 +1668,76 @@ mod tests {
         finish_detached_work(&ctx).await;
     }
 
+    /// Shutdown joins every held dispatch place before the database closes, so
+    /// a dispatch that fails while shutdown begins settles its fire first and
+    /// the close then succeeds.
+    #[tokio::test]
+    async fn a_dispatch_in_flight_when_shutdown_begins_finishes_before_the_close() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        ctx.park_then_fail
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let spec = make_spec("shutdown-job", "skip");
+        let scheduled_at = 1000;
+        let fire_id = types::fire_id(&spec.schedule_id, scheduled_at);
+
+        let outcome = dispatch_fire(&ctx, &fire_id, &spec, scheduled_at, "normal", false)
+            .await
+            .expect("fire admission must succeed");
+        assert_eq!(outcome, FireDispatchOutcome::Enqueued);
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            ctx.dispatch_started.notified(),
+        )
+        .await
+        .expect("the dispatch must start");
+
+        let release = Arc::clone(&ctx.dispatch_release);
+        let waiter = tokio::spawn({
+            let ctx = Arc::clone(&ctx);
+            async move { ctx.close_and_join_places().await }
+        });
+        // The join waits on the parked dispatch.
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), async {
+                while !waiter.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .is_err(),
+            "the join must not finish while the dispatch is in flight"
+        );
+        release.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
+            .await
+            .expect("the join ends once the dispatch settles")
+            .unwrap();
+
+        // The fire already carries the dispatch failure, and nothing is left
+        // to hold the database: the close succeeds.
+        let fire = ctx.db.get_fire(&fire_id).unwrap().expect("fire recorded");
+        assert_eq!(fire.status, "failed");
+        assert_eq!(fire.outcome.as_deref(), Some("dispatch_failed"));
+        ctx.db.close().expect("the database closes after the join");
+    }
+
+    /// Once shutdown has closed the tracker a dispatch is refused before the
+    /// fire is written.
+    #[tokio::test]
+    async fn a_dispatch_after_the_tracker_closed_writes_nothing() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        ctx.close_and_join_places().await;
+        let spec = make_spec("late-job", "skip");
+        let fire_id = types::fire_id(&spec.schedule_id, 1000);
+        let outcome = dispatch_fire(&ctx, &fire_id, &spec, 1000, "normal", false)
+            .await
+            .expect("a refusal is an outcome");
+        assert_eq!(outcome, FireDispatchOutcome::ShuttingDown);
+        assert!(ctx.db.get_fire(&fire_id).unwrap().is_none());
+    }
+
     /// Detached dispatch means a claimed fire's thread row may not exist
     /// yet at the next overlap evaluation. Skip/cancel_previous must
     /// treat that as still-pending, not proceed into a double-run.
@@ -1584,5 +1834,157 @@ mod tests {
         )
         .unwrap();
         assert!(jsonl.contains(r#""outcome":"result_failed""#));
+    }
+    #[tokio::test]
+    async fn run_now_fires_once_by_hand_and_leaves_the_schedules_plan_alone() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        let spec = make_spec("by-hand", "allow");
+        ctx.db.upsert_spec(&spec).unwrap();
+        let timed = types::fire_id(&spec.schedule_id, 1000);
+        dispatch_fire(&ctx, &timed, &spec, 1000, "normal", false)
+            .await
+            .unwrap();
+        finish_detached_work(&ctx).await;
+        let plan_at = |ctx: &Arc<MockContext>| {
+            let last = ctx.db.get_last_fire(&spec.schedule_id).unwrap();
+            let plan = planning::plan_schedule(&spec, last.as_ref(), 5_000);
+            (last.map(|fire| fire.fire_id), plan.next_fire_at)
+        };
+        let before = plan_at(&ctx);
+
+        let outcome = run_now(&ctx, &spec).await.unwrap();
+        finish_detached_work(&ctx).await;
+
+        let types::RunNowOutcome::Dispatched { fire_id, thread_id } = outcome else {
+            panic!("expected a dispatched manual fire, got {outcome:?}");
+        };
+        let fire = ctx
+            .db
+            .get_fire(&fire_id)
+            .unwrap()
+            .expect("manual fire recorded");
+        assert_eq!(fire.trigger_reason, "manual");
+        assert_eq!(fire.thread_id.as_deref(), Some(thread_id.as_str()));
+        assert!(ctx.dispatched.lock().unwrap().contains(&thread_id));
+        // The planner still reads the timed fire as the last boundary.
+        assert_eq!(plan_at(&ctx), before);
+        assert_eq!(ctx.db.count_fires(&spec.schedule_id, None).unwrap(), 2);
+        assert_eq!(ctx.db.count_manual_fires(&spec.schedule_id).unwrap(), 1);
+        let after = ctx.db.get_spec(&spec.schedule_id).unwrap().unwrap();
+        assert_eq!(after.spec_hash, spec.spec_hash);
+        assert!(after.enabled);
+    }
+
+    /// A press at the very instant a timed boundary is claimed still fires: the
+    /// manual id never equals the boundary's. Two presses in one millisecond
+    /// collide with each other only, typed.
+    #[tokio::test]
+    async fn run_now_never_collides_with_a_timed_boundary_and_only_with_itself() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        let spec = make_spec("same-instant", "allow");
+        ctx.db.upsert_spec(&spec).unwrap();
+        let timed = types::fire_id(&spec.schedule_id, 5_000);
+        dispatch_fire(&ctx, &timed, &spec, 5_000, "normal", false)
+            .await
+            .unwrap();
+        finish_detached_work(&ctx).await;
+
+        let outcome = run_now_at(&ctx, &spec, 5_000).await.unwrap();
+        finish_detached_work(&ctx).await;
+        let types::RunNowOutcome::Dispatched { fire_id, .. } = outcome else {
+            panic!("a manual press beside a timed boundary must dispatch, got {outcome:?}");
+        };
+        assert_ne!(fire_id, timed);
+        assert_eq!(fire_id, types::manual_fire_id(&spec.schedule_id, 5_000));
+
+        assert_eq!(
+            run_now_at(&ctx, &spec, 5_000).await.unwrap(),
+            types::RunNowOutcome::Collision
+        );
+        assert_eq!(ctx.db.count_fires(&spec.schedule_id, None).unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn run_now_on_a_paused_schedule_claims_nothing() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        let mut spec = make_spec("paused-by-hand", "allow");
+        spec.enabled = false;
+        ctx.db.upsert_spec(&spec).unwrap();
+
+        assert_eq!(
+            run_now(&ctx, &spec).await.unwrap(),
+            types::RunNowOutcome::Paused
+        );
+        assert_eq!(ctx.db.count_fires(&spec.schedule_id, None).unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn run_now_obeys_a_skip_overlap_policy_while_a_fire_runs() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        let spec = make_spec("busy-by-hand", "skip");
+        ctx.db.upsert_spec(&spec).unwrap();
+        let running = types::fire_id(&spec.schedule_id, 1000);
+        ctx.db
+            .upsert_fire(&FireRecord {
+                fire_id: running.clone(),
+                schedule_id: spec.schedule_id.clone(),
+                scheduled_at: 1000,
+                reserved_at: 1000,
+                dispatched_at: Some(1000),
+                completed_at: None,
+                thread_id: Some(types::thread_id_from_fire(&running)),
+                status: "dispatched".to_owned(),
+                trigger_reason: "normal".to_owned(),
+                outcome: None,
+                signer_fingerprint: spec.signer_fingerprint.clone(),
+                schedule_spec_hash: spec.spec_hash.clone(),
+                project_authority: Some(
+                    ryeos_state::objects::ExecutionProjectAuthority::projectless(
+                        ryeos_state::objects::EnvironmentAuthority::None,
+                    )
+                    .unwrap(),
+                ),
+                admitted_capsule_hash: Some("33".repeat(32)),
+            })
+            .unwrap();
+        ctx.statuses
+            .lock()
+            .unwrap()
+            .insert(types::thread_id_from_fire(&running), "running".to_owned());
+
+        assert_eq!(
+            run_now(&ctx, &spec).await.unwrap(),
+            types::RunNowOutcome::OverlapSkip
+        );
+        assert_eq!(ctx.db.count_fires(&spec.schedule_id, None).unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn run_now_refuses_an_authority_that_cannot_hold_before_any_claim() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        *ctx.refuse_authority.lock().unwrap() =
+            Some(ryeos_scheduler_contract::ScheduledAuthorityRefusalKind::GrantExpired);
+        let spec = make_spec("expired-by-hand", "allow");
+        ctx.db.upsert_spec(&spec).unwrap();
+
+        let outcome = run_now(&ctx, &spec).await.unwrap();
+        finish_detached_work(&ctx).await;
+
+        assert_eq!(
+            outcome,
+            types::RunNowOutcome::AuthorityRefused {
+                outcome: "authority_expired".to_owned()
+            }
+        );
+        // No fire row, no auto-pause, nothing dispatched; the schedule is as it was.
+        assert_eq!(ctx.db.count_fires(&spec.schedule_id, None).unwrap(), 0);
+        assert!(ctx.auto_pauses.lock().unwrap().is_empty());
+        assert!(ctx.dispatched.lock().unwrap().is_empty());
+        assert!(ctx.db.get_spec(&spec.schedule_id).unwrap().unwrap().enabled);
     }
 }

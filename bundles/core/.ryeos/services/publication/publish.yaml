@@ -1,11 +1,26 @@
-# ryeos:signed:2026-12-01T23:40:11Z:529810130722cf29670d2aca97b00f97bdb8d4c66348a9d2a0122a5c43d5bff4:27iU+KBLaJTVxXzcdEyjgGyxVJ7NsKVA3zX+7ZmZ+YwDraxN+zFKNVGQ5lNs9GH9ZNK2twIw1yg/EwUTXj+YDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T20:00:59Z:848c930edaa90021518528090bb125dced3361548f3dddc17f63a3024c7892fa:ed25519.cF46XHPrj7NG/e7uepl4iboRJsQdrbHPpNoRtky5EHH2pnER3HQzor5dLjEwP/CtfPJVU8Ds+xlrxpoPc68cAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.publish
-class: operator_only
+owner:
+  record_kind: publication_root
+  request_field: [record.root.manifest_hash, record.root.chain_root_id]
+  when_absent: refused
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.publication/publish"]
 schema:
   record: object
   signature: string
-description: "Record a publication the operator signed with their own key: the node checks the signer is its active operator and the manifest is frozen, then countersigns and stores it. Anything published can be copied and cannot be recalled."
-disclosure: {}
+  signer: string
+description: "Record a publication its owner signed with their own key: the node checks the signing key acts for the identity that froze the manifest and the manifest is frozen, then countersigns and stores it. Anything published can be copied and cannot be recalled."
+disclosure:
+  principal:
+    - "/id"
+    - "/record_hash"
+    - "/node_fingerprint"
+    - "/bundle_name"
+    - "/version"
+    - "/not_after"
+    - "/path"
+

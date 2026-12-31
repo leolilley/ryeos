@@ -1,8 +1,8 @@
 //! `scheduler.pause` — disable a schedule without removing it.
 //!
-//! Ownership check: callers pause their own schedules; node-owned
-//! schedules (daemon maintenance registrations) accept any verified
-//! local operator.
+//! Who may pause which schedule is judged by the service gate alone: the
+//! item names the schedule's owner, and the caller needs the capability at a
+//! scope that reaches that owner, the node's identity for a node-owned one.
 
 use std::sync::Arc;
 
@@ -23,7 +23,7 @@ pub struct Request {
 
 pub async fn handle(
     req: Request,
-    ctx: crate::handler_context::HandlerContext,
+    _ctx: crate::handler_context::HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let scheduler = crate::api_state::selected_scheduler(state.as_ref())
@@ -39,17 +39,6 @@ pub async fn handle(
         .get_spec(&req.schedule_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-
-    // Callers control their own schedules. NODE-owned schedules (the
-    // daemon's maintenance registrations, requester = the node identity)
-    // are controllable by any verified local operator: the operator can
-    // invoke the scheduled service directly, so gating its cadence tighter
-    // than the action itself would be incoherent.
-    if spec.execution.principal_id() == scheduler.identity().principal_id() {
-        ctx.require_verified()?;
-    } else {
-        ctx.require_owner(Some(spec.execution.principal_id()))?;
-    }
 
     if !spec.enabled {
         super::scheduler_register::verify_schedule_enabled(&scheduler, &spec, false).map_err(
@@ -86,8 +75,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/pause",
     endpoint: "scheduler.pause",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.scheduler/pause"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

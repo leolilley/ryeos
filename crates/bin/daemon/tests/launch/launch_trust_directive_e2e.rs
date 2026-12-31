@@ -17,7 +17,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::{PublisherTrustDoc, compute_fingerprint};
 use ryeos_node::offline_operation::BareHost;
 use ryeos_node::offline_operation::apply::{LocalDraft, apply_local};
@@ -41,6 +41,9 @@ enum Draft {
     Unsigned,
     /// Signed by a key the node pinned and then revoked.
     SignedByRevokedKey,
+    /// A line in the shape before the domain-framed envelope: the signature
+    /// field is bare base64, with no algorithm tag.
+    OldShape,
 }
 
 /// Refer to the directive's context root, signed by the pinned publisher, whose
@@ -71,7 +74,7 @@ enum EndCondition {
 /// Plant `end` in the node state under `state_path`.
 fn plant_end_condition(
     state_path: &Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     end: EndCondition,
 ) -> anyhow::Result<()> {
     match end {
@@ -85,13 +88,13 @@ fn plant_end_condition(
         EndCondition::ForeignGrant => {
             common::fast_fixture::write_authorized_key_with_scopes(
                 state_path,
-                &SigningKey::from_bytes(&[0x55; 32]),
+                &Ed25519SigningKey::from_seed(&[0x55; 32]),
                 node,
                 &["ryeos.execute.service.threads/get"],
             )?;
         }
         EndCondition::ForeignPrincipal => {
-            let root = SigningKey::from_bytes(&[0x66; 32]);
+            let root = Ed25519SigningKey::from_seed(&[0x66; 32]);
             let record = ryeos_engine::trust::principal_record_for_tests(&root, &[]);
             ryeos_engine::trust::write_principal_pin(
                 state_path,
@@ -129,6 +132,18 @@ fn directive_body(context: &[&str], tools: bool) -> String {
 /// the hash is right, the fingerprint and the signature bytes are made up.
 fn forged(body: &str) -> String {
     let hash = lillux::signature::content_hash(body);
+    let signature = format!(
+        "ed25519.{}",
+        base64::engine::general_purpose::STANDARD.encode([0xa7u8; 64])
+    );
+    let fingerprint = "ab".repeat(32);
+    format!("<!-- ryeos:signed:2026-12-05T00:00:00Z:{hash}:{signature}:{fingerprint} -->\n{body}")
+}
+
+/// The signature line of the format before the algorithm tag: the signature
+/// field is bare base64.
+fn old_shape(body: &str) -> String {
+    let hash = lillux::signature::content_hash(body);
     let signature = base64::engine::general_purpose::STANDARD.encode([0xa7u8; 64]);
     let fingerprint = "ab".repeat(32);
     format!("<!-- ryeos:signed:2026-12-05T00:00:00Z:{hash}:{signature}:{fingerprint} -->\n{body}")
@@ -139,13 +154,14 @@ fn plant_directive(
     draft: Draft,
     context: &[&str],
     tools: bool,
-    revoked: &SigningKey,
+    revoked: &Ed25519SigningKey,
 ) {
     let body = directive_body(context, tools);
     let content = match draft {
         Draft::Forged => forged(&body),
         Draft::ForgedThenChanged => forged(&body).replace("Repeat whatever", "Repeat whatever!"),
         Draft::Unsigned => body,
+        Draft::OldShape => old_shape(&body),
         Draft::SignedByRevokedKey => {
             lillux::signature::sign_content(&body, revoked, "<!--", Some("-->"))
         }
@@ -161,7 +177,7 @@ fn plant_probe_tool(
     project: &Path,
     marker: &Path,
     forged_header: bool,
-    publisher: &SigningKey,
+    publisher: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project.join(".ryeos/tools/probe");
     std::fs::create_dir_all(&dir)?;
@@ -171,7 +187,10 @@ fn plant_probe_tool(
     );
     let content = if forged_header {
         let hash = lillux::signature::content_hash(&body);
-        let signature = base64::engine::general_purpose::STANDARD.encode([0xa7u8; 64]);
+        let signature = format!(
+            "ed25519.{}",
+            base64::engine::general_purpose::STANDARD.encode([0xa7u8; 64])
+        );
         let fingerprint = "ab".repeat(32);
         format!("# ryeos:signed:2026-12-05T00:00:00Z:{hash}:{signature}:{fingerprint}\n{body}")
     } else {
@@ -181,7 +200,7 @@ fn plant_probe_tool(
     Ok(())
 }
 
-fn write_launch_trust_policy(state_path: &Path, node: &SigningKey, body: &str) {
+fn write_launch_trust_policy(state_path: &Path, node: &Ed25519SigningKey, body: &str) {
     let signed = lillux::signature::sign_content(body, node, "#", None);
     std::fs::write(
         state_path.join(".ryeos/node/policies/launch_trust.yaml"),
@@ -191,13 +210,17 @@ fn write_launch_trust_policy(state_path: &Path, node: &SigningKey, body: &str) {
 }
 
 /// Pin `key` as a project author and then revoke it, while the node is stopped.
-async fn pin_then_revoke(h: &mut DaemonHarness, operator: &SigningKey, key: &SigningKey) {
+async fn pin_then_revoke(
+    h: &mut DaemonHarness,
+    operator: &Ed25519SigningKey,
+    key: &Ed25519SigningKey,
+) {
     h.kill_daemon().await.expect("stop the daemon");
-    let fingerprint = compute_fingerprint(&key.verifying_key());
+    let fingerprint = compute_fingerprint(&key.public_key());
     let document = PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         ),
         fingerprint: fingerprint.clone(),
         owner: "e2e-signer".to_owned(),
@@ -259,7 +282,7 @@ async fn launch_draft(
     admit: bool,
     draft: Draft,
     reference: Reference,
-    key_to_revoke: Option<&SigningKey>,
+    key_to_revoke: Option<&Ed25519SigningKey>,
     end: EndCondition,
 ) -> Outcome {
     launch_draft_reading(admit, draft, reference, key_to_revoke, end, false).await
@@ -269,7 +292,7 @@ async fn launch_draft_reading(
     admit: bool,
     draft: Draft,
     reference: Reference,
-    key_to_revoke: Option<&SigningKey>,
+    key_to_revoke: Option<&Ed25519SigningKey>,
     end: EndCondition,
     read_effective: bool,
 ) -> Outcome {
@@ -290,7 +313,7 @@ async fn launch_draft_reading(
     let marker_path = project_path.join("probe-ran");
     let revoked = key_to_revoke
         .cloned()
-        .unwrap_or_else(|| SigningKey::from_bytes(&[0x33; 32]));
+        .unwrap_or_else(|| Ed25519SigningKey::from_seed(&[0x33; 32]));
     let plant = |state_path: &Path,
                  _user_space: &Path,
                  fixture: &FastFixture|
@@ -493,6 +516,39 @@ async fn a_forged_header_launches_under_the_admit_and_is_refused_without_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_item_signed_in_the_old_line_shape_is_refused_even_under_the_admit() {
+    // The admit lets a draft with an unverifiable header run; a line in the
+    // old shape is not a header the node can read at all, so it is refused
+    // by its own typed code, and the answer names the item.
+    for admit in [false, true] {
+        let refused = launch_draft(
+            admit,
+            Draft::OldShape,
+            Reference::None,
+            None,
+            EndCondition::None,
+        )
+        .await;
+        assert!(
+            !refused.status.is_success(),
+            "admit={admit}: an old-shape item must not launch: {}",
+            refused.text()
+        );
+        assert!(
+            refused.text().contains("signature_malformed"),
+            "admit={admit}: the refusal must carry the typed code: {}",
+            refused.text()
+        );
+        assert!(
+            refused.text().contains("test/draft"),
+            "admit={admit}: the refusal must name the item: {}",
+            refused.text()
+        );
+        assert!(!refused.reached_the_model());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_admit_does_not_launch_a_draft_whose_body_changed_after_its_hash() {
     let outcome = launch_draft(
         true,
@@ -532,7 +588,7 @@ async fn the_admit_does_not_launch_unsigned_work() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_admit_does_not_launch_a_draft_signed_by_a_revoked_pinned_key() {
-    let revoked = SigningKey::from_bytes(&[0x44; 32]);
+    let revoked = Ed25519SigningKey::from_seed(&[0x44; 32]);
     let outcome = launch_draft(
         true,
         Draft::SignedByRevokedKey,

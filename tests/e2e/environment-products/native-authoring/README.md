@@ -2,7 +2,7 @@
 
 The existing environment-qualification Bundle supplies one independent qualification policy and
 direct Tool verifier for the retained `runtime` product of
-`graph:ryeos/development/authoring-environment-production`. It uses RyeOS's
+`graph:ryeos/development/authoring-environment-production`. It uses ryeos's
 generic product composition and qualification owners; it adds no publication,
 cache, recipe language, or manifest-discovery path.
 

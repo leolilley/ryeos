@@ -2469,7 +2469,7 @@ pub(crate) mod tests {
         let mut head_trust = ryeos_state::refs::TrustStore::new();
         head_trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
         let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -2492,6 +2492,7 @@ pub(crate) mod tests {
         let events = Arc::new(ryeos_app::event_store_service::EventStoreService::new(
             state_store.clone(),
         ));
+        events.set_shared_replay_budget(6_291_456).unwrap();
         let event_streams = Arc::new(ryeos_app::event_stream::ThreadEventHub::new(16));
         let threads = Arc::new(
             ryeos_app::thread_lifecycle::ThreadLifecycleService::new_for_test_with_site_id(
@@ -2511,6 +2512,7 @@ pub(crate) mod tests {
         ));
         let node_config = ryeos_app::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: Vec::new(),
             runtime_snapshot_production: Vec::new(),
             guest_runtime_materialization: Vec::new(),
@@ -2633,7 +2635,7 @@ pub(crate) mod tests {
                         ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: Some(ryeos_app::state_store::fixture_owner()),
         }
     }
 
@@ -2855,8 +2857,8 @@ pub(crate) mod tests {
                 std::fs::canonicalize("/bin/sh").expect("canonical shell executable");
             let deadline = Instant::now() + Duration::from_secs(5);
             let process_group = |pid: u32| {
-                let pid = libc::pid_t::try_from(pid).ok()?;
-                let pgid = unsafe { libc::getpgid(pid) };
+                let pid = i32::try_from(pid).ok()?;
+                let pgid = lillux::process_probe::process_group_of(pid).ok()??;
                 (pgid > 1).then_some(i64::from(pgid))
             };
             let (attached_pid, descendant_pid) = loop {

@@ -41,7 +41,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use lillux::Sha256Digest;
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use ryeos_state::principal_id::{PRINCIPAL_ID_V1_PREFIX, PrincipalId};
 use serde::{Deserialize, Serialize};
 
@@ -86,6 +86,13 @@ fn is_digest(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// The hex of a principal id (`pid:v1:<hex>`): exactly 64 lowercase hex,
+/// judged as a fingerprint. Heads, request digests and pin ids keep
+/// [`is_digest`].
+fn is_principal_hex(value: &str) -> bool {
+    lillux::crypto::Fingerprint::parse(value).is_ok()
 }
 
 /// Why a pin was not written, an unpin not written, or the store not loaded.
@@ -201,7 +208,7 @@ pub struct PrincipalPinEntry {
 /// Split `<pid hex>.<head digest>.record.json` into its two digests.
 fn record_file_name(name: &str) -> Option<(&str, &str)> {
     let (hex, head) = name.strip_suffix(RECORD_SUFFIX)?.split_once('.')?;
-    (is_digest(hex) && is_digest(head)).then_some((hex, head))
+    (is_principal_hex(hex) && is_digest(head)).then_some((hex, head))
 }
 
 /// The bare hex of a tagged head digest, as record file names carry it.
@@ -212,7 +219,7 @@ fn head_file_text(head: &str) -> &str {
 fn hex_of_principal(principal: &str) -> Option<&str> {
     principal
         .strip_prefix(PRINCIPAL_ID_V1_PREFIX)
-        .filter(|hex| is_digest(hex))
+        .filter(|hex| is_principal_hex(hex))
 }
 
 struct RawStore {
@@ -222,7 +229,7 @@ struct RawStore {
     tombstoned: BTreeSet<String>,
 }
 
-fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, PrincipalPinRefusal> {
+fn read_raw(app_root: &Path, node_key: &PublicKey) -> Result<RawStore, PrincipalPinRefusal> {
     let root = principal_pins_dir(app_root);
     // A pin or tombstone write a crash interrupted is finished or rolled back
     // first, so its recovery record is not read as a stray document.
@@ -305,7 +312,10 @@ fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, Princi
             }
             raw.records
                 .insert((hex.to_owned(), head.to_owned()), (path, record));
-        } else if let Some(hex) = name.strip_suffix(PIN_SUFFIX).filter(|h| is_digest(h)) {
+        } else if let Some(hex) = name
+            .strip_suffix(PIN_SUFFIX)
+            .filter(|h| is_principal_hex(h))
+        {
             let body: PrincipalPinBody = serde_json::from_str(&signed_body(&path)?)
                 .map_err(|e| invalid(&path, format!("is not a principal pin: {e}")))?;
             if body.schema == "ryeos/principal-pin/v1" {
@@ -398,7 +408,7 @@ fn assemble(
 /// refusal: a store that cannot be trusted must not let a record apply.
 pub fn load_principal_pins(
     app_root: &Path,
-    node_verifying_key: &VerifyingKey,
+    node_verifying_key: &PublicKey,
 ) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusal> {
     let facts = super::PrincipalOwnerFacts::load(app_root, node_verifying_key)
         .map_err(|error| PrincipalPinRefusal::Store(error.to_string()))?;
@@ -436,10 +446,39 @@ fn write_node_signed(
     directory: &lillux::PinnedDirectory,
     name: &str,
     body: &str,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
 ) -> Result<(), PrincipalPinRefusal> {
     let signed = lillux::signature::sign_content(body, node_key, "#", None);
     write_bytes(directory, name, signed.as_bytes())
+}
+
+/// Pin, on the node at `app_root`, a record rooted at `root` whose root adds
+/// each of `added`, through the node's pin writer, so a store loaded from
+/// `app_root` afterwards resolves each added key to `root`'s principal. For
+/// tests that join a second key to an owner the way a node does. A principal
+/// already pinned with a different history is refused as a fork.
+#[cfg(any(test, feature = "test-support"))]
+pub fn pin_principal_record_for_tests(
+    app_root: &Path,
+    node_key: &Ed25519SigningKey,
+    root: &Ed25519SigningKey,
+    added: &[&Ed25519SigningKey],
+) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
+    let events: Vec<(
+        super::PrincipalEventKind,
+        &Ed25519SigningKey,
+        &Ed25519SigningKey,
+    )> = added
+        .iter()
+        .map(|key| (super::PrincipalEventKind::AddKey, root, *key))
+        .collect();
+    let record = super::principal_record_for_tests(root, &events);
+    write_principal_pin(
+        app_root,
+        node_key,
+        &record,
+        &lillux::sha256_hex(b"ryeos/principal-pin-test/v1"),
+    )
 }
 
 /// Pin `record`: verify it, compare it with the record already pinned for the
@@ -449,11 +488,11 @@ fn write_node_signed(
 /// or a different history.
 pub fn write_principal_pin(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     record: &PrincipalRecord,
     request_digest: &str,
 ) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
-    let facts = super::PrincipalOwnerFacts::load(app_root, &node_key.verifying_key())
+    let facts = super::PrincipalOwnerFacts::load(app_root, &node_key.public_key())
         .map_err(|error| PrincipalPinRefusal::Store(error.to_string()))?;
     let verified = record
         .verify_owned(&facts)
@@ -468,7 +507,7 @@ pub fn write_principal_pin(
         .ok_or_else(|| PrincipalPinRefusal::Malformed("principal is not a `pid:v1:` id".into()))?
         .to_owned();
 
-    let raw = read_raw(app_root, &node_key.verifying_key())?;
+    let raw = read_raw(app_root, &node_key.public_key())?;
     let existing = assemble(&raw, &facts)?
         .into_iter()
         .find(|entry| entry.principal == *verified.principal());
@@ -537,7 +576,7 @@ pub fn write_principal_pin(
 /// the same id stays dead.
 pub fn revoke_principal_pin(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     principal: &str,
     reason: &str,
     request_digest: &str,
@@ -557,7 +596,7 @@ pub fn revoke_principal_pin(
             "an unpin reason is at most {MAX_PIN_REVOCATION_REASON_BYTES} bytes"
         )));
     }
-    let entries = load_principal_pins(app_root, &node_key.verifying_key())?;
+    let entries = load_principal_pins(app_root, &node_key.public_key())?;
     let pin_id = entries
         .iter()
         .find(|entry| entry.principal.to_string() == principal)
@@ -633,10 +672,36 @@ pub fn pin_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uppercase_principal_hex_is_refused_while_digests_keep_their_check() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        // Fingerprint half: the principal hex and the names built on it.
+        assert!(!is_principal_hex(&upper));
+        assert!(is_principal_hex(&lower));
+        assert_eq!(hex_of_principal(&format!("pid:v1:{upper}")), None);
+        assert_eq!(
+            hex_of_principal(&format!("pid:v1:{lower}")),
+            Some(lower.as_str())
+        );
+        assert_eq!(
+            record_file_name(&format!("{upper}.{lower}.record.json")),
+            None
+        );
+        // Digest half: the same uppercase input was refused by `is_digest`
+        // before this split and still is; lowercase is still accepted.
+        assert!(!is_digest(&upper));
+        assert!(is_digest(&lower));
+        assert_eq!(
+            record_file_name(&format!("{lower}.{upper}.record.json")),
+            None
+        );
+    }
     use crate::authority::trust::principal_record::principal_record_for_tests;
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
     fn digest(n: u8) -> String {
@@ -646,7 +711,9 @@ mod tests {
     const ADD: PrincipalEventKind = PrincipalEventKind::AddKey;
     const REVOKE: PrincipalEventKind = PrincipalEventKind::RevokeKey;
 
-    fn root_with(events: &[(PrincipalEventKind, &SigningKey, &SigningKey)]) -> PrincipalRecord {
+    fn root_with(
+        events: &[(PrincipalEventKind, &Ed25519SigningKey, &Ed25519SigningKey)],
+    ) -> PrincipalRecord {
         principal_record_for_tests(&key(1), events)
     }
 
@@ -654,12 +721,12 @@ mod tests {
         hex_of_principal(&record.principal).unwrap().to_owned()
     }
 
-    fn node() -> SigningKey {
+    fn node() -> Ed25519SigningKey {
         key(9)
     }
 
     fn load(app_root: &Path) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusal> {
-        load_principal_pins(app_root, &node().verifying_key())
+        load_principal_pins(app_root, &node().public_key())
     }
 
     fn file(app_root: &Path, name: &str) -> PathBuf {

@@ -130,6 +130,7 @@ mod tests {
     fn exposes_snapshot_commands_without_legacy_alias_conversion() {
         let snapshot = NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: Vec::new(),
             runtime_snapshot_production: Vec::new(),
             guest_runtime_materialization: Vec::new(),
@@ -223,6 +224,20 @@ mod tests {
             ),
             (
                 "core",
+                "thread-graph-state.yaml",
+                vec!["T-123"],
+                serde_json::json!({"thread_id": "T-123"}),
+            ),
+            (
+                "core",
+                "thread-graph-state.yaml",
+                vec!["T-123", "--step", "2"],
+                // The binder keeps a flag's value as text; the service's
+                // declared `integer?` input turns it into a number.
+                serde_json::json!({"thread_id": "T-123", "step": "2"}),
+            ),
+            (
+                "core",
                 "thread-chain.yaml",
                 vec!["T-123"],
                 serde_json::json!({"thread_id": "T-123"}),
@@ -266,6 +281,12 @@ mod tests {
             (
                 "scheduling",
                 "scheduler-pause.yaml",
+                vec!["nightly"],
+                serde_json::json!({"schedule_id": "nightly"}),
+            ),
+            (
+                "scheduling",
+                "scheduler-run-now.yaml",
                 vec!["nightly"],
                 serde_json::json!({"schedule_id": "nightly"}),
             ),

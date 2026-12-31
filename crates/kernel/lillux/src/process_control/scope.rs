@@ -22,7 +22,7 @@ const DELEGATED_CONTROL_DIRECTORY_MODE: libc::mode_t = 0o710;
 /// the administrator may alter the namespace or its records.
 const DELEGATED_READONLY_DIRECTORY_MODE: libc::mode_t = 0o750;
 
-/// Administrator-selected host account for a controller, not a RyeOS signing
+/// Administrator-selected host account for a controller, not a ryeos signing
 /// identity. Native account coordinates and credential-drop interpretation
 /// stay in Lillux; applications retain this value without matching on its OS.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,6 +339,42 @@ impl ControllerAccount {
         Ok((uid, gid))
     }
 
+    /// The account's login name, for native host configuration that can name
+    /// an account only by name (a polkit rule).
+    pub(crate) fn unix_name(&self) -> Result<String, String> {
+        let (uid, _) = self.unix_ids()?;
+        #[cfg(unix)]
+        {
+            let mut buffer = vec![0_u8; 16 * 1024];
+            let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+            let mut found: *mut libc::passwd = std::ptr::null_mut();
+            // SAFETY: the buffer outlives the call and the result only borrows
+            // it until the name is copied below.
+            let code = unsafe {
+                libc::getpwuid_r(
+                    uid,
+                    &mut entry,
+                    buffer.as_mut_ptr().cast(),
+                    buffer.len(),
+                    &mut found,
+                )
+            };
+            if code != 0 || found.is_null() {
+                return Err(format!("controller account {uid} has no account name"));
+            }
+            // SAFETY: getpwuid_r returned a NUL-terminated name inside `buffer`.
+            unsafe { std::ffi::CStr::from_ptr(entry.pw_name) }
+                .to_str()
+                .map(str::to_owned)
+                .map_err(|_| format!("controller account {uid} has a non-UTF-8 name"))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = uid;
+            Err("account names are unavailable on this OS".to_owned())
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         match self.0 {
             AccountBackend::Unix { uid, gid }
@@ -443,7 +479,7 @@ impl ControllerAccount {
 
 /// Require the administrator identity for a host-maintenance entrypoint.
 ///
-/// This is deliberately an OS boundary rather than a RyeOS policy decision:
+/// This is deliberately an OS boundary rather than a ryeos policy decision:
 /// callers use it only before creating or replacing administrator-owned host
 /// configuration. It is not an execution capability and must never be
 /// threaded into worker requests, node policy, or durable execution state.
@@ -755,6 +791,48 @@ impl ProcessScopeResourceLimits {
     }
 }
 
+/// Why a planned scope could not be allocated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProcessScopeAllocateError {
+    /// The delegation holds as many scopes as its descendant budget allows;
+    /// one ending frees a slot, so a caller may wait.
+    NoCapacity(String),
+    /// Any other refusal; waiting would not change it.
+    Refused(String),
+}
+
+impl From<String> for ProcessScopeAllocateError {
+    fn from(message: String) -> Self {
+        Self::Refused(message)
+    }
+}
+
+impl std::fmt::Display for ProcessScopeAllocateError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoCapacity(message) | Self::Refused(message) => formatter.write_str(message),
+        }
+    }
+}
+
+/// How a job's scope treats memory beyond its ceiling, chosen by the caller:
+/// Lillux holds no default for either field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessScopeMemoryPolicy {
+    /// On reaching `memory.max` the kernel kills the whole scope (`true`,
+    /// `memory.oom.group` 1) or only the task that allocated (`false`).
+    pub oom_group_kill: bool,
+    /// The swap the scope may use, in bytes (`memory.swap.max`); 0 allows none.
+    pub swap_bytes: u64,
+}
+
+/// What the qualification probe's scope is written with.
+const PROBE_MEMORY_POLICY: ProcessScopeMemoryPolicy = ProcessScopeMemoryPolicy {
+    oom_group_kill: true,
+    swap_bytes: 0,
+};
+
 /// The memory events of one execution scope, read from the kernel at the
 /// scope's end: how often it reached its own `memory.max`, and how many of its
 /// tasks the kernel killed for it. A killed job is reported from these, never
@@ -889,7 +967,7 @@ enum BackendAllocation {
 pub struct ProcessScopeRecovery {
     version: u32,
     // Retain the original admitted node-local generation. Cleanup after a
-    // policy change must not look up a replacement provider or require RyeOS
+    // policy change must not look up a replacement provider or require ryeos
     // to decode platform paths. This grants control only, never new launch.
     configuration: ProcessScopeConfiguration,
     // Selected by the admitting owner, never an OS default. Retaining the
@@ -930,6 +1008,12 @@ pub struct ProcessScopeProvider {
     configuration: ProcessScopeConfiguration,
     configuration_digest: String,
     backend: ProviderBackend,
+}
+
+/// A recovered scope, or the typed fact that its leaf was retired.
+enum RecoveredScope {
+    Present(ProcessScope),
+    RetiredAbsent,
 }
 
 #[derive(Debug)]
@@ -1188,14 +1272,30 @@ impl ProcessScopeConfiguration {
         Err("OCI lifecycle validation is unavailable on this OS".to_owned())
     }
 
-    /// Provision one administrator-owned host-service delegation and compile
-    /// the current platform's opaque scope contract. Applications supply only
-    /// their already-determined native service label; they never choose a
-    /// cgroup path, backend, or OS-specific delegation mechanism.
+    /// Provision one administrator-owned host-service delegation in Lillux's
+    /// own cgroup namespace and compile the current platform's opaque scope
+    /// contract. Applications supply only their already-determined native
+    /// service label; they never choose a cgroup path, backend, or
+    /// OS-specific delegation mechanism. A caller with no service manager
+    /// (a test harness, a direct placement) uses this on any host.
     pub fn provision_host_delegation(service_label: &str) -> Result<Self, String> {
+        Self::provision_delegation(service_label, false)
+    }
+
+    /// The same for a service realized by `manager`, which the caller read
+    /// from the association's own record, never from a fresh probe: under
+    /// systemd the delegation is the unit's own cgroup.
+    pub fn provision_host_service_delegation(
+        manager: crate::HostServiceManager,
+        service_label: &str,
+    ) -> Result<Self, String> {
+        Self::provision_delegation(service_label, manager == crate::HostServiceManager::Systemd)
+    }
+
+    fn provision_delegation(service_label: &str, unit_backed: bool) -> Result<Self, String> {
         #[cfg(target_os = "linux")]
         {
-            let parent = super::cgroup::provision_host_delegation(service_label)?;
+            let parent = super::cgroup::provision_host_delegation(service_label, unit_backed)?;
             let configuration = Self {
                 version: SCOPE_CONFIGURATION_VERSION,
                 backend: BackendConfiguration::LinuxCgroupV2 { parent },
@@ -1205,7 +1305,7 @@ impl ProcessScopeConfiguration {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = service_label;
+            let _ = (service_label, unit_backed);
             Err("the current host has no supported process-scope backend".to_owned())
         }
     }
@@ -1764,9 +1864,21 @@ impl ProcessScopeProvider {
     /// launch journal. Never replay creation from a recovered planned record;
     /// recovery may discard an unused slot but cannot create another writer.
     pub fn allocate(&self, allocation: &ProcessScopeAllocation) -> Result<ProcessScope, String> {
+        self.allocate_classified(allocation)
+            .map_err(|error| error.to_string())
+    }
+
+    /// `allocate`, with the one refusal a caller may wait out told apart: the
+    /// delegation holds as many scopes as its descendant budget allows.
+    pub fn allocate_classified(
+        &self,
+        allocation: &ProcessScopeAllocation,
+    ) -> Result<ProcessScope, ProcessScopeAllocateError> {
         allocation.validate()?;
         if allocation.configuration != self.configuration || allocation.host_lifetime_ended()? {
-            return Err("process scope allocation provider or host lifetime changed".to_owned());
+            return Err("process scope allocation provider or host lifetime changed"
+                .to_owned()
+                .into());
         }
         match &self.backend {
             #[cfg(target_os = "linux")]
@@ -1778,9 +1890,20 @@ impl ProcessScopeProvider {
                     name,
                 } = &allocation.backend;
                 if parent.identity()? != *expected_parent {
-                    return Err("process scope allocation provider incarnation changed".to_owned());
+                    return Err("process scope allocation provider incarnation changed"
+                        .to_owned()
+                        .into());
                 }
-                let scope = parent.create(name, allocation.control_timeout)?;
+                let scope = parent
+                    .create_classified(name, allocation.control_timeout)
+                    .map_err(|error| match error {
+                        super::cgroup::CreateError::NoCapacity(message) => {
+                            ProcessScopeAllocateError::NoCapacity(message)
+                        }
+                        super::cgroup::CreateError::Other(message) => {
+                            ProcessScopeAllocateError::Refused(message)
+                        }
+                    })?;
                 let identity = scope.identity();
                 Ok(ProcessScope {
                     recovery: ProcessScopeRecovery {
@@ -1815,6 +1938,22 @@ impl ProcessScopeProvider {
         recovery: &ProcessScopeRecovery,
         timeout: Duration,
     ) -> Result<ProcessScope, String> {
+        match self.recover_or_retired(recovery, timeout)? {
+            RecoveredScope::Present(scope) => Ok(scope),
+            RecoveredScope::RetiredAbsent => {
+                Err("retained execution cgroup is absent; cleanup is unproved".to_owned())
+            }
+        }
+    }
+
+    /// `recover`, with the one typed absence reported instead of refused: the
+    /// recorded parent is intact and the leaf is gone (see
+    /// `DelegatedCgroup::reopen_or_retired`).
+    fn recover_or_retired(
+        &self,
+        recovery: &ProcessScopeRecovery,
+        timeout: Duration,
+    ) -> Result<RecoveredScope, String> {
         self.validate_recovery(recovery)?;
         let timeout = timeout.min(recovery.control_timeout);
         match (&self.backend, &recovery.backend) {
@@ -1836,19 +1975,24 @@ impl ProcessScopeProvider {
                 {
                     return Err("process scope recovery belongs to another boot".to_owned());
                 }
-                let scope = parent.reopen(
+                let scope = match parent.reopen_or_retired(
                     &super::cgroup::CgroupIdentity {
                         parent: *owner,
                         directory: *directory,
                         name: name.clone(),
                     },
                     timeout,
-                )?;
-                Ok(ProcessScope {
+                )? {
+                    super::cgroup::ReopenOutcome::Present(scope) => scope,
+                    super::cgroup::ReopenOutcome::RetiredAbsent => {
+                        return Ok(RecoveredScope::RetiredAbsent);
+                    }
+                };
+                Ok(RecoveredScope::Present(ProcessScope {
                     recovery: recovery.clone(),
                     backend: ScopeBackend::LinuxCgroupV2(scope),
                     launch_available: false,
-                })
+                }))
             }
             #[cfg(target_os = "linux")]
             _ => Err("retained scope names another provider backend".to_owned()),
@@ -2254,6 +2398,17 @@ impl ProcessScopeRecovery {
     /// This opens the original pinned generation, not current policy or a
     /// same-named replacement, and cannot be used to launch another process.
     pub fn recover(&self, timeout: Duration) -> Result<ProcessScope, String> {
+        match self.recover_or_retired(timeout)? {
+            RecoveredScope::Present(scope) => Ok(scope),
+            RecoveredScope::RetiredAbsent => {
+                Err("retained execution cgroup is absent; cleanup is unproved".to_owned())
+            }
+        }
+    }
+
+    /// `recover`, reporting a retired leaf as a typed outcome. Only the two
+    /// settle-by-replay methods below accept it; `recover` itself refuses.
+    fn recover_or_retired(&self, timeout: Duration) -> Result<RecoveredScope, String> {
         self.validate()?;
         #[cfg(target_os = "linux")]
         if let BackendRecovery::PidNamespaceInit {
@@ -2278,26 +2433,32 @@ impl ProcessScopeRecovery {
                 init,
                 recovery: self.clone(),
             });
-            return Ok(ProcessScope {
+            return Ok(RecoveredScope::Present(ProcessScope {
                 recovery: self.clone(),
                 backend: ScopeBackend::PidNamespaceInit(std::sync::Arc::new(slot)),
                 launch_available: false,
-            });
+            }));
         }
-        ProcessScopeProvider::open(&self.configuration)?.recover(self, timeout)
+        ProcessScopeProvider::open(&self.configuration)?.recover_or_retired(self, timeout)
     }
 
     /// Prove that the retained execution scope is empty. An ended host boot is
     /// a kernel lifetime proof, not a missing-path fallback. On the same boot,
-    /// absent/replaced resources and unavailable control remain hard errors.
+    /// a replaced resource and unavailable control remain hard errors. A leaf
+    /// that is absent under its identical recorded parent was removed empty
+    /// (the kernel refuses to remove a populated cgroup), so it is empty.
     pub fn wait_empty(&self, timeout: Duration) -> Result<(), String> {
         let timeout = timeout.min(self.control_timeout);
         if self.host_lifetime_ended()? {
             return Ok(());
         }
         let started = std::time::Instant::now();
-        self.recover(timeout)?
-            .wait_empty(timeout.saturating_sub(started.elapsed()))
+        match self.recover_or_retired(timeout)? {
+            RecoveredScope::Present(scope) => {
+                scope.wait_empty(timeout.saturating_sub(started.elapsed()))
+            }
+            RecoveredScope::RetiredAbsent => Ok(()),
+        }
     }
 
     /// Settle this retained scope without consulting newly selected node
@@ -2308,8 +2469,13 @@ impl ProcessScopeRecovery {
             return Ok(());
         }
         let started = std::time::Instant::now();
-        self.recover(timeout)?
-            .terminate_and_wait(timeout.saturating_sub(started.elapsed()))
+        match self.recover_or_retired(timeout)? {
+            RecoveredScope::Present(scope) => {
+                scope.terminate_and_wait(timeout.saturating_sub(started.elapsed()))
+            }
+            // Already removed empty: nothing is left to signal.
+            RecoveredScope::RetiredAbsent => Ok(()),
+        }
     }
 
     fn host_lifetime_ended(&self) -> Result<bool, String> {
@@ -2529,7 +2695,9 @@ impl ProcessScope {
         }
         let result = match &self.backend {
             #[cfg(target_os = "linux")]
-            ScopeBackend::LinuxCgroupV2(scope) => scope.install_resource_limits(PROBE_SCOPE_LIMITS),
+            ScopeBackend::LinuxCgroupV2(scope) => {
+                scope.install_resource_limits(PROBE_SCOPE_LIMITS, PROBE_MEMORY_POLICY)
+            }
             #[cfg(target_os = "linux")]
             ScopeBackend::PidNamespaceInit(_) => {
                 Err("PID-namespace containment carries no scope-wide resource limits".to_owned())
@@ -2554,6 +2722,7 @@ impl ProcessScope {
     pub fn into_resource_limited(
         mut self,
         limits: ProcessScopeResourceLimits,
+        memory_policy: ProcessScopeMemoryPolicy,
     ) -> Result<ResourceLimitedProcessScope, (ProcessScopeRecovery, String)> {
         if let Err(error) = limits.validate() {
             self.launch_available = false;
@@ -2567,7 +2736,9 @@ impl ProcessScope {
         }
         let result = match &self.backend {
             #[cfg(target_os = "linux")]
-            ScopeBackend::LinuxCgroupV2(scope) => scope.install_resource_limits(limits),
+            ScopeBackend::LinuxCgroupV2(scope) => {
+                scope.install_resource_limits(limits, memory_policy)
+            }
             #[cfg(target_os = "linux")]
             ScopeBackend::PidNamespaceInit(_) => {
                 Err("PID-namespace containment carries no scope-wide resource limits".to_owned())
@@ -2792,7 +2963,7 @@ impl ProcessScope {
     }
 
     // Wiring stays inside Lillux's existing subprocess lifecycle. Do not make
-    // RyeOS configure raw Command hooks or inspect the backend variant.
+    // Ryeos configure raw Command hooks or inspect the backend variant.
     pub(crate) fn configure_command(
         &self,
         command: &mut std::process::Command,
@@ -3334,6 +3505,91 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_retired_leaf_absent_under_its_parent_proves_the_scope_empty() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_retired_leaf_absent_under_its_parent_proves_the_scope_empty",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let root = std::path::Path::new(&root);
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": root}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let name = format!("retired-{:032x}", rand::random::<u128>());
+        let sibling_name = format!("{name}-sibling");
+        let scope = provider.reserve(&name, Duration::from_secs(5)).unwrap();
+        let sibling = provider
+            .reserve(&sibling_name, Duration::from_secs(5))
+            .unwrap();
+        let recovery = scope.recovery().clone();
+        let sibling_recovery = sibling.recovery().clone();
+        drop(scope);
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+        assert!(!root.join(&name).exists());
+
+        // Absence under the identical parent is the proof of emptiness for
+        // exactly the two settle-by-replay calls.
+        recovery.wait_empty(Duration::from_secs(5)).unwrap();
+        recovery.terminate_and_wait(Duration::from_secs(5)).unwrap();
+        // Every other reader keeps refusing it.
+        let absent = "retained execution cgroup is absent; cleanup is unproved";
+        assert_eq!(
+            recovery.recover(Duration::from_secs(5)).unwrap_err(),
+            absent
+        );
+        assert_eq!(
+            provider
+                .recover(&recovery, Duration::from_secs(5))
+                .unwrap_err(),
+            absent
+        );
+        assert_eq!(
+            provider
+                .retire(&recovery, Duration::from_secs(5))
+                .unwrap_err(),
+            absent
+        );
+
+        // A recovery naming another parent identity still refuses.
+        let mut other_parent = recovery.clone();
+        let BackendRecovery::LinuxCgroupV2 {
+            parent, directory, ..
+        } = &mut other_parent.backend
+        else {
+            panic!("a cgroup scope records a cgroup backend");
+        };
+        *parent = *directory;
+        assert!(other_parent.wait_empty(Duration::from_secs(5)).is_err());
+        assert!(
+            other_parent
+                .terminate_and_wait(Duration::from_secs(5))
+                .is_err()
+        );
+
+        // A same-name leaf created after the retire is another incarnation.
+        std::fs::create_dir(root.join(&name)).unwrap();
+        let replaced = recovery.wait_empty(Duration::from_secs(5)).unwrap_err();
+        assert!(replaced.contains("was replaced"), "{replaced}");
+        let replaced = recovery
+            .terminate_and_wait(Duration::from_secs(5))
+            .unwrap_err();
+        assert!(replaced.contains("was replaced"), "{replaced}");
+        std::fs::remove_dir(root.join(&name)).unwrap();
+
+        drop(sibling);
+        provider
+            .retire(&sibling_recovery, Duration::from_secs(5))
+            .unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
     fn scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence() {
         if super::super::cgroup::tests::run_in_disposable_delegation(
             "process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence",
@@ -3484,13 +3740,17 @@ mod tests {
         assert!(refused.result.stderr.contains("not a new launch"));
         let running = pending.release_after_attachment().unwrap();
         assert_eq!(running.scope_recovery(), Some(&recovery));
+        // The workload creates the marker before it finishes writing it, so
+        // wait for its contents, not merely for the file to appear.
+        let mut seen = Vec::new();
         for _ in 0..100 {
-            if marker.exists() {
+            seen = std::fs::read(&marker).unwrap_or_default();
+            if seen == b"ran" {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(std::fs::read(&marker).unwrap(), b"ran");
+        assert_eq!(seen, b"ran");
         let running = match running.wait_for_natural_exit(Duration::from_millis(100)) {
             Ok(_) => panic!("live scoped descendant was misreported as natural exit"),
             Err(running) => running,
@@ -3745,10 +4005,16 @@ mod tests {
             .unwrap();
         let recovery = scope.recovery().clone();
         let limited = scope
-            .into_resource_limited(ProcessScopeResourceLimits {
-                maximum_memory_bytes: limit,
-                maximum_processes: 16,
-            })
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: limit,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
             .map_err(|(_, reason)| reason)
             .unwrap();
         let request = native_shell_request(
@@ -3823,10 +4089,16 @@ mod tests {
             .unwrap();
         let recovery = scope.recovery().clone();
         let limited = scope
-            .into_resource_limited(ProcessScopeResourceLimits {
-                maximum_memory_bytes: limit,
-                maximum_processes: 16,
-            })
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: limit,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
             .map_err(|(_, reason)| reason)
             .unwrap();
         // Touch every page of a buffer four times the limit. Swap is zero, so
@@ -3867,6 +4139,178 @@ mod tests {
         sibling.wait().unwrap();
     }
 
+    /// With `oom_group_kill` off, the kernel kills the task that allocated and
+    /// leaves the rest of the scope: the shell that started it survives, says
+    /// so, and the scope's events record the kill. The swap allowance is read
+    /// back from the file the policy wrote.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_memory_limit_without_group_kill_kills_the_allocator_and_spares_the_worker() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_memory_limit_without_group_kill_kills_the_allocator_and_spares_the_worker",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": std::path::Path::new(&root)}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let limit: u64 = 64 * 1024 * 1024;
+        let name = format!("oomtask-{:032x}", rand::random::<u128>());
+        let scope = provider.reserve(&name, Duration::from_secs(5)).unwrap();
+        let recovery = scope.recovery().clone();
+        let limited = scope
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: limit,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: false,
+                    swap_bytes: 0,
+                },
+            )
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        let group = std::fs::read_to_string(
+            std::path::Path::new(&root)
+                .join(&name)
+                .join("memory.oom.group"),
+        )
+        .unwrap();
+        assert_eq!(group.trim(), "0");
+        // The shell is the worker; the python it starts is the allocator.
+        let request = native_shell_request(
+            "/usr/bin/python3 -c \"b = bytearray(b'a' * (256 * 1024 * 1024)); print(len(b))\"; echo worker-survived",
+            &[],
+        );
+        let running = limited
+            .spawn_awaiting_attachment(request)
+            .unwrap()
+            .release_after_attachment()
+            .unwrap();
+        let completed = running.wait();
+        assert!(
+            completed.stdout.contains("worker-survived"),
+            "the worker was killed with the allocator: {} {}",
+            completed.stdout,
+            completed.stderr
+        );
+        let ended = provider.recover(&recovery, Duration::from_secs(5)).unwrap();
+        ended.wait_empty(Duration::from_secs(5)).unwrap();
+        let outcome = ended.memory_outcome().unwrap();
+        assert!(outcome.events.oom_kill >= 1, "{outcome:?}");
+        assert_eq!(outcome.events.oom_group_kill, 0, "{outcome:?}");
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+    }
+
+    /// A delegation planted full: its descendant budget is its live count plus
+    /// one, and a first scope holds the last slot. A second launch is told
+    /// "no capacity", waits in the node's queue, and starts when the first
+    /// ends (the leaf's removal wakes it), without any caller polling.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_full_delegation_makes_a_second_launch_wait_until_the_first_ends() {
+        use super::super::capacity_gate::{CapacityAttempt, CapacityGate, CapacityGateError};
+        use super::super::capacity_queue::CapacityWait;
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_full_delegation_makes_a_second_launch_wait_until_the_first_ends",
+        ) {
+            return;
+        }
+        let root = std::path::PathBuf::from(
+            std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+                .expect("set explicit disposable delegation"),
+        );
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": &root}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let live: u64 = std::fs::read_to_string(root.join("cgroup.stat"))
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("nr_descendants "))
+            .expect("cgroup.stat names nr_descendants")
+            .trim()
+            .parse()
+            .unwrap();
+        // Put the budget back whatever happens below.
+        struct Budget(std::path::PathBuf);
+        impl Drop for Budget {
+            fn drop(&mut self) {
+                let _ = std::fs::write(self.0.join("cgroup.max.descendants"), "max");
+            }
+        }
+        let _restore = Budget(root.clone());
+        std::fs::write(root.join("cgroup.max.descendants"), (live + 1).to_string())
+            .expect("the delegated parent's descendant budget is writable");
+
+        let timeout = Duration::from_secs(5);
+        let first_plan = provider
+            .plan_allocation(&format!("full1-{:032x}", rand::random::<u128>()), timeout)
+            .unwrap();
+        let second_plan = provider
+            .plan_allocation(&format!("full2-{:032x}", rand::random::<u128>()), timeout)
+            .unwrap();
+        let first = provider.allocate_classified(&first_plan).unwrap();
+        let first_recovery = first.recovery().clone();
+        assert!(
+            matches!(
+                provider.allocate_classified(&second_plan),
+                Err(ProcessScopeAllocateError::NoCapacity(_))
+            ),
+            "a delegation at its descendant budget must report no capacity"
+        );
+
+        let gate = CapacityGate::new();
+        let second = std::thread::scope(|threads| {
+            let waiter = threads.spawn(|| {
+                gate.acquire(
+                    CapacityWait::Millis(60_000),
+                    4,
+                    || match provider.allocate_classified(&second_plan) {
+                        Ok(scope) => CapacityAttempt::Got(scope),
+                        Err(ProcessScopeAllocateError::NoCapacity(_)) => CapacityAttempt::Full,
+                        Err(ProcessScopeAllocateError::Refused(message)) => {
+                            CapacityAttempt::Failed(message)
+                        }
+                    },
+                    |scope| {
+                        let _ = scope.retire_unlaunched(timeout);
+                    },
+                )
+            });
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while gate.waiting().is_none() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the second launch never began waiting"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Still waiting while the first holds the last slot.
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(gate.waiting().is_some());
+            // The first launch ends: its leaf's removal wakes the queue.
+            provider.retire(&first_recovery, timeout).unwrap();
+            match waiter.join().unwrap() {
+                Ok(scope) => scope,
+                Err(CapacityGateError::Refused(refusal)) => panic!("refused: {refusal:?}"),
+                Err(CapacityGateError::Failed(message)) => panic!("failed: {message}"),
+            }
+        });
+        assert!(gate.waiting().is_none());
+        second.retire_unlaunched(timeout).unwrap();
+    }
+
     /// Where the job sees the host cgroup tree as its own uid, it can write
     /// its leaf's own limit file: the kernel gives it no protection from
     /// itself. This is why a node that cannot isolate the job's view of the
@@ -3900,10 +4344,16 @@ mod tests {
         };
         let limit_file = std::path::Path::new(&root).join(name).join("memory.max");
         let limited = scope
-            .into_resource_limited(ProcessScopeResourceLimits {
-                maximum_memory_bytes: 64 * 1024 * 1024,
-                maximum_processes: 16,
-            })
+            .into_resource_limited(
+                ProcessScopeResourceLimits {
+                    maximum_memory_bytes: 64 * 1024 * 1024,
+                    maximum_processes: 16,
+                },
+                ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
             .map_err(|(_, reason)| reason)
             .unwrap();
         let request = native_shell_request(

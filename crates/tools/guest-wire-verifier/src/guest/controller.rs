@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result, bail, ensure};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_external_execution::launcher::ExternalCandidateLauncherSpec;
 use ryeos_external_execution_contract::EXTERNAL_CANDIDATE_LAUNCHER_SPEC_SCHEMA;
 use ryeos_external_execution_contract::runtime_snapshot::LaunchNetworkInputs;
@@ -145,7 +145,7 @@ const MAX_RESPONSE_OWNER_FRAMES: usize = 16;
 
 pub struct Controller {
     bootstrap: ExternalSupervisorBootstrap,
-    key: SigningKey,
+    key: Ed25519SigningKey,
     expected_ready_inputs: Vec<String>,
     declared_network_inputs: LaunchNetworkInputs,
     provider_network_inputs: Vec<ProviderNetworkInput>,
@@ -178,7 +178,7 @@ fn json_reply(status: u16, value: &impl serde::Serialize) -> Result<HttpReply> {
 impl Controller {
     pub fn new(
         bootstrap_bytes: &[u8],
-        key: SigningKey,
+        key: Ed25519SigningKey,
         expected_ready_inputs: Vec<String>,
         declared_network_inputs: LaunchNetworkInputs,
         provider_network_inputs: Vec<ProviderNetworkInput>,
@@ -187,9 +187,7 @@ impl Controller {
         bootstrap.validate()?;
         ensure!(
             bootstrap.owner_public_key
-                == ryeos_state::external_execution::encode_channel_public_key(
-                    &key.verifying_key()
-                )?,
+                == ryeos_state::external_execution::encode_channel_public_key(&key.public_key())?,
             "controller key differs from the sealed bootstrap owner key"
         );
         Ok(Self {
@@ -740,7 +738,11 @@ mod tests {
         assert!(error.contains("/etc/hosts"), "{error}");
     }
 
-    fn bootstrap(port: u16, root_der: &[u8], owner: &SigningKey) -> ExternalSupervisorBootstrap {
+    fn bootstrap(
+        port: u16,
+        root_der: &[u8],
+        owner: &Ed25519SigningKey,
+    ) -> ExternalSupervisorBootstrap {
         let roots = vec![STANDARD.encode(root_der)];
         let recipe = ExternalCandidateRuntimeRecipe {
             schema: 2,
@@ -863,7 +865,7 @@ mod tests {
             guest_input_identity,
             guest_inputs,
             owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &owner.verifying_key(),
+                &owner.public_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode(lillux::crypto::generate_random_bytes::<32>()),

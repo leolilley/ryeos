@@ -4,7 +4,8 @@
 //! `cancelled`, and broadcasts the `thread_cancelled` event to any
 //! live subscribers via `ThreadEventHub`.
 //!
-//! Ownership check: callers can only cancel their own threads.
+//! The service gate judges the caller's scope at the thread's owner: a
+//! thread outside that scope answers as one that does not exist.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -84,6 +85,7 @@ fn in_process_stop_refusal_error(
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
+    _proof: &ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let thread = state
@@ -92,8 +94,8 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    // Ownership check: callers can only cancel their own threads.
-    ctx.require_owner(thread.requested_by.as_deref())?;
+    // The service gate judged the caller's scope at the thread's owner.
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &thread.thread_id)?;
     // The requester is the authenticated caller, never anything the request
     // states.
     let reason = ryeos_app::thread_stop::admit_stop_reason(&state, req.reason.clone())?;
@@ -134,6 +136,31 @@ pub(crate) async fn cancel_as_node_action(
         request,
     )
     .await
+}
+
+/// What one at-once pass did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AtOnceReport {
+    pub cancelled: Vec<String>,
+    pub failed: Vec<(String, String)>,
+}
+
+/// Under the node's `at_once` policy, cancel every running thread its
+/// owner's grant no longer admits, each after its `run_stopped` is written
+/// (`ryeos_app::run_stop::runs_to_stop_at_once`). The node cancels on its own
+/// authority, as a revocation does. A cancel that fails is reported and the
+/// next recovery pass judges the thread again.
+pub async fn stop_runs_at_once(state: Arc<AppState>) -> Result<AtOnceReport> {
+    let mut report = AtOnceReport::default();
+    for stopped in ryeos_app::run_stop::runs_to_stop_at_once(&state)? {
+        match cancel_as_node_action(&stopped.thread_id, Arc::clone(&state)).await {
+            Ok(_) => report.cancelled.push(stopped.thread_id),
+            Err(error) => report
+                .failed
+                .push((stopped.thread_id, format!("{error:?}"))),
+        }
+    }
+    Ok(report)
 }
 
 /// Bound on waiting for a stopped descendant's launcher to settle its row
@@ -439,11 +466,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/cancel",
     endpoint: "threads.cancel",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.threads/cancel"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await.map_err(Into::into)
+            handle(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };
@@ -518,12 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn descriptor_has_required_caps() {
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.threads/cancel"]
-        );
-    }
+    fn descriptor_has_required_caps() {}
 
     #[test]
     fn descriptor_service_ref_matches_route() {

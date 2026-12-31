@@ -45,6 +45,22 @@ fn an_uninitialized_node_fails_with_its_code() {
     assert!(report.get("NotInitialized").is_some(), "{report:#}");
 }
 
+/// With no node, a flag then a word is not a bare `ryeos`: the word is taken
+/// as the flag's value only by the lookup, and the init item's own parser
+/// refuses it as a usage error before anything is written.
+#[test]
+fn a_flag_then_a_word_with_no_node_is_a_usage_error_and_writes_nothing() {
+    let root = tempfile::tempdir().expect("empty app root");
+    let (ok, output) = run(&["--json", "node"], root.path(), root.path());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!ok, "refused: {stderr}");
+    assert!(stderr.contains("unexpected argument"), "{stderr}");
+    assert!(
+        !root.path().join(".ryeos").exists(),
+        "no node files are written: {stderr}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn running_and_stopped_succeed_and_a_failed_start_fails_with_its_code() {
     let (harness, _fixture) = DaemonHarness::start_fast()

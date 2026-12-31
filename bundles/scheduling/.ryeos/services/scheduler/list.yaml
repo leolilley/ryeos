@@ -1,14 +1,17 @@
-# ryeos:signed:2026-12-01T23:40:13Z:eda3947ea884e9514ab4047f13d5dfc1cdd5f1e39c27e50004dd693337c08493:RCTxuPmUNqzYeOdjd1eEK8NropNPBqHSE2JbeE4V3AbulBfgAWXTnt+1P0+ocs7Z5Oi3m8OR8CgaSlhusykYBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-30T23:00:39Z:f647a71893f24ac7e88004e0021f480b5bdb609440065c0babb0275946d55b6a:ed25519.69BbIeHh4hF5AmHqCG6H9ekf6BufN5bv5URL7yvaoFuv4odD3pATLAzJ6BA/4pqs0eE8CJ0NUiaTook68KlFDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "list"
 kind: service
 endpoint: scheduler.list
-class: owner_filtered
+owner:
+  record_kind: schedule
+  of: caller
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.scheduler/list"]
 description: "List all registered schedules"
 disclosure:
   principal:
@@ -21,6 +24,8 @@ disclosure:
     - "/schedules/*/expression"
     - "/schedules/*/timezone"
     - "/schedules/*/enabled"
+    - "/schedules/*/node/site_id"
+    - "/schedules/*/node/owned_by_node"
     - "/schedules/*/registered_at"
     - "/schedules/*/misfire_policy"
     - "/schedules/*/overlap_policy"
@@ -41,6 +46,7 @@ disclosure:
     - "/schedules/*/decision"
     - "/schedules/*/lifetime_exhausted"
     - "/schedules/*/total_fires"
+    - "/schedules/*/manual_fires"
   free_text:
     - "/note"
     - "/schedules/*/last_fire_reason"

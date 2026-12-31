@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:c3e98cfdbadd33c93471dce0da46c76c624582708de1c8bd78b322ed2ec398f1:Xe8Yt2Jp20skRW1unuq3OgPgFqgBYKNjjetbVjtLN13u6oOYntdH+IrmWbCpVijzmD6WWceswGnZ321mBmYLAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:24Z:c3e98cfdbadd33c93471dce0da46c76c624582708de1c8bd78b322ed2ec398f1:ed25519.a2ouBcOPzsF72y/i4FbvBA8LjW11ALLrdbYSmdvP0cu8sgMkLrTJGnDg6miUUaGJEQLyyzgcLpQBUfCa/5oSDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Browser config — system defaults for tool:rye/browser/browser.
 # Override per-project at .ryeos/config/browser/browser.yaml.
 # Browser execution is disabled by default. Set enabled: true to run the

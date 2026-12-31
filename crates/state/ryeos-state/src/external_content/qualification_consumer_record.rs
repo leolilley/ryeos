@@ -27,7 +27,7 @@ pub struct ConsumerInputRecord {
     pub coordinate: ConsumerRuntimeVerificationCoordinate,
     pub selection: ConsumerRuntimeVerifierSelection,
     pub requirement: ExternalCandidateRequirement,
-    /// Product-owned challenge data. RyeOS retains it verbatim and never uses
+    /// Product-owned challenge data. Ryeos retains it verbatim and never uses
     /// it to select a product, executable, provider, or contact operation.
     pub scenario_input: serde_json::Value,
 }

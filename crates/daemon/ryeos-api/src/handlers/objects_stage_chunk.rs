@@ -147,7 +147,16 @@ fn is_canonical_hash(hash: &str) -> bool {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+    // Staged chunks are node-wide objects: only a call that reaches every
+    // owner stages them.
+    if !ctx.reaches_every_owner() {
+        return Err(ryeos_app::handler_error::typed_refusal(
+            "scope_any_required",
+            403,
+            "objects/stage-chunk needs its capability at scope any",
+        )
+        .into());
+    }
     if ctx.fingerprint.is_empty() {
         bail!("objects/stage-chunk requires an authenticated owner");
     }
@@ -174,7 +183,14 @@ fn stage_chunk_blocking(
     let recovery = authority.require_recovery()?;
     // Ownership is the authenticated operator: a stage minted for another
     // principal is refused by the reopen itself.
-    let mut stage = recovery.open_durable_cas_upload_admitted(&guard, &req.staging_id, owner)?;
+    // A stage is held under the creating key as the creating call spelled it,
+    // with or without the `fp:` prefix; either names the caller's own key.
+    let bare = owner.strip_prefix("fp:").unwrap_or(owner);
+    let holder = match recovery.durable_cas_upload_owner(&req.staging_id)? {
+        Some(recorded) if recorded == bare => bare,
+        _ => owner,
+    };
+    let mut stage = recovery.open_durable_cas_upload_admitted(&guard, &req.staging_id, holder)?;
     if let Some(target) = stage.admitted_target_hash() {
         return Err(anyhow::Error::new(
             ryeos_app::handler_error::HandlerError::Conflict(format!(
@@ -353,8 +369,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:objects/stage-chunk",
     endpoint: "objects.stage-chunk",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.objects/stage-chunk"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { handle(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -373,10 +388,6 @@ mod tests {
         )))
         .unwrap();
         assert_eq!(descriptor["endpoint"], DESCRIPTOR.endpoint);
-        assert_eq!(
-            descriptor["required_caps"],
-            serde_json::json!(DESCRIPTOR.required_caps)
-        );
         assert_eq!(
             descriptor["schema"],
             serde_json::json!({
@@ -442,10 +453,6 @@ mod tests {
     fn descriptor_names_the_stage_chunk_service() {
         assert_eq!(DESCRIPTOR.service_ref, "service:objects/stage-chunk");
         assert_eq!(DESCRIPTOR.endpoint, "objects.stage-chunk");
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            ["ryeos.execute.service.objects/stage-chunk"]
-        );
         assert!(matches!(
             DESCRIPTOR.availability,
             ServiceAvailability::DaemonOnly

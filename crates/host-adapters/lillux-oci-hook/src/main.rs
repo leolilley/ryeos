@@ -5,7 +5,6 @@ pub(crate) const OCI_HOOK_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpos
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::io::Read as _;
-use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
 
 mod docker_runtime;
@@ -246,9 +245,7 @@ fn host_state() -> Result<lillux::PinnedDirectory> {
 
 fn lock_host_state(directory: &lillux::PinnedDirectory) -> Result<std::fs::File> {
     let descriptor = directory.try_clone_descriptor()?;
-    if unsafe { libc::flock(descriptor.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    lillux::locks::lock_exclusive_blocking(&descriptor)?;
     Ok(descriptor)
 }
 

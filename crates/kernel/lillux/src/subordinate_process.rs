@@ -2,7 +2,7 @@
 //!
 //! Unlike the buffered subprocess runner, this capability does not create or
 //! control a process group. It owns one direct child, its standard streams,
-//! exact-child cooperative cancellation and reap. The enclosing RyeOS process
+//! exact-child cooperative cancellation and reap. The enclosing ryeos process
 //! authority remains responsible for descendant containment and cleanup.
 
 use std::io::{Read, Write};
@@ -20,6 +20,11 @@ use crate::exec::{
 };
 use crate::secure_fs::{PinnedDirectory, PinnedRegularFile};
 use crate::time::MonotonicDeadline;
+
+mod pinned;
+
+pub use pinned::{DetachedPinnedRequest, spawn_pinned_detached};
+use pinned::{pinned_command, start_with_custody};
 
 pub struct SubordinateProcessRequest {
     pub cmd: String,
@@ -261,21 +266,11 @@ impl SubordinateProcess {
 
     /// The executable path is an inherited descriptor spelling, not a
     /// reopened staged pathname. `fchdir` selects the exact pinned cwd inside
-    /// the child before exec. The enclosing RyeOS authority must still own
+    /// the child before exec. The enclosing ryeos authority must still own
     /// descendants and settlement; this method owns only the direct child.
     pub fn spawn_pinned(mut request: PinnedSubordinateProcessRequest) -> Result<Self, String> {
-        request
-            .executable
-            .require_executable()
-            .map_err(|error| format!("{error:#}"))?;
-        let executable = request
-            .executable
-            .into_inherited_descriptor_path()
-            .map_err(|error| format!("{error:#}"))?;
-        let mut command = Command::new(executable.path());
-        request.inherited_fds.push(executable);
-        // The scrub hook precedes the descriptor-selected cwd hook.
-        let custody = prepare_subordinate_fork_custody(&mut command, &request.inherited_fds)?;
+        let (mut command, custody) =
+            pinned_command(request.executable, &mut request.inherited_fds)?;
         request
             .cwd
             .configure_command_cwd(&mut command)
@@ -314,13 +309,7 @@ impl SubordinateProcess {
 
         // The window reopens once the child has exec'd, or once the creation
         // witness proves no created process still holds its pre-exec table.
-        #[cfg(unix)]
-        let spawned = crate::exec::spawn_command_with_fork_custody(&mut command, Some(custody));
-        #[cfg(not(unix))]
-        let spawned = {
-            let () = custody;
-            command.spawn()
-        };
+        let spawned = start_with_custody(command, custody);
         let mut child = spawned.map_err(|error| format!("spawn subordinate process: {error}"))?;
         // After a successful spawn, return the owner without another fallible
         // host operation. Stream acquisition/configuration errors must leave

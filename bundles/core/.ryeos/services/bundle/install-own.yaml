@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-31T11:16:03Z:b797e271655dbff2bbd88bc601831040d77bd2ce746ac2c91ecf5124f7084f06:ed25519.aDw7DvhqVMlNIkj6gm+GyuvpdLgEsj173VlzK/YJJLxoEu4VmMm1cq0d+Llc0ZpzzWMfMfW33Bpyh76b5NvsAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.install-own
+owner:
+  record_kind: bundle_stage
+  request_field: staged_digest
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.bundle/install-own"]
+schema:
+  name: string
+  staged_digest: string
+description: "Install a bundle the caller's identity staged into the caller's own space, under the name given. The bundle is copied into the caller's own directory and recorded in one act with its entry in the authority log; only the caller's launches resolve it, and it can be installed while the node runs. The role's own-bundle count and byte limits, and the node's total, hold; a name already installed (in the node or in the caller's space) is refused, and so is a bundle whose items a run would not resolve from a bundle or whose signer the node does not trust, naming the item, leaving nothing behind. A stage another identity staged answers as one that does not exist."
+disclosure:
+  principal:
+    - "/name"
+    - "/bytes"
+    - "/registered"
+  max_items: 8
+  max_result_bytes: 4096

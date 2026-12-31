@@ -25,7 +25,7 @@ impl Harness {
         let mut trust = ryeos_state::refs::TrustStore::new();
         trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         Self {
             root,

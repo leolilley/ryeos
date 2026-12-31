@@ -35,6 +35,68 @@ impl std::fmt::Display for InterpreterRule {
     }
 }
 
+/// Why a launch was refused for lacking a digest-pinned executable. The
+/// codes are stable strings a caller can match without parsing a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutableNotPinnedReason {
+    /// The admitted identity's digest is not 64 lowercase hex characters.
+    InvalidDigest,
+    /// The admitted identity's source path is not absolute and normalized.
+    InvalidSourcePath,
+    /// The bytes opened for the executable do not hash to the admitted digest.
+    ContentMismatch,
+    /// The executable is node or bundle code and no verified content identity
+    /// was admitted for it.
+    NoVerifiedIdentity,
+}
+
+impl ExecutableNotPinnedReason {
+    /// The stable code for this refusal.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::InvalidDigest => "executable_not_pinned_invalid_digest",
+            Self::InvalidSourcePath => "executable_not_pinned_invalid_source_path",
+            Self::ContentMismatch => "executable_not_pinned_content_mismatch",
+            Self::NoVerifiedIdentity => "executable_not_pinned_no_verified_identity",
+        }
+    }
+}
+
+/// The step at which a launch command that carries no admitted content
+/// identity could not be resolved or captured. The codes are stable strings a
+/// caller can match without parsing a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandCaptureStep {
+    /// The command is not an absolute path, such as a bare program name that
+    /// only a `PATH` lookup would find.
+    NotAbsolute,
+    /// The command path does not resolve to an existing file.
+    Resolve,
+    /// The resolved file could not be opened, inspected or read within the
+    /// node's per-file byte ceiling.
+    Read,
+    /// The resolved file is not executable.
+    NotExecutable,
+    /// The command resolved to a different file while its bytes were read.
+    Changed,
+    /// The captured bytes could not be sealed into an immutable copy.
+    Seal,
+}
+
+impl CommandCaptureStep {
+    /// The stable code for this failure.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NotAbsolute => "command_path_not_absolute",
+            Self::Resolve => "command_capture_resolve_failed",
+            Self::Read => "command_capture_read_failed",
+            Self::NotExecutable => "command_capture_not_executable",
+            Self::Changed => "command_capture_changed",
+            Self::Seal => "command_capture_seal_failed",
+        }
+    }
+}
+
 /// Structured engine errors.
 ///
 /// Every resolution failure, trust failure, and planning failure is a
@@ -61,6 +123,25 @@ pub enum EngineError {
     RegisteredBundleSelectionRefused {
         name: String,
         refusal: crate::item_resolution::RegisteredBundleSelectionRefusal,
+    },
+
+    /// A person's own bundle and a bundle the node holds, or two of the
+    /// person's own, carry one name. The run is refused until the person
+    /// removes or renames theirs; the node's bundle is never displaced.
+    #[error(
+        "own_bundle_shadowed: your own bundle `{name}` has the name of a bundle the node holds; remove or rename your own"
+    )]
+    OwnBundleShadowed { name: String },
+
+    /// An item only one of the person's own bundles held, and that bundle no
+    /// longer joins their launches because their grant no longer allows an
+    /// own-space install.
+    #[error(
+        "own_bundle_admission_lapsed: `{canonical_ref}` came from your own bundle `{bundle}`, which no longer joins your runs because your grant no longer allows installing into your own space"
+    )]
+    OwnBundleAdmissionLapsed {
+        bundle: String,
+        canonical_ref: String,
     },
 
     #[error("item not found: `{canonical_ref}` (searched: {searched_spaces:?})")]
@@ -258,6 +339,11 @@ pub enum EngineError {
     )]
     ConfigRootAmbiguous { path: String, spaces: String },
 
+    /// A config layer the node must verify is unsigned, tampered or signed by a
+    /// key the node does not trust for it.
+    #[error("config_untrusted: {path}: {reason}")]
+    ConfigUntrusted { path: String, reason: String },
+
     #[error("invalid runtime config in {path}: {reason}")]
     InvalidRuntimeConfig { path: String, reason: String },
 
@@ -414,6 +500,15 @@ pub enum EngineError {
         report: crate::contracts::InstanceValidationReport,
     },
 
+    #[error(
+        "source value of `{canonical_ref}` in the {layer} layer violates its kind's source contract: {report}"
+    )]
+    SourceValueContractViolation {
+        canonical_ref: String,
+        layer: String,
+        report: crate::contracts::InstanceValidationReport,
+    },
+
     // ── Execution ────────────────────────────────────────────────────
     #[error("execution failed: {reason}")]
     ExecutionFailed { reason: String },
@@ -452,6 +547,40 @@ pub enum EngineError {
 
     #[error("isolation policy refused execution: {reason}")]
     IsolationPolicyRefused { reason: String },
+
+    /// An executable whose digest the node did not verify was refused before
+    /// any process was created. `detail` names the executable and the mismatch.
+    #[error("executable refused ({}): {detail}", reason.code())]
+    ExecutableNotPinned {
+        reason: ExecutableNotPinnedReason,
+        detail: String,
+    },
+
+    /// A launch command that carries no admitted content identity could not
+    /// be resolved or captured, so no process was created. `detail` names the
+    /// command and the failure.
+    #[error("command not captured ({}): {detail}", step.code())]
+    CommandNotCaptured {
+        step: CommandCaptureStep,
+        detail: String,
+    },
+
+    /// A program the node has launched before has other bytes now, and the
+    /// host class's `on_program_change` is `refuse`. Nothing ran.
+    #[error(
+        "isolation_program_changed: program {path} has digest {found_digest}, the record holds \
+         {recorded_digest}; the host class refuses a changed program"
+    )]
+    ProgramChanged {
+        path: String,
+        recorded_digest: String,
+        found_digest: String,
+    },
+
+    /// The record of launched programs could not be read or written, so the
+    /// launch is stopped; an unreadable record is never read as an empty one.
+    #[error("isolation_program_record_unavailable: {detail}")]
+    ProgramRecordUnavailable { detail: String },
 
     /// A mount placeholder was refused, with its closed reason and
     /// project-relative path: an overlay placeholder decoded strictly from the
@@ -617,6 +746,17 @@ pub enum EngineError {
 }
 
 impl EngineError {
+    /// The trust refusal this error carries, behind any number of shared
+    /// (cached) layers. A caller that needs a signer refusal's code, status
+    /// or standing reaches it here and nowhere else.
+    pub fn trust_refusal(&self) -> Option<&crate::trust::TrustError> {
+        match self {
+            Self::Trust(trust) => Some(trust),
+            Self::Shared(error) => error.trust_refusal(),
+            _ => None,
+        }
+    }
+
     /// Whether this failure, or the engine failure it shares or wraps, is the
     /// transient process-creation refusal.
     pub fn is_process_creation_busy(&self) -> bool {
@@ -652,3 +792,7 @@ impl ParseErrKind {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "error_tests.rs"]
+mod tests;

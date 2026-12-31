@@ -20,13 +20,46 @@ pub struct Request {
     pub state: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: usize,
+    /// Only the moves with this peer, named by its configured remote name.
+    #[serde(default)]
+    pub peer: Option<String>,
+    /// Only the moves of this project, named by its whole identity
+    /// (`pid:v1:<owner>/<name>`): the moves the node recorded under exactly it.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     let job_state = req.state.as_deref().map(parse_sync_job_state).transpose()?;
-    let jobs = state
-        .state_store
-        .with_state_db(|db| db.list_sync_jobs_by_state(job_state, req.limit))?;
+    // A peer or a project asks for the moves of a project between two copies,
+    // newest first, so `limit` 1 is the last one; neither keeps the plain list.
+    let jobs = if req.peer.is_some() || req.project.is_some() {
+        let project = req
+            .project
+            .as_deref()
+            .map(str::parse::<ryeos_state::project_identity::ProjectIdentity>)
+            .transpose()
+            .map_err(|error| {
+                ryeos_app::handler_error::typed_refusal(
+                    "project_identity_invalid",
+                    400,
+                    format!("{error:#}"),
+                )
+            })?;
+        crate::remote::move_job::recent_moves(
+            &state,
+            &crate::remote::move_job::MoveFilter {
+                peer: req.peer.clone(),
+                project,
+                state: job_state,
+            },
+            req.limit.clamp(1, 500),
+        )?
+    } else {
+        state
+            .state_store
+            .with_state_db(|db| db.list_sync_jobs_by_state(job_state, req.limit))?
+    };
 
     Ok(serde_json::json!({
         "jobs": jobs.into_iter().map(sync_job_to_json).collect::<Vec<_>>(),
@@ -59,6 +92,9 @@ pub(crate) fn sync_job_to_json(job: ryeos_state::SyncJobRecord) -> Value {
         "attempt_count": job.attempt_count,
         "max_attempts": job.max_attempts,
         "last_error": job.last_error,
+        // The typed code of a failure, kept by the writer beside its text.
+        "error_code": job.result.as_ref().and_then(|result| result.get("error_code")),
+        "project": job.operation.get("project_name"),
         "result": job.result,
         "created_at": job.created_at,
         "updated_at": job.updated_at,
@@ -94,26 +130,15 @@ pub(crate) fn sync_job_attempt_to_json(attempt: ryeos_state::SyncJobAttemptRecor
 
 /// Sync jobs are the node's own, with no owner on the record: a job names
 /// its peer, its roots and heads, and for a handoff the principal it runs for.
-/// Only the node's admitted operator reads them; any other key is refused with
-/// the typed operator refusal.
-pub async fn handle_for_operator(
-    req: Request,
-    ctx: &ryeos_app::handler_context::HandlerContext,
-    state: Arc<AppState>,
-) -> Result<Value> {
-    ryeos_app::operator_authority::require_admitted_operator(&state, ctx)?;
-    handle(req, state).await
-}
-
+/// The item declares no owner, so the gate admits a caller only at scope any.
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:sync/jobs/list",
     endpoint: "sync.jobs.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.sync/jobs/list"],
-    handler: |params, ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle_for_operator(req, &ctx, state).await
+            handle(req, state).await
         })
     },
 };

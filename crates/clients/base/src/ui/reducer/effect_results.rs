@@ -2253,7 +2253,7 @@ mod tests {
                     affordance_id: "open-project".to_string(),
                 },
                 payload: crate::ui::binding::UiBindingPayload::Selection {
-                    record: serde_json::json!({"local_id": "project-2"}),
+                    record: serde_json::json!({"project_key": "project-2"}),
                 },
             },
             request_bounds: crate::ui::binding::UiBindingRequestBounds {

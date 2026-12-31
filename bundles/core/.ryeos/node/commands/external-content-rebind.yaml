@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T02:54:45Z:3702f0a907c5dd1615a26d0072f423ab7273746909edfdb9c4612a7b8623d8ac:rME/0hV4i3hAtmMzacC0uT71Pkbk4GWIbMX3WZL7P+R0cHcYVeABPWhP2aPAF/tlD988IF4x4bGfaQaaNTzZAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:34Z:3702f0a907c5dd1615a26d0072f423ab7273746909edfdb9c4612a7b8623d8ac:ed25519.VngU7q3UHEgzNm+TcllrC+G8qx2apDkSLJUbS9ilp2RxNj7CH+fuspedD1MgNwYyi3N+ZVbNbOkMEzRAqbFSBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, rebind]
 description: Renew a pinned-project content binding for a new project snapshot or consumer definition
 arguments:

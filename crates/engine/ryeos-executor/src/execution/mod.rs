@@ -23,6 +23,8 @@ pub(crate) mod external_qualification_local_worker;
 pub(crate) mod external_qualification_relay;
 pub mod external_qualification_start;
 pub(crate) mod external_structured_session_relay;
+#[cfg(feature = "test-support")]
+pub mod fault_injection;
 pub(crate) mod host_access_gate;
 pub mod launch;
 pub(crate) mod launch_claim;
@@ -37,6 +39,7 @@ pub mod persistent_session;
 pub(crate) mod prepared_content_identity;
 pub(crate) mod prepared_launch_cache;
 pub(crate) mod process_attachment;
+pub(crate) mod product_build_subject;
 pub mod project_source;
 pub mod runner;
 pub mod runtime_dispatch;
@@ -475,6 +478,7 @@ fn store_project_snapshot(
         parent_hashes: Vec::new(),
         created_at: lillux::time::iso8601_now(),
         source: source.to_string(),
+        restored_from: None,
     };
     staged_roots.store_object_admitted(guard, cas, &snapshot.to_value())
 }
@@ -1411,6 +1415,7 @@ pub(crate) fn store_foldback_snapshot(
         parent_hashes: vec![current_snapshot_hash.to_string()],
         created_at: lillux::time::iso8601_now(),
         source: "workspace_foldback".to_string(),
+        restored_from: None,
     };
     publication.staged_roots_mut().store_object_admitted(
         cas_mutation_guard,
@@ -2960,7 +2965,7 @@ mod head_advance_on_terminal_tests {
 }
 
 #[cfg(test)]
-mod pinned_child_authority_tests {
+pub(crate) mod pinned_child_authority_tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -3459,6 +3464,7 @@ mod pinned_child_authority_tests {
             parent_hashes: Vec::new(),
             created_at: "2026-08-11T00:00:00Z".to_owned(),
             source: "private-workspace-test".to_owned(),
+            restored_from: None,
         };
         let snapshot_hash = cas.store_object(&snapshot.to_value()).unwrap();
         let cache_root = tempfile::tempdir().unwrap();
@@ -3523,7 +3529,7 @@ mod pinned_child_authority_tests {
 
     /// Store one project snapshot of exactly these files and return its hash.
     #[cfg(target_os = "linux")]
-    fn store_test_snapshot(
+    pub(crate) fn store_test_snapshot(
         authority: &ryeos_state::PinnedStateAuthority,
         files: &[(&str, &str)],
     ) -> String {
@@ -3560,6 +3566,7 @@ mod pinned_child_authority_tests {
             parent_hashes: Vec::new(),
             created_at: "2026-11-25T00:00:00Z".to_owned(),
             source: "control-tree-test".to_owned(),
+            restored_from: None,
         };
         cas.store_object(&snapshot.to_value()).unwrap()
     }
@@ -3810,19 +3817,19 @@ mod head_advance_not_applied_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod managed_advance_owner_tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{
         SignerRecord, SignerRole, SignerScope, SignerStatus, TrustStore, compute_fingerprint,
     };
     use ryeos_state::project_identity::{ProjectHeadKey, ProjectName};
 
     fn engine_trusting(
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         status: SignerStatus,
     ) -> std::sync::Arc<ryeos_engine::engine::Engine> {
-        let node = SigningKey::from_bytes(&[1u8; 32]).verifying_key();
+        let node = Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
         let record = SignerRecord::new(
-            &key.verifying_key(),
+            &key.public_key(),
             "launcher",
             SignerRole::ProjectAuthor,
             SignerScope::authoring_default(),
@@ -3855,8 +3862,8 @@ mod managed_advance_owner_tests {
     ) {
         let (temp, store_owner, state) =
             crate::augmentations::compose_context_positions::tests::lifecycle_test_state();
-        let launcher = SigningKey::from_bytes(&[7u8; 32]);
-        let fingerprint = compute_fingerprint(&launcher.verifying_key());
+        let launcher = Ed25519SigningKey::from_seed(&[7u8; 32]);
+        let fingerprint = compute_fingerprint(&launcher.public_key());
         let state = ryeos_app::state::AppState {
             engine: engine_trusting(&launcher, status),
             ..state

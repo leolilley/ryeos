@@ -1,11 +1,15 @@
-# ryeos:signed:2026-12-01T23:40:11Z:69fa179ec5cc43466d3a2dcd3b3deeb0aec3d092af148a5837aa9578466af5a8:TXO8MheOL1/Y2TNlJZFgBa/meh0b2eoMvDC0T64xuKZ+iexUqgnrEP4vCEwHm5xwAAcV4pjqtDIbQC+P6gEiBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:54Z:3567407592ffab204ce6efa25125e487979056a271fdbc1d9a8ed90868fb21d3:ed25519.MRZkfqVQDZC6idOVVPNUmjl0cDSKZX5gFQEA7Ia3+rhu1tHW4tuEXcutKI2t7+vUPxFnA8Ab4rNmDa2JyhIZCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.verify-runtime-snapshot-qualification
-class: operator_only
+owner:
+  record_kind: qualification_operation
+  request_field: qualification_operation_id
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/verify-runtime-snapshot-qualification"]
 schema:
   qualification_operation_id: string
 description: Execute one independently admitted verifier against an exact restored qualification Sandbox; produces an observation, not a qualification claim
-# The handler requires the admitted node operator (external content acquisition and qualification).
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

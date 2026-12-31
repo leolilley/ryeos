@@ -13,7 +13,14 @@
 //! * a principal record is pinned that does not hold the operator's key, or
 //!   any pin was ever withdrawn;
 //! * an authorized-key grant exists for a key other than the operator's, or
-//!   any grant for another key was ever withdrawn.
+//!   any grant for another key was ever withdrawn. The node's own grant is
+//!   the one exception, and only while it is exactly the file the node's
+//!   genesis wrote, as the authority log's first entries place it: a node
+//!   made by `ryeos init` holds it from the start, and it is not another
+//!   party. A grant for the
+//!   node's key that changed since (a re-issue, a wider role, a top-up) or a
+//!   node with no genesis record (one set up before the authority log)
+//!   counts as another party, so the admission stays ended there.
 //!
 //! Every check reads node state on disk under the app root on each call and
 //! fails closed: anything that cannot be read, verified or recognised ends the
@@ -34,6 +41,7 @@ use crate::grant_revocation::{GrantTombstone, revocations_dir};
 use crate::operator_identity::OperatorPublicIdentity;
 
 const MAX_TOMBSTONE_BYTES: u64 = 64 * 1024;
+const MAX_GRANT_BYTES: u64 = 1024 * 1024;
 
 /// Why the `launch_trust` admission is no longer in force.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,11 +118,53 @@ fn admit_end_for(
     app_root: &Path,
     authorized_keys_dir: &Path,
     operator_fingerprint: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Option<AdmitEnd> {
     settle(tokens_end(app_root))
         .or_else(|| settle(principals_end(app_root, operator_fingerprint, node_key)))
-        .or_else(|| settle(grants_end(authorized_keys_dir, operator_fingerprint)))
+        .or_else(|| {
+            settle(
+                genesis_node_grant(app_root, authorized_keys_dir, node_key).and_then(|own| {
+                    grants_end(authorized_keys_dir, operator_fingerprint, own.as_deref())
+                }),
+            )
+        })
+}
+
+/// The node's own fingerprint when its grant file is, byte for byte, the grant
+/// the node's genesis wrote; `None` when the node has no genesis record, the
+/// file is missing, or the log does not place that file's digest among its
+/// genesis entries. The genesis entries are the log's first
+/// `1 + holders` entries (the node's own first), a count the signed genesis
+/// record gives and retention never removes; the digest is found by the log's
+/// grant position, which reads the live entry or the checkpoint's retained
+/// item, so the answer holds after the body window and the envelope window
+/// have both passed. An unreadable log or record is an error, so the
+/// admission ends.
+fn genesis_node_grant(
+    app_root: &Path,
+    grants: &Path,
+    node_key: &lillux::crypto::PublicKey,
+) -> Result<Option<String>, String> {
+    let fingerprint = lillux::signature::compute_fingerprint(node_key);
+    let genesis = crate::node_genesis::read_node_genesis(app_root, node_key)
+        .map_err(|error| format!("node genesis record: {error:#}"))?;
+    let Some(genesis) = genesis else {
+        return Ok(None);
+    };
+    let file = grants.join(format!("{fingerprint}.toml"));
+    let Ok(bytes) = lillux::read_regular_file_bounded_no_follow(&file, MAX_GRANT_BYTES) else {
+        return Ok(None);
+    };
+    let log = crate::authority_log::AuthorityLog::open_read(app_root, node_key)
+        .map_err(|error| format!("authority log: {error:#}"))?;
+    let placed = log
+        .grant_position(&lillux::cas::sha256_hex(&bytes))
+        .map_err(|error| format!("authority log: {error:#}"))?;
+    let genesis_entries = 1 + genesis.holders.len() as u64;
+    Ok(placed
+        .is_some_and(|(seq, _)| seq <= genesis_entries)
+        .then_some(fingerprint))
 }
 
 fn unreadable(what: &str, error: impl fmt::Display) -> AdmitEnd {
@@ -183,7 +233,7 @@ fn any_foreign_pin(pins: &[PrincipalPinEntry], operator_fingerprint: &str) -> bo
 fn principals_end(
     app_root: &Path,
     operator_fingerprint: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<Option<AdmitEnd>, String> {
     let revoked = principal_pins_dir(app_root).join(PRINCIPAL_PIN_REVOKED_DIR);
     if !entries(&revoked)?.is_empty() {
@@ -193,7 +243,11 @@ fn principals_end(
     Ok(any_foreign_pin(&pins, operator_fingerprint).then_some(AdmitEnd::ForeignPrincipalRecord))
 }
 
-fn grants_end(grants: &Path, operator_fingerprint: &str) -> Result<Option<AdmitEnd>, String> {
+fn grants_end(
+    grants: &Path,
+    operator_fingerprint: &str,
+    unchanged_node_grant: Option<&str>,
+) -> Result<Option<AdmitEnd>, String> {
     let operator_key = format!("fp:{operator_fingerprint}");
     let mut foreign = false;
     for (name, entry_type) in entries(grants)? {
@@ -204,7 +258,7 @@ fn grants_end(grants: &Path, operator_fingerprint: &str) -> Result<Option<AdmitE
                 grants.display()
             ));
         }
-        foreign |= stem != Some(operator_fingerprint);
+        foreign |= stem != Some(operator_fingerprint) && stem != unchanged_node_grant;
     }
     let tombstones = revocations_dir(grants);
     for (name, entry_type) in entries(&tombstones)? {
@@ -232,18 +286,18 @@ fn grants_end(grants: &Path, operator_fingerprint: &str) -> Result<Option<AdmitE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::roots::RuntimeRoot;
     use ryeos_engine::trust::{
         PrincipalEventKind, principal_record_for_tests, write_principal_pin,
     };
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn fingerprint_of(key: &SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn fingerprint_of(key: &Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     fn hash(byte: u8) -> String {
@@ -255,13 +309,13 @@ mod tests {
         std::fs::write(directory.join(name), body).unwrap();
     }
 
-    fn check(app_root: &Path, operator: &SigningKey) -> Option<AdmitEnd> {
+    fn check(app_root: &Path, operator: &Ed25519SigningKey) -> Option<AdmitEnd> {
         let grants = RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir();
         admit_end_for(
             app_root,
             &grants,
             &fingerprint_of(operator),
-            &key(9).verifying_key(),
+            &key(9).public_key(),
         )
     }
 
@@ -302,12 +356,22 @@ mod tests {
     }
 
     #[test]
+    fn a_grant_for_the_nodes_key_with_no_genesis_record_ends_it() {
+        let root = tempfile::tempdir().unwrap();
+        let operator = key(1);
+        let grants = RuntimeRoot::new(root.path().to_path_buf()).authorized_keys_dir();
+        plant(&grants, &format!("{}.toml", fingerprint_of(&operator)), "");
+        plant(&grants, &format!("{}.toml", fingerprint_of(&key(9))), "");
+        assert_eq!(check(root.path(), &operator), Some(AdmitEnd::ForeignGrant));
+    }
+
+    #[test]
     fn a_foreign_grant_in_a_configured_directory_ends_it_and_one_in_the_default_does_not() {
         let root = tempfile::tempdir().unwrap();
         let operator = key(1);
         let configured = root.path().join("configured-grants");
         let default = RuntimeRoot::new(root.path().to_path_buf()).authorized_keys_dir();
-        let node_key = key(9).verifying_key();
+        let node_key = key(9).public_key();
         let ended = |directory: &Path| {
             admit_end_for(
                 root.path(),
@@ -385,8 +449,8 @@ mod tests {
         ));
     }
 
-    fn pin_record(root: &Path, record_root: &SigningKey, added: &[&SigningKey]) {
-        let events: Vec<(PrincipalEventKind, &SigningKey, &SigningKey)> = added
+    fn pin_record(root: &Path, record_root: &Ed25519SigningKey, added: &[&Ed25519SigningKey]) {
+        let events: Vec<(PrincipalEventKind, &Ed25519SigningKey, &Ed25519SigningKey)> = added
             .iter()
             .map(|subject| (PrincipalEventKind::AddKey, record_root, *subject))
             .collect();

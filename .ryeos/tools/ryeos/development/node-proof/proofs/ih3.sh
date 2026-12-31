@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T11:27:55Z:cc44ddf2b1ef5249335ee50e9599dd9fc17722b0bb838b47f6d1d41d88348c63:SNGACN70uRIl62o9Badi+p0YTcxqA1t3AaA/Vj/n5TAX6ObpR9HEWnYFD5ZKiljYwZHkZjuhaD/i8B8ZNQGLAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T07:52:40Z:778145394f17f0ba16d2f104c7b7f216afd7536c0da41ae424335954f82f7210:ed25519.9fOuNlHQwoENPwTzGtOOtxGX5gXUA+Obf7FYP0xpOrKPZIaeaMTQlTiEtWlBbK+X3oXGMTGL7P8BHxTgoCLiDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
 #
 # Two members on one node read none of each other's things (IH-3, runner
 # proof). On node 1 (member profile, hosted host class), members A and B are
-# admitted by token with the real claim verb into a class the operator
-# installs with policy-apply. Members cannot launch on a hosted node, so
-# threads and results come from two operator-issued launchers L1 and L2
-# (`ryeos authorize-key`, no class). The proof shows, surface by surface:
+# admitted by token with the real claim verb for a node role `member` the
+# proof installs. Members hold no launch capability, so threads and results
+# come from two operator-issued launchers L1 and L2 (`ryeos authorize-key`). The proof shows, surface by surface:
 #
 #   projects   each member's project/status answers on its own registered
 #              checkout; the other member's answer there is byte-identical to
@@ -18,10 +17,13 @@
 #   vault      ceilings name principals explicitly: each member writes and
 #              lists only its own name, the operator writes and lists only
 #              the name listed for it, and every other write is refused;
-#   publications refused to both members;
-#   threads, results  L1 and L2 each read their own; L2, A and B are refused
-#              NotFound on L1's thread and result, byte-identical to a thread
-#              id that does not exist; L1's thread is in no member's list.
+#   publications listed to both members as their own, an empty list;
+#   threads, results  L1 and L2 each read their own; A and B (scope own)
+#              are refused NotFound on L1's thread and result, byte-identical
+#              to a thread id that does not exist, and L1's thread is in no
+#              member's list; L2, another identity holding the reads at scope
+#              any (`ryeos authorize-key` passes every name on at scope any),
+#              reads L1's thread and result and lists it.
 #
 # It ends with a table of every surface the IH-3 bar names, each marked
 # "proved here", "carried by <file::test>" or "IH-11 M3".
@@ -68,18 +70,22 @@ for bin in "${NODE_PROOF_RYEOS_BIN:-$ryeos}" "${NODE_PROOF_RYEOSD_BIN:-$(dirname
 done
 note "node: $bind ($app_root)"
 
-# The class: what a member may call, and nothing that launches.
-scopes="ryeos.execute.service.project/owner,ryeos.execute.service.project/status,ryeos.execute.service.publication/list,ryeos.execute.service.revisions/list,ryeos.execute.service.threads/get,ryeos.execute.service.threads/list,ryeos.execute.service.threads/result,ryeos.execute.service.vault/list,ryeos.execute.service.vault/set"
-member_policy "$scopes" >"$work/membership.json"
-"$here/../lib/policy-restart.sh" --ryeos "$ryeos" --app-root "$app_root" \
-    --work "${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}" \
-    --section membership --source "$work/membership.json" >"$work/apply.json"
-note "membership applied: $(cat "$work/apply.json")"
+# The role: what a member may call, and nothing that launches. The reads of
+# a member's own checkouts and threads are at scope own: a member reaches
+# only what its identity owns. The services whose items declare no owner
+# (the owner lookup, publications, vault names judged by their own
+# ceilings) are at scope any.
+scopes="ryeos.execute.service.project/owner,ryeos.execute.service.project/status@own,ryeos.execute.service.publication/list,ryeos.execute.service.revisions/list@own,ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own,ryeos.execute.service.vault/list,ryeos.execute.service.vault/set"
+member_role "$scopes"
+note "role member installed: $scopes"
 
+# Only a node-wide capability goes in the token's scopes: a name there is a
+# direct entry at scope any beside the role, which would read every thread.
+node_wide="ryeos.execute.service.publication/list"
 make_key a
 make_key b
-admit_member a "$scopes"
-admit_member b "$scopes"
+admit_member a "$node_wide"
+admit_member b "$node_wide"
 fp_of() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["fingerprint"])' "$work/$1.claim.json"; }
 fp_a="$(fp_of a)"
 fp_b="$(fp_of b)"
@@ -147,7 +153,7 @@ for pair in "a b" "b a"; do
     expect_prefix "projects: $1 on its own checkout answers" "200 " "$own"
     other="$(as_key "$2" project/status "$(path_input "$work/$1-project")")"
     absent="$(as_key "$2" project/status "$(path_input "$missing")")"
-    expect_prefix "projects: $2 on $1's checkout is refused" "403 " "$other"
+    expect_prefix "projects: $2 on $1's checkout is not found" "404 " "$other"
     expect_same "projects: $2 on $1's checkout answers as on a nonexistent path" "$other" "$absent"
 done
 
@@ -159,7 +165,7 @@ for pair in "a b" "b a"; do
     expect_prefix "revisions: $1 lists its own checkout's chain" "200 " "$own"
     other="$(as_key "$2" revisions/list "$(rev_input "$work/$1-project")")"
     absent="$(as_key "$2" revisions/list "$(rev_input "$missing")")"
-    expect_prefix "revisions: $2 on $1's checkout is refused" "403 " "$other"
+    expect_prefix "revisions: $2 on $1's checkout is not found" "404 " "$other"
     expect_same "revisions: $2 on $1's checkout answers as on a nonexistent path" "$other" "$absent"
 done
 
@@ -188,11 +194,12 @@ expect_same "vault: B lists only its own name" "IH3_B_NAME" "$(names_of b)"
 # one name listed for it and neither member-only name.
 expect_same "vault: the operator lists only the name listed for it" "IH3_OP_NAME" "$(names_of operator)"
 
-# publications
+# publications: the list holds only the caller's own publications, so a member
+# who published nothing is answered an empty list, as every other member is.
 for who in a b; do
     got="$(as_key "$who" publication/list '{}')"
-    [[ "$got" == 403\ *publication_signer_not_operator* ]] \
-        && pass "publications: $who is refused publication_signer_not_operator" \
+    [[ "$got" == '200 {"publications":[]}' ]] \
+        && pass "publications: $who lists only its own publications, none: $got" \
         || fail_check "publications: $who got '${got:0:200}'"
 done
 
@@ -201,7 +208,7 @@ launcher_scopes=(ryeos.execute.tool.ryeos/core/identity/public_key ryeos.execute
     ryeos.execute.service.threads/list ryeos.execute.service.threads/result)
 for who in l1 l2; do
     make_key "$who"
-    args=(authorize-key --public-key "ed25519:$(public_key_b64 "$who")" --label "ih3-$who")
+    args=(authorize-key --custody file --public-key "ed25519:$(public_key_b64 "$who")" --label "ih3-$who")
     for scope in "${launcher_scopes[@]}"; do args+=(--scopes "$scope"); done
     RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" "${args[@]}" </dev/null >"$work/$who.grant.json"
     note "launcher $who granted: $(cat "$work/$who.grant.json")"
@@ -257,14 +264,20 @@ absent_thread="T-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 for service in threads/get threads/result; do
     expect_prefix "$service: L1 reads its own thread" "200 " "$(as_key l1 "$service" "$(json_of thread_id "$t1")")"
     expect_prefix "$service: L2 reads its own thread" "200 " "$(as_key l2 "$service" "$(json_of thread_id "$t2")")"
-    for who in l2 a b; do
+    expect_prefix "$service: L2, a scope-any holder of another identity, reads L1's thread" "200 " \
+        "$(as_key l2 "$service" "$(json_of thread_id "$t1")")"
+    for who in a b; do
         other="$(as_key "$who" "$service" "$(json_of thread_id "$t1")")"
         absent="$(as_key "$who" "$service" "$(json_of thread_id "$absent_thread")")"
         expect_prefix "$service: $who on L1's thread is not found" "404 " "$other"
         expect_same "$service: $who on L1's thread answers as on a thread that does not exist" "$other" "$absent"
     done
 done
-for who in l2 a b; do
+listed="$(as_key l2 threads/list '{}')"
+[[ "$listed" == 200\ * && "$listed" == *"$t1"* ]] \
+    && pass "threads/list: L1's thread is in the scope-any holder L2's list" \
+    || fail_check "threads/list: l2's list: '${listed:0:200}'"
+for who in a b; do
     listed="$(as_key "$who" threads/list '{}')"
     [[ "$listed" == 200\ * && "$listed" != *"$t1"* ]] \
         && pass "threads/list: L1's thread is not in $who's list" \
@@ -275,8 +288,8 @@ done
 table() {
     cat <<'TABLE'
 surface                    | where it is shown
-threads (read, result)     | proved here (launchers L1, L2; A and B NotFound on L1's)
-threads list               | proved here; carried by crates/daemon/ryeos-ui/tests/ui_two_principal_reads.rs::another_principals_seat_lists_none_of_its_threads
+threads (read, result)     | proved here (launchers L1, L2; A and B NotFound on L1's; L2 at scope any reads it)
+threads list               | proved here; carried by crates/daemon/ryeos-ui/tests/seat/ui_two_principal_reads.rs::another_principals_seat_lists_none_of_its_threads
 thread tree, timelines     | carried by ui_two_principal_reads.rs::another_principals_seat_reads_none_of_its_thread_tree, ::another_principals_seat_reads_none_of_its_raw_timeline, ::another_principals_seat_reads_none_of_its_folded_timeline
 projects (checkout)        | proved here (project/status, A and B)
 projects list              | IH-11 M3 (seat only)
@@ -285,7 +298,7 @@ files                      | IH-11 M3 (seat only)
 vault names                | proved here (sealed_vault_names, A and B)
 records                    | operator-only by ruling; open dated gap (operator check and empty tier owed since 29 Nov, IH-102), not proved for members; members hold no records scope here
 revisions                  | proved here (revisions/list, A and B)
-publications list          | proved here (refused to A and B)
+publications list          | proved here (A and B each list their own: none)
 invocation results         | proved here for thread results (threads/result); UI invocation results IH-11 M3; carried by ui_two_principal_reads.rs::another_principals_seat_reads_none_of_its_execution_occurrence, ::another_principals_seat_reads_none_of_its_field_execution
 preferences, saved views   | IH-11 M3 (seat only)
 members' own threads       | IH-11 M3 (members cannot launch on a hosted node in M2)

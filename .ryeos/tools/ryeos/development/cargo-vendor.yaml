@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-22T06:35:10Z:d90302008d5a82c17fe8315d6439f1896c5b4195a17fbbf4ff3ded2d39836ecc:E4j6MYJYRjC0mdrnIXpkXPfxSlRrsmyWzhb7GngJS9vf2y9oUbNO3P7R2fPFs8gsutuwJGjkrPI0bhgKxV2PDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:16Z:d90302008d5a82c17fe8315d6439f1896c5b4195a17fbbf4ff3ded2d39836ecc:ed25519.7+W7ZRt+E3pRfZjs+8/hHH2BpbUwPU82BQRZZ2/gvfvJgO16MXQVVfxnmKD4hAv4BQe51Dy3ZSHHkAPhLfV3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/development
 name: cargo-vendor
 version: "1.1.1"

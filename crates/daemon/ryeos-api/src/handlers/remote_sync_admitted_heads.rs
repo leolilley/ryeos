@@ -210,7 +210,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
                     subject_hash: subject_hash.clone(),
                     policy: req.policy.clone(),
                     expected_issuer: expected_issuer.clone(),
-                    expected_key,
+                    expected_key: expected_key.clone(),
                     expected_attestation_hash: Some(head.target_hash.clone()),
                     source_peer: Some(remote_cfg.name.clone()),
                     job_id: Some(ids.job_id.clone()),
@@ -276,6 +276,7 @@ fn create_batch_job(state: &Arc<AppState>, peer: &str, policy: &str) -> Result<S
     let attempt_id = format!("remote-sync-admissions-attempt:{}", uuid::Uuid::new_v4());
     state.state_store.with_state_db(|db| {
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: job_id.clone(),
             operation_type: "remote_sync_admitted_heads".to_string(),
             operation: serde_json::json!({
@@ -503,8 +504,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/sync-admitted-heads",
     endpoint: "remote.sync-admitted-heads",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/sync-admitted-heads"],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, state).await

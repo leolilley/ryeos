@@ -76,7 +76,7 @@ expect_rejected() {
 pack good
 run good "$tmp/out-good" >/dev/null
 actual="$(find "$tmp/out-good" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)"
-expected="$(printf '%s\n' .ryeos codex core graph knowledge render-sandbox | sort)"
+expected="$(printf '%s\n' .ryeos codex core graph knowledge node-profiles render-sandbox | sort)"
 [[ "$actual" == "$expected" ]] || {
     echo "unexpected materialized layout: $actual" >&2
     exit 1

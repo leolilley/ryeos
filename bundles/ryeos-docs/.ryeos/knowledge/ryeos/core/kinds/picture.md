@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:90a9adfe82ee55f37bb10749ac35e1eb89f6a61bf210e7f52e280fc858b60ae3:XqXEm4IfRkqX2onkHSCQIzkzB/e8Q480xDTrOevOdJJ2U5X8y5pqZbTJkO+KW4AC7bNXO7aXiXB2SBoabqGQAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:ed3f1d0cbb982acb81c3e382c013e27ee8aa20d573741ed8c7b3ec164647613f:ed25519.7gFpX+KETXGiiScjWR0CK3OS8Vib48xcFJe9D6E0jjFGN7qNC9LcJ+FOtCeAhXMISbhDDIbRa0pfSyuxTpt4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/kinds
 tags: [kind, picture, ui]
@@ -51,6 +51,6 @@ visible instead of being replaced silently.
 `GET /ui/art/<sha256>` serves a hash only to a session whose compiled binding
 names it or whose grant set holds it. A service grants a hash to the calling
 session after resolving a binding; the grant set is bounded by the node policy's
-`max_art_grants` (`ui_browser_sessions`, schema 6), and a full set is a typed
+`max_art_grants` (`ui_browser_sessions`, schema 7), and a full set is a typed
 refusal (`picture_state: unavailable`), not a silent skip. Grants end with the
 session. Every other request is the same 404.

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:65b71228eb4ad17be1bb4956b7602a0079db438dc7ff21589c2354e2406adceb:lam22zVbMGNXdBn19SL8nQ5vfwWrhUpfW4nYPXoAPfPxa07gxM6beKK5FzLB0hXw2cwWMpHsLb2V9wxcGRHQAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:53Z:65b71228eb4ad17be1bb4956b7602a0079db438dc7ff21589c2354e2406adceb:ed25519.LWekV+PWUSfdjkgXCEy1vFdJIV2rMOU/MX2ifg0NHnFktWltJU312168Kbocvz9ic7iXnwXV/Od+T3WyCc7UDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/core/verbs
 #   version: "1.0.0"

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use super::independent_verifier_scenario::IndependentVerifierScenario;
 
@@ -14,7 +14,7 @@ impl IndependentVerifierScenario {
     /// It still issues no qualification claims.
     pub fn signed_sources_for_reserved_resume_race(
         &self,
-        publisher: &SigningKey,
+        publisher: &Ed25519SigningKey,
         signed_at: &str,
     ) -> Result<BTreeMap<String, Vec<u8>>> {
         self.signed_sources_with_mode(publisher, signed_at, true)

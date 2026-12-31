@@ -21,9 +21,10 @@ use crate::lifecycle_commands::parse_or_render_help;
     name = "ryeos node bundle-release abandon-record",
     about = "Move one bundle-release operation record aside so it no longer roots CAS objects",
     long_about = "Names the record by operation id, file name, or path inside the node's bundle-release operations directory. The record is moved to the abandoned directory and kept; it is never deleted. A record that cannot be parsed is moved too and releases nothing it cannot name. The objects the record named are no longer rooted and may be collected by the next GC. The node must be stopped.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct AbandonArgs {
+pub(crate) struct AbandonArgs {
     /// Operation id, file name, or path of the record.
     record: String,
     #[arg(long)]

@@ -37,6 +37,7 @@ pub mod chain_writer_transition;
 pub mod effect_record;
 pub mod execution_identity;
 pub mod execution_project_authority;
+mod execution_project_authority_repin;
 pub mod execution_realization;
 pub mod external_content_activation;
 pub mod external_content_binding;
@@ -44,11 +45,13 @@ pub mod external_content_manifest;
 pub mod external_large_content_manifest;
 pub mod guest_runtime_materialization;
 pub mod item_source;
+mod launch_replay_authority;
 pub mod live_input;
 pub mod persistent_session_capsule;
 pub mod placement_runtime_seed;
 pub mod placement_transfer_manifest;
 pub mod portable_state_tree;
+pub mod product_build_reuse_authority;
 pub mod project_file;
 pub mod project_snapshot;
 pub mod project_snapshot_policy;
@@ -137,9 +140,7 @@ pub use external_content_manifest::{
     ExternalContentKind, ExternalContentManifestEntry, ExternalContentManifestEntryKind,
     ExternalContentManifestObject, ExternalContentMode, ExternalContentMountRoot,
     ExternalContentRealization, ExternalContentRealizationSet, ExternalRealizationDelivery,
-    ExternalRealizationDescriptors, FILE_REALIZATION_ENTRY_PATH, MAX_EXTERNAL_CONTENT_ENTRIES,
-    MAX_EXTERNAL_CONTENT_FILE_BYTES, MAX_EXTERNAL_CONTENT_MANIFEST_BYTES,
-    MAX_EXTERNAL_CONTENT_PATH_BYTES, MAX_EXTERNAL_CONTENT_TOTAL_BYTES,
+    ExternalRealizationDescriptors, FILE_REALIZATION_ENTRY_PATH, MAX_EXTERNAL_CONTENT_PATH_BYTES,
     MAX_EXTERNAL_REALIZATION_ENTRIES, MAX_INLINE_SYMLINK_TARGET_BYTES,
     MAX_INTERNAL_SYMLINK_EXPANSIONS, MAX_REALIZATION_CLAIMED_BYTES, MAX_SYMLINK_TARGET_BYTES,
     validate_internal_symlink_graph, validate_internal_symlink_target,

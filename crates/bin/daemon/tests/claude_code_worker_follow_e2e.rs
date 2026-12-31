@@ -54,7 +54,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::runtime_db::NewCredentialProfile;
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_app::test_support::TestStateStore;
@@ -107,13 +107,20 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
         .with_context(|| format!("load daemon identity {}", identity_path.display()))?;
     let signer = std::sync::Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, std::sync::Arc::new(head_trust))
 }
 
 /// Replace the node-signed `sealed_vault_names` section so that `operator` is
 /// the only recipient and writer of both delivered names.
-fn write_sealed_vault_names(state_path: &Path, node: &SigningKey, operator: &str) -> Result<()> {
+fn write_sealed_vault_names(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+    operator: &str,
+) -> Result<()> {
     let list = json!({"principals": [operator], "capabilities": []});
     let entry = |name: &str| json!({"name": name, "recipients": list, "writers": list});
     let body = serde_yaml::to_string(&json!({
@@ -170,6 +177,10 @@ fn plant_claude_code(state_path: &Path, fixture: &FastFixture) -> Result<()> {
         ])?,
         profile_id: CREDENTIAL_PROFILE_ID,
         owner_principal: &operator,
+        owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
+            .ownership_of(operator.strip_prefix("fp:").unwrap_or(&operator))
+            .unwrap()
+            .principal,
         home_id: BUNDLE_NAME,
     })?;
     Ok(())
@@ -217,7 +228,7 @@ fn follow_action_of(item: &str, stub: &Value) -> String {
 /// outcome kind and subtracts the reported token cost from `state.budget`.
 /// `state.probe` is returned so the test can read the final state from the
 /// resumed thread's persisted result.
-fn plant_outcome_graph(project: &Path, signer: &SigningKey, stub: &Value) -> Result<()> {
+fn plant_outcome_graph(project: &Path, signer: &Ed25519SigningKey, stub: &Value) -> Result<()> {
     let body = format!(
         r#"category: test
 version: "1.0.0"
@@ -277,7 +288,7 @@ version: "1.0.0"
 /// Failure-path graph under an `on_error` redirect. It follows the short
 /// fixture turn ([`SHORT_TURN_ITEM`]), whose duration limit is the child's
 /// deadline, so a turn that outlives it ends as a `deadline` outcome.
-fn plant_deadline_graph(project: &Path, signer: &SigningKey, stub: &Value) -> Result<()> {
+fn plant_deadline_graph(project: &Path, signer: &Ed25519SigningKey, stub: &Value) -> Result<()> {
     let body = format!(
         r#"category: test
 version: "1.0.0"
@@ -311,7 +322,7 @@ version: "1.0.0"
 
 /// Failure-path graph for a turn the workload reports as crashed: the node's
 /// `on_error` redirect reads the outcome and the partial result.
-fn plant_crash_graph(project: &Path, signer: &SigningKey, stub: &Value) -> Result<()> {
+fn plant_crash_graph(project: &Path, signer: &Ed25519SigningKey, stub: &Value) -> Result<()> {
     let body = format!(
         r#"category: test
 version: "1.0.0"
@@ -343,7 +354,7 @@ version: "1.0.0"
     write_graph(project, signer, "crash", &body)
 }
 
-fn write_graph(project: &Path, signer: &SigningKey, name: &str, body: &str) -> Result<()> {
+fn write_graph(project: &Path, signer: &Ed25519SigningKey, name: &str, body: &str) -> Result<()> {
     let graphs = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs)?;
     std::fs::write(
@@ -863,7 +874,7 @@ async fn a_turn_that_outlives_the_duration_limit_fails_the_node_as_a_deadline() 
 #[allow(clippy::too_many_arguments)]
 fn plant_turn_graph(
     project: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     name: &str,
     item: &str,
     session_start: Option<&Value>,
@@ -1854,23 +1865,18 @@ async fn a_changed_executable_is_refused_typed(sidecar: bool, continuation: bool
         "graph run {status}: {body:#}"
     );
     let result = &body["result"];
+    // A changed executable (its payload or its signed sidecar) is refused when
+    // the follow is admitted, before the parent suspends and before any child
+    // exists, so the refusal is the follow step's failure: the graph's
+    // `on_error` branch runs and reads the daemon's own code, as the
+    // platform's, from `state._outcome`.
+    let probe = &result["result"]["result"]["probe"];
     anyhow::ensure!(
-        result["status"] == json!("failed") && result["success"] == json!(false),
-        "a substituted executable must fail the turn: {body:#}"
-    );
-    // The follow node renders its refusal as `follow handoff failed: <code>:
-    // <detail>`; the code is the delimited segment, not a substring of prose.
-    let error = result["result"]["error"]
-        .as_str()
-        .with_context(|| format!("the failed graph carries no error: {body:#}"))?;
-    let code = error
-        .strip_prefix("follow handoff failed: ")
-        .and_then(|rest| rest.split_once(": "))
-        .map(|(code, _)| code)
-        .with_context(|| format!("the follow error has no code segment: {error}"))?;
-    anyhow::ensure!(
-        code == EXECUTOR_IDENTITY_CHANGED,
-        "expected `{EXECUTOR_IDENTITY_CHANGED}`, got `{code}`: {error}"
+        probe["child_thread_id"].is_null()
+            && probe["route"] == json!("recovered")
+            && probe["outcome_dump"]["failure_code"] == json!(EXECUTOR_IDENTITY_CHANGED)
+            && probe["outcome_dump"]["failure_origin"] == json!("platform"),
+        "a changed executable must reach `on_error` with its typed code and no child: {body:#}"
     );
     let events = daemon.principal_events().await;
     anyhow::ensure!(

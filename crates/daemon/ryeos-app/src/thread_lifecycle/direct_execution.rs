@@ -2,6 +2,7 @@ use super::*;
 use anyhow::ensure;
 
 mod external_projection;
+mod program_identity;
 #[cfg(test)]
 pub(crate) use external_projection::external_direct_program_test_fixture;
 pub(crate) use external_projection::{
@@ -12,6 +13,7 @@ pub use external_projection::{
     PreparedExternalDirectProjectFile, capsule_requires_external_direct,
     external_direct_environment, prepare_external_direct_project_file,
 };
+pub use program_identity::PlanProgram;
 
 fn persistent_session_spawn_error(error: ryeos_engine::error::EngineError) -> anyhow::Error {
     // Lillux's held-launch owner can prove group cleanup before reporting a
@@ -707,18 +709,21 @@ impl PreparedItemPlan {
     /// its eventual born-thread program or granting contact. The exact retained
     /// capsule, current launch claim and guest-native readiness must still be
     /// joined by the placement owner before execution can be released.
+    /// The start check of an external direct endpoint, run before the launch
+    /// takes its admission CAS guard. Its binding goes to
+    /// `confirm_external_preflight_guarded` inside that guard.
     pub fn preflight_external_execution(
         &self,
         state: &crate::state::AppState,
         protocol: &ryeos_engine::protocols::VerifiedProtocol,
         project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
-    ) -> Result<()> {
+    ) -> Result<Option<crate::external_placement::PreflightedExternalEndpoint>> {
         self.plan.validate_endpoint_for_sealing()?;
         if matches!(
             self.plan.endpoint_requirement,
             ryeos_engine::contracts::ExecutionEndpointRequirement::Local {}
         ) {
-            return Ok(());
+            return Ok(None);
         }
         external_projection::validate_external_direct_project_authority(project_authority)?;
         external_projection::validate_external_direct_plan(&self.plan, &protocol.descriptor)?;
@@ -729,14 +734,44 @@ impl PreparedItemPlan {
             .ok_or_else(|| anyhow!("external direct endpoint has not been sealed"))?;
         let spec = external_projection::ordinary_direct_subprocess(&self.plan)?;
         let required_features = external_projection::required_direct_feature_claims(&self.plan)?;
-        crate::external_placement::preflight_external_direct_endpoint(
+        let binding = crate::external_placement::preflight_external_direct_endpoint(
             state,
             &self.plan.endpoint_requirement,
             endpoint,
             spec.timeout_secs,
             &required_features,
         )?;
-        Ok(())
+        Ok(Some(
+            crate::external_placement::PreflightedExternalEndpoint::new(binding),
+        ))
+    }
+
+    /// Inside the admission guard: confirm what `preflight_external_execution`
+    /// admitted has not moved. It reads state under its own shared guard,
+    /// which nests inside the launch's. Starts no process.
+    pub fn confirm_external_preflight_guarded(
+        &self,
+        state: &crate::state::AppState,
+        preflighted: Option<&crate::external_placement::PreflightedExternalEndpoint>,
+    ) -> Result<()> {
+        match (&self.plan.endpoint_requirement, preflighted) {
+            (ryeos_engine::contracts::ExecutionEndpointRequirement::Local {}, None) => Ok(()),
+            (
+                ryeos_engine::contracts::ExecutionEndpointRequirement::External { .. },
+                Some(seen),
+            ) => {
+                crate::external_placement::start_confirm::require_launch_guard_held()?;
+                let authority = state.state_store.pinned_state_authority()?;
+                let guard = authority.acquire_shared_guard()?;
+                crate::external_placement::start_confirm::confirm_preflighted_binding_unmoved(
+                    state,
+                    &authority,
+                    &guard,
+                    seen.binding(),
+                )
+            }
+            _ => bail!("external direct start check does not match the launch endpoint"),
+        }
     }
 
     pub fn consumes_source_members(&self) -> bool {
@@ -2106,6 +2141,9 @@ impl PreparedItemPlan {
                         &selected_resources,
                         resource_owner_kind,
                         resource_owner_coordinate,
+                        // Not shown to run off the async runtime, so a full
+                        // delegation refuses this launch at once.
+                        crate::execution_resources::CapacityWaitSite::Immediate,
                     )?;
                     prepared_scope
                         .as_ref()
@@ -2609,13 +2647,16 @@ fn capture_signed_descriptor_document(
         || header.content_hash != expected_content_hash
         || header.signer_fingerprint != expected_signer
     {
-        bail!("admitted descriptor document contradicts its verified identity");
+        bail!("admitted descriptor document contradicts its admitted content digest");
     }
     let signer = trust_store
         .get(expected_signer)
         .ok_or_else(|| anyhow!("admitted descriptor signer is no longer trusted"))?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         expected_content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -3317,7 +3358,7 @@ pub fn prepare_bundle_item_plan_for_qualification(
 /// or resource-allocation authority.
 pub fn prepare_external_qualification_local_worker_plan(
     state: &crate::state::AppState,
-    root: &crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: &crate::external_content::product_qualification::PreparedExternalQualificationRoot,
 ) -> Result<PreparedItemPlan> {
     with_prepared_external_qualification_local_worker_plan(state, root, |plan, _, _, _, _| Ok(plan))
 }
@@ -3327,7 +3368,7 @@ pub fn prepare_external_qualification_local_worker_plan(
 /// and publish its profile into an already-owned state root in this window.
 pub fn with_prepared_external_qualification_local_worker_plan<T>(
     state: &crate::state::AppState,
-    root: &crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: &crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     bind: impl FnOnce(
         PreparedItemPlan,
         &ryeos_engine::kind_registry::PersistentSessionDecl,
@@ -3895,6 +3936,26 @@ pub enum ProcessContainmentRequirement {
     AnyQualifiedContainment,
 }
 
+/// The node reports no qualified descendant containment for a launch whose
+/// signed policy demands one. A typed error, so a failed run's answer can name
+/// it by type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessContainmentUnavailable {
+    pid_namespace_detail: String,
+}
+
+impl std::fmt::Display for ProcessContainmentUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "signed verifier policy demands `containment_empty` but this node reports no qualified descendant containment (cgroup scope: unavailable; PID-namespace init: {}); the trusted process-group lane is a weaker guarantee and is never a substitute",
+            self.pid_namespace_detail
+        )
+    }
+}
+
+impl std::error::Error for ProcessContainmentUnavailable {}
+
 impl ProcessContainmentRequirement {
     /// The containment a root settlement demands: `scope_empty` a cgroup
     /// scope, `containment_empty` any qualified mechanism, and the weaker
@@ -3966,10 +4027,9 @@ impl ProcessContainmentRequirement {
             Self::CgroupScope => Ok(Some(Guarantee::CgroupScope)),
             Self::AnyQualifiedContainment => match containment.enforced_guarantee() {
                 Some(guarantee) => Ok(Some(guarantee)),
-                None => bail!(
-                    "signed verifier policy demands `containment_empty` but this node reports no qualified descendant containment (cgroup scope: unavailable; PID-namespace init: {}); the trusted process-group lane is a weaker guarantee and is never a substitute",
-                    containment.pid_namespace.detail
-                ),
+                None => Err(anyhow::Error::new(ProcessContainmentUnavailable {
+                    pid_namespace_detail: containment.pid_namespace.detail.to_string(),
+                })),
             },
         }
     }
@@ -4341,6 +4401,8 @@ pub fn spawn_item(
         &selected_resources,
         "thread",
         thread_id,
+        // `spawn_item` is entered only inside `spawn_blocking`.
+        crate::execution_resources::CapacityWaitSite::Blocking,
     )
     .map_err(SpawnItemFailure::before_contact)?;
     let spawned_result = match (
@@ -4577,6 +4639,29 @@ mod process_containment_requirement_tests {
         );
         assert!(error.contains("user namespaces refused"), "{error}");
         assert!(error.contains("never a substitute"), "{error}");
+    }
+
+    /// The refusal is a typed error, and it stays one through the wrapping a
+    /// failed spawn gets (the spawn failure and its `into_error`), so a
+    /// failed run's answer can name it by type and never by text.
+    #[test]
+    fn the_containment_refusal_stays_typed_through_the_spawn_failure() {
+        let refusal = Requirement::AnyQualifiedContainment
+            .select(&readiness(false, false))
+            .unwrap_err();
+        assert!(
+            refusal
+                .downcast_ref::<super::ProcessContainmentUnavailable>()
+                .is_some(),
+            "{refusal:#}"
+        );
+        let wrapped = super::SpawnItemFailure::before_contact(refusal).into_error();
+        assert!(
+            wrapped.chain().any(|link| link
+                .downcast_ref::<super::ProcessContainmentUnavailable>()
+                .is_some()),
+            "{wrapped:#}"
+        );
     }
 }
 
@@ -5191,7 +5276,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let store =
             crate::state_store::test_native::TestStateStore::open(root, signer, Arc::new(trust))
                 .unwrap();
@@ -5210,7 +5298,7 @@ mod tests {
                 .unwrap();
         let kind_root = root.join("member-fixture-kinds");
         std::fs::create_dir_all(kind_root.join("tool")).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[39; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[39; 32]);
         std::fs::write(
             kind_root.join("tool/tool.kind-schema.yaml"),
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-23T00:00:00Z"),
@@ -5218,8 +5306,8 @@ mod tests {
         .unwrap();
         let kind_trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: Some("isolated current tool contract fixture".into()),
             },
         ]);
@@ -5758,7 +5846,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let kind_dir = root.path().join("fixture");
         std::fs::create_dir(&kind_dir).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[39; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[39; 32]);
         let schema = "\
 location:
   directory: tools
@@ -5787,8 +5875,8 @@ execution:
         .unwrap();
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);
@@ -6100,8 +6188,8 @@ execution:
         )
         .unwrap();
         let body = serde_yaml::to_string(&descriptor).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
-        let signer_fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73; 32]);
+        let signer_fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let raw_content_digest = lillux::signature::content_hash(&body);
         let descriptor_path = root.path().join("protocol.yaml");
         std::fs::write(
@@ -6121,7 +6209,7 @@ execution:
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: signer_fingerprint,
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);

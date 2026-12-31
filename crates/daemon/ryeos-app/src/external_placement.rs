@@ -2133,17 +2133,28 @@ fn require_current_runtime_content_qualification(
         .runtime_content_qualification
         .as_ref()
         .context("external structured session has no qualified runtime content selection")?;
-    let operator = crate::operator_authority::admitted_operator_authority_for_principal(
+    // A remote testimony's attester is judged first, as an acceptance and the
+    // launch emitter judge it; the owner step below is what this node's
+    // external-content checks still require of a named owner, and only narrows.
+    if selected.remote_testimony.is_some() {
+        crate::external_content::qualification_testimony::current_attester_grant(
+            state,
+            &selected.owner_principal,
+        )?;
+    }
+    let operator = crate::owned_operation::owner_authority(
         state,
         &selected.owner_principal,
+        crate::owned_operation::OwnedOperation::ContentQualification,
     )?;
     let context = operator.handler_context();
     let current = match selected.remote_testimony.as_ref() {
         None => {
             let published =
-                crate::operator_external_content::content_qualification::load_current_qualified_content(
+                crate::external_content::content_qualification::load_current_qualified_content(
                     state,
                     &context,
+                    &selected.owner_principal,
                     &selected.activation_ref,
                     &selected.coordinate_id,
                     &selected.attestation_hash,
@@ -2158,7 +2169,7 @@ fn require_current_runtime_content_qualification(
             }
         }
         Some(_) => {
-            let remote = crate::operator_external_content::qualification_testimony::verify_current_remote_runtime_content_testimony(
+            let remote = crate::external_content::qualification_testimony::verify_current_remote_runtime_content_testimony(
                 state,
                 &context,
                 selected,
@@ -2258,7 +2269,7 @@ fn admit_current_runtime_qualification(
         .context("ordinary external execution lost its selected guest qualification")?;
     let (attestation_hash, evidence, remote_testimony) = if qualification.remote_testimony.is_some()
     {
-        let remote = crate::operator_external_content::qualification_testimony::verify_current_remote_runtime_testimony(
+        let remote = crate::external_content::qualification_testimony::verify_current_remote_runtime_testimony(
             state,
             qualification,
             &contract.guest_runtime_manifest_hash,
@@ -2272,7 +2283,7 @@ fn admit_current_runtime_qualification(
             }),
         )
     } else {
-        let witness = crate::operator_external_content::product_qualification::verify_current_external_runtime_qualification(
+        let witness = crate::external_content::product_qualification::verify_current_external_runtime_qualification(
             state,
             qualification,
             &contract.guest_runtime_manifest_hash,
@@ -2576,7 +2587,7 @@ fn verify_retained_runtime_content(
         .require::<ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy>()?
         .closure_limits()?;
     if retained.remote_testimony.is_some() {
-        return crate::operator_external_content::qualification_testimony::verify_retained_remote_content_testimony_guarded(
+        return crate::external_content::qualification_testimony::verify_retained_remote_content_testimony_guarded(
             state,
             &authority,
             &guard,
@@ -2620,7 +2631,7 @@ fn verify_retained_runtime_proof(
     let guard = authority.acquire_shared_guard()?;
     let product = match &retained.remote_testimony {
         None => {
-            crate::operator_external_content::product_qualification::verify_retained_qualification_guarded(
+            crate::external_content::product_qualification::verify_retained_qualification_guarded(
                 state,
                 &authority,
                 &guard,
@@ -2628,7 +2639,7 @@ fn verify_retained_runtime_proof(
                 &retained.proof,
                 &retained.owner_principal,
             )?;
-            crate::operator_external_content::product_receipt::load_product_source(
+            crate::external_content::product_receipt::load_product_source(
                 state,
                 &authority,
                 &guard,
@@ -2636,11 +2647,11 @@ fn verify_retained_runtime_proof(
                 &retained.owner_principal,
                 &retained.proof.evidence.product_witness_hash,
                 &retained.proof.evidence.witness_source,
-                crate::operator_external_content::product_receipt::ProductSourceVerification::Retained,
+                crate::external_content::product_receipt::ProductSourceVerification::Retained,
             )?
         }
         Some(remote) => {
-            crate::operator_external_content::qualification_testimony::verify_retained_remote_testimony_guarded(
+            crate::external_content::qualification_testimony::verify_retained_remote_testimony_guarded(
                 state,
                 &authority,
                 &guard,
@@ -2940,7 +2951,7 @@ pub(crate) fn preflight_external_qualification_program(
 /// repeat this check against the then-current signed binding.
 pub fn preflight_external_qualification_guest(
     state: &AppState,
-    root: &crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: &crate::external_content::product_qualification::PreparedExternalQualificationRoot,
 ) -> Result<()> {
     preflight_external_qualification_program(
         state,
@@ -3646,7 +3657,7 @@ pub(crate) fn exchange_external_supervisor_frame_and_wake_imports(
     imports: &Arc<crate::external_candidate_import::ExternalCandidateImportPool>,
     placement: &str,
     wire: &[u8],
-    owner_signing_key: &lillux::crypto::SigningKey,
+    owner_signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<crate::runtime_db::external_execution::ExternalSupervisorExchange> {
     let exchanged = state_store.exchange_external_supervisor_frame(
         placement,
@@ -6514,7 +6525,7 @@ pub struct ExternalQualificationStart<'a> {
     limits: ryeos_state::object_closure::ObjectClosureLimits,
     placement: String,
     deadline: lillux::time::MonotonicDeadline,
-    root: crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     guest_inputs: Option<ryeos_external_execution::guest_inputs::ExternalGuestInputAuthority>,
     // Original descriptors AND their same materialization holds survive the
     // one-use activation transfer, for the controller exclusion check at Ready.
@@ -6538,7 +6549,7 @@ impl ExternalQualificationStart<'_> {
     pub fn into_authenticated_ready_parts(
         self,
     ) -> (
-        crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+        crate::external_content::product_qualification::PreparedExternalQualificationRoot,
         ryeos_external_execution::guest_inputs::ExternalGuestInputExclusionWitness,
     ) {
         (self.root, self.original_guest_exclusion)
@@ -6622,7 +6633,7 @@ impl ExternalQualificationStart<'_> {
                 !self.deadline.has_elapsed(),
                 "external qualification startup deadline expired before first contact"
             );
-            let refreshed = crate::operator_external_content::product_qualification::prepare_external_qualification_root_for_invocation(
+            let refreshed = crate::external_content::product_qualification::prepare_external_qualification_root_for_invocation(
                 self.state,
                 &self.invocation,
                 &self.coordinate,
@@ -6747,7 +6758,7 @@ pub fn prepare_external_qualification_start<'a>(
     coordinate: &ryeos_external_execution_contract::restored_runtime_measurement::ConsumerRuntimeVerificationCoordinate,
     qualification_operation_id: &str,
     limits: ryeos_state::object_closure::ObjectClosureLimits,
-    root: crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     guest_inputs: ryeos_external_execution::guest_inputs::ExternalGuestInputAuthority,
 ) -> Result<ExternalQualificationStart<'a>> {
     prepare_external_qualification_start_for_invocation(
@@ -6767,10 +6778,10 @@ pub fn prepare_external_qualification_start_for_invocation<'a>(
     coordinate: &ryeos_external_execution_contract::restored_runtime_measurement::ConsumerRuntimeVerificationCoordinate,
     qualification_operation_id: &str,
     limits: ryeos_state::object_closure::ObjectClosureLimits,
-    root: crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     guest_inputs: ryeos_external_execution::guest_inputs::ExternalGuestInputAuthority,
 ) -> Result<ExternalQualificationStart<'a>> {
-    let refreshed = crate::operator_external_content::product_qualification::prepare_external_qualification_root_for_invocation(
+    let refreshed = crate::external_content::product_qualification::prepare_external_qualification_root_for_invocation(
         state,
         invocation,
         coordinate,
@@ -6950,7 +6961,7 @@ pub fn prepare_external_qualification_start_for_invocation<'a>(
 
 fn validate_qualification_guest_input_authority(
     state: &AppState,
-    root: &crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: &crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     inputs: &ryeos_external_execution::guest_inputs::ExternalGuestInputAuthority,
 ) -> Result<String> {
     use ryeos_external_execution_contract::{
@@ -8292,8 +8303,7 @@ fn require_current_contact_binding<'a>(
 
 struct QualificationActivationAdmission {
     state: AppState,
-    root:
-        crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: crate::external_content::product_qualification::PreparedExternalQualificationRoot,
 }
 
 pub(crate) struct PreparedExternalPlacement {
@@ -8386,7 +8396,7 @@ impl PreparedExternalPlacement {
     pub(crate) fn claim_qualification(
         self,
         state: &AppState,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
         binding: &RetainedExternalExecutionBinding,
     ) -> Result<ExternalPlacementContactDecision> {
         ensure!(
@@ -9475,6 +9485,9 @@ pub(crate) fn require_guest_package_artifact_floor_bytes(
 }
 
 #[cfg(test)]
+mod guest_selection_tests;
+
+#[cfg(test)]
 mod session_lease_tests;
 
 #[cfg(test)]
@@ -9520,12 +9533,16 @@ pub mod cleanup_backoff;
 mod controller_clock;
 mod lease_lifecycle;
 mod lease_ready_gate;
+pub(crate) mod start_confirm;
 pub(crate) use lease_lifecycle::admit_turn_on_external_lease;
 pub use lease_lifecycle::{
     PREDECESSOR_LEASE_INTERRUPTION, PredecessorLeaseTermination,
     terminate_predecessor_external_leases,
 };
 pub use lease_ready_gate::ExternalChannelExchangeUnavailable;
+pub use start_confirm::PreflightedExternalEndpoint;
+#[cfg(test)]
+mod start_confirm_tests;
 
 #[cfg(test)]
 mod guest_package_artifact_floor_tests {
@@ -10167,6 +10184,7 @@ pub mod test_support {
         )?;
         state.node_config = Arc::new(crate::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: vec![binding],
             runtime_snapshot_production: state.node_config.runtime_snapshot_production.clone(),
             guest_runtime_materialization: state.node_config.guest_runtime_materialization.clone(),
@@ -10539,73 +10557,16 @@ pub mod test_support {
         base_snapshot_hash: &str,
         admitted_capsule_hash: &str,
     ) -> Result<crate::launch_metadata::RuntimeLaunchMetadata> {
-        let project_authority = ryeos_state::objects::ExecutionProjectAuthority::pinned(
-            "project:external-placement-test".to_owned(),
-            Some(project_root.to_path_buf()),
-            base_snapshot_hash.to_owned(),
-            ryeos_state::objects::PinnedProjectRealization::Cow {
-                terminal_publication: ryeos_state::objects::PinnedTerminalPublication::RetainResult,
-            },
-            ryeos_state::objects::EnvironmentAuthority::None,
-            Vec::new(),
-        )?
-        .with_child_policy(ryeos_state::objects::ChildProjectAuthorityPolicy::Inherit)?;
-        let mut launch_metadata = crate::state_store::external_fixture_launch_metadata(
-            project_authority,
+        crate::state_store::realized_external_fixture_launch_metadata(
+            state,
+            project_root,
+            base_snapshot_hash,
             serde_json::json!({
                 "binding_records": {},
                 "required_secrets": [],
                 "admitted_sessions": {"external_candidate": admitted_capsule_hash},
             }),
-            serde_json::json!({}),
-        );
-        let provisional = launch_metadata
-            .admitted_launch_capsule()?
-            .context("composed external fixture has no provisional launch capsule")?;
-        let authority = provisional.launch_authority();
-        let execution_identity = crate::execution_identity_probe::boot_node_execution_identity(
-            &state.state_store,
-            &state.identity,
-            &crate::build_info::get(),
-        )?;
-        let effective_definition_digest = provisional
-            .exact_program
-            .get("effective_definition_digest")
-            .and_then(serde_json::Value::as_str)
-            .context("composed external fixture exact program has no definition digest")?
-            .to_owned();
-        let ryeos_state::objects::AdmittedLaunchArtifactIdentity::ManagedRuntime {
-            runtime_ref,
-            runtime_content_hash,
-            ..
-        } = &provisional.artifact_identity
-        else {
-            anyhow::bail!("composed external fixture requires a managed runtime launch identity");
-        };
-        let realization = ryeos_state::objects::AdmittedExecutionRealization {
-            schema: ryeos_state::objects::EXECUTION_REALIZATION_SCHEMA_VERSION,
-            kind: ryeos_state::objects::ADMITTED_EXECUTION_REALIZATION_KIND.to_owned(),
-            substrate_identity_hash: execution_identity.identity_hash.clone(),
-            substrate_attestation_hash: execution_identity.attestation_hash.clone(),
-            launch_authority_digest: authority.digest()?,
-            effective_definition_digest,
-            artifact_identity_digest: authority.artifact_identity_digest()?,
-            execution_closure_digest: authority.execution_closure_digest()?,
-            contract_ref: runtime_ref.clone(),
-            contract_digest: runtime_content_hash.clone(),
-            components: Vec::new(),
-            properties: BTreeMap::new(),
-        };
-        let state_authority = state.state_store.pinned_state_authority()?;
-        let guard = state_authority.acquire_shared_guard()?;
-        let realization_hash = state_authority
-            .cas_store()?
-            .store_object(&realization.to_value()?)?;
-        state_authority.ensure_guard(&guard)?;
-        drop(guard);
-        drop(state_authority);
-        launch_metadata.execution_realization_hash = Some(realization_hash);
-        Ok(launch_metadata)
+        )
     }
 
     /// What a composed session reservation retains for its next owner.
@@ -12058,6 +12019,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-one",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-one",
         })
         .unwrap();
@@ -12171,7 +12136,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         // The owner holds this root's operator lock; the controller lifetime
         // is a lease on that same lock.
         let store_owner =
@@ -12438,7 +12406,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let reopened_owner =
             crate::state_store::test_native::TestStateStore::open(&root, signer, Arc::new(trust))
                 .unwrap();
@@ -13043,7 +13014,8 @@ mod tests {
         let error =
             admit_current_runtime_qualification(&state, &contract, binding.digest()).unwrap_err();
         assert!(
-            format!("{error:#}").contains("grant was revoked"),
+            format!("{error:#}")
+                .contains("no grant file for the remote qualification attester key"),
             "{error:#}"
         );
     }
@@ -14518,7 +14490,7 @@ mod tests {
             occurrence_id: "external-one".into(),
             provider_observation_digest: "f".repeat(64),
         };
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[63; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[63; 32]);
         let now = lillux::time::timestamp_millis();
         let binding = ryeos_state::external_execution::ExecutionChannelBinding {
             schema: ryeos_state::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -14535,7 +14507,7 @@ mod tests {
             channel_nonce: "8".repeat(64),
             owner_public_key: reservation.channel_owner_public_key.clone(),
             supervisor_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor.verifying_key(),
+                &supervisor.public_key(),
             )
             .unwrap(),
             issued_at_ms: now,
@@ -14551,7 +14523,7 @@ mod tests {
         assert!(!existing_external_channel_matches(None, &reservation, &occurrence).unwrap());
         let mut substituted = binding;
         substituted.owner_public_key = ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[64; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[64; 32]).public_key(),
         )
         .unwrap();
         assert!(
@@ -14571,17 +14543,15 @@ mod tests {
             occurrence_id: "external-channel-constructor".into(),
             provider_observation_digest: "f".repeat(64),
         };
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[63; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[63; 32]);
         let program = AdmittedExternalExecutionProgram::StructuredSession(program());
         let channel = build_external_execution_channel_binding(
             &reservation,
             &occurrence,
             &program,
             &retained.backend_contract(),
-            &ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor.verifying_key(),
-            )
-            .unwrap(),
+            &ryeos_state::external_execution::encode_channel_public_key(&supervisor.public_key())
+                .unwrap(),
             lillux::time::timestamp_millis(),
             "8".repeat(64),
         )
@@ -14649,16 +14619,14 @@ mod tests {
             occurrence_id: "direct-channel-helper".into(),
             provider_observation_digest: "f".repeat(64),
         };
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[63; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[63; 32]);
         let channel = build_external_execution_channel_binding(
             &reservation,
             &occurrence,
             &program,
             &contract,
-            &ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor.verifying_key(),
-            )
-            .unwrap(),
+            &ryeos_state::external_execution::encode_channel_public_key(&supervisor.public_key())
+                .unwrap(),
             lillux::time::timestamp_millis(),
             "8".repeat(64),
         )
@@ -14831,7 +14799,7 @@ mod tests {
             guest_runtime_manifest_hash: &contract.guest_runtime_manifest_hash,
             attachment_deadline_ms: intent.attachment_deadline_ms,
         };
-        let root = lillux::crypto::SigningKey::from_bytes(&[43; 32]);
+        let root = lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]);
         let signed_assignment =
             ryeos_external_execution::guest_import_authorization::sign_guest_occurrence_assignment(
                 GuestOccurrenceAssignmentDocument {
@@ -14846,9 +14814,9 @@ mod tests {
                     supervisor_runtime_hash: assignment.supervisor_runtime_hash.into(),
                     guest_runtime_manifest_hash: assignment.guest_runtime_manifest_hash.into(),
                     owner_public_key_hex: hex::encode(
-                        authority.owner_signing_key().verifying_key().to_bytes(),
+                        authority.owner_signing_key().public_key().raw_bytes(),
                     ),
-                    controller_public_key_hex: hex::encode(root.verifying_key().to_bytes()),
+                    controller_public_key_hex: hex::encode(root.public_key().raw_bytes()),
                     attachment_deadline_ms: assignment.attachment_deadline_ms,
                 },
                 &root,
@@ -16209,7 +16177,7 @@ mod tests {
             .occurrence
             .unwrap();
         let candidate_program = program();
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[63; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[63; 32]);
         let now = lillux::time::timestamp_millis();
         let channel = ryeos_state::external_execution::ExecutionChannelBinding {
             schema: ryeos_state::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -16226,7 +16194,7 @@ mod tests {
             channel_nonce: "8".repeat(64),
             owner_public_key: reservation.channel_owner_public_key.clone(),
             supervisor_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor.verifying_key(),
+                &supervisor.public_key(),
             )
             .unwrap(),
             issued_at_ms: now,
@@ -16343,7 +16311,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let contacted_owner =
             crate::state_store::test_native::TestStateStore::open(&root, signer, Arc::new(trust))
                 .unwrap();
@@ -16675,6 +16646,8 @@ mod tests {
                 offline_reset: None,
                 offline_native,
                 remote_offline_operations: Vec::new(),
+                gc_park_wait_millis: 60_000,
+                gc_park_retries: 3,
             })])
         };
         let contract = InstalledExternalExecutionBinding::test_fixture().backend_contract();

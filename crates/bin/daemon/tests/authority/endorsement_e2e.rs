@@ -14,7 +14,7 @@ use ryeosd::test_support as common;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::contracts::SignatureEnvelope;
 use ryeos_engine::trust::{
     EndorsedItem, EndorsementBody, SignedEndorsement, TrustStore, compute_fingerprint,
@@ -30,9 +30,9 @@ const KNOWLEDGE_REF: &str = "knowledge:acme/note";
 const PROJECT_NAME: &str = "endorsed-project";
 
 /// The identity of the test project as `operator` owns it.
-fn project_identity(operator: &SigningKey) -> ProjectIdentity {
+fn project_identity(operator: &Ed25519SigningKey) -> ProjectIdentity {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
-        .ownership_of(&compute_fingerprint(&operator.verifying_key()))
+        .ownership_of(&compute_fingerprint(&operator.public_key()))
         .expect("the operator key owns a principal")
         .principal;
     ProjectIdentity::new(owner, ProjectName::new(PROJECT_NAME).expect("project name"))
@@ -41,7 +41,7 @@ fn project_identity(operator: &SigningKey) -> ProjectIdentity {
 /// Make `project` the operator's registered live checkout: it declares
 /// [`PROJECT_NAME`] and the operator registers it while the node is stopped,
 /// so a launch from it states `pid:v1:<operator principal>/endorsed-project`.
-async fn register_project(h: &mut DaemonHarness, operator: &SigningKey, project: &Path) {
+async fn register_project(h: &mut DaemonHarness, operator: &Ed25519SigningKey, project: &Path) {
     let ai = project.join(".ryeos");
     std::fs::create_dir_all(&ai).expect("project .ryeos directory");
     std::fs::write(ai.join("manifest.yaml"), format!("name: {PROJECT_NAME}\n"))
@@ -71,7 +71,7 @@ fn declare_name(project: &Path, name: &str) {
 
 /// The authoring record `ryeos sign` leaves for the planted note: revision 1
 /// of its chain, signed by `signer`.
-fn record_authored_note(project: &Path, signer: &SigningKey) {
+fn record_authored_note(project: &Path, signer: &Ed25519SigningKey) {
     use ryeos_node_runtime::item_revision::{ActorRole, ChainItem, Change, append};
     let signed = std::fs::read_to_string(project.join(".ryeos/knowledge/acme/note.md")).unwrap();
     let recorded = append(
@@ -120,7 +120,7 @@ fn envelope() -> SignatureEnvelope {
 
 /// Write `.ryeos/knowledge/acme/note.md` signed by `signer`; returns the digest of
 /// its signed bytes after the signature line.
-fn plant_note(project: &Path, text: &str, signer: &SigningKey) -> String {
+fn plant_note(project: &Path, text: &str, signer: &Ed25519SigningKey) -> String {
     let path = project.join(".ryeos/knowledge/acme/note.md");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let content = format!("```yaml\nname: note\ncategory: \"acme\"\n```\n\n{text}\n");
@@ -158,14 +158,18 @@ async fn trust_class(h: &DaemonHarness, project: &Path) -> String {
 
 /// What `ryeos endorse` does once it has the digests: read the ledger head
 /// from the node, sign the body with the operator key here, submit it.
-async fn endorse_items(h: &DaemonHarness, operator: &SigningKey, digest: &str) -> (u16, Value) {
+async fn endorse_items(
+    h: &DaemonHarness,
+    operator: &Ed25519SigningKey,
+    digest: &str,
+) -> (u16, Value) {
     let (status, facts) = service(h, "service:endorsements/record", json!({})).await;
     assert_eq!(status, 200, "{facts:#}");
     let head = facts["result"]["ledger_head"].as_str().expect("head");
     let nonce: [u8; 16] = rand::random();
     let body = EndorsementBody::for_items(
         &project_identity(operator),
-        &format!("fp:{}", compute_fingerprint(&operator.verifying_key())),
+        &format!("fp:{}", compute_fingerprint(&operator.public_key())),
         vec![EndorsedItem {
             item_ref: KNOWLEDGE_REF.to_owned(),
             kind: "knowledge".to_owned(),
@@ -501,9 +505,9 @@ async fn recording_an_endorsement_announces_the_items_it_covers() {
 }
 
 /// The project `key` owns under `name`, as the node's registry resolves it.
-fn project_named(key: &SigningKey, name: &str) -> ProjectIdentity {
+fn project_named(key: &Ed25519SigningKey, name: &str) -> ProjectIdentity {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
-        .ownership_of(&compute_fingerprint(&key.verifying_key()))
+        .ownership_of(&compute_fingerprint(&key.public_key()))
         .expect("the key owns a principal")
         .principal;
     ProjectIdentity::new(owner, ProjectName::new(name).expect("project name"))
@@ -513,7 +517,7 @@ fn project_named(key: &SigningKey, name: &str) -> ProjectIdentity {
 fn authorize_local_client(
     state_path: &Path,
     fixture: &FastFixture,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     scopes: &[&str],
 ) -> anyhow::Result<()> {
     use base64::Engine as _;
@@ -521,14 +525,15 @@ fn authorize_local_client(
         &state_path
             .join(ryeos_engine::AI_DIR)
             .join("node/auth/authorized_keys"),
-        &compute_fingerprint(&key.verifying_key()),
-        &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_owned())
-            .collect::<Vec<_>>(),
-        "endorsement-e2e-local",
-        &fixture.node_fp(),
+        &compute_fingerprint(&key.public_key()),
+        &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "endorsement-e2e-local",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &fixture.node,
@@ -541,7 +546,7 @@ fn authorize_local_client(
 async fn service_as(
     h: &DaemonHarness,
     fixture: &FastFixture,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     service: &str,
     params: Value,
 ) -> (u16, Value) {
@@ -570,7 +575,7 @@ async fn service_as(
 
 /// A signed items endorsement of `digest` for `project` by `signer`, against `head`.
 fn sign_items(
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     project: &ProjectIdentity,
     digest: &str,
     head: &str,
@@ -579,7 +584,7 @@ fn sign_items(
     SignedEndorsement::sign(
         EndorsementBody::for_items(
             project,
-            &format!("fp:{}", compute_fingerprint(&signer.verifying_key())),
+            &format!("fp:{}", compute_fingerprint(&signer.public_key())),
             vec![EndorsedItem {
                 item_ref: KNOWLEDGE_REF.to_owned(),
                 kind: "knowledge".to_owned(),
@@ -604,13 +609,13 @@ fn sign_items(
 /// The operator cannot endorse a project it does not own, so the second row is
 /// recorded by key B itself. An endorser is an Operator-role signer and so the
 /// operator: B is pinned as one so it can record. The non-operator reader is
-/// key C, linked to B's owner but not a signer: it speaks for the project
+/// key C, which B's principal record adds, but not a signer: it speaks for the project
 /// owner B's endorsement names, so it reads only the rows of projects that
 /// owner holds.
 #[tokio::test(flavor = "multi_thread")]
-async fn endorsement_list_shows_a_key_linked_to_the_endorsers_owner_only_that_owners_projects() {
-    let key_b = SigningKey::from_bytes(&[181_u8; 32]);
-    let key_c = SigningKey::from_bytes(&[182_u8; 32]);
+async fn endorsement_list_shows_a_key_the_endorsers_record_adds_only_that_owners_projects() {
+    let key_b = Ed25519SigningKey::from_seed(&[181_u8; 32]);
+    let key_c = Ed25519SigningKey::from_seed(&[182_u8; 32]);
     let (h, fixture) = DaemonHarness::start_fast_with(
         |state_path, _, fixture| {
             register_workflow_bundles(state_path, fixture)?;
@@ -625,37 +630,37 @@ async fn endorsement_list_shows_a_key_linked_to_the_endorsers_owner_only_that_ow
             )?;
             common::pin_signer(
                 state_path,
-                &key_b.verifying_key(),
+                &key_b.public_key(),
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::operator_default(),
             );
-            authorize_local_client(
+            // C reads at scope own: only the endorsements whose project its
+            // principal speaks for, and no ledger head.
+            common::fast_fixture::write_authorized_key_with_capabilities(
                 state_path,
-                fixture,
                 &key_c,
-                &["ryeos.execute.service.endorsements/list"],
+                &fixture.node,
+                &[ryeos_node_runtime::grant_body::GrantCapability {
+                    scope: ryeos_node_runtime::grant_body::GrantScope::Own,
+                    ..ryeos_node_runtime::grant_body::GrantCapability::any(
+                        "ryeos.execute.service.endorsements/list",
+                    )
+                }],
             )?;
-            // C joins B's owner by a link B signs; C is not a signer.
-            let b_owner = ryeos_engine::trust::SuccessionGraph::default()
-                .ownership_of(&compute_fingerprint(&key_b.verifying_key()))
-                .expect("B owns a principal")
-                .principal
-                .to_string();
-            ryeos_engine::trust::pin_link_for_tests(
+            // B's principal record adds C; C is not a signer.
+            ryeos_engine::trust::pin_principal_record_for_tests(
                 state_path,
                 &fixture.node,
                 &key_b,
-                &key_c,
-                &b_owner,
-                3600,
+                &[&key_c],
             )
-            .map_err(|error| anyhow::anyhow!("pin C's link to B's owner: {error}"))?;
+            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
             Ok(())
         },
         |_| {},
     )
     .await
-    .expect("start daemon with an endorser and a linked reader");
+    .expect("start daemon with an endorser and a reader its record adds");
     let operator_project = project_identity(&fixture.user);
     let b_project = project_named(&key_b, "b-project");
     assert_ne!(operator_project.owner(), b_project.owner());
@@ -703,7 +708,7 @@ async fn endorsement_list_shows_a_key_linked_to_the_endorsers_owner_only_that_ow
     assert_eq!(projects, expected, "{all:#}");
     assert!(all["result"]["ledger_head"].is_string(), "{all:#}");
 
-    // C, linked to B's owner, sees only B's row, and no ledger head.
+    // C, which B's record adds, sees only B's row, and no ledger head.
     let list_as_c = |params: Value| {
         let (h, fixture, key_c) = (&h, &fixture, &key_c);
         async move {

@@ -12,11 +12,12 @@
 //! [`super::envelope::Envelope::check`] admits a signer in one of two ways,
 //! the key whose fingerprint is the node's operator genesis (the local form,
 //! which names no grant) or a key holding a verified `remote_principal` grant.
-//! A key linked to the operator on another machine is the second kind: it is
-//! a grant, never the local form. The operation is `local_signer_only`, and
-//! the envelope refuses every grant-holder for such an operation
-//! (`LocalSignerOnly`, after the scope check, and before delegation is
-//! consulted), so a linked key cannot activate a stage. Delegation of this
+//! Another key of the operator's, held on another machine, is the second
+//! kind: it is a grant, never the local form. The operation is `local_socket_only`, so
+//! its grant entry counts only for a request that arrived on this machine,
+//! and the envelope refuses a remote grant-holder for it (`ConditionUnmet`,
+//! in the one check, before delegation is consulted), so such a key cannot
+//! activate a stage. Delegation of this
 //! operation waits for a grant that can name the exact stage.
 //!
 //! A refusal is a result, not a failure: the handler returns
@@ -386,7 +387,7 @@ fn refuse(
 
 /// Open the staging area without creating it. An area the node cannot trust
 /// is a refusal; an unreadable one is a fault.
-fn open_area(app_root: &Path) -> Result<Option<StagingArea>> {
+pub(super) fn open_area(app_root: &Path) -> Result<Option<StagingArea>> {
     match StagingArea::open_if_present(app_root) {
         Ok(area) => Ok(area),
         Err(StagingRefusal::Invalid(reason)) => Err(anyhow::Error::new(ApplyRefusal::new(
@@ -398,7 +399,7 @@ fn open_area(app_root: &Path) -> Result<Option<StagingArea>> {
 }
 
 fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Result<Value> {
-    let verifying = ctx.node.signing_key().verifying_key();
+    let verifying = ctx.node.signing_key().public_key();
     let area = open_area(ctx.app_root)?;
 
     // A rerun of a request that was already refused (the node died after the
@@ -419,7 +420,7 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Re
     // before any byte is copied. The digest argument is checked here; the
     // stage itself is read below and must hash to it.
     let installed = installed_bundle_names(ctx.app_root)?;
-    let after = bundle_set_after(&installed, &arguments.name, &arguments.staged_digest)?;
+    let after = super::bundle_apply_plan::expected_bundle_set(&installed, &[arguments.stage()])?;
     if after != arguments.expected_bundle_set {
         return Err(anyhow::Error::new(ApplyRefusal::new(
             ApplyRefusalCode::BundleSetMismatch,
@@ -449,6 +450,7 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Re
         )));
     }
 
+    let installer = super::bundle_admission::OfflineInstaller::of(ctx)?;
     let report = ctx.host.apply_staged_bundle(StagedBundleApply {
         app_root: ctx.app_root,
         state_lock: ctx.state_lock,
@@ -460,6 +462,7 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Re
         } else {
             StageReplace::No
         },
+        admission: installer.admission(),
     })?;
 
     // The stage has been applied; failing to remove it is reported, never a
@@ -591,7 +594,7 @@ fn check_plan(
     area: Option<&StagingArea>,
     installed: &BTreeSet<String>,
 ) -> Result<Vec<PlannedStage>> {
-    let verifying = ctx.node.signing_key().verifying_key();
+    let verifying = ctx.node.signing_key().public_key();
     let mut planned = Vec::with_capacity(arguments.bundles.len());
     for stage in &arguments.bundles {
         let read = match area {
@@ -697,8 +700,8 @@ fn apply_plan(
 ) -> Result<Value> {
     let area = open_area(ctx.app_root)?;
     let installed = installed_bundle_names(ctx.app_root)?;
-    let pairs = plan_pairs(&arguments.bundles);
-    let after = bundle_set_after_plan(&installed, &pairs)?;
+    let stages: Vec<_> = arguments.bundles.iter().map(PlanStage::stage).collect();
+    let after = super::bundle_apply_plan::expected_bundle_set_of_plan(&installed, &stages)?;
     if after != arguments.expected_bundle_set {
         return Err(anyhow::Error::new(ApplyRefusal::new(
             ApplyRefusalCode::BundleSetMismatch,
@@ -725,6 +728,7 @@ fn apply_plan(
             }
             PlannedStage::Staged(verified) => verified,
         };
+        let installer = super::bundle_admission::OfflineInstaller::of(ctx)?;
         let report = match ctx.host.apply_staged_bundle(StagedBundleApply {
             app_root: ctx.app_root,
             state_lock: ctx.state_lock,
@@ -738,6 +742,7 @@ fn apply_plan(
             } else {
                 StageReplace::No
             },
+            admission: installer.admission(),
         }) {
             Ok(report) => report,
             Err(error) => {

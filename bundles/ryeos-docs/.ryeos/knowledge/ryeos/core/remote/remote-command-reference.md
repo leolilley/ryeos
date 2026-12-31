@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:35:10Z:129127328218f92fabb292681c81c0ac7b9531ab17de96ea49ac24f25cda429c:qFWxHZloAztxrNxoPxdvijcgs/JBmTbZXL17zZr16zD9QzJaQxjdWRpiB+iyFUvvMAaBiJnXJntRVnko589HDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:19:06Z:3676f6be2f65bc401a86211e90583c46e4bd264f4c800ed2014805cb7ab6092f:ed25519.DQgpxJldddYNoxcEeYBM+xW9194upO27pPk2RYc0QcuPnmZuiVyDj6qxfkfWC68cEXN6XxVMRdcUztpJVhPnBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -52,7 +52,7 @@ call made by the node itself is signed by the node key alone.
 | `ryeos remote doctor` | `ryeos.execute.service.remote/doctor` | signed auth probe; project status if `--project` is supplied, both only after the complete configured identity matches | `GET /health`, `GET /public-key`, then `GET /threads?limit=1` and optionally `POST /project/status` only on an exact identity match |
 | `ryeos remote authorize` | `ryeos.execute.service.remote/admin` | `ryeos.execute.service.identity/authorize-key` | `POST /authorize-key` |
 | `ryeos remote revoke` | `ryeos.execute.service.remote/admin` | `ryeos.execute.service.identity/revoke-key` | `POST /revoke-key` |
-| `ryeos remote push` / `service:remote/push` | `ryeos.execute.service.remote/push` | `ryeos.execute.service.objects/has`, `ryeos.execute.service.objects/put`, `ryeos.execute.service.system/push-head` | `GET /ingest-ignore`, `POST /objects/has`, `POST /objects/put`, `POST /push-head` |
+| `ryeos remote push` / `service:remote/push` | `ryeos.execute.service.remote/push` | `ryeos.execute.service.objects/has`, `ryeos.execute.service.objects/put`, `ryeos.execute.service.system/push-head`, `ryeos.execute.service.system/sync-table` | `GET /ingest-ignore`, `GET /sync-table`, `POST /objects/has`, `POST /objects/put`, `POST /push-head` |
 | `ryeos remote reconcile-project-head` | `ryeos.execute.service.remote/reconcile-project-head` | the delegating operator: push scopes; peer node: `ryeos.execute.service.objects/closure/get` | `POST /objects/put`, `POST /objects/closure/get`, `POST /objects/has`, `POST /push-head` |
 | `ryeos remote pull` | `ryeos.execute.service.remote/pull` | `ryeos.execute.service.objects/get` (reads are scoped to the `root` the command names; `objects/get-any` is operator-only and never granted to a peer) | `POST /objects/has`, `POST /objects/get` |
 | `ryeos remote execute` | `ryeos.execute.service.remote/admin` | push scopes + `ryeos.execute.service.objects/get` + caps required by the executed item | `GET /ingest-ignore`, `POST /objects/has`, `POST /objects/put`, `POST /push-head`, `POST /execute`, `POST /objects/get` |
@@ -93,6 +93,14 @@ Notes:
 - `remote.admin` is a **local** umbrella capability for high-impact
   remote orchestration commands. It is not automatically sent to the
   target daemon and does not replace remote authorized-key scopes.
+- `remote push` reads the remote's sync table first and sends only the roots of
+  this node's table the remote also has. Each root it drops is reported in the
+  result's `left_out` as `receiver_lacks_root` (the remote has no such root) or
+  `receiver_root_shape_differs` (it has the root as a file or directory the other
+  way). The optional `strict` argument (`true`) refuses the push instead, with
+  `remote_sync_root_missing` naming the roots, before anything is uploaded. A
+  remote that is outside its own table refuses a root at `push-head` with
+  `project_root_not_in_sync_table`.
 - `outbound_principal` on `service:remote/push` and `service:remote/run` is
   `delegated` (the caller under its signed delegation, the default) or `node`
   (the source node key alone, the default when the caller is the node itself).
@@ -124,9 +132,10 @@ ryeos remote pin origin --descriptor ./origin.remote.yaml
 
 The descriptor is the trust anchor: the entry's key, principal, site and vault
 fingerprint come from it alone, so it must reach this node through a channel
-its operator trusts. It must be a signed version 2 descriptor (it always
+its operator trusts. It must be a signed version 3 descriptor (it always
 carries the node's `site_id` and `vault_fingerprint`); a version 1 or unsigned
-one is refused with `remote_descriptor_unsigned`. The pin is written as a
+one is refused with `remote_descriptor_unsigned`, and a version 2 one with
+`remote_descriptor_malformed` (re-export it on the remote). The pin is written as a
 node-signed record under `.ryeos/node/remotes/` with `pin_source:
 descriptor_without_contact`. Descriptors exported by `ryeos remote-descriptor`
 carry the node's `ingest_ignore` rules; a remote pinned without them is one this
@@ -239,10 +248,37 @@ ryeos remote-descriptor \
   --capabilities "remote-execute,bundle-install"
 ```
 
-This is a read-only daemon service. The running daemon builds a version 2
+This is a daemon service. The running daemon builds a version 3
 descriptor from its own identity and vault public key (node public key,
-fingerprint, site ID and vault fingerprint), signs it with the node key it
-holds, and returns it: the signed document is the `yaml` field of the reply.
+fingerprint, site ID and vault fingerprint), the distributed-substrate
+protocol versions it speaks, the keyless lanes it serves (`--serves
+publication`) and the time it was issued, signs it with the node key it
+holds, and returns it: the signed document is the `yaml` field of the reply,
+and `descriptor_id` is its content hash (`sha256:<hex>` of the signed text). The descriptor's `vault_fingerprint` is written tagged (`sha256:<hex>`), and the live `/public-key` answer writes the same tagged form: there is one form on the wire, and a peer that answers a bare fingerprint does not match a pin.
+With `--issue` the daemon also keeps the document as the one `GET
+/published/node` serves to anyone without a key. The route serves only where
+the node's no-key role holds `ryeos.read.published.node` (the shipped no-key
+role does not; without it the route answers `missing_required_capability`, naming it),
+and answers `node_descriptor_not_issued` until a descriptor is issued. That route only reads the stored document; it never
+signs. A descriptor grants nothing: a reader still verifies every signature
+itself, and `serves` and `protocol_versions` are advice.
+
+To read another node's issued descriptor, give the service its origin and the
+node key fingerprint you checked with its operator:
+
+```bash
+ryeos remote-descriptor \
+  --fetch-url https://ryeos.example.com \
+  --expect-fingerprint <fingerprint>
+```
+
+The daemon fetches `GET /published/node` without a key, verifies the signature
+under the node key the document pins, and requires that key's fingerprint to be
+the one you gave, and that the document's `site_id` is that node's site. A valid descriptor of another node is refused with
+`remote_descriptor_fingerprint_unpinned`; a missing fingerprint with
+`remote_descriptor_fingerprint_required`. The fetch keeps nothing and pins
+nothing: the reply carries the verified descriptor, its `yaml` and its
+`descriptor_id`, and `remote pin` is still the only act that pins.
 The node key never reaches a tool process. The hosted-node policy decides which
 URLs and admission modes may be advertised. The descriptor can be hosted, emailed, checked into infra, or served by any
 provider-specific layer. It is still only a trust/discovery pin: callers
@@ -256,7 +292,7 @@ Mint a one-time, node-local bootstrap token file on the target node.
 ```bash
 ryeos admission-token \
   --class remote_node \
-  --membership-class guest \
+  --role guest \
   --label "dev-machine" \
   --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
   --ttl-secs 600
@@ -276,34 +312,32 @@ the claimant must also sign the claim with the key being admitted.
 | `remote_node` | another RyeOS node's key | the claimant signature and its own `origin_site_id` |
 | `remote_principal` | a principal key forwarded by its home site | the principal signature and a co-signature by an admitted node of the token's origin site |
 
-`--membership-class` is required and names a class of the node's membership
-policy (`guest` above). The node signs the token record, the class included,
-and keeps it after the claim. A person's key (`--class local_client` or
-`remote_principal`) admitted by it is a member of that class: whatever scopes
-the claim holds, its effective scopes are cut by the class scope ceiling on
-every request, and an unsigned or altered record admits nothing. A class the
-policy does not name is refused at mint with `membership_class_unknown`. A
-`--class remote_node` token admits a peer node, which is never a member and
-keeps the scopes the token grants (including
+`--role` is required and names a role installed on the node (`guest` above,
+one the operator installed under `node/roles/`). The node signs the token
+record, the role included. The grant the claim writes gives that role beside
+the token's scopes, and the role is read live at each request, so a change to
+the role reaches the key's next request. A role the node does not install is
+refused at mint with `admission_role_unknown`, and a role giving a
+capability the minter does not hold, with leave to pass it on, with
+`issuer_not_holding`. A `--class remote_node` token admits a peer node with
+the scopes the token grants (including
 `ryeos.attest.request.forwarded-operator` for a forwarding node); only the
-local operator may mint one. The operator (the configured operator key or an
-Active Operator-role signer) and a key the operator authorizes directly
-(`authorize-key`) are never members. A key linked to the operator's owner is
-not the operator: it acts only on its own grant. To give a key on
+local operator may mint one. Another key of the operator's principal is not
+the operator: it acts only on its own grant. To give a key on
 another node operator authority here, register it with
 `ryeos trust pin --role operator <key>`.
 
 A `remote_principal` token also needs `--origin-site-id "site:<home>"`; no
 other class accepts one. `--grant-lifetime-secs` optionally shortens the
-admitted grant; the node's authorization policy still bounds it by the class
-maximum when the token is claimed. The `remote_principal` co-signer must be
+admitted grant; the token role's `lifetime_secs` still bounds it when the
+token is claimed. The `remote_principal` co-signer must be
 admitted on this node as a `remote_node` of that site holding the
 `ryeos.attest.request.forwarded-operator` scope.
 
 ```bash
 ryeos admission-token \
   --class remote_principal \
-  --membership-class guest \
+  --role guest \
   --origin-site-id "site:home" \
   --scopes "ryeos.execute.service.remote/run"
 ```
@@ -314,11 +348,7 @@ Claims are refused with a typed code that names the cure:
 `admission_token_invalid`. A token minted by an earlier release is refused
 at claim with the same single refusal as an unknown, spent, expired or forged
 token (403, `invalid or already-used admission token`); tokens are not converted, so mint a new
-one with `--membership-class`. A key admitted by a token minted before
-membership classes existed has no class, and its requests are refused
-`membership_class_unknown` until its grant is revoked and the key is admitted
-again by a new token; so are the requests of a key whose class the policy no
-longer names.
+one with `--role`.
 
 ## `ryeos remote admit`
 

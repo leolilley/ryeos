@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-17T01:03:00Z:efbaa4dfdaba67228b6cfc899cd0d78b2caaa180dd24f65d976e79364ba30380:5JGiKb5VG2tDau+5JHmtaniOsN1MfLgwNMRD+PajDM8y6LifXxL5wktaCp6rs7btGa7oyj4LyZjTcWGFEIjqCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:10Z:efbaa4dfdaba67228b6cfc899cd0d78b2caaa180dd24f65d976e79364ba30380:ed25519.2d5sVNyjR+TeSSRF9nU70UbMqfzfuZ2+BEBHDOiBbyi3aOvq4O8APerQslumaE2Z8gs2MHNtxnmaDa7ag7y1Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 schema: ryeos.remote_worker_workflow.v3
 driver: graph:ryeos/development/remote-worker

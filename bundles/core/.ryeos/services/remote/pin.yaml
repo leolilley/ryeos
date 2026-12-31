@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:12Z:a61ead9df91a947232b066c73993a4a9f8c6a7d0a53ecd09804183a2d008b45f:/XSKN4uK0hvUxnXfcjHKd6hB2PBSarOFY/zO39GmrEyvQHyTuTewsjaNAHmUuCMeLg/+vWTsJPZlLgM5vGlkBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:6df6054acd44b03104005af774e5e77b7910fec694d8875b77481b719b5e9dd2:ed25519.b9ZrbNa3AV996dUf/x09sYGSHVsTGk8IAADvyHwqI0jVR3HTesRve/m+SxEYaAu/Qj41v8F6zwfIo/DKbEfJBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.pin
-class: operator_only
+owner:
+  none: true
 issues_authority: true
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.remote/pin"]
 schema:
   remote: string?

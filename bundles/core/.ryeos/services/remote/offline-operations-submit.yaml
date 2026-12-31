@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:12Z:32f2953b150335e37648ff723e0bb0aa3c09cbc991892b842689f22ca8f89abd:iZzgnxqQXviIQYT/pCP2oxOwEZ63+uZZbHXwW0JBDia/VsG5HUV1kpQDEJsj+cD+u42cSnTyfVP7qr903+AwCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:a128b751b962ea4d99c13dbbb8439f953e7de56f987d8786dd9611c085f29762:ed25519.5wNO4vdk5sKj6oP+tmz1IkolRBKQlR8bcnnlouAXr0Dfkc52Ho+GMRrY6h6pGUZPSOHsINXxd3p3hmoNMd3DDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.offline-operations-submit
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/offline-operations-submit"]
 schema:
   remote: string

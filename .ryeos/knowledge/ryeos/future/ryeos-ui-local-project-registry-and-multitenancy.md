@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:0ca0f1e3245f68cd66ac33b61d4c72ca2a556f32c13be73b5bdeabbb3244cecd:wOxaf9eGXV2HTk3AXirLWiTZChOUmhiJleVRvEQlWeQ7eZe6G2vnI+wcpBaRpfNmVwM9rzei20WG7xNwoYGxDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:15Z:0ca0f1e3245f68cd66ac33b61d4c72ca2a556f32c13be73b5bdeabbb3244cecd:ed25519.IWpt+dweVkZjWJHRiJOxhXfKYUgdRTDMJikY19ehXlOsrCaDZTVBGDmIGO51JAY+kshQrk437ffIub/C40nWCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: ryeos-ui-local-project-registry-and-multitenancy

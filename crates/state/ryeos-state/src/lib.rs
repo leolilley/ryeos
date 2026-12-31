@@ -1,4 +1,4 @@
-//! ryeos-state — CAS-as-truth persistence plane for RyeOS.
+//! ryeos-state — CAS-as-truth persistence plane for ryeos.
 //!
 //! This crate owns the answer to "what happened and how to prove it."
 //! It provides CAS object type definitions, chain operations, signed ref
@@ -10,10 +10,19 @@
 /// Owner token carried by the secure temporaries this crate publishes.
 pub const STATE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::new("state");
 
+/// The control directory every space keeps its items, state and node files
+/// under: `base_path / AI_DIR / ...`. Defined once here, beneath the engine,
+/// the runtime and the vault, so each names it without a heavier dependency.
+pub const AI_DIR: &str = ".ryeos";
+
 pub mod admission;
 pub mod backend_stamp;
+pub mod bundle_event_owner;
+#[cfg(test)]
+mod bundle_event_owner_tests;
 pub mod bundle_events;
 pub mod bundle_outbox;
+pub mod caller_refusal;
 pub mod capability;
 pub mod chain;
 pub mod event_types;
@@ -41,6 +50,7 @@ pub mod project_identity;
 pub mod project_materialization;
 pub mod project_observation;
 pub mod project_sync;
+pub mod project_sync_receiver;
 pub mod projection;
 pub mod provider_call_observation;
 pub mod queries;
@@ -65,9 +75,10 @@ pub(crate) fn foreign_process(process: u32) -> bool {
 pub mod verify;
 
 pub use admission::{AdmissionRequest, AdmissionResult, admit_root};
+pub use bundle_event_owner::BundleEventOwner;
 pub use bundle_events::{
     BundleEventAppendRequest, BundleEventAppendResult, BundleEventChainPage, BundleEventCursor,
-    BundleEventRecord, BundleEventScanPage,
+    BundleEventCursorOwnerMismatch, BundleEventRecord, BundleEventScanPage,
 };
 pub use bundle_outbox::{
     BundleOutboxMessage, claim_bundle_outbox_messages, enqueue_bundle_outbox_message,
@@ -79,10 +90,10 @@ pub use external_content::{
     DigestOnlyExternalContentSink, ExternalCapturePolicy, ExternalContentBlobSink,
     ExternalContentCaptureKind, ExternalLargeContentSink, LargeContentCaptureBounds,
     LargeContentCapturePolicy, LaunchCaptureBudget, MAX_CAPTURE_BYTES, MAX_CAPTURE_DEPTH,
-    MAX_CAPTURE_ENTRIES, MAX_CAPTURE_FILE_BYTES, VerifiedExternalContentClosure,
-    capture_external_content_at, capture_file_at, capture_large_file, capture_large_tree,
-    capture_tree, capture_tree_exact, external_content_manifest_digest,
-    observe_external_content_tree_exact,
+    MAX_CAPTURE_ENTRIES, MAX_CAPTURE_FILE_BYTES, MAX_CAPTURE_MANIFEST_BYTES,
+    VerifiedExternalContentClosure, capture_external_content_at, capture_file_at,
+    capture_large_file, capture_large_tree, capture_tree, capture_tree_exact,
+    external_content_manifest_digest, observe_external_content_tree_exact,
 };
 pub use head_cache::{CachedHead, HeadCache};
 pub use large_object_store::{
@@ -120,6 +131,7 @@ pub use operational::{
 };
 pub use pending_publication::PendingCasPublication;
 pub use project_materialization::PinnedProjectMaterialization;
+pub use project_materialization::PreparedViewTarget;
 pub use project_observation::{
     MAX_PROJECT_OBSERVATION_JSON_DEPTH, MAX_PROJECT_OBSERVATION_JSON_VALUES,
     MAX_PROJECT_OBSERVATION_NAMESPACE_BYTES, MAX_PROJECT_OBSERVATION_PAYLOAD_BYTES,
@@ -160,7 +172,7 @@ pub use state_db::{
     AuthoritativeThreadEventReadPage, AuthoritativeThreadEventReadProgress,
     AuthoritativeThreadHistoryDiscardProgress, AuthoritativeThreadHistoryDiscardReport,
     AuthoritativeThreadPairReadback, AuthoritativeThreadSnapshotReadback,
-    AuthoritativeThreadSnapshotWithLastEventReadback, CommittedWrite,
+    AuthoritativeThreadSnapshotWithLastEventReadback, BundleEventHeadReset, CommittedWrite,
     ConditionalThreadEventAppendResult, ConditionalThreadEventPairAppendResult,
     CreateChainWithEventSuccessorRequest, EvidenceObligationDependency, MixedCutDependencies,
     OrderedPairThreadAppend, PendingRemoveHeadState, PendingReplayReport, PinnedStateAuthority,

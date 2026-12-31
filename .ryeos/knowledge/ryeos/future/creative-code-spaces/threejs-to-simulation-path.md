@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:3439cb25f97fc5d7d67ea126812255b1ce64bba0b86ffbe802c83a99a18efee6:24CWnU8A/VaGOavTbQerisvQFxkDoznuVTYpyarDAne65ZO7JRrXY8NC3yNN5MFagVLJ7/UunNJ/i34CADUhAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:3439cb25f97fc5d7d67ea126812255b1ce64bba0b86ffbe802c83a99a18efee6:ed25519./5rbaCQ2rvg2iTqVwIVePxJ+BVmWj3zkuW1+MoJQ2Y75YuVMQlVtSrqVTEwFeb1/mQ1ogJGKjPcpjYCai9dHBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future/creative-code-spaces
 name: threejs-to-simulation-path

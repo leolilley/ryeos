@@ -7,8 +7,8 @@
 //! 3. Extract endpoint + required_caps from verified metadata.
 //! 4. Check availability for this mode (DaemonOnly + Standalone → error,
 //!    StoppedNodeOnly + Live → error).
-//! 5. **Live mode only:** enforce caps (AND semantics — all required caps
-//!    must be in caller scopes).
+//! 5. Enforce caps in every mode through the service gate's one check
+//!    (all required caps must be held by the caller's grant).
 //! 6. Dispatch to handler in the registry.
 //! 7. Emit audit record. Create record BEFORE dispatch, finalize on success
 //!    or failure so failures are captured.
@@ -17,13 +17,31 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use ryeos_engine::canonical_ref::CanonicalRef;
-use ryeos_runtime::authorizer::AuthorizationPolicy;
 use serde_json::Value;
 
 pub use ryeos_app::service_registry::ServiceAvailability;
 use ryeos_app::service_registry::ServiceDescriptor;
 use ryeos_app::standalone_audit;
 use ryeos_app::state::AppState;
+
+use crate::dispatch_error::DispatchError;
+
+/// A service called in a mode it is not available in: the caller is told which
+/// mode serves it. Travels through `anyhow` and is recovered as a typed error by
+/// the dispatch layer.
+fn service_availability_refusal(
+    refusal: ryeos_engine::caller_refusal::CallerRefusal,
+    message: String,
+) -> anyhow::Error {
+    DispatchError::LaunchPreparationFailed {
+        code: refusal.code.to_owned(),
+        message,
+        classification: "caller".to_owned(),
+        binding: None,
+        details: Box::default(),
+    }
+    .into()
+}
 
 /// Execution mode — determines which checks and audit path to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +113,12 @@ pub struct ExecutionContext {
     /// In live mode: the caller's capability scopes.
     /// In standalone mode: empty (operator authority from filesystem).
     pub caller_scopes: Vec<String>,
+    /// The caller's grant as the one authority check reads it, when the
+    /// request's key acts on this node in its own right and `caller_scopes`
+    /// are its unnarrowed names. `None` for every other context (node work,
+    /// schedules, nested and narrowed work), which the gate judges by
+    /// `caller_scopes` alone.
+    pub caller_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
     /// Engine instance for resolve + verify.
     pub engine: Arc<ryeos_engine::engine::Engine>,
     /// Plan context for engine operations.
@@ -111,6 +135,10 @@ pub struct ExecutionContext {
     /// key), never by what kind of client holds it. Every construction names
     /// it; there is no default.
     pub disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass,
+    /// The exact directive refs a signed handler route lets its tool ask the
+    /// daemon to run. Only the handler route's own launch sets it; every
+    /// other context carries none.
+    pub handler_dispatch_refs: Vec<String>,
 }
 
 impl ExecutionContext {
@@ -139,7 +167,7 @@ pub struct ServiceExecutionResult {
     pub endpoint: String,
     /// The trust class of the verified service YAML.
     pub trust_class: ryeos_engine::contracts::TrustClass,
-    /// Effective caps after enforcement (live mode only; empty in standalone).
+    /// Effective caps after enforcement, in every mode.
     pub effective_caps: Vec<String>,
     /// Correlation ID for this invocation. It is retrievable as a durable
     /// thread only when `recorded` is true.
@@ -309,6 +337,21 @@ fn recording_integrity(detail: impl Into<String>) -> anyhow::Error {
     .into()
 }
 
+/// What the gate judged, handed to a service handler: its proof, where the
+/// caller's grant was declared, and the grant itself. A recorded call and a hot
+/// read build their handler context through this one step, so neither can
+/// leave a piece out.
+fn with_gate_judgement(
+    hctx: ryeos_app::handler_context::HandlerContext,
+    proof: ryeos_runtime::grant_check::Proof,
+    declared_at: Option<String>,
+    grant: ryeos_runtime::grant_check::CallerGrant,
+) -> ryeos_app::handler_context::HandlerContext {
+    hctx.with_gate_proof(proof)
+        .with_declared_at(declared_at)
+        .with_gate_grant(grant)
+}
+
 fn select_service_handler_context(
     metadata: &std::collections::HashMap<String, Value>,
     local_handler_context: Option<ryeos_app::handler_context::HandlerContext>,
@@ -320,6 +363,8 @@ fn select_service_handler_context(
     // The bounds the signed item declares for its handler travel with the
     // context, whichever way the context was chosen.
     let limits = ryeos_app::service_registry::extract_service_limits(metadata)?;
+    let media_types =
+        ryeos_app::service_media_types::extract_service_media_types(metadata, &limits)?;
     let context = match ryeos_app::service_registry::extract_ui_dispatch(metadata)? {
         ryeos_app::service_registry::UiDispatchMode::SessionLocal => local_handler_context
             .ok_or_else(|| {
@@ -353,7 +398,9 @@ fn select_service_handler_context(
             }
         }
     }?;
-    Ok(context.with_service_limits(limits))
+    Ok(context
+        .with_service_limits(limits)
+        .with_service_media_types(media_types))
 }
 
 /// The terminal a durable stop intent commits for any later finalizer. A
@@ -523,31 +570,38 @@ fn disclose_service_result(
                     .map_err(withheld)?;
                 return Err(error);
             }
-            tracing::warn!(
-                error = %format!("{error:#}"),
-                "service failure withheld from a non-operator caller"
-            );
+            // A typed refusal below 500 is the handler's content answer (a
+            // record that is not there, a gate that said no), not a fault of
+            // the node: it is not logged as a failure.
+            if matches!(
+                ryeos_app::handler_error::extract_handler_error(&error),
+                Some(HandlerError::Structured { status, .. }) if status < 500
+            ) {
+                tracing::debug!(
+                    error = %format!("{error:#}"),
+                    "typed refusal withheld from a non-operator caller"
+                );
+            } else {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "service failure withheld from a non-operator caller"
+                );
+            }
             let shown = match ryeos_app::handler_error::extract_handler_error(&error) {
                 Some(HandlerError::NotFound) => anyhow::Error::new(HandlerError::NotFound),
                 // A message that begins with a stable `code:` keeps that
                 // code and its status; the rest of the sentence is
                 // withheld. A message with no code is replaced by a fixed
                 // sentence of the same status.
-                Some(HandlerError::Forbidden(message)) => coded_or_fixed(
-                    &message,
-                    403,
-                    HandlerError::Forbidden("the service refused the request".to_owned()),
-                ),
-                Some(HandlerError::BadRequest(message)) => coded_or_fixed(
-                    &message,
-                    400,
-                    HandlerError::BadRequest("the request was not valid".to_owned()),
-                ),
-                Some(HandlerError::Conflict(message)) => coded_or_fixed(
-                    &message,
-                    409,
-                    HandlerError::Conflict("the request conflicts with current state".to_owned()),
-                ),
+                Some(HandlerError::Forbidden(_)) => anyhow::Error::new(HandlerError::Forbidden(
+                    "the service refused the request".to_owned(),
+                )),
+                Some(HandlerError::BadRequest(_)) => anyhow::Error::new(HandlerError::BadRequest(
+                    "the request was not valid".to_owned(),
+                )),
+                Some(HandlerError::Conflict(_)) => anyhow::Error::new(HandlerError::Conflict(
+                    "the request conflicts with current state".to_owned(),
+                )),
                 // A typed refusal keeps its code and status, which are
                 // part of the contract a client branches on. Its body
                 // can carry a path or a key, so only the stable code, the
@@ -560,10 +614,25 @@ fn disclose_service_result(
                         .map_err(withheld)?;
                     anyhow::Error::new(HandlerError::Structured { body, code, status })
                 }
+                // A refusal the service declares reaches the caller with its
+                // own code, class status and fixed text, however many layers
+                // of context wrap it; the wrapping text is withheld.
+                _ if ryeos_engine::caller_refusal::CallerRefusal::in_chain(&error).is_some() => {
+                    let refusal = ryeos_engine::caller_refusal::CallerRefusal::in_chain(&error)
+                        .expect("checked above");
+                    floor
+                        .withhold(serde_json::json!([refusal.code, refusal.message]))
+                        .map_err(withheld)?;
+                    anyhow::Error::new(HandlerError::Structured {
+                        status: refusal.class.status(),
+                        body: serde_json::json!({
+                            "error": {"code": refusal.code, "message": refusal.message}
+                        }),
+                        code: refusal.code.to_owned(),
+                    })
+                }
                 _ => {
-                    let (code, sentence) =
-                        ryeos_node_runtime::disclosure::redacted_failure(&format!("{error:#}"));
-                    // The code is cut from the failure's own text.
+                    let (code, sentence) = ryeos_node_runtime::disclosure::redacted_failure();
                     floor
                         .withhold(Value::String(code.clone()))
                         .map_err(withheld)?;
@@ -581,37 +650,6 @@ fn disclose_service_result(
                 .map_err(withheld)?;
             Err(shown)
         }
-    }
-}
-
-/// A refusal whose message begins with a stable `code:` keeps the code and its
-/// status, with a fixed sentence; any other message becomes the fixed form.
-fn coded_or_fixed(
-    message: &str,
-    status: u16,
-    fixed: ryeos_app::handler_error::HandlerError,
-) -> anyhow::Error {
-    let code = message
-        .split_once(':')
-        .map(|(prefix, _)| prefix.trim())
-        .filter(|prefix| {
-            !prefix.is_empty()
-                && prefix.len() <= 64
-                && prefix
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-        });
-    match code {
-        Some(code) => anyhow::Error::new(ryeos_app::handler_error::HandlerError::Structured {
-            code: code.to_owned(),
-            status,
-            body: serde_json::json!({
-                "code": code,
-                "error": "the service refused the request",
-                "retryable": false,
-            }),
-        }),
-        None => anyhow::Error::new(fixed),
     }
 }
 
@@ -893,7 +931,7 @@ pub fn resolve_and_verify(
 /// 2. Verify trust chain (signature + content hash).
 /// 3. Extract endpoint + required_caps from verified metadata.
 /// 4. Check availability for this mode.
-/// 5. **Live mode only:** enforce caps (AND semantics).
+/// 5. Enforce caps in every mode through the service gate (AND semantics).
 /// 6. Create audit record BEFORE dispatch.
 /// 7. Dispatch to handler.
 /// 8. Finalize audit with success or failure.
@@ -944,6 +982,20 @@ pub async fn execute_service(
         None,
     )
     .await
+}
+
+/// Whether a service run leaves a thread row. The service's own
+/// `record_thread` decides, except that a caller which pre-minted an
+/// externally subscribed id has promised a durable stream. A callback child
+/// is the exception to that promise: its id is reserved only so the action
+/// can be retried, so `record_thread: false` still means no thread row.
+fn service_records_thread(
+    authored_record_thread: bool,
+    inline_callback_child: bool,
+    pre_minted_thread_id: Option<&str>,
+) -> bool {
+    let promised_durable = pre_minted_thread_id.is_some() && !inline_callback_child;
+    authored_record_thread || promised_durable
 }
 
 /// Execute a service given an already-verified item.
@@ -1045,42 +1097,91 @@ pub async fn execute_service_verified(
     // A caller that pre-minted an externally subscribed ID has promised a
     // durable stream. Preserve that promise regardless of the service's normal
     // high-frequency read policy.
-    let record_thread = authored_record_thread || pre_minted_thread_id.is_some();
+    let record_thread = service_records_thread(
+        authored_record_thread,
+        matches!(
+            recording.authority_source,
+            ServiceRecordingAuthoritySource::InlineCallbackChild { .. }
+        ),
+        pre_minted_thread_id,
+    );
 
     // 4. Availability check
     let avail = availability_for_endpoint(state.service_descriptors, &endpoint)
         .map_err(|e| anyhow::anyhow!("{e:#}"))?;
     match (mode, avail) {
         (ExecutionMode::Standalone, ServiceAvailability::DaemonOnly) => {
-            bail!("{service_ref} is DaemonOnly; start the daemon and call /execute");
+            return Err(service_availability_refusal(
+                ryeos_engine::caller_refusal::SERVICE_REQUIRES_DAEMON,
+                format!("{service_ref} is DaemonOnly; start the daemon and call /execute"),
+            ));
         }
         (ExecutionMode::Live, ServiceAvailability::StoppedNodeOnly) => {
-            bail!(
-                "{service_ref} requires stopped-node authority; engine reload is unavailable; \
-                 run `ryeosd run-service {service_ref}` while daemon is stopped"
-            );
+            return Err(service_availability_refusal(
+                ryeos_engine::caller_refusal::SERVICE_REQUIRES_STOPPED_NODE,
+                format!(
+                    "{service_ref} requires stopped-node authority; engine reload is unavailable; \
+                     run `ryeosd run-service {service_ref}` while daemon is stopped"
+                ),
+            ));
         }
         _ => {}
     }
 
-    // 5. Cap enforcement (live mode only)
-    let effective_caps = if mode == ExecutionMode::Live {
-        let policy = AuthorizationPolicy::require_all(
-            &required_caps.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-        );
-        match state.authorizer.authorize(&ctx.caller_scopes, &policy) {
-            Ok(()) => required_caps.clone(),
-            Err(_) => {
-                return Err(crate::dispatch_error::DispatchError::ServiceCapDenied {
-                    service_ref: service_ref.to_string(),
-                    required: required_caps.join(", "),
-                    caller_scopes: ctx.caller_scopes.clone(),
-                }
-                .into());
-            }
+    // 5. Cap enforcement, in every mode: a stopped-node call is judged by
+    // the same check as a live one, from the caller's stored grant.
+    let acts = crate::service_gate::target_of(&verified, &params, ctx, state, service_ref)?;
+    let needed =
+        crate::service_gate::required_for(&verified, &params, &acts, service_ref, &required_caps)?;
+    let terms = ryeos_app::service_gate::GateTerms::from_item(
+        needed.clone(),
+        &verified.resolved.metadata.extra,
+    )
+    .map_err(|error| anyhow::anyhow!("{service_ref}: {error:#}"))?;
+    // A service that must be the person's own act is refused, before anything
+    // is recorded, when the call is not one: a run's callback, a detached child
+    // and a followed child carry no fresh act.
+    let fresh_act = local_handler_context
+        .as_ref()
+        .is_some_and(|context| context.is_fresh_act());
+    let proof = crate::service_gate::judge(
+        &state.authorizer,
+        ctx,
+        service_ref,
+        &terms,
+        fresh_act,
+        &acts,
+    )?;
+    // A word a record declares is read only now, once the caller has passed
+    // for that record, and what it adds is judged by the same check.
+    let (proof, effective_caps, declared_at) = match crate::service_gate::declared_for(
+        &verified,
+        &params,
+        &acts,
+        state,
+        service_ref,
+        &needed,
+    )? {
+        Some((more, declared_at)) => {
+            let terms = ryeos_app::service_gate::GateTerms::from_item(
+                more.clone(),
+                &verified.resolved.metadata.extra,
+            )
+            .map_err(|error| anyhow::anyhow!("{service_ref}: {error:#}"))?;
+            (
+                crate::service_gate::judge(
+                    &state.authorizer,
+                    ctx,
+                    service_ref,
+                    &terms,
+                    fresh_act,
+                    &acts,
+                )?,
+                more,
+                declared_at,
+            )
         }
-    } else {
-        Vec::new()
+        None => (proof, needed, None),
     };
 
     // 5b. Disclosure: a caller other than the operator receives only the
@@ -1372,6 +1473,12 @@ pub async fn execute_service_verified(
         let task_metadata = verified.resolved.metadata.extra.clone();
         let task_disclosure = disclosure.clone();
         let task_params = params.clone();
+        let task_proof = proof.clone();
+        let task_declared_at = declared_at.clone();
+        let task_gate_grant = ryeos_runtime::grant_check::CallerGrant::at_gate(
+            ctx.caller_grant.as_ref(),
+            &ctx.caller_scopes,
+        );
         let task = reservation.spawn(async move {
             let dispatch_result: Result<Value> = async {
                 let hctx = select_service_handler_context(
@@ -1393,7 +1500,17 @@ pub async fn execute_service_verified(
                     })?
                     .clone();
                 let scope = hctx.task_scope().cloned();
-                let call = handler(task_params.clone(), hctx, Arc::new(task_state.clone()));
+                let call = handler(
+                    task_params.clone(),
+                    with_gate_judgement(
+                        hctx,
+                        task_proof.clone(),
+                        task_declared_at,
+                        task_gate_grant,
+                    ),
+                    task_proof,
+                    Arc::new(task_state.clone()),
+                );
                 let result = match scope {
                     Some(scope) => scope.enter(call).await,
                     None => call.await,
@@ -1494,7 +1611,21 @@ pub async fn execute_service_verified(
             .get(&endpoint)
             .ok_or_else(|| anyhow::anyhow!("service handler '{}' not registered", endpoint))?
             .clone();
-        let result = handler(params, hctx, Arc::new(state.clone())).await;
+        let result = handler(
+            params,
+            with_gate_judgement(
+                hctx,
+                proof.clone(),
+                declared_at,
+                ryeos_runtime::grant_check::CallerGrant::at_gate(
+                    ctx.caller_grant.as_ref(),
+                    &ctx.caller_scopes,
+                ),
+            ),
+            proof,
+            Arc::new(state.clone()),
+        )
+        .await;
         drop(handler);
         disclose_node_service_result(state, disclosure_class, disclosure.as_ref(), result)
     };
@@ -1564,6 +1695,23 @@ fn service_handler_dispatch_error(
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn a_graph_called_service_with_record_thread_false_leaves_no_thread() {
+        // A callback child's reserved id is for retry, not a durable promise.
+        assert!(!service_records_thread(false, true, Some("T-child")));
+    }
+
+    #[test]
+    fn a_recorded_service_is_still_recorded_from_a_callback() {
+        assert!(service_records_thread(true, true, Some("T-child")));
+    }
+
+    #[test]
+    fn an_externally_subscribed_pre_minted_id_still_forces_a_thread() {
+        assert!(service_records_thread(false, false, Some("T-route")));
+        assert!(!service_records_thread(false, false, None));
+    }
 
     /// The route a service handler's stale-plan refusal takes to the caller:
     /// the handler's error becomes the dispatch error the response is built
@@ -1700,9 +1848,124 @@ mod tests {
     }
 
     #[test]
-    fn a_message_with_a_stable_code_keeps_the_code_and_a_bare_one_the_status() {
+    fn a_code_written_into_a_failure_text_is_not_read_as_a_code() {
         use ryeos_node_runtime::disclosure::DisclosureClass;
-        let refused = |error: ryeos_app::handler_error::HandlerError| {
+        let answer = |error: anyhow::Error| {
+            let shown =
+                disclose_service_result(DisclosureClass::Principal, None, Err(error), &no_floor())
+                    .unwrap_err();
+            match ryeos_app::handler_error::extract_handler_error(&shown) {
+                Some(ryeos_app::handler_error::HandlerError::Structured {
+                    code, status, ..
+                }) => (code, status),
+                other => panic!("expected a structured answer: {other:?}"),
+            }
+        };
+        // Text that looks like a code, from a service that declared nothing.
+        for text in [
+            "remote_owner_unreported: the remote reported no owner",
+            "budget_exhausted: bounded worker absolute lifetime expired before contact",
+        ] {
+            assert_eq!(
+                answer(anyhow::anyhow!(text)),
+                ("service_failed".to_owned(), 500),
+                "{text}"
+            );
+        }
+        // The same conditions, declared, keep their code and class status.
+        for (refusal, status) in [
+            (ryeos_engine::caller_refusal::REMOTE_OWNER_UNREPORTED, 422),
+            (ryeos_engine::caller_refusal::BUDGET_EXHAUSTED, 409),
+        ] {
+            let wrapped = refusal
+                .into_error()
+                .context(format!("{}: detail naming /srv/x", refusal.code));
+            assert_eq!(answer(wrapped), (refusal.code.to_owned(), status));
+        }
+    }
+
+    #[test]
+    fn a_declared_refusal_keeps_its_code_status_and_text_behind_any_context_and_other_failures_stay_fixed()
+     {
+        use ryeos_node_runtime::disclosure::DisclosureClass;
+        let refusal = ryeos_engine::caller_refusal::QUALIFIED_PRODUCT_NOT_RECEIVED;
+        let one = refusal.into_error().context("restore the project");
+        let two = one_more_layer(refusal);
+        for wrapped in [one, two] {
+            let shown = disclose_service_result(
+                DisclosureClass::Principal,
+                None,
+                Err(wrapped),
+                &no_floor(),
+            )
+            .unwrap_err();
+            match ryeos_app::handler_error::extract_handler_error(&shown) {
+                Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+                    assert_eq!((code.as_str(), status), (refusal.code, 409));
+                    assert_eq!(body["error"]["message"], refusal.message);
+                    assert!(!body.to_string().contains("restore the project"), "{body}");
+                }
+                other => panic!("declared refusal lost: {other:?}"),
+            }
+        }
+        let plain = disclose_service_result(
+            DisclosureClass::Principal,
+            None,
+            Err(anyhow::anyhow!(
+                "open /var/lib/node/state.db: permission denied"
+            )),
+            &no_floor(),
+        )
+        .unwrap_err();
+        match ryeos_app::handler_error::extract_handler_error(&plain) {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, body, .. }) => {
+                assert_eq!(code, "service_failed");
+                assert!(!body.to_string().contains("/var/lib"), "{body}");
+            }
+            other => panic!("expected the fixed answer: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_operator_still_gets_a_failure_whole_and_a_public_caller_a_declared_refusal_fixed() {
+        use ryeos_node_runtime::disclosure::DisclosureClass;
+        let refusal = ryeos_engine::caller_refusal::VAULT_STORE_REFUSED;
+        let operator = disclose_service_result(
+            DisclosureClass::Operator,
+            None,
+            Err(refusal.into_error().context("read /var/lib/node/vault")),
+            &no_floor(),
+        )
+        .unwrap_err();
+        assert!(format!("{operator:#}").contains("/var/lib/node/vault"));
+        let public = disclose_service_result(
+            DisclosureClass::Public,
+            None,
+            Err(refusal.into_error().context("read /var/lib/node/vault")),
+            &no_floor(),
+        )
+        .unwrap_err();
+        match ryeos_app::handler_error::extract_handler_error(&public) {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!((code.as_str(), status), (refusal.code, 500));
+                assert!(!body.to_string().contains("/var/lib"), "{body}");
+            }
+            other => panic!("declared refusal lost: {other:?}"),
+        }
+    }
+
+    fn one_more_layer(refusal: ryeos_engine::caller_refusal::CallerRefusal) -> anyhow::Error {
+        refusal
+            .into_error()
+            .context("write the restored head")
+            .context("restore the project")
+    }
+
+    #[test]
+    fn a_code_written_into_a_handler_errors_text_is_not_read_as_a_code() {
+        use ryeos_app::handler_error::HandlerError;
+        use ryeos_node_runtime::disclosure::DisclosureClass;
+        let refused = |error: HandlerError| {
             disclose_service_result(
                 DisclosureClass::Principal,
                 None,
@@ -1711,11 +1974,47 @@ mod tests {
             )
             .unwrap_err()
         };
-        let coded = refused(ryeos_app::handler_error::HandlerError::Forbidden(
-            "records_unverified_requires_capability: ask with the capability /srv/x".to_owned(),
+        // Text that looks like a code, from a handler that declared none.
+        for error in [
+            HandlerError::Forbidden(
+                "records_unverified_requires_capability: ask for /srv/x".to_owned(),
+            ),
+            HandlerError::BadRequest("records_cursor_invalid: bad /srv/x".to_owned()),
+            HandlerError::Conflict("head_moved: head moved on /srv/x".to_owned()),
+        ] {
+            let shown = refused(error.clone());
+            let text = format!("{shown:#}");
+            assert!(
+                !text.contains("/srv/x")
+                    && !text.contains("records_")
+                    && !text.contains("head_moved"),
+                "{text}"
+            );
+            assert!(
+                matches!(
+                    (
+                        &error,
+                        ryeos_app::handler_error::extract_handler_error(&shown)
+                    ),
+                    (HandlerError::Forbidden(_), Some(HandlerError::Forbidden(_)))
+                        | (
+                            HandlerError::BadRequest(_),
+                            Some(HandlerError::BadRequest(_))
+                        )
+                        | (HandlerError::Conflict(_), Some(HandlerError::Conflict(_)))
+                ),
+                "{text}"
+            );
+        }
+        // The same condition declared with a typed refusal keeps its code and
+        // status and drops the free text.
+        let coded = refused(ryeos_app::handler_error::typed_refusal(
+            "records_unverified_requires_capability",
+            403,
+            "records_unverified_requires_capability: ask with the capability /srv/x",
         ));
         match ryeos_app::handler_error::extract_handler_error(&coded) {
-            Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+            Some(HandlerError::Structured { code, status, body }) => {
                 assert_eq!(
                     (code.as_str(), status),
                     ("records_unverified_requires_capability", 403)
@@ -1724,13 +2023,6 @@ mod tests {
             }
             other => panic!("code lost: {other:?}"),
         }
-        let bare = refused(ryeos_app::handler_error::HandlerError::Conflict(
-            "head moved on /srv/x".to_owned(),
-        ));
-        assert!(matches!(
-            ryeos_app::handler_error::extract_handler_error(&bare),
-            Some(ryeos_app::handler_error::HandlerError::Conflict(text)) if !text.contains("/srv/x")
-        ));
     }
 
     #[test]

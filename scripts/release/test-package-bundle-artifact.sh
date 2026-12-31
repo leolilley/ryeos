@@ -31,13 +31,17 @@ while IFS= read -r bundle; do
     printf 'name: %s\n' "$bundle" > "$source_dir/$bundle/.ryeos/manifest.yaml"
     write_trust_doc "$source_dir/$bundle/PUBLISHER_TRUST.toml"
 done < <(ryeos_release_archive_bundle_names)
+# The init item names the profile a fresh init takes when none is named.
+mkdir -p "$source_dir/core/.ryeos/node/commands"
+printf '%s\n' 'dispatch:' '  settings:' '    profile: standard' \
+    > "$source_dir/core/.ryeos/node/commands/init.yaml"
 mkdir -p "$source_dir/.ryeos/node/init/profiles"
 while IFS= read -r node_init_profile; do
     {
         printf 'schema: 1\nexact_bundles:\n'
         ryeos_bundle_set_names "$(ryeos_node_init_profile_bundle_set "$node_init_profile")" \
             | sort | sed 's/^/  - /'
-        # This fixture exercises shell packaging structure. The fake RyeOS
+        # This fixture exercises shell packaging structure. The fake ryeos
         # below is its type oracle; production packaging uses the real release
         # binary and therefore the live Rust node-policy registry/cardinalities.
         printf '%s\n' 'policies:' '  fixture_policy:' '    schema: 1' \
@@ -68,9 +72,11 @@ node_profile=""
 host_class=""
 substrate_digest=""
 substrate_protocol=""
+confirm_plan=0
 while (( $# > 0 )); do
     case "$1" in
         --non-interactive) shift ;;
+        --confirm-plan) confirm_plan=1; shift ;;
         --app-root) app_root="${2:-}"; shift 2 ;;
         --source) source_dir="${2:-}"; shift 2 ;;
         --node-profile) node_profile="${2:-}"; shift 2 ;;
@@ -82,10 +88,33 @@ while (( $# > 0 )); do
     esac
 done
 [[ -n "$app_root" && -n "$source_dir" && -d "$source_dir/.ryeos" ]]
+# Init is a command item of the installed package: the real binary finds it at
+# `<prefix>/share/ryeos` beside its own `<prefix>/bin`, so a bare binary
+# refuses. This one answers only from such a layout over its own --source.
+[[ -d "$(dirname "$0")/../share/ryeos" ]] || {
+    echo "no installed package beside this binary" >&2
+    exit 2
+}
+[[ "$(cd "$(dirname "$0")/../share/ryeos" && pwd -P)" == "$(cd "$source_dir" && pwd -P)" ]] || {
+    echo "the installed package is not the --source tree" >&2
+    exit 2
+}
 [[ "$substrate_digest" == "sha256:$(printf '0%.0s' {1..64})" ]]
 [[ "$substrate_protocol" == 1 ]]
 # The real gate refuses an app root outside the verification root's storage.
 [[ "$app_root" == "${FAKE_RYEOS_VERIFY_ROOT:?}"/*/* ]]
+# A first init that does not confirm its plan is refused before it writes.
+if (( confirm_plan == 0 )); then
+    printf 'unconfirmed\n' >> "${FAKE_RYEOS_CALLS:?}"
+    echo "${FAKE_RYEOS_UNCONFIRMED_TEXT:-init_plan_unconfirmed: a first initialization shows its plan and waits for a confirmation}" >&2
+    exit 2
+fi
+# The init item names the profile when the command does not; with no host
+# service the profile's class is hosted.
+if [[ -z "$node_profile" && -f "$source_dir/core/.ryeos/node/commands/init.yaml" ]]; then
+    node_profile="$(sed -n 's/^    profile: //p' "$source_dir/core/.ryeos/node/commands/init.yaml")"
+    host_class=hosted
+fi
 mkdir -p "$app_root"
 if [[ -z "$node_profile" ]]; then
     printf 'none\n' >> "${FAKE_RYEOS_CALLS:?}"
@@ -99,15 +128,14 @@ if [[ "$node_profile $host_class" == "${FAKE_RYEOS_FAIL_PAIR:-}" ]]; then
     exit 1
 fi
 if [[ "$node_profile $host_class" == "${FAKE_RYEOS_HOST_REFUSE_PAIR:-}" ]]; then
-    echo "enforced_lane_admission_refused: no process scopes" >&2
+    echo "${FAKE_RYEOS_HOST_REFUSE_CODE:-enforced_lane_admission_refused}: no process scopes" >&2
     exit 1
 fi
 if [[ -n "$node_profile" ]]; then
     profile="$source_dir/.ryeos/node/init/profiles/$node_profile.yaml"
     [[ -f "$profile" ]]
     expected_bundles="$(
-        sed -n '/^exact_bundles:/,/^policies:/p' "$profile" \
-            | sed -nE 's/^  - ([A-Za-z0-9_-]+)$/\1/p' \
+        awk '/^exact_bundles:$/ { in_list = 1; next } in_list && /^  - / { sub(/^  - /, ""); print; next } in_list { exit }' "$profile" \
             | sort
     )"
     actual_bundles="$(
@@ -148,10 +176,12 @@ for run in one two; do
         --ryeos-bin "$fake_ryeos" >/dev/null
     # Every verification app root was removed from the verification root.
     [[ -z "$(find "$verify_root" -mindepth 1 -print -quit)" ]]
-    # The absent-profile refusal, then every shipped profile under each host
+    # The unconfirmed-plan refusal, the init item's profile, then every shipped profile under each host
     # class it declares.
     {
-        printf 'none\n'
+        printf 'unconfirmed\n'
+        # The init item's profile, taken with no --node-profile.
+        printf 'standard hosted\n'
         # In profile file-name order, as the loop reads them.
         ryeos_node_init_profile_file_names | LC_ALL=C sort | sed 's/\.yaml$//' \
             | while IFS= read -r name; do
@@ -241,18 +271,58 @@ if FAKE_RYEOS_CALLS="$tmp/failing-pair-calls" FAKE_RYEOS_FAIL_PAIR="core hosted"
 fi
 [[ ! -e "$tmp/failing-pair/ryeos-bundles-1.2.3-x86_64.tar.gz" ]]
 
-# A host that cannot provide the enforced sandbox for one pair is reported and
-# the release goes on.
-FAKE_RYEOS_CALLS="$tmp/host-refused-calls" FAKE_RYEOS_HOST_REFUSE_PAIR="core hosted" \
+# An init refused for any reason but its unconfirmed plan proves nothing about
+# the plan, so the release stops (a bare binary that finds no package is one).
+if FAKE_RYEOS_CALLS="$tmp/wrong-refusal-calls" \
+    FAKE_RYEOS_UNCONFIRMED_TEXT="unknown command: init" \
     "$root/scripts/release/package-bundle-artifact.sh" \
     --version 1.2.3 \
     --source "$source_dir" \
-    --output "$tmp/host-refused/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+    --output "$tmp/wrong-refusal/ryeos-bundles-1.2.3-x86_64.tar.gz" \
     --source-date-epoch 1700000000 \
     --verify-root "$verify_root" \
-    --ryeos-bin "$fake_ryeos" 2>"$tmp/host-refused.log" >/dev/null
-[[ -e "$tmp/host-refused/ryeos-bundles-1.2.3-x86_64.tar.gz" ]]
-grep -q 'host core/hosted: this host cannot provide the enforced sandbox' "$tmp/host-refused.log"
+    --ryeos-bin "$fake_ryeos" >/dev/null 2>&1; then
+    echo "expected packaging to stop when the unconfirmed init is refused for another reason" >&2
+    exit 1
+fi
+[[ ! -e "$tmp/wrong-refusal/ryeos-bundles-1.2.3-x86_64.tar.gz" ]]
+
+# A host that cannot provide the enforced sandbox for one pair is reported and
+# the release goes on, whichever code it answers: the admission refusal, or the
+# host check that init makes first.
+for refuse_code in enforced_lane_admission_refused init_host_check_refused; do
+    rm -rf "$tmp/host-refused"
+    FAKE_RYEOS_CALLS="$tmp/host-refused-calls" FAKE_RYEOS_HOST_REFUSE_PAIR="core hosted" \
+        FAKE_RYEOS_HOST_REFUSE_CODE="$refuse_code" \
+        "$root/scripts/release/package-bundle-artifact.sh" \
+        --version 1.2.3 \
+        --source "$source_dir" \
+        --output "$tmp/host-refused/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+        --source-date-epoch 1700000000 \
+        --verify-root "$verify_root" \
+        --ryeos-bin "$fake_ryeos" 2>"$tmp/host-refused.log" >/dev/null
+    [[ -e "$tmp/host-refused/ryeos-bundles-1.2.3-x86_64.tar.gz" ]]
+    grep -q 'host core/hosted: this host cannot provide the enforced sandbox' "$tmp/host-refused.log"
+done
+
+# A host that must provide the sandbox (CI's prepared runner) fails on a host
+# refusal, where a release host only reports it.
+mini_source="$tmp/mini-source"
+mkdir -p "$mini_source/.ryeos/node/init/profiles"
+printf '%s\n' 'policies:' '  isolation:' '    policy:' '      host_classes:' \
+    '        hosted: {}' > "$mini_source/.ryeos/node/init/profiles/only.yaml"
+refusing_ryeos="$tmp/refusing-ryeos"
+printf '#!/usr/bin/env bash\necho "${FAKE_RYEOS_HOST_REFUSE_CODE}: no process scopes" >&2\nexit 1\n' > "$refusing_ryeos"
+chmod +x "$refusing_ryeos"
+for refuse_code in enforced_lane_admission_refused init_host_check_refused; do
+    export FAKE_RYEOS_HOST_REFUSE_CODE="$refuse_code"
+    allow_out="$(ryeos_init_every_profile "$refusing_ryeos" "$mini_source" "$tmp" sha256:00 "" skip allow 2>&1 || true)"
+    fail_out="$(ryeos_init_every_profile "$refusing_ryeos" "$mini_source" "$tmp" sha256:00 "" skip fail 2>&1 || true)"
+    unset FAKE_RYEOS_HOST_REFUSE_CODE
+    grep -q 'sandbox refused by host 1; skipped 0; failed 0' <<<"$allow_out"
+    grep -q 'no profile was initialised' <<<"$allow_out"
+    grep -q 'a prepared host must provide it' <<<"$fail_out"
+done
 
 source_node_init_profile="$source_dir/.ryeos/node/init/profiles/hosted-workflow.yaml"
 mv "$source_node_init_profile" "$tmp/hosted-workflow.yaml"
@@ -454,5 +524,53 @@ if "$root/scripts/release/verify-bundle-artifact.sh" --rehearsal --version 1.2.3
     --archive "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz" \
     --checksum "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz.sha256" >/dev/null 2>&1; then
     echo "expected the rehearsal verifier to refuse an official archive" >&2
+    exit 1
+fi
+
+# The `publish` job of the release workflow never names a rehearsal: a
+# rehearsal archive carries the development publisher, so the job that
+# publishes official archives must not package, verify or stage one.
+publish_job_text() {
+    awk '
+        /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { in_publish = ($1 == "publish:") }
+        in_publish { print }
+    ' "$1"
+}
+publish_job_names_rehearsal() {
+    publish_job_text "$1" | grep -qiE -- '--rehearsal|rehearsal-bundle-artifact|\.rehearsal\.'
+}
+
+publish_workflow="$root/.github/workflows/publish-ryeosd.yml"
+if [ -z "$(publish_job_text "$publish_workflow")" ]; then
+    echo "expected the release workflow to have a publish job" >&2
+    exit 1
+fi
+if publish_job_names_rehearsal "$publish_workflow"; then
+    echo "the publish job must never name --rehearsal or a rehearsal target" >&2
+    exit 1
+fi
+# The check fails on a publish job that does name one, and ignores a rehearsal
+# named only by another job.
+cat > "$tmp/workflow-rehearsal-in-publish.yml" <<'WORKFLOW'
+jobs:
+  publish:
+    steps:
+      - run: scripts/release/package-bundle-artifact.sh --rehearsal --version 1
+  rehearse:
+    steps:
+      - run: echo done
+WORKFLOW
+publish_job_names_rehearsal "$tmp/workflow-rehearsal-in-publish.yml"
+cat > "$tmp/workflow-rehearsal-elsewhere.yml" <<'WORKFLOW'
+jobs:
+  publish:
+    steps:
+      - run: echo official
+  rehearse:
+    steps:
+      - run: scripts/release/package-bundle-artifact.sh --rehearsal --version 1
+WORKFLOW
+if publish_job_names_rehearsal "$tmp/workflow-rehearsal-elsewhere.yml"; then
+    echo "a rehearsal named by another job must not trip the publish-job check" >&2
     exit 1
 fi

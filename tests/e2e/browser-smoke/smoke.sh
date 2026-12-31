@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Browser smoke for an installed RyeOS distribution: initialize an isolated
+# Browser smoke for an installed ryeos distribution: initialize an isolated
 # node, start it, mint a launch URL through `ryeos web`, and drive the browser
 # client headless (smoke.mjs) through launch, session, seat claim, the launcher
 # and the drawn Surface ground (theme catalogue, granted picture fetches,
@@ -84,7 +84,7 @@ smoke_exit() {
 trap 'smoke_exit "$?"' EXIT
 
 ryeos_term_info "initializing isolated node"
-init_args=(init --non-interactive --source "$BUNDLE_SOURCE" --node-profile standard --host-class local)
+init_args=(init --non-interactive --confirm-plan --source "$BUNDLE_SOURCE" --node-profile standard --host-class local)
 # A fresh node binds to an explicit substrate identity. This isolated node runs
 # the installed binaries directly, so offer their native substrate identity;
 # `ryeos start` refuses a node whose binaries no longer match it.
@@ -130,4 +130,47 @@ export RYEOS_SMOKE_PICTURE_BLOBS="$ui_ai/pictures/blobs"
 
 ryeos_term_info "driving the browser client"
 timeout "$BROWSER_TIMEOUT" node "$script_dir/smoke.mjs" "$LAUNCH_URL" "$SHOTS"
+# Another origin framing the UI: refused while the node lists no framer, shown
+# once the operator lists it in the signed ui_browser_sessions policy. The
+# policy is applied offline, so the node stops and starts around it.
+NODE_ORIGIN="${LAUNCH_URL%%/ui/launch/*}"
+FRAMER_ORIGIN="http://127.0.0.1:38999"
+ryeos_term_info "checking that another origin cannot frame the UI"
+timeout 120 node "$script_dir/frame-check.mjs" "$NODE_ORIGIN" blocked "$FRAMER_ORIGIN"
+# Two other sites' pages (two ports) reading the node: while the policy lists
+# none, neither can read it or send the signature headers.
+OTHER_PAGE_ORIGIN="http://127.0.0.1:39001"
+ryeos_term_info "checking that no other site's page can read the node"
+timeout 120 node "$script_dir/page-origin-check.mjs" "$NODE_ORIGIN" none "$FRAMER_ORIGIN" "$OTHER_PAGE_ORIGIN"
+
+timeout 60 ryeos stop
+policy_source="$WORK_ROOT/ui_browser_sessions.yaml"
+python3 -I - "$RYEOS_APP_ROOT/.ryeos/node/policies/ui_browser_sessions.yaml" "$policy_source" "$FRAMER_ORIGIN" <<'PY'
+import re, sys
+source, target, origin = sys.argv[1:4]
+text = open(source).read()
+body = "".join(line for line in text.splitlines(keepends=True) if not line.startswith("#"))
+body, count = re.subn(r"(?m)^frame_ancestors: \[\]$", "frame_ancestors:\n- " + origin, body)
+if count != 1:
+    sys.exit("the installed ui_browser_sessions policy has no `frame_ancestors: []` line")
+body, count = re.subn(r"(?m)^page_origins: \[\]$", "page_origins:\n- " + origin, body)
+if count != 1:
+    sys.exit("the installed ui_browser_sessions policy has no `page_origins: []` line")
+open(target, "w").write(body)
+PY
+timeout 60 ryeos node policy-apply ui_browser_sessions "$policy_source"
+timeout 60 ryeos start
+deadline=$((SECONDS + READY_TIMEOUT))
+until timeout 5 ryeos node status --json 2>/dev/null | grep -Fq '"Running"'; do
+  if (( SECONDS >= deadline )); then
+    ryeos_term_fail "node did not become ready again in ${READY_TIMEOUT}s"
+    exit 1
+  fi
+  sleep 1
+done
+ryeos_term_info "checking that a listed origin can frame the UI"
+timeout 120 node "$script_dir/frame-check.mjs" "$NODE_ORIGIN" framed "$FRAMER_ORIGIN"
+ryeos_term_info "checking that only the listed page can read the node"
+timeout 120 node "$script_dir/page-origin-check.mjs" "$NODE_ORIGIN" listed "$FRAMER_ORIGIN" "$OTHER_PAGE_ORIGIN"
+
 ryeos_term_note "browser smoke passed"

@@ -126,6 +126,22 @@ async fn wait_chain_settled(
         let chain = chain_threads(rig, root).await;
         let terminal =
             !chain.is_empty() && chain.iter().all(|(_, s)| TERMINAL.contains(&s.as_str()));
+        // A fast host can finish the chain before the daemon's own service
+        // window ends; the boundary is then crossed by killing it once
+        // mid-chain, so the test never depends on the host's speed.
+        if respawns == 0 && !terminal && chain.len() >= 3 {
+            rig.h
+                .kill_daemon()
+                .await
+                .expect("kill the daemon mid-chain");
+            rig.h
+                .respawn_with(|_| {})
+                .await
+                .expect("respawn the daemon after the mid-chain kill");
+            respawns += 1;
+            stable = 0;
+            continue;
+        }
         if terminal && chain.len() == last_count {
             stable += 1;
         } else {
@@ -384,5 +400,101 @@ async fn a_chain_limit_holds_across_daemon_incarnations() {
     assert!(
         respawns >= 1,
         "the chain crossed at least one daemon incarnation boundary"
+    );
+}
+
+/// A continuation whose successor is committed but has made no model request
+/// resumes once: the daemon is killed in the successor right before its first
+/// request, and after the restart the chain holds one successor for each
+/// continued predecessor and completes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_continuation_committed_before_its_first_request_resumes_once() {
+    let script = "steps:\n  - repeat: 40\n    tool_calls:\n      - { id: \"call_{n}\", name: bulk_bulk, arguments: {} }\n  - repeat: 5\n    text: done\n";
+    let mut rig = start_rig(
+        script,
+        RigOptions {
+            context_window: 1000,
+            header_extra: CONTINUING,
+            continuation_yaml: Some("category: \"ryeos-runtime\"\n".to_string()),
+            limits: Some((300, 300)),
+            phase_cut: Some("continuation_committed"),
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let (id, before) = crash_at_stage(&mut rig).await;
+    assert!(
+        before > 0,
+        "the root thread made requests before it continued"
+    );
+    let (chain, _) = wait_chain_settled(&mut rig, &id, 900).await;
+    let continued = chain.iter().filter(|(_, s)| s == "continued").count();
+    assert!(
+        continued >= 1,
+        "the cut was reached in a successor, so the root continued: {chain:?}"
+    );
+    assert_eq!(
+        chain.len(),
+        continued + 1,
+        "one successor for each continued predecessor, none twice: {chain:?}"
+    );
+    assert!(
+        chain.last().is_some_and(|(_, s)| s == "completed"),
+        "the chain recovered to completion: {chain:?}"
+    );
+    let bodies = request_bodies(&rig).await;
+    assert!(
+        bodies.len() > before,
+        "the successor made its first request after the recovery"
+    );
+}
+
+/// A continuation the predecessor requested and the daemon recorded resumes
+/// once: the daemon records the continuation and is killed at its own
+/// boundary where the successor launch is admitted and has not begun, and after
+/// the restart the chain holds one successor for each
+/// continued predecessor and completes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_continuation_requested_then_the_daemon_killed_before_the_successor_launch_resumes_once()
+{
+    let script = "steps:\n  - repeat: 40\n    tool_calls:\n      - { id: \"call_{n}\", name: bulk_bulk, arguments: {} }\n  - repeat: 5\n    text: done\n";
+    let mut rig = start_rig(
+        script,
+        RigOptions {
+            context_window: 1000,
+            header_extra: CONTINUING,
+            continuation_yaml: Some("category: \"ryeos-runtime\"\n".to_string()),
+            limits: Some((300, 300)),
+            phase_cut: Some("successor_launch_started"),
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let (id, before) = crash_at_stage(&mut rig).await;
+    assert!(
+        before > 0,
+        "the root thread made requests before it continued"
+    );
+    let (chain, _) = wait_chain_settled(&mut rig, &id, 900).await;
+    let continued = chain.iter().filter(|(_, s)| s == "continued").count();
+    assert!(
+        continued >= 1,
+        "the root requested its continuation: {chain:?}"
+    );
+    assert_eq!(
+        chain.len(),
+        continued + 1,
+        "one successor for each continued predecessor, none twice: {chain:?}"
+    );
+    assert!(
+        chain.last().is_some_and(|(_, s)| s == "completed"),
+        "the chain recovered to completion: {chain:?}"
+    );
+    let bodies = request_bodies(&rig).await;
+    assert!(
+        bodies.len() > before,
+        "the chain made requests after the recovery"
     );
 }

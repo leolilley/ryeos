@@ -15,7 +15,7 @@ use clap::Parser;
 use ryeos_node::offline_operation::deliver::{DeliveryError, accept_local, local_facts_report};
 use ryeos_node::offline_operation::facts::MANDATORY_FACTS;
 use ryeos_node::offline_operation::handlers::{RegistryPinArguments, RegistryUnpinArguments};
-use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now};
+use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now, signer_authority};
 use ryeos_node::offline_operation::table::lookup;
 use serde_json::{Value, json};
 
@@ -32,8 +32,8 @@ struct Signing {
     #[arg(long)]
     signing_key: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 
@@ -50,9 +50,10 @@ struct Signing {
     name = "ryeos registry add",
     about = "Queue the signed request that pins a registry at the node's next start",
     long_about = "Signs a `node.registry.pin` request with this node's operator key and queues it. Nothing changes now. At its next start the node writes a node-signed pin record for the registry: its base URL and the fingerprint of the node key that signs its published index. `ryeos pull <bundle>@<version> --from <name>` then resolves names through that index. A pin grants nothing: the publisher pin and the node key still bind every pulled byte. Adding a name that is already pinned replaces its record.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct AddArgs {
+pub(crate) struct AddArgs {
     /// The registry's name on this node: 1 to 64 letters, digits, '-', '_' or
     /// '.', not starting with '.'.
     name: String,
@@ -73,9 +74,10 @@ struct AddArgs {
     name = "ryeos registry remove",
     about = "Queue the signed request that unpins a registry at the node's next start",
     long_about = "Signs a `node.registry.unpin` request with this node's operator key and queues it. Nothing changes now. At its next start the node removes the registry's pin record; removing a name that is not pinned converges. The index high-water the node kept for the registry stays, so pinning the same name again never accepts an older index.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct RemoveArgs {
+pub(crate) struct RemoveArgs {
     /// The pinned registry's name.
     name: String,
 
@@ -130,20 +132,16 @@ fn queue(
     console: &crate::tty::Console,
 ) -> Result<()> {
     let app_root = ryeos_node::NodeConfig::load_local(signing.app_root.clone())?.app_root;
-    let key_path = crate::lifecycle_offline_operation::operator_key_path(
+    let key_path = crate::lifecycle_offline_operation::client_key_path(
         Some(app_root.clone()),
         signing.signing_key.clone(),
     )?;
     let key = lillux::crypto::load_signing_key(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let signer = lillux::signature::compute_fingerprint(&key.public_key());
 
     let report = local_facts_report(&app_root, Some(&signer))?;
-    if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
-        bail!(
-            "{signer} is not this node's own operator key; a delegated key signs {operation} with `ryeos node offline-operation sign`"
-        );
-    }
+    let grant = signer_authority(&report, &signer)?;
     let (node_fingerprint, pins) = request_pins(&report, operation)?;
     let delivery = sign_request_now(
         SignDraft {
@@ -153,8 +151,9 @@ fn queue(
             inputs: BTreeMap::new(),
             expected_result: BTreeMap::new(),
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes: signing.lifetime_minutes,
-            remote: None,
+            grant,
         },
         &key,
     )?;

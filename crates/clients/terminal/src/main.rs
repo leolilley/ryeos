@@ -1,4 +1,4 @@
-//! Native terminal renderer for an admitted RyeOS shared presentation.
+//! Native terminal renderer for an admitted ryeos shared presentation.
 //! The authored Config selects shared mounts and initial Surface compositions;
 //! this entry point does not manufacture a Surface or infer project authority.
 

@@ -85,7 +85,7 @@ pub fn params_hash(params: &serde_json::Value) -> String {
 /// Get the current process UID.
 #[cfg(unix)]
 pub fn current_uid() -> u32 {
-    unsafe { libc::geteuid() }
+    lillux::process_probe::effective_user_id()
 }
 
 #[cfg(not(unix))]

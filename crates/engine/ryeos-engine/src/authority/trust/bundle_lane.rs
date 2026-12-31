@@ -30,6 +30,7 @@ pub struct BundleLane {
     pub index_sequence: Option<u64>,
 }
 
+/// A content digest: exactly 64 lowercase hex.
 fn is_hex64(value: &str) -> bool {
     value.len() == 64
         && value
@@ -65,14 +66,16 @@ impl BundleLane {
         }
         for (field, value) in [
             ("publisher_fingerprint", &self.publisher_fingerprint),
-            ("record_hash", &self.record_hash),
             ("node_fingerprint", &self.node_fingerprint),
         ] {
-            if !is_hex64(value) {
+            if let Err(error) = lillux::crypto::Fingerprint::parse(value) {
                 return Err(format!(
-                    "bundle lane {field} must be 64 lowercase hex characters"
+                    "bundle lane {field} must be 64 lowercase hex characters: {error}"
                 ));
             }
+        }
+        if !is_hex64(&self.record_hash) {
+            return Err("bundle lane record_hash must be 64 lowercase hex characters".to_string());
         }
         if !(1..=64).contains(&self.bundle_version.len())
             || !self.bundle_version.bytes().all(|b| b.is_ascii_graphic())
@@ -86,6 +89,30 @@ impl BundleLane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uppercase_fingerprints_are_refused_but_the_digest_check_is_unchanged() {
+        let upper = "AB".repeat(32);
+        // Fingerprint half: publisher and node fingerprints.
+        let mut bad = lane();
+        bad.publisher_fingerprint = upper.clone();
+        let error = bad.validate_shape().unwrap_err();
+        assert!(error.contains("publisher_fingerprint"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        let mut bad = lane();
+        bad.node_fingerprint = upper.clone();
+        assert!(
+            bad.validate_shape()
+                .unwrap_err()
+                .contains("node_fingerprint")
+        );
+        // Digest half: record_hash refused uppercase before and still does.
+        let mut bad = lane();
+        bad.record_hash = upper.clone();
+        assert!(bad.validate_shape().unwrap_err().contains("record_hash"));
+        assert!(!is_hex64(&upper));
+        assert!(is_hex64(&upper.to_ascii_lowercase()));
+    }
 
     fn lane() -> BundleLane {
         BundleLane::publication("a".repeat(64), "b".repeat(64), "c".repeat(64), "1.2.3")

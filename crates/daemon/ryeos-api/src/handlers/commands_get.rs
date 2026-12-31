@@ -1,9 +1,9 @@
 //! `commands.get` — read one command record by id.
 //!
-//! Ownership: a caller may only read a command belonging to a thread they own.
-//! An absent command and a non-owned command both surface as `NotFound`, so the
-//! endpoint never leaks the existence of another owner's command (mirroring
-//! `commands.submit` / `threads.cancel`).
+//! The service gate judges the caller's scope at the owner of the command's
+//! thread. An absent command and one outside the caller's scope both surface
+//! as `NotFound`, so the endpoint never leaks the existence of another owner's
+//! command (mirroring `commands.submit` / `threads.cancel`).
 
 use std::sync::Arc;
 
@@ -32,9 +32,10 @@ pub async fn handle(
     serde_json::to_value(record).map_err(|e| HandlerError::Internal(e.to_string()))
 }
 
-/// Load a command by id and enforce that the caller owns its thread. Shared with
-/// `commands.wait`. Returns `NotFound` both when the command is absent and when
-/// the caller is not the owner — no existence leak.
+/// Load a command by id. Shared with `commands.wait`, whose gate, like this
+/// service's, judged the caller's scope at the owner of the command's thread;
+/// a browser seat is judged by its own reader here. Returns `NotFound` both
+/// when the command is absent and when it is out of reach — no existence leak.
 pub(crate) fn load_owned_command(
     state: &AppState,
     ctx: &HandlerContext,
@@ -50,7 +51,7 @@ pub(crate) fn load_owned_command(
         .get_thread(&record.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(thread.requested_by.as_deref())?;
+    crate::owner_filter::require_seat_reaches_thread(ctx, state, &thread.thread_id)?;
     Ok(record)
 }
 
@@ -58,8 +59,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:commands/get",
     endpoint: "commands.get",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.commands/get"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -86,9 +86,5 @@ mod tests {
     fn descriptor_declares_its_cap_and_route() {
         assert_eq!(DESCRIPTOR.endpoint, "commands.get");
         assert_eq!(DESCRIPTOR.service_ref, "service:commands/get");
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.commands/get"]
-        );
     }
 }

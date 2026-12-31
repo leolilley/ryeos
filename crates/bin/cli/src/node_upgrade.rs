@@ -95,6 +95,10 @@ pub struct Facts {
     /// How the installed bundles compare with the same-named bundles of the
     /// new bundle tree, or why they could not be compared.
     pub bundle_drift: Observed<BundleDrift>,
+    /// The installed bundles whose commands have no current admission record,
+    /// split by whether the policy names them (an init admits those), or why
+    /// that could not be read.
+    pub unadmitted_bundles: Observed<UnadmittedBundles>,
     /// Whether the profile the policy generation was built from still ships
     /// the content it had then.
     pub profile_drift: ProfileDrift,
@@ -140,6 +144,12 @@ pub struct Facts {
     /// The node-stored records whose schema this build refuses, or why a
     /// store could not be read well enough to tell.
     pub stored_records: Observed<Vec<StoredRecordFinding>>,
+    /// The capabilities of the operation table the first holder's grant lacks,
+    /// with the digest `ryeos init` accepts to add them; none when it lacks
+    /// nothing or the node's own identity and grants cannot be read here.
+    pub first_holder_additions: Option<crate::node_upgrade_first_holder::FirstHolderAdditions>,
+    /// The digest the operator passed to confirm that list.
+    pub first_holder_scope_confirmation: Option<String>,
 }
 
 /// One node-stored record this build refuses for its schema. Nothing in the
@@ -148,8 +158,10 @@ pub struct Facts {
 pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
     /// `principal record`, `calibration platform evidence`,
-    /// `accounting ledger`, `provider config tariff` or
-    /// `provider config charge cap`.
+    /// `accounting ledger`, `provider config tariff`,
+    /// `provider config charge cap`, `key link`, `registry pin`,
+    /// `remote pin`, `authorized-key grant`, `admission token` or
+    /// `node hook source`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -353,6 +365,11 @@ pub struct OwnSection {
     /// The shipped profile's body in the same form; `None` when the profile
     /// has no such section.
     pub shipped_value: Option<String>,
+    /// The node's current body in full, for digests.
+    pub node_body: serde_json::Value,
+    /// The shipped profile's body in full; `None` when the profile has no
+    /// such section.
+    pub shipped_body: Option<serde_json::Value>,
     /// Recorded as applied by the operator; `None` when the generation
     /// predates the record and cannot say.
     pub applied_by_operator: Option<bool>,
@@ -441,6 +458,17 @@ pub struct RecordedSubstrate {
 }
 
 // ── Plan ────────────────────────────────────────────────────────────────
+
+/// The init flag that makes an init step replace the node's policy
+/// generation. The plan builder writes it and the apply keys the
+/// not-re-applied record and the destructive-flag check on it, so all of
+/// them read this one name.
+const INIT_REPLACES_POLICY_FLAG: &str = "--replace-node-policy-generation";
+
+/// Whether a plan step is an init that replaces the policy generation.
+fn step_replaces_policy_generation(step: &Step) -> bool {
+    step.kind == "init" && step.argv.iter().any(|arg| arg == INIT_REPLACES_POLICY_FLAG)
+}
 
 /// One command of the plan. `argv` is the exact command line; a value the
 /// operator still has to supply is the word `MISSING` and its flag is listed
@@ -544,13 +572,12 @@ fn host_setup_step(app: &str, values: &HostValues) -> Step {
         .map(|part| (*part).to_owned())
         .collect();
     argv.push(app.to_owned());
-    let mut missing = Vec::new();
+    // A value not given is derived by host setup from the node's profile.
     let mut value = |flag: &str, given: Option<String>| {
-        if given.is_none() {
-            missing.push(flag.to_owned());
+        if let Some(given) = given {
+            argv.push(flag.to_owned());
+            argv.push(given);
         }
-        argv.push(flag.to_owned());
-        argv.push(given.unwrap_or_else(|| MISSING.to_owned()));
     };
     value(
         "--node-memory-bytes",
@@ -570,7 +597,6 @@ fn host_setup_step(app: &str, values: &HostValues) -> Step {
     );
     let mut setup = step("host_setup", "set up the host association again", argv);
     setup.administrator = true;
-    setup.missing = missing;
     setup
 }
 
@@ -660,6 +686,36 @@ pub fn build_plan(facts: &Facts) -> Plan {
         Health::NeedsReplacement { reason } => {
             findings.push(format!("installed bundles: need replacement ({reason})"));
             init_reasons.push(format!("bundles need replacement from {source}: {reason}"));
+        }
+    }
+    match &facts.unadmitted_bundles {
+        Ok(found) if found.admitted_by_init.is_empty() && found.not_named.is_empty() => {
+            findings.push("installed bundles' commands: admitted".to_owned());
+        }
+        Ok(found) => {
+            if !found.admitted_by_init.is_empty() {
+                let list = found.admitted_by_init.join(", ");
+                findings.push(format!(
+                    "installed bundles' commands: not admitted ({list})"
+                ));
+                init_reasons.push(format!(
+                    "the commands of these installed bundles are not admitted, and init admits them: {list}"
+                ));
+            }
+            for left in &found.not_named {
+                findings.push(format!(
+                    "installed bundle `{}`: its commands are not admitted and stay set aside ({}: {}); {}",
+                    left.bundle, left.code, left.reason, left.repair
+                ));
+            }
+        }
+        Err(reason) => {
+            findings.push(format!(
+                "installed bundles' commands: admission records could not be read ({reason})"
+            ));
+            init_reasons.push(format!(
+                "the admission records of the installed bundles could not be read ({reason}); init admits them"
+            ));
         }
     }
     match &facts.policy {
@@ -972,6 +1028,33 @@ pub fn build_plan(facts: &Facts) -> Plan {
             });
         }
     }
+    if let Some(additions) = &facts.first_holder_additions {
+        init_reasons.push(format!(
+            "the first holder's grant lacks {} capabilit{} of the operation table",
+            additions.scopes.len(),
+            if additions.scopes.len() == 1 {
+                "y"
+            } else {
+                "ies"
+            }
+        ));
+        match facts.first_holder_scope_confirmation.as_deref() {
+            Some(given) if given == additions.confirmation => {}
+            Some(_) => blockers.push(Blocker {
+                kind: "upgrade_scope_confirmation_mismatch",
+                detail: format!(
+                    "--confirm-first-holder-scope-additions is not the digest of the list the first holder's grant lacks; the digest to confirm is {}",
+                    additions.confirmation
+                ),
+            }),
+            None => findings.push(format!(
+                "the first holder's grant lacks: {}; this upgrade adds none of them. To add them, signed with the first holder's key, run `ryeos node upgrade --confirm-first-holder-scope-additions {}`, or `ryeos init --confirm-first-holder-scope-additions {}`",
+                additions.scopes.join(", "),
+                additions.confirmation,
+                additions.confirmation
+            )),
+        }
+    }
     if !init_reasons.is_empty() || replace_policy || replace_substrate {
         let mut argv: Vec<String> = ["ryeos", "init"].iter().map(|p| (*p).to_owned()).collect();
         add_flag(&mut argv, "--non-interactive", None);
@@ -994,7 +1077,7 @@ pub fn build_plan(facts: &Facts) -> Plan {
             if let Some(class) = recorded.and_then(|r| r.host_class.as_deref()) {
                 add_flag(&mut argv, "--host-class", Some(class));
             }
-            add_flag(&mut argv, "--replace-node-policy-generation", None);
+            add_flag(&mut argv, INIT_REPLACES_POLICY_FLAG, None);
             add_flag(
                 &mut argv,
                 "--confirm-node-policy-generation-replacement",
@@ -1008,6 +1091,17 @@ pub fn build_plan(facts: &Facts) -> Plan {
                 argv.push("--reset-section".to_owned());
                 argv.push(section.clone());
             }
+        }
+        if let (Some(additions), Some(given)) = (
+            &facts.first_holder_additions,
+            &facts.first_holder_scope_confirmation,
+        ) && *given == additions.confirmation
+        {
+            add_flag(
+                &mut argv,
+                "--confirm-first-holder-scope-additions",
+                Some(given),
+            );
         }
         if replace_substrate && let Ok(new) = &facts.new_substrate_digest {
             add_flag(&mut argv, "--substrate-image-digest", Some(new));
@@ -1320,11 +1414,20 @@ pub fn plan_digest(plan: &Plan) -> Result<String> {
 async fn detect_running(env: &ryeos_node::LocalLifecycleEnv) -> Result<bool> {
     match ryeos_node::status::status(env).await? {
         ryeos_node::LifecycleStatus::Stopped { .. } => Ok(false),
-        ryeos_node::LifecycleStatus::NotInitialized { diagnostics } => anyhow::bail!(
-            "there is no initialized node at {} to upgrade: {}",
-            env.config().app_root.display(),
-            diagnostics.message
-        ),
+        ryeos_node::LifecycleStatus::NotInitialized { diagnostics } => Err(anyhow::Error::new(
+            crate::error::CodedRefusal::new(
+                "upgrade_node_not_initialized",
+                format!(
+                    "there is no initialized node at {} to upgrade: {}",
+                    env.config().app_root.display(),
+                    diagnostics.message
+                ),
+                "check that the app root names the node you mean (RYEOS_APP_ROOT or --app-root); \
+                 a new node needs `ryeos init`, not an upgrade",
+                None,
+            )
+            .expect("a fixed snake_case code"),
+        )),
         _ => Ok(true),
     }
 }
@@ -1377,6 +1480,49 @@ fn detect_host(app_root: &Path) -> (HostBinding, JournalState) {
 
 /// D3: the offline path the daemon takes at start to capture the installed
 /// bundle generation.
+/// The installed bundles whose commands no current admission record lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnadmittedBundles {
+    /// The node's first holder holds what their commands need: the init
+    /// admits them.
+    pub admitted_by_init: Vec<String>,
+    /// A command needs a capability the first holder lacks: no init admits
+    /// them. Each is the bundle and the refusal naming the capability.
+    pub not_named: Vec<ryeos_node_runtime::bundle_admission::BundleNotAdmitted>,
+}
+
+/// D9: the installed bundles whose commands no current admission record
+/// lists, by the test an init applies before it admits one.
+fn detect_unadmitted_bundles(app_root: &Path) -> Observed<UnadmittedBundles> {
+    let read = || -> Result<UnadmittedBundles> {
+        let (_, key) = ryeos_node_runtime::identity::node_identity_key(app_root)?;
+        let node = ryeos_node_runtime::identity::NodeIdentity::load(
+            &app_root
+                .join(ryeos_engine::AI_DIR)
+                .join("node/identity/private_key.pem"),
+        )?;
+        let policy =
+            ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority::load_offline(
+                app_root, &node,
+            )?
+            .runtime_policy();
+        let holder_key = ryeos_node_runtime::bundle_admission::first_holder_key(app_root)?;
+        let scan = ryeos_node_runtime::bundle_admission::scan_installed_bundles(
+            app_root,
+            &node,
+            &key,
+            &holder_key,
+            &policy,
+            &ryeos_node::init::installed_bundle_names(app_root)?,
+        )?;
+        Ok(UnadmittedBundles {
+            admitted_by_init: scan.would_admit,
+            not_named: scan.not_admitted,
+        })
+    };
+    read().map_err(|error| format!("{error:#}"))
+}
+
 fn detect_bundles(app_root: &Path) -> Health {
     let capture = || -> Result<()> {
         let trust =
@@ -1681,6 +1827,8 @@ fn own_sections(
             unparsed,
             node_value: compact_value(body),
             shipped_value: shipped.get(name).map(compact_value),
+            node_body: body.clone(),
+            shipped_body: shipped.get(name).cloned(),
             applied_by_operator,
         })
     });
@@ -1702,6 +1850,8 @@ fn own_sections(
                 unparsed,
                 node_value: "absent".to_owned(),
                 shipped_value: Some(compact_value(body)),
+                node_body: serde_json::Value::Null,
+                shipped_body: Some(body.clone()),
                 applied_by_operator: None,
             }
         });
@@ -1826,6 +1976,168 @@ fn policy_sections_of(app_root: &Path, profile: &NamedShippedProfile) -> Observe
             },
         },
     )
+}
+
+/// The operator-applied sections an upgrade's policy replacement resets to
+/// the shipped value, as the not-re-applied record names them.
+///
+/// A replacement carries every operator-applied section by default, so a
+/// section ends at the shipped value only when `--reset-section` names it.
+/// A section named in `--keep-section` keeps the operator's value, and a
+/// section whose origin is not recorded or that the profile already carries
+/// as the node has it is not the operator's change to lose.
+fn not_reapplied_entries(
+    own_sections: &[OwnSection],
+    choices: &SectionChoices,
+) -> Result<Vec<ryeos_node::unreapplied_sections::NotReappliedSection>> {
+    use ryeos_node::unreapplied_sections::{NotReappliedSection, section_value_digest};
+    own_sections
+        .iter()
+        .filter(|section| {
+            section.applied_by_operator == Some(true)
+                && section.difference != SectionDifference::NewInRelease
+                && choices.reset.contains(&section.name)
+                && !choices.keep.contains(&section.name)
+        })
+        .map(|section| {
+            Ok(NotReappliedSection {
+                section: section.name.clone(),
+                operator_digest: section_value_digest(&section.node_body)?,
+                shipped_digest: section
+                    .shipped_body
+                    .as_ref()
+                    .map(section_value_digest)
+                    .transpose()?,
+            })
+        })
+        .collect()
+}
+
+/// Write the not-re-applied record for the plan's policy replacement, under
+/// the node's state lock, before the init that replaces the generation runs.
+/// Written first, a crash during the init leaves a record that the doctor row
+/// clears by itself (the generation still holds the operator's section), never
+/// a replacement the record does not name.
+fn record_not_reapplied_sections(facts: &Facts) -> Result<()> {
+    let Ok(PolicySections::Listed { own_sections, .. }) = &facts.policy_sections else {
+        return Ok(());
+    };
+    let entries = not_reapplied_entries(own_sections, &facts.section_choices)?;
+    write_not_reapplied(&facts.app_root, entries)
+}
+
+/// Record the operator sections `ryeos node reset policy-generation` takes
+/// from the new profile, as the upgrade apply does: each operator-applied
+/// section named in `--reset-section` and not in `--keep-section`, with the
+/// digest of the operator's value and of the profile's. Read before the
+/// reset operation, from the generation it replaces, and written only after
+/// the node has judged and applied the reset: a reset it refuses changes no
+/// node file.
+pub(crate) fn not_reapplied_for_reset(
+    app_root: &Path,
+    source: &Path,
+    node_profile: &str,
+    host_class: &str,
+    keep: &[String],
+    reset: &[String],
+) -> Result<Vec<ryeos_node::unreapplied_sections::NotReappliedSection>> {
+    let choices = SectionChoices {
+        keep: keep.iter().cloned().collect(),
+        reset: reset.iter().cloned().collect(),
+    };
+    if choices.reset.is_empty() {
+        return Ok(Vec::new());
+    }
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .context("load the node signer registry")?;
+    let shipped = ryeos_node::load_shipped_node_profile(
+        app_root,
+        source,
+        node_profile,
+        Some(host_class),
+        &trust,
+    )
+    .with_context(|| format!("read the shipped profile `{node_profile}`"))?;
+    let Some(installed) =
+        ryeos_node_runtime::node_policy::generation::read_installed_policy_bodies(app_root, &trust)
+            .context("read the installed policy generation")?
+    else {
+        return Ok(Vec::new());
+    };
+    let own = own_sections(
+        &installed.policies,
+        installed.operator_sections.as_ref(),
+        &shipped.policies,
+    );
+    not_reapplied_entries(&own, &choices)
+}
+
+/// Write recorded sections under the node's state lock.
+pub(crate) fn write_not_reapplied(
+    app_root: &Path,
+    entries: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
+) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(app_root),
+    )
+    .context(
+        "recording the operator sections the replacement resets requires the daemon to be stopped",
+    )?;
+    write_not_reapplied_locked(app_root, &state_lock, entries)
+}
+
+/// Write recorded sections by a caller that already holds the node's state
+/// lock; the guard is the proof, checked to be this node's, and the lock is
+/// not taken again.
+pub(crate) fn write_not_reapplied_locked(
+    app_root: &Path,
+    state_lock: &ryeos_node_runtime::state_lock::StateLock,
+    entries: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
+) -> Result<()> {
+    state_lock.ensure_protects_app_root(app_root)?;
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let node_key = ryeos_node::unreapplied_sections::load_node_signing_key(app_root)?;
+    ryeos_node::unreapplied_sections::record_not_reapplied(app_root, &node_key, entries)
+}
+
+/// The section bodies the not-re-applied record is judged against: the
+/// shipped profile the node's recorded substrate names (read and verified as
+/// an upgrade reads it), the node's installed generation, and which of its
+/// sections an operator applied.
+pub(crate) struct SectionBodies {
+    pub shipped: std::collections::BTreeMap<String, serde_json::Value>,
+    pub installed: std::collections::BTreeMap<String, serde_json::Value>,
+    pub operator_sections: Option<BTreeSet<String>>,
+}
+
+/// Read the shipped profile's section values and the installed generation's,
+/// from `source`, else the bundle tree beside the running binary.
+pub(crate) fn current_section_bodies(
+    app_root: &Path,
+    source: Option<PathBuf>,
+) -> Result<SectionBodies> {
+    let source = crate::lifecycle_commands::resolve_bundle_source(source)?;
+    let substrate = detect_recorded_substrate(app_root);
+    let (profile, trust) = load_named_shipped_profile(app_root, &source, &substrate)
+        .map_err(anyhow::Error::msg)?
+        .context("the node records no shipped profile to compare its sections with")?;
+    let installed =
+        ryeos_node_runtime::node_policy::generation::read_installed_policy_bodies(app_root, &trust)
+            .context("read the installed policy generation")?;
+    let (installed, operator_sections) = match installed {
+        Some(bodies) => (bodies.policies, bodies.operator_sections),
+        None => (Default::default(), None),
+    };
+    Ok(SectionBodies {
+        shipped: profile.policies,
+        installed,
+        operator_sections,
+    })
 }
 
 /// The policy sections the node checks against its kinds at start.
@@ -2130,6 +2442,19 @@ fn detect_restart_inhibited(app_root: &Path) -> bool {
     )
 }
 
+/// What a principal record with no signed inception is reported as found.
+const PRINCIPAL_RECORD_NO_INCEPTION: &str = "no signed inception";
+
+/// The shape this build reads: events of the current schema after a signed
+/// inception of the current schema.
+fn principal_record_expected() -> String {
+    format!(
+        "{} with a signed {} inception",
+        ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA,
+        ryeos_engine::trust::PRINCIPAL_RECORD_INCEPTION_SCHEMA
+    )
+}
+
 const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals directory aside, start the node, re-issue each principal record with this release and pin it again with `ryeos trust principal pin`, passing the head as `sha256:<hex>`";
 
 /// D8: node-stored records whose schema this build refuses. Each reader peeks
@@ -2137,15 +2462,92 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 /// and reads no more than the store's own bounds allow without following a
 /// link. An absent store has no finding; a record whose schema cannot be told
 /// is an unobserved check. The readers are the principal-pin store (1 to 3),
-/// the calibration platform evidence (4), the accounting ledger's header (5)
-/// and the operator-authored provider configs' tariff and charge-cap
-/// documents (6).
+/// the calibration platform evidence (4), the accounting ledger's header (5),
+/// the operator-authored provider configs' tariff and charge-cap documents
+/// (6), the files left in the removed key links directory (7), the
+/// registry pin records' node fingerprints (8), the stored remote pins'
+/// vault fingerprints (10), and, in `node_upgrade_grants`, the grant files
+/// (11) and the unclaimed admission tokens (12).
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
     found.extend(detect_accounting_ledger(app_root)?);
     found.extend(detect_provider_config_spend_schemas(app_root)?);
+    found.extend(detect_retired_key_links(app_root)?);
+    found.extend(detect_renamed_node_hooks(app_root)?);
+    found.extend(detect_registry_pin_fingerprints(app_root)?);
+    found.extend(remote_pins::detect_remote_pins(app_root)?);
+    found.extend(crate::node_upgrade_grants::detect_stale_grants(app_root)?);
+    found.extend(crate::node_upgrade_grants::detect_stale_admission_tokens(
+        app_root,
+    )?);
     Ok(found)
+}
+
+/// The node's own hook source at the node hook layer's earlier item path.
+/// Nothing in the plan renames it (the owner signs it again), so it is a
+/// finding the owner cures by hand, with the text doctor and the launch
+/// refusal give.
+fn detect_renamed_node_hooks(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let file = ryeos_engine::hooks::renamed_node_hooks_file(app_root);
+    match std::fs::symlink_metadata(&file) {
+        Ok(_) => Ok(vec![StoredRecordFinding {
+            record_kind: "node hook source",
+            file: file.display().to_string(),
+            found: "config:ryeos-runtime/hooks/operator".to_owned(),
+            expected: "config:ryeos-runtime/hooks/node".to_owned(),
+            cure: ryeos_engine::hooks::hook_layer_renamed_cure(
+                Some(app_root),
+                file.with_file_name("node.yaml").exists(),
+            ),
+        }]),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("{}: {error}", file.display())),
+    }
+}
+
+/// Reader 7: every file left in `<app>/.ryeos/node/trust/links/`. Key links
+/// are removed and no schema of them is read any more, so each file there,
+/// a link, a withdrawal or one that cannot be read, is a finding: daemon
+/// start refuses `key_links_retired` while any remain. The engine's own
+/// display reader walks the directory with the trust store's bounds and
+/// verifies nothing; a directory too large to read is an unobserved check.
+fn detect_retired_key_links(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let directory = ryeos_engine::trust::retired_key_links_dir(app_root);
+    let links = ryeos_engine::trust::retired_key_links(app_root)
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
+    // The same cure daemon start and doctor give, with the daemon's code so
+    // the operator can find the doctor row that lists every file.
+    let cure = format!(
+        "{} ({} in `ryeos node doctor` lists every file)",
+        ryeos_engine::trust::key_links_retired_cure(app_root),
+        ryeos_engine::trust::KEY_LINKS_RETIRED,
+    );
+    use ryeos_engine::trust::RetiredKeyLinkFile;
+    Ok(links
+        .iter()
+        .map(|link| StoredRecordFinding {
+            record_kind: "key link",
+            file: directory.join(&link.path).display().to_string(),
+            found: match &link.file {
+                RetiredKeyLinkFile::Link {
+                    key,
+                    principal,
+                    not_after,
+                } => format!(
+                    "the removed ryeos/key-link/v1 (key {key} joined to {principal}, until {not_after})"
+                ),
+                RetiredKeyLinkFile::Tombstone { link_id, .. } => {
+                    format!("the removed ryeos/key-link/v1 withdrawal (link {link_id})")
+                }
+                RetiredKeyLinkFile::Unreadable { reason } => {
+                    format!("an unreadable removed key link file ({reason})")
+                }
+            },
+            expected: "no key link records (key links are removed)".to_owned(),
+            cure: cure.clone(),
+        })
+        .collect())
 }
 
 /// Parse one stored document far enough to read its fields: a node-signed
@@ -2192,15 +2594,18 @@ fn peek_store_version(document: &serde_json::Value) -> std::result::Result<Optio
     )
 }
 
-/// Reader 3: the `schema` of each event of a principal record; the first
-/// refused one is reported.
+/// Reader 3: a principal record's signed inception, then the `schema` of each
+/// event; the first refused one is reported.
 ///
-/// Mirrors `PrincipalRecord::verify` (its event shape check) in
-/// `principal_record.rs`, after the record file is parsed as a
-/// `PrincipalRecord` in `read_raw` of `principal_pin.rs`: an event body whose
-/// `schema` text is missing or not text is a record that does not parse,
-/// refused as malformed before the schema is looked at (damaged here); a
-/// present `schema` of `ryeos/principal-event/v1` is
+/// Mirrors `PrincipalRecord::verify` (its inception check, then its event
+/// shape check) in `principal_record.rs`, after the record file is parsed as a
+/// `PrincipalRecord` in `read_raw` of `principal_pin.rs`: a record with no
+/// `inception` parses and is `principal_record_inception_missing`, and an
+/// inception whose body `schema` is another text is
+/// `principal_record_inception_malformed`, both findings here; an inception
+/// or event body whose `schema` is missing or not text is a record that does
+/// not parse, refused as malformed before the schema is looked at (damaged
+/// here); a present event `schema` of `ryeos/principal-event/v1` is
 /// `principal_record_schema_retired` and any other unknown one is
 /// `principal_record_malformed`, both findings here.
 fn peek_record_schema(document: &serde_json::Value) -> std::result::Result<Option<String>, String> {
@@ -2208,7 +2613,18 @@ fn peek_record_schema(document: &serde_json::Value) -> std::result::Result<Optio
         .get("events")
         .and_then(serde_json::Value::as_array)
         .ok_or_else(|| "has no `events` list".to_owned())?;
-    let mut refused = None;
+    let mut refused = match document.get("inception") {
+        None => Some(PRINCIPAL_RECORD_NO_INCEPTION.to_owned()),
+        Some(inception) => {
+            let found = inception
+                .get("body")
+                .and_then(|body| body.get("schema"))
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| "has an inception with no `body.schema` text".to_owned())?;
+            (found != ryeos_engine::trust::PRINCIPAL_RECORD_INCEPTION_SCHEMA)
+                .then(|| format!("inception {found}"))
+        }
+    };
     for event in events {
         let found = event
             .get("body")
@@ -2228,8 +2644,8 @@ fn peek_record_schema(document: &serde_json::Value) -> std::result::Result<Optio
 fn detect_principal_store(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     use ryeos_engine::trust::{
         MAX_TRUST_DIRECTORY_BYTES, MAX_TRUST_DOCUMENT_BYTES, MAX_TRUST_DOCUMENTS,
-        MAX_TRUST_TRAVERSAL_ENTRIES, PRINCIPAL_EVENT_SCHEMA, PRINCIPAL_PIN_REVOKED_DIR,
-        PRINCIPAL_PIN_SCHEMA, PRINCIPAL_PIN_STORE_SCHEMA_VERSION,
+        MAX_TRUST_TRAVERSAL_ENTRIES, PRINCIPAL_PIN_REVOKED_DIR, PRINCIPAL_PIN_SCHEMA,
+        PRINCIPAL_PIN_STORE_SCHEMA_VERSION,
     };
     let root = ryeos_engine::trust::principal_pins_dir(app_root);
     let cure = format!(
@@ -2291,7 +2707,7 @@ fn detect_principal_store(app_root: &Path) -> Observed<Vec<StoredRecordFinding>>
                 (
                     "principal record",
                     peek_record_schema(&peeked),
-                    PRINCIPAL_EVENT_SCHEMA.to_owned(),
+                    principal_record_expected(),
                 )
             };
             let refused =
@@ -2609,6 +3025,81 @@ fn detect_provider_config_spend_schemas(app_root: &Path) -> Observed<Vec<StoredR
     Ok(found)
 }
 
+const REGISTRY_PIN_CURE: &str = "remove the file, then pin the registry again with `ryeos registry add`, giving the node fingerprint as 64 lowercase hex";
+
+/// Reader 8: the `node_fingerprint` of each registry pin record. An earlier
+/// build accepted a pin fingerprint in any letter case and stored it as
+/// typed; this build reads it with `lillux::crypto::Fingerprint::parse`
+/// (exactly 64 lowercase hex), so a record whose fingerprint does not parse
+/// is refused on load. This reader peeks that one field, unverified, with
+/// the signature line removed; a pin that is not a `.yaml` file is not read,
+/// and a record without the field, or that is not YAML, is damaged.
+fn detect_registry_pin_fingerprints(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    use ryeos_engine::trust::{
+        MAX_TRUST_DIRECTORY_BYTES, MAX_TRUST_DOCUMENT_BYTES, MAX_TRUST_DOCUMENTS,
+        MAX_TRUST_TRAVERSAL_ENTRIES,
+    };
+    let root = ryeos_api::registry_pin::registry_pins_dir(app_root);
+    let mut found = Vec::new();
+    let mut documents = 0_usize;
+    let mut total = 0_u64;
+    lillux::visit_regular_files_no_follow_bounded(
+        &root,
+        lillux::DirectoryTraversalBudget::new(MAX_TRUST_TRAVERSAL_ENTRIES, 1),
+        |_, _| Ok(false),
+        |relative, file| {
+            let name = relative
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .unwrap_or_default();
+            if relative.components().count() != 1 || !name.ends_with(".yaml") {
+                return Ok(());
+            }
+            documents += 1;
+            if documents > MAX_TRUST_DOCUMENTS {
+                anyhow::bail!("the registry pin store exceeds {MAX_TRUST_DOCUMENTS} documents");
+            }
+            let bytes = lillux::read_open_regular_file_bounded(file, MAX_TRUST_DOCUMENT_BYTES)?;
+            total = total.saturating_add(bytes.len() as u64);
+            if total > MAX_TRUST_DIRECTORY_BYTES {
+                anyhow::bail!(
+                    "the registry pin store exceeds {MAX_TRUST_DIRECTORY_BYTES} aggregate bytes"
+                );
+            }
+            let path = root.join(relative);
+            let fingerprint = peek_registry_pin_fingerprint(&bytes)
+                .map_err(|reason| anyhow::anyhow!("{} {reason}", path.display()))?;
+            if lillux::crypto::Fingerprint::parse(&fingerprint).is_err() {
+                found.push(StoredRecordFinding {
+                    record_kind: "registry pin",
+                    file: path.display().to_string(),
+                    found: format!("node_fingerprint `{fingerprint}`"),
+                    expected: "node_fingerprint of 64 lowercase hex".to_owned(),
+                    cure: REGISTRY_PIN_CURE.to_owned(),
+                });
+            }
+            Ok(())
+        },
+    )
+    .map_err(|error| format!("{}: {error:#}", root.display()))?;
+    found.sort_by(|a, b| a.file.cmp(&b.file));
+    Ok(found)
+}
+
+/// The `node_fingerprint` text of one registry pin record, as the record
+/// stores it: the signature line removed, nothing verified.
+fn peek_registry_pin_fingerprint(bytes: &[u8]) -> std::result::Result<String, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8".to_owned())?;
+    let body = lillux::signature::strip_signature_lines_with_envelope(text, "#", None);
+    let document: serde_yaml::Value =
+        serde_yaml::from_str(&body).map_err(|error| format!("is not YAML ({error})"))?;
+    document
+        .get("node_fingerprint")
+        .and_then(serde_yaml::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| "has no `node_fingerprint` text".to_owned())
+}
+
 /// Observe the node. `drift` runs the two detectors that compare the node
 /// with the new bundle tree (D3b, D4b); without it they report no difference.
 async fn observe(
@@ -2643,6 +3134,7 @@ async fn observe(
         bundles: detect_bundles(&app_root),
         policy: detect_policy(&app_root),
         bundle_drift,
+        unadmitted_bundles: detect_unadmitted_bundles(&app_root),
         profile_drift,
         policy_generation: detect_policy_generation(&app_root),
         shipped_profile_digest: shipped_profile_digest_of(&named_profile),
@@ -2661,6 +3153,8 @@ async fn observe(
         current_epoch: ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch(),
         restart_inhibited: detect_restart_inhibited(&app_root),
         stored_records: detect_stored_records(&app_root),
+        first_holder_additions: crate::node_upgrade_first_holder::detect(&app_root),
+        first_holder_scope_confirmation: None,
         app_root,
         source,
         source_explicit,
@@ -2860,9 +3354,10 @@ pub(crate) fn report_refusal(console: &crate::tty::Console, refusal: &Refusal) -
     name = "ryeos node upgrade",
     about = "Plan the upgrade of an existing node to newly installed binaries and bundles.",
     long_about = "Observes a node with read-only detectors and prints the ordered commands that bring it onto the newly installed binaries and bundle tree, with a plan digest. Nothing is changed. Pass the digest back with --confirm to apply the plan: the steps a node user can run (init, execution-history reset, allow-restart, doctor) run in order through their own verbs, and the apply stops at the first step that needs administrator rights, printing it and every later step as exact commands to run; re-run the dry run afterwards, since nothing is remembered between runs. The apply refuses while a daemon is running and never stops or starts one. A policy replacement names each changed operator section that is wider than the shipped profile or has no judge in --keep-section or --reset-section; the apply refuses until each is named. A plan that resets execution history needs --reset-execution-history; one whose init replaces the policy generation or the substrate identity needs --replace-node-policy-generation or --replace-substrate-identity.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeUpgradeArgs {
+pub(crate) struct NodeUpgradeArgs {
     /// Bundle tree to install from. Defaults to the bundle tree beside the
     /// running binary (`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`).
     #[arg(long)]
@@ -2925,6 +3420,12 @@ struct NodeUpgradeArgs {
     #[arg(long = "reset-section", action = clap::ArgAction::Append, value_name = "SECTION")]
     reset_section: Vec<String>,
 
+    /// The digest of the capabilities this plan shows the first holder's
+    /// grant lacks. The plan's init adds them, signed with the first holder's
+    /// key, only with it; an unattended upgrade adds none.
+    #[arg(long, value_name = "DIGEST")]
+    confirm_first_holder_scope_additions: Option<String>,
+
     /// Emit the plan as JSON.
     #[arg(long)]
     json: bool,
@@ -2969,6 +3470,16 @@ fn plan_lines(plan: &Plan, digest: Option<&str>) -> Vec<String> {
     let mut lines = Vec::new();
     if plan.is_empty() {
         lines.push("nothing to upgrade".to_owned());
+        lines.push(
+            "  the new binaries run on this node in place: its runtime epoch and installed bundles match this build, so no reset and no reinstall is planned"
+                .to_owned(),
+        );
+        lines.extend(
+            plan.findings
+                .iter()
+                .filter(|finding| finding.starts_with("runtime epoch:"))
+                .map(|finding| format!("  {finding}")),
+        );
         return lines;
     }
     lines.push(format!("upgrade plan for {}", plan.app_root.display()));
@@ -3143,7 +3654,7 @@ fn apply_preconditions(plan: &Plan, flags: ApplyFlags) -> std::result::Result<()
             (
                 "--replace-node-policy-generation",
                 flags.replace_node_policy_generation,
-                step.kind == "init" && carries("--replace-node-policy-generation"),
+                step_replaces_policy_generation(step),
             ),
             (
                 "--replace-substrate-identity",
@@ -3216,15 +3727,29 @@ async fn run_step(step: &Step, console: &crate::tty::Console) -> Result<()> {
     let Some(verb_argv) = step.argv.get(1..).filter(|argv| !argv.is_empty()) else {
         anyhow::bail!("the step has no command line");
     };
-    // The dispatcher reaches this verb again, so the future is boxed.
-    match Box::pin(crate::lifecycle_commands::try_dispatch(verb_argv, console)).await {
-        Ok(true) => Ok(()),
-        Ok(false) => anyhow::bail!(
-            "`{}` is not a verb this CLI runs itself",
-            command_line(&step.argv)
-        ),
-        Err(error) => Err(anyhow::Error::new(error)),
+    // The step names its node with `--app-root`; the steps' own verbs read
+    // no more of the context than that.
+    let app_root = crate::help_source::explicit_app_root(verb_argv)
+        .unwrap_or_else(crate::lifecycle_commands::default_app_root);
+    // A verb that is a package command item (init, start, stop, node host
+    // setup) runs through its item, as the dispatcher would run it on a node.
+    if crate::package_dispatch::run_package_resolved(
+        verb_argv,
+        &crate::help_source::load_installed_package_commands(),
+        crate::package_dispatch::NodePresence::Present,
+        crate::package_dispatch::BOOTSTRAP_HANDLERS,
+        &crate::package_dispatch::CommandContext::new(&app_root, None),
+        console,
+    )
+    .map_err(anyhow::Error::new)?
+    .is_some()
+    {
+        return Ok(());
     }
+    anyhow::bail!(
+        "`{}` is not a verb this CLI runs itself",
+        command_line(&step.argv)
+    )
 }
 
 /// Print the end of an apply: what ran, then the refusal and the commands
@@ -3370,7 +3895,16 @@ async fn apply_plan(
                 command_line(&step.argv)
             ))?;
         }
-        if let Err(error) = run_step(step, console).await {
+        let recorded = if step_replaces_policy_generation(step) {
+            record_not_reapplied_sections(facts)
+        } else {
+            Ok(())
+        };
+        let outcome = match recorded {
+            Ok(()) => run_step(step, console).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = outcome {
             let mut remaining: Vec<Step> = runnable[index + 1..].to_vec();
             remaining.extend(rest.iter().cloned());
             let refusal = Refusal {
@@ -3446,7 +3980,7 @@ pub async fn run_node_upgrade_command(
         keep: args.keep_section.iter().cloned().collect(),
         reset: args.reset_section.iter().cloned().collect(),
     };
-    let facts = observe(
+    let mut facts = observe(
         &env,
         source,
         args.source.is_some(),
@@ -3455,6 +3989,7 @@ pub async fn run_node_upgrade_command(
         section_choices,
     )
     .await?;
+    facts.first_holder_scope_confirmation = args.confirm_first_holder_scope_additions.clone();
     let plan = build_plan(&facts);
     let digest = if plan.is_empty() {
         None
@@ -3496,6 +4031,8 @@ pub async fn run_node_upgrade_command(
     emit(console, args.json, &plan, shown, refusal.as_ref())
 }
 
+mod remote_pins;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3527,6 +4064,7 @@ mod tests {
             bundles: Health::Sound,
             policy: Health::Sound,
             bundle_drift: Ok(BundleDrift::default()),
+            unadmitted_bundles: Ok(UnadmittedBundles::default()),
             profile_drift: ProfileDrift::Unchanged,
             policy_generation: Ok(Some("sha256:generation-a".to_owned())),
             shipped_profile_digest: Ok(Some("sha256:profile-a".to_owned())),
@@ -3543,7 +4081,65 @@ mod tests {
             current_epoch: 7,
             restart_inhibited: false,
             stored_records: Ok(Vec::new()),
+            first_holder_additions: None,
+            first_holder_scope_confirmation: None,
         }
+    }
+
+    fn lacking() -> Facts {
+        Facts {
+            first_holder_additions: Some(crate::node_upgrade_first_holder::FirstHolderAdditions {
+                scopes: vec!["ryeos.offline.node.example".to_owned()],
+                confirmation: "d".repeat(64),
+            }),
+            ..settled()
+        }
+    }
+
+    fn the_init(plan: &Plan) -> Vec<String> {
+        plan.steps
+            .iter()
+            .find(|step| step.kind == "init")
+            .expect("an init step")
+            .argv
+            .clone()
+    }
+
+    #[test]
+    fn an_upgrade_without_the_digest_plans_the_init_without_the_addition_and_names_the_command() {
+        let plan = build_plan(&lacking());
+        assert!(plan.blockers.is_empty());
+        assert!(
+            !the_init(&plan)
+                .iter()
+                .any(|arg| arg == "--confirm-first-holder-scope-additions")
+        );
+        let finding = plan
+            .findings
+            .iter()
+            .find(|finding| finding.contains("the first holder's grant lacks"))
+            .expect("a finding");
+        assert!(finding.contains(&"d".repeat(64)), "{finding}");
+        assert!(finding.contains("ryeos.offline.node.example"), "{finding}");
+    }
+
+    #[test]
+    fn an_upgrade_with_the_matching_digest_passes_it_to_the_init_and_another_digest_blocks() {
+        let mut facts = lacking();
+        facts.first_holder_scope_confirmation = Some("d".repeat(64));
+        let argv = the_init(&build_plan(&facts));
+        let at = argv
+            .iter()
+            .position(|arg| arg == "--confirm-first-holder-scope-additions")
+            .expect("the flag");
+        assert_eq!(argv[at + 1], "d".repeat(64));
+        facts.first_holder_scope_confirmation = Some("e".repeat(64));
+        let plan = build_plan(&facts);
+        assert!(
+            plan.blockers
+                .iter()
+                .any(|blocker| blocker.kind == "upgrade_scope_confirmation_mismatch")
+        );
     }
 
     fn identity_fact(name: &str, installed: &str, source: &str) -> BundleIdentityFact {
@@ -3616,10 +4212,97 @@ mod tests {
     fn a_settled_node_has_an_empty_plan() {
         let plan = build_plan(&settled());
         assert!(plan.is_empty());
-        assert_eq!(plan_lines(&plan, None), vec!["nothing to upgrade"]);
+        let lines = plan_lines(&plan, None);
+        assert_eq!(lines[0], "nothing to upgrade");
+        assert!(
+            lines[1].contains("in place") && lines[1].contains("no reset and no reinstall"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[2], "  runtime epoch: 7 (current)");
+        assert_eq!(lines.len(), 3, "{lines:?}");
         let mut running = settled();
         running.running = true;
         assert!(build_plan(&running).is_empty());
+    }
+
+    #[test]
+    fn a_moved_epoch_alone_resets_the_store_and_a_moved_bundle_alone_reinstalls() {
+        // The epoch moved, nothing installed did: the reset runs, no init.
+        let mut epoch_moved = settled();
+        epoch_moved.stored_epoch = Ok(Some(6));
+        let plan = build_plan(&epoch_moved);
+        assert!(!plan.is_empty());
+        assert!(plan.steps.iter().any(|step| step.kind == "epoch_reset"));
+        assert!(plan.steps.iter().all(|step| step.kind != "init"));
+        assert!(plan_lines(&plan, None)[0].starts_with("upgrade plan"));
+
+        // An installed bundle moved, the epoch did not: the init runs, no reset.
+        let plan = build_plan(&drifted(BundleDrift {
+            differing: vec![versions("core", "0.5.0", "0.5.1")],
+            ..BundleDrift::default()
+        }));
+        assert!(plan.steps.iter().any(|step| step.kind == "init"));
+        assert!(plan.steps.iter().all(|step| step.kind != "epoch_reset"));
+    }
+
+    #[test]
+    fn an_identical_bundle_tree_still_plans_the_init_that_admits_unadmitted_commands() {
+        // Nothing differs from the new tree, but core's commands have no
+        // admission record: only an init writes it, and a node that starts
+        // without one sets every command of the bundle aside.
+        let mut facts = settled();
+        facts.unadmitted_bundles = Ok(UnadmittedBundles {
+            admitted_by_init: vec!["core".to_owned(), "standard".to_owned()],
+            not_named: Vec::new(),
+        });
+        let plan = build_plan(&facts);
+        let inits: Vec<_> = plan.steps.iter().filter(|s| s.kind == "init").collect();
+        assert_eq!(inits.len(), 1, "{:?}", plan.steps);
+        assert!(
+            inits[0]
+                .notes
+                .iter()
+                .any(|note| note.contains("core, standard")),
+            "{:?}",
+            inits[0].notes
+        );
+        // Admitted, the same node plans no init.
+        assert!(
+            build_plan(&settled())
+                .steps
+                .iter()
+                .all(|step| step.kind != "init")
+        );
+        // A bundle whose command needs a capability the first holder lacks is a
+        // finding that says what to do; no init can admit it, so it plans none.
+        let mut unnamed = settled();
+        unnamed.unadmitted_bundles = Ok(UnadmittedBundles {
+            admitted_by_init: Vec::new(),
+            not_named: vec![
+                ryeos_node_runtime::bundle_admission::BundleNotAdmitted::capability_missing(
+                    "extra".to_owned(),
+                    "needs a capability".to_owned(),
+                ),
+            ],
+        });
+        let plan = build_plan(&unnamed);
+        assert!(plan.steps.iter().all(|step| step.kind != "init"));
+        assert!(
+            plan.findings
+                .iter()
+                .any(|finding| finding.contains("`extra`") && finding.contains("bundle install")),
+            "{:?}",
+            plan.findings
+        );
+        // Records that cannot be read are a reason for the init too.
+        let mut unreadable = settled();
+        unreadable.unadmitted_bundles = Err("policy does not load".to_owned());
+        assert!(
+            build_plan(&unreadable)
+                .steps
+                .iter()
+                .any(|step| step.kind == "init")
+        );
     }
 
     #[test]
@@ -3788,7 +4471,7 @@ mod tests {
     }
 
     #[test]
-    fn host_setup_prints_missing_for_each_unsupplied_value() {
+    fn host_setup_leaves_each_unsupplied_value_to_the_profile() {
         let mut facts = settled();
         facts.host_binding = HostBinding::Stale;
         facts.host_flags = HostValues {
@@ -3801,12 +4484,9 @@ mod tests {
         assert_eq!(
             setup.argv.join(" "),
             "ryeos node host setup --confirm --app-root /srv/node --node-memory-bytes 1024 \
-             --node-processes 8 --controller-reserve-bytes MISSING --controller-oom-score-adj MISSING"
+             --node-processes 8"
         );
-        assert_eq!(
-            setup.missing,
-            ["--controller-reserve-bytes", "--controller-oom-score-adj"]
-        );
+        assert!(setup.missing.is_empty(), "{:?}", setup.missing);
     }
 
     #[test]
@@ -4056,6 +4736,91 @@ mod tests {
         assert!(!runs_in_process("start"));
         assert!(!runs_in_process("stop"));
         assert!(apply_preconditions(&plan, everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn the_apply_records_exactly_the_init_steps_the_plan_builder_makes_replace_the_policy() {
+        let mut facts = settled();
+        facts.policy = Health::NeedsReplacement {
+            reason: "stale".to_owned(),
+        };
+        let replacing = build_plan(&facts);
+        let init_steps: Vec<&Step> = replacing
+            .steps
+            .iter()
+            .filter(|step| step.kind == "init")
+            .collect();
+        assert!(!init_steps.is_empty(), "{:?}", replacing.steps);
+        assert!(
+            init_steps
+                .iter()
+                .all(|step| step_replaces_policy_generation(step)),
+            "{init_steps:?}"
+        );
+
+        let settled_plan = build_plan(&settled());
+        assert!(
+            !settled_plan
+                .steps
+                .iter()
+                .any(step_replaces_policy_generation),
+            "{:?}",
+            settled_plan.steps
+        );
+    }
+
+    #[test]
+    fn a_stored_command_registration_policy_at_the_old_schema_plans_the_policy_replacement() {
+        use ryeos_node_runtime::node_policy::NodePolicySection;
+        use ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationPolicySection;
+        // What the node's policy compile says of a stored section that still
+        // carries the removed per-bundle list at the old schema: the typed
+        // schema refusal, naming the section and both numbers, read before
+        // the body.
+        let context = ryeos_node_runtime::node_policy::NodePolicyContext {
+            section: "command_registration".to_owned(),
+            source_file: std::path::PathBuf::from("/policies/command_registration.yaml"),
+            signer_fingerprint: String::new(),
+        };
+        let error = CommandRegistrationPolicySection
+            .parse_record(
+                &context,
+                &json!({
+                    "schema": 1,
+                    "claim_rules": [],
+                    "system_source_caps": [],
+                    "bundle_source_caps": {"core": []}
+                }),
+            )
+            .err()
+            .expect("the old schema is refused");
+        let reason = format!("{error:#}");
+        assert!(
+            reason.contains("`command_registration` node policy is stored at schema 1")
+                && reason.contains("requires schema 2"),
+            "{reason}"
+        );
+        let mut facts = settled();
+        facts.policy = Health::NeedsReplacement { reason };
+        let plan = build_plan(&facts);
+        let init_steps: Vec<&Step> = plan
+            .steps
+            .iter()
+            .filter(|step| step.kind == "init")
+            .collect();
+        assert!(!init_steps.is_empty(), "{:?}", plan.steps);
+        assert!(
+            init_steps
+                .iter()
+                .all(|step| step_replaces_policy_generation(step))
+        );
+        assert!(
+            plan.findings
+                .iter()
+                .any(|finding| finding.contains("stored at schema 1")),
+            "{:?}",
+            plan.findings
+        );
     }
 
     #[test]
@@ -4501,6 +5266,8 @@ mod tests {
                     unparsed: false,
                     node_value: "{\"a\":2}".to_owned(),
                     shipped_value: Some("{\"a\":1}".to_owned()),
+                    node_body: json!({"a": 2}),
+                    shipped_body: Some(json!({"a": 1})),
                     applied_by_operator: Some(true),
                 },
                 OwnSection {
@@ -4510,6 +5277,8 @@ mod tests {
                     unparsed: false,
                     node_value: "{\"a\":3}".to_owned(),
                     shipped_value: None,
+                    node_body: json!({"a": 3}),
+                    shipped_body: None,
                     applied_by_operator: None,
                 },
             ],
@@ -4587,6 +5356,8 @@ mod tests {
                     unparsed: false,
                     node_value: "{\"a\":2}".to_owned(),
                     shipped_value: Some("{\"a\":1}".to_owned()),
+                    node_body: json!({"a": 2}),
+                    shipped_body: Some(json!({"a": 1})),
                     applied_by_operator: Some(true),
                 },
                 OwnSection {
@@ -4596,6 +5367,8 @@ mod tests {
                     unparsed: false,
                     node_value: "{\"a\":3}".to_owned(),
                     shipped_value: None,
+                    node_body: json!({"a": 3}),
+                    shipped_body: None,
                     applied_by_operator: Some(false),
                 },
                 OwnSection {
@@ -4605,6 +5378,8 @@ mod tests {
                     unparsed: false,
                     node_value: "absent".to_owned(),
                     shipped_value: Some("{\"a\":9}".to_owned()),
+                    node_body: serde_json::Value::Null,
+                    shipped_body: Some(json!({"a": 9})),
                     applied_by_operator: None,
                 },
             ]
@@ -4625,8 +5400,57 @@ mod tests {
             unparsed: false,
             node_value: "{\"n\":1}".to_owned(),
             shipped_value: Some("{\"s\":1}".to_owned()),
+            node_body: json!({"n": 1}),
+            shipped_body: Some(json!({"s": 1})),
             applied_by_operator,
         }
+    }
+
+    #[test]
+    fn only_a_reset_operator_section_is_recorded_as_not_reapplied() {
+        use ryeos_node::unreapplied_sections::section_value_digest;
+        let sections = vec![
+            section("reset_one", Judgement::NotWider, Some(true)),
+            section("kept_one", Judgement::NotWider, Some(true)),
+            section("carried_one", Judgement::NotWider, Some(true)),
+            section("retaken_one", Judgement::NotWider, Some(false)),
+            section("unrecorded_one", Judgement::NotWider, None),
+        ];
+        let choices = SectionChoices {
+            keep: ["kept_one".to_owned()].into(),
+            reset: [
+                "reset_one".to_owned(),
+                "retaken_one".to_owned(),
+                "unrecorded_one".to_owned(),
+            ]
+            .into(),
+        };
+        let entries = not_reapplied_entries(&sections, &choices).unwrap();
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].section, "reset_one");
+        assert_eq!(
+            entries[0].operator_digest,
+            section_value_digest(&json!({"n": 1})).unwrap()
+        );
+        assert_eq!(
+            entries[0].shipped_digest,
+            Some(section_value_digest(&json!({"s": 1})).unwrap())
+        );
+    }
+
+    #[test]
+    fn a_dropped_operator_section_is_recorded_with_no_shipped_digest() {
+        let mut dropped = section("dropped", Judgement::NotJudged, Some(true));
+        dropped.difference = SectionDifference::NotInProfile;
+        dropped.shipped_value = None;
+        dropped.shipped_body = None;
+        let choices = SectionChoices {
+            keep: Default::default(),
+            reset: ["dropped".to_owned()].into(),
+        };
+        let entries = not_reapplied_entries(&[dropped], &choices).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].shipped_digest, None);
     }
 
     fn with_sections(sections: Vec<OwnSection>, operator_record: bool) -> Facts {
@@ -5115,19 +5939,18 @@ mod tests {
         );
     }
 
-    fn command_registration_body(bundles: serde_json::Value) -> serde_json::Value {
+    fn command_registration_body(system: serde_json::Value) -> serde_json::Value {
         json!({
-            "schema": 1,
+            "schema": 2,
             "claim_rules": [],
-            "system_source_caps": [],
-            "bundle_source_caps": bundles
+            "system_source_caps": system
         })
     }
 
     #[test]
-    fn a_retaken_section_gaining_an_empty_bundle_entry_needs_a_choice() {
-        let node = command_registration_body(json!({}));
-        let shipped = command_registration_body(json!({"x": []}));
+    fn a_retaken_section_gaining_a_system_capability_needs_a_choice() {
+        let node = command_registration_body(json!([]));
+        let shipped = command_registration_body(json!(["x"]));
         let sections = one_section("command_registration", node, Some(shipped), false);
         assert_eq!(sections[0].judgement, Judgement::Wider);
         let plan = build_plan(&with_sections(sections, true));
@@ -5140,86 +5963,11 @@ mod tests {
         );
     }
 
-    fn membership_body(sessions: serde_json::Value) -> serde_json::Value {
-        json!({
-            "schema": 2,
-            "classes": {"guest": {
-                "admitted_through": ["admission_token"],
-                "scope_ceiling": ["ryeos.fetch.item.*"],
-                "surfaces": ["surface:ryeos/ui/member-home"],
-                "execute_allowlist": [],
-                "runtime_cap_bundles_reviewed": [],
-                "interpreter_products": [],
-                "quotas": {
-                    "sessions": sessions,
-                    "requests_per_minute": 60,
-                    "max_request_bytes": 1048576,
-                    "max_response_bytes": 1048576,
-                    "enrolled_keys": 3,
-                    "storage_bytes": null,
-                    "live_threads": 0,
-                    "schedules": 0,
-                    "provider_contacts_per_day": 0
-                },
-                "lifetime": {
-                    "session_sliding_days": 7,
-                    "retention_days_after_last_renewal": 90,
-                    "purge_after_retention": true
-                },
-                "directory_listed_by_default": false,
-                "self_enrolment": {"enabled": false},
-                "owner_head_statements": "not_required",
-                "record_self_extension": "not_allowed"
-            }}
-        })
-    }
-
     #[test]
-    fn a_retaken_membership_section_with_a_raised_limit_is_wider_and_needs_a_choice() {
-        let node = membership_body(json!(2));
-        let shipped = membership_body(json!(3));
-        let sections = one_section("membership", node.clone(), Some(shipped.clone()), false);
-        assert_eq!(sections[0].judgement, Judgement::Wider);
-        assert!(!sections[0].unparsed);
-        assert!(
-            sections[0]
-                .verdict_text()
-                .contains("shipped value is WIDER")
-        );
-        let mut facts = with_sections(sections, true);
-        let plan = build_plan(&facts);
-        assert_eq!(plan.section_choices_needed, ["membership"]);
-        assert_eq!(
-            apply_preconditions(&plan, everything_allowed())
-                .unwrap_err()
-                .code,
-            CODE_SECTION_CHOICE_REQUIRED
-        );
-        facts.section_choices.keep.insert("membership".to_owned());
-        assert!(apply_preconditions(&build_plan(&facts), everything_allowed()).is_ok());
-
-        let mut reset = with_sections(
-            one_section("membership", node.clone(), Some(shipped.clone()), false),
-            true,
-        );
-        reset.section_choices.reset.insert("membership".to_owned());
-        assert!(apply_preconditions(&build_plan(&reset), everything_allowed()).is_ok());
-
-        // A shipped limit that is lower, or the same, needs no choice.
-        let lowered = one_section("membership", shipped, Some(node), false);
-        assert_eq!(lowered[0].judgement, Judgement::NotWider);
-        assert!(
-            build_plan(&with_sections(lowered, true))
-                .section_choices_needed
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn a_new_command_registration_section_with_any_entry_needs_a_reset() {
+    fn a_new_command_registration_section_with_any_capability_needs_a_reset() {
         let new = only_in_profile(
             "command_registration",
-            command_registration_body(json!({"core": []})),
+            command_registration_body(json!(["core"])),
         );
         assert_eq!(new[0].judgement, Judgement::Wider);
         let mut facts = with_sections(new, true);
@@ -5455,7 +6203,7 @@ mod tests {
 
     /// A signed kind schema for `kind` that a launch may admit
     /// `untrusted_project` for, written to `<bundle>/.ryeos/<kind schemas>`.
-    fn write_admitting_kind(bundle: &Path, kind: &str, key: &lillux::crypto::SigningKey) {
+    fn write_admitting_kind(bundle: &Path, kind: &str, key: &lillux::crypto::Ed25519SigningKey) {
         let dir = bundle
             .join(ryeos_engine::AI_DIR)
             .join(ryeos_engine::KIND_SCHEMAS_DIR)
@@ -5482,8 +6230,8 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         std::fs::write(ai.join("manifest.yaml"), "").unwrap();
     }
 
-    fn trust_of(key: &lillux::crypto::SigningKey) -> ryeos_engine::trust::TrustStore {
-        let vk = key.verifying_key();
+    fn trust_of(key: &lillux::crypto::Ed25519SigningKey) -> ryeos_engine::trust::TrustStore {
+        let vk = key.public_key();
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: ryeos_engine::trust::compute_fingerprint(&vk),
             verifying_key: vk,
@@ -5502,7 +6250,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
 
     fn kind_tree() -> KindTree {
         let dir = tempfile::tempdir().unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]);
         let app = dir.path().join("app");
         let source = dir.path().join("source");
         for (name, kind) in [("core", "directive"), ("extra", "gadget")] {
@@ -5549,7 +6297,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
                 .contains("unknown kind `gadget`")
         );
         // A signature that does not verify makes the kinds unreadable.
-        let stranger = trust_of(&lillux::crypto::SigningKey::from_bytes(&[9u8; 32]));
+        let stranger = trust_of(&lillux::crypto::Ed25519SigningKey::from_seed(&[9u8; 32]));
         assert!(kind_check_of(&roots, &stranger, &[("launch_trust", &fit)]).is_err());
     }
 
@@ -5562,6 +6310,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
                     digest: "sha256:p".to_owned(),
                     policies: [("launch_trust".to_owned(), body)].into(),
                     bundles: bundles.iter().map(|name| (*name).to_owned()).collect(),
+                    optional_sections: Vec::new(),
                 },
                 tree.trust.clone(),
             )))
@@ -5645,7 +6394,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
     impl SignedNode {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]);
             let app = dir.path().join("app");
             let source = dir.path().join("source");
             let core = source.join("core");
@@ -5659,7 +6408,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
             // Pinning creates the node key and its public identity.
             ryeos_engine::test_support::pin_signer(
                 &app,
-                &key.verifying_key(),
+                &key.public_key(),
                 "publisher",
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::publisher_default(),
@@ -5702,6 +6451,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
                     policies: [("launch_trust".to_owned(), launch_trust_admitting("gadget"))]
                         .into(),
                     bundles: ["core".to_owned()].into_iter().collect(),
+                    optional_sections: Vec::new(),
                 },
                 self.trust.clone(),
             )))
@@ -5847,13 +6597,140 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
     }
 
     fn record_text(schema: &str) -> String {
+        record_text_with(
+            ryeos_engine::trust::PRINCIPAL_RECORD_INCEPTION_SCHEMA,
+            schema,
+        )
+    }
+
+    fn record_text_with(inception: &str, schema: &str) -> String {
         format!(
-            r#"{{"principal":"p","root_public":"k","events":[{{"body":{{"schema":"{schema}"}}}}]}}"#
+            r#"{{"principal":"p","root_public":"k","inception":{{"body":{{"schema":"{inception}"}}}},"events":[{{"body":{{"schema":"{schema}"}}}}]}}"#
         )
     }
 
     fn kinds_found(found: &[StoredRecordFinding]) -> Vec<&'static str> {
         found.iter().map(|record| record.record_kind).collect()
+    }
+
+    fn plant_registry_pin(app: &Path, name: &str, fingerprint: &str) {
+        let dir = ryeos_api::registry_pin::registry_pins_dir(app);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{name}.yaml")),
+            format!(
+                "# ryeos:signed:x\nschema: ryeos/registry-pin/v1\nname: {name}\nurl: https://example.invalid\nnode_fingerprint: {fingerprint}\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_lowercase_registry_pin_gives_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant_registry_pin(app.path(), "main", &"ab".repeat(32));
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn an_uppercase_registry_pin_fingerprint_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        let upper = "AB".repeat(32);
+        plant_registry_pin(app.path(), "main", &upper);
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["registry pin"]);
+        assert!(found[0].found.contains(&upper), "{:?}", found[0]);
+        assert!(found[0].expected.contains("64 lowercase hex"));
+        assert!(found[0].file.ends_with("main.yaml"));
+        assert!(found[0].cure.contains("ryeos registry add"));
+    }
+
+    #[test]
+    fn a_registry_pin_without_a_fingerprint_is_damaged() {
+        let app = tempfile::tempdir().unwrap();
+        let dir = ryeos_api::registry_pin::registry_pins_dir(app.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.yaml"), "schema: ryeos/registry-pin/v1\n").unwrap();
+        assert!(detect_stored_records(app.path()).is_err());
+    }
+
+    #[test]
+    fn a_node_hook_source_at_the_earlier_path_is_a_finding_naming_the_rename() {
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+        let file = ryeos_engine::hooks::renamed_node_hooks_file(app.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "category: ryeos-runtime/hooks\n").unwrap();
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["node hook source"]);
+        assert!(
+            found[0].file.ends_with("hooks/operator.yaml"),
+            "{:?}",
+            found[0]
+        );
+        assert!(found[0].cure.contains("hooks/node.yaml"), "{:?}", found[0]);
+    }
+
+    #[test]
+    fn each_file_left_in_the_retired_key_links_directory_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        let links = ryeos_engine::trust::retired_key_links_dir(app.path());
+        std::fs::create_dir_all(links.join("revoked")).unwrap();
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+        std::fs::write(
+            links.join("aa.json"),
+            "{\"link\":{\"body\":{\"key\":\"fp:11\",\"principal\":\"pid:v1:22\",\"not_after\":\"t\"}}}",
+        )
+        .unwrap();
+        std::fs::write(
+            links.join("revoked/bb.json"),
+            "{\"link_id\":\"bb\",\"revoked_at\":\"t\"}",
+        )
+        .unwrap();
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["key link", "key link"]);
+        assert!(found[0].file.ends_with("aa.json"), "{:?}", found[0]);
+        assert!(
+            found[0].found.contains("key fp:11 joined to pid:v1:22"),
+            "{:?}",
+            found[0]
+        );
+        assert!(
+            found[1].found.contains("withdrawal (link bb)"),
+            "{:?}",
+            found[1]
+        );
+        assert!(
+            found[0].describe().starts_with("key link "),
+            "{}",
+            found[0].describe()
+        );
+        assert!(found[0].cure.contains("key_links_retired"));
+        assert!(found[0].cure.contains("ryeos trust principal pin"));
+        // The caveats the daemon's refusal gives come with this finding too:
+        // no command in this release writes the record event, and a grant
+        // gives scopes but not ownership.
+        assert_eq!(
+            found[0].cure,
+            format!(
+                "{} (key_links_retired in `ryeos node doctor` lists every file)",
+                ryeos_engine::trust::key_links_retired_cure(app.path())
+            )
+        );
+        assert!(
+            found[0]
+                .cure
+                .contains("This release has no command that writes that event"),
+            "{}",
+            found[0].cure
+        );
+        assert!(
+            found[0]
+                .cure
+                .contains("a grant gives the key scopes but not its owner"),
+            "{}",
+            found[0].cure
+        );
     }
 
     #[test]
@@ -5926,9 +6803,46 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         let found = detect_stored_records(app.path()).unwrap();
         assert_eq!(kinds_found(&found), ["principal record"]);
         assert_eq!(found[0].found, "ryeos/principal-event/v1");
+        assert_eq!(found[0].expected, principal_record_expected());
+    }
+
+    #[test]
+    fn a_principal_record_without_its_signed_inception_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant(
+            app.path(),
+            &record_name(),
+            &format!(
+                r#"{{"principal":"p","root_public":"k","events":[{{"body":{{"schema":"{}"}}}}]}}"#,
+                ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA
+            ),
+        );
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["principal record"]);
+        assert_eq!(found[0].found, "no signed inception");
+        assert!(
+            found[0]
+                .expected
+                .contains("ryeos/principal-record-inception/v1")
+        );
+    }
+
+    #[test]
+    fn a_principal_record_with_another_inception_schema_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant(
+            app.path(),
+            &record_name(),
+            &record_text_with(
+                "ryeos/principal-record-inception/v0",
+                ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA,
+            ),
+        );
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["principal record"]);
         assert_eq!(
-            found[0].expected,
-            ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA
+            found[0].found,
+            "inception ryeos/principal-record-inception/v0"
         );
     }
 
@@ -6059,6 +6973,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
             (pin_name(), r#"{"principal":"p"}"#),
             (tombstone_name(), r#"{"pin_id":"x"}"#),
             (record_name(), r#"{"events":[{"body":{"seq":1}}]}"#),
+            (record_name(), r#"{"inception":{"body":{}},"events":[]}"#),
         ] {
             let app = tempfile::tempdir().unwrap();
             plant(app.path(), &name, text);

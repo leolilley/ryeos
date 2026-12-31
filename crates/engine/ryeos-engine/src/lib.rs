@@ -4,6 +4,11 @@ pub(crate) const ENGINE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose:
 pub mod authority;
 pub mod boot_validation;
 pub mod bundle_requirement;
+pub mod caller_refusal {
+    //! The refusal carrier lives in `ryeos-state`, below the engine, so
+    //! refusals raised there reach the dispatch layer as the same type.
+    pub use ryeos_state::caller_refusal::*;
+}
 pub mod composers;
 pub mod config_loading;
 pub mod contracts;
@@ -32,8 +37,11 @@ pub mod parsers;
 pub mod principal_contract;
 pub mod project_content;
 pub mod protocol_vocabulary;
+pub mod recorded_callee_findings;
 pub mod registry;
+pub mod role_source;
 pub mod roots;
+pub mod route_acts;
 pub mod route_fixed_params;
 pub mod route_raw;
 pub mod runtime;
@@ -64,7 +72,7 @@ pub mod work_tally;
 
 /// The working directory name used in all three spaces.
 /// Every space follows: `base_path / AI_DIR / {kind_directory} / {item_id}`
-pub const AI_DIR: &str = ".ryeos";
+pub use ryeos_state::AI_DIR;
 
 /// Path under `AI_DIR` where kind schema YAML files live.
 pub const KIND_SCHEMAS_DIR: &str = "node/engine/kinds";

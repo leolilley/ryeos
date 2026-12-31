@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-13T00:27:41Z:46bb6c1aaa92434114201437ed4d80c2ebfb71c292ba2ba1aa14a338067f859b:y0B/n3nHybm2SD0KzznHDe+Wc3+bESJjwIe4SEeCfO3SPowTDYYaMsL9fDeEbef3J2J6gDXPZKTm3j6ku5yLBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:46bb6c1aaa92434114201437ed4d80c2ebfb71c292ba2ba1aa14a338067f859b:ed25519.X2AjRKSxrtNeeUrwEzOPCNuEQb7N/d3c423a3Nti38VPdj/LFY0eCtoz2zs0jL4Y4bXVjjMobod69FyOA6VyCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [runtime, directive-runtime, graph-runtime, knowledge-runtime, llm]

@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+import yaml
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -62,20 +63,23 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
             self.assertEqual(result["probe_evidence"]["binary_count"], 1)
             self.assertIn("native-payloads-executable", result["probe_evidence"]["checks"])
 
-    def test_tool_invocation_schemas_are_inventory_not_runtime_blocks(self):
+    def test_tool_invocation_schema_is_the_one_config_schema_key(self):
         tool_kind = (
             ROOT / "bundles/core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml"
         ).read_text()
+        self.assertIn("inventory_schema_keys: [config_schema]", tool_kind)
         ignored = tool_kind[tool_kind.index("  ignored_keys:") :]
-        self.assertIn("    - input_schema", ignored)
-        self.assertIn("    - parameters", ignored)
+        self.assertIn("    - config_schema", ignored)
+        self.assertNotIn("    - input_schema", ignored)
+        self.assertNotIn("    - parameters", ignored)
         for name in ("native-build", "core-seed-build"):
             tool = (
                 ROOT
                 / "bundles/bundle-release/.ryeos/tools/ryeos/bundle-release"
                 / f"{name}.yaml"
             ).read_text()
-            self.assertIn("input_schema:", tool)
+            self.assertIn("config_schema:", tool)
+            self.assertNotIn("input_schema:", tool)
 
     def test_catalog_transport_does_not_require_publisher_private_custody(self):
         policy = (ROOT / "crates/engine/ryeos-node-runtime/src/node_policy/sections/bundle_publication.rs").read_text()
@@ -130,7 +134,19 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
         self.assertNotIn("service:bundle-catalog/stage-local", graph)
         self.assertIn("service:bundle-release/catalog-remote-publish", graph)
         self.assertNotIn("ryeos.execute.service.bundle-catalog/stage-local", profile)
-        self.assertIn("ryeos.execute.service.bundle-release/catalog-remote-publish", profile)
+        # The first holder's role covers the publish capability; narrowing the
+        # role later fails here.
+        role_name = yaml.safe_load(profile)["genesis_roles"]["first_holder"]
+        role = yaml.safe_load(
+            (ROOT / f"bundles/core/.ryeos/node/roles/{role_name}.yaml").read_text()
+        )
+        held = {
+            entry["name"] for entry in role["capabilities"] if entry.get("scope") == "any"
+        }
+        self.assertTrue(
+            "*" in held or "ryeos.execute.service.bundle-release/catalog-remote-publish" in held,
+            f"the {role_name} role does not cover the catalog publish capability",
+        )
         self.assertNotIn("ryeos.execute.service.bundle-catalog/upload", profile)
         self.assertIn("optional optimization", operations)
         self.assertIn("not used by the default release Graph", operations)

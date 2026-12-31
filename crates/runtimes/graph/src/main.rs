@@ -61,6 +61,8 @@ struct ResolvedLaunch {
     parent_thread_id: Option<String>,
     depth: u32,
     hard_limits: Value,
+    /// The signed runtime item's bound on a recorded step state.
+    step_state_max_bytes: u64,
     scheduled_fire: Option<ryeos_engine::contracts::ScheduledFireContext>,
     callback: Option<EnvelopeCallback>,
     target_digest: Option<String>,
@@ -140,28 +142,29 @@ fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let resume_state: Option<resume::ResumeState> =
-        match resume::decide_resume_source(resume_requested, local_checkpoint.is_some()) {
-            resume::ResumeSource::ColdStart => None,
-            resume::ResumeSource::LocalCheckpoint => {
-                tracing::info!("resuming from local checkpoint");
-                Some(resume::from_checkpoint_value(
-                    local_checkpoint
-                        .as_ref()
-                        .expect("LocalCheckpoint variant requires payload"),
-                    &graph,
-                )?)
-            }
-            resume::ResumeSource::NoSourceAvailable => {
-                anyhow::bail!(
-                    "{}: RYEOS_RESUME=1 but thread '{}' has no identity-bearing local \
-                 checkpoint; event replay cannot reconstruct rye-expr/1 state or \
-                 verify its signed definition; start a new graph run",
-                    resume::RESTART_REQUIRED,
-                    resolved.thread_id
-                );
-            }
-        };
+    let resume_state = match resume::resume_for_launch(
+        resume_requested,
+        local_checkpoint.as_ref(),
+        &graph,
+        &resolved.thread_id,
+    ) {
+        Ok(state) => state,
+        Err(error) => {
+            // A checkpoint of another era is settled typed, before any walker
+            // exists; every other refusal stays the process error it was.
+            return match rt.block_on(resume::settle_other_era_refusal(
+                &callback,
+                &resolved.thread_id,
+                &error,
+            ))? {
+                Some(runtime_result) => {
+                    println!("{}", serde_json::to_string(&runtime_result)?);
+                    Ok(())
+                }
+                None => Err(error),
+            };
+        }
+    };
 
     // If we got a resume state, inject it so the walker picks up where it left off.
     if let Some(ref rs) = resume_state {
@@ -218,7 +221,8 @@ fn main() -> anyhow::Result<()> {
         callback,
         checkpoint,
     )
-    .with_cancel_flag(cancel_flag);
+    .with_cancel_flag(cancel_flag)
+    .with_step_state_bound(resolved.step_state_max_bytes);
 
     let graph_result = match rt.block_on(w.execute_recoverable(params, resolved.graph_run_id)) {
         Ok(result) => result,
@@ -275,18 +279,36 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The launch's runtime data is exactly the walker's own limits, with the
+/// one required bound; anything else, or its absence, refuses the launch.
+fn step_state_max_bytes_from(
+    runtime_data: &std::collections::BTreeMap<String, Value>,
+) -> anyhow::Result<u64> {
+    let limits = runtime_data
+        .get("walker_limits")
+        .filter(|_| runtime_data.len() == 1)
+        .and_then(Value::as_object)
+        .filter(|limits| limits.len() == 1)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "graph launch runtime_data must be exactly `walker_limits.step_state_max_bytes`; received keys: {:?}",
+                runtime_data.keys().collect::<Vec<_>>()
+            )
+        })?;
+    let bound = limits
+        .get("step_state_max_bytes")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| anyhow::anyhow!("walker_limits.step_state_max_bytes is required"))?;
+    ryeos_runtime::validate_step_state_max_bytes(bound).map_err(anyhow::Error::msg)
+}
+
 fn resolve_from_envelope(stdin_data: &[u8], cli: &Cli) -> anyhow::Result<ResolvedLaunch> {
     let envelope: ryeos_runtime::envelope::LaunchEnvelope =
         serde_json::from_slice(stdin_data).map_err(|e| anyhow::anyhow!("invalid envelope: {e}"))?;
     envelope
         .validate_wire()
         .map_err(|reason| anyhow::anyhow!("{reason}"))?;
-    if !envelope.runtime_data.is_empty() {
-        anyhow::bail!(
-            "graph launch runtime_data must be empty; received keys: {:?}",
-            envelope.runtime_data.keys().collect::<Vec<_>>()
-        );
-    }
+    let step_state_max_bytes = step_state_max_bytes_from(&envelope.runtime_data)?;
 
     let target_digest = envelope.resolution().root.raw_content_digest.clone();
     let resolution = envelope.resolution().clone();
@@ -307,6 +329,7 @@ fn resolve_from_envelope(stdin_data: &[u8], cli: &Cli) -> anyhow::Result<Resolve
         parent_thread_id: envelope.request.parent_thread_id.clone(),
         depth: envelope.request.depth,
         hard_limits: serde_json::to_value(&envelope.policy.hard_limits).unwrap_or(json!({})),
+        step_state_max_bytes,
         scheduled_fire: envelope.request.scheduled_fire.clone(),
         callback: Some(envelope.callback),
         target_digest: Some(target_digest),
@@ -519,10 +542,10 @@ mod tests {
 
     #[test]
     fn a_fail_node_reports_an_author_failure_the_follow_code_can_read() {
-        let failure = ryeos_runtime::graph_result::GraphFailure {
-            code: "depth_limit_exceeded".to_string(),
-            message: "the goal was not met".to_string(),
-        };
+        let failure = ryeos_runtime::graph_result::GraphFailure::author(
+            "depth_limit_exceeded".to_string(),
+            "the goal was not met".to_string(),
+        );
         let value = graph_failure_value(&failure, "T-graph").expect("a valid failure");
         let parsed: ryeos_runtime::RuntimeFailure = serde_json::from_value(value).unwrap();
         assert!(parsed.validate().is_ok());
@@ -533,11 +556,24 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_handoff_reports_a_platform_failure_with_the_daemons_code() {
+        let failure = ryeos_runtime::graph_result::GraphFailure::platform(
+            "executor_identity_changed".to_string(),
+            "the executable changed".to_string(),
+            false,
+        );
+        let value = graph_failure_value(&failure, "T-graph").expect("a valid failure");
+        let parsed: ryeos_runtime::RuntimeFailure = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.code, "executor_identity_changed");
+        assert_eq!(parsed.origin, ryeos_runtime::FailureOrigin::Platform);
+    }
+
+    #[test]
     fn a_fail_node_failure_that_does_not_fit_the_contract_is_withheld_not_a_panic() {
-        let failure = ryeos_runtime::graph_result::GraphFailure {
-            code: "goal_not_met".to_string(),
-            message: "x".to_string(),
-        };
+        let failure = ryeos_runtime::graph_result::GraphFailure::author(
+            "goal_not_met".to_string(),
+            "x".to_string(),
+        );
         assert!(graph_failure_value(&failure, "not-a-thread-id").is_none());
     }
 

@@ -1,11 +1,13 @@
-# ryeos:signed:2026-12-04T22:32:26Z:5956ad554878f0e4eaa747c2d0d83b34dde51cfc8a052c780b417ea002a1fcec:yDRVOyWrB9sVjJ4BdTNypfh511v56UAAMNx0DG6LNErcOvxYSJcvu36Ro4fxWRVdy3tnMrcbd1OrW/lauebBDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:b7ec4c4629c7f97d220e321fa4f4f16bf4f809db32f6d46ee6314eaf41312fb6:ed25519.G+hXfc+bG7z/2NCOTtQ7+Q5lhGYJfC1kiQ+9gCFjEeoevWzteve6I33be4eXkmdonhBJBhmAcuyqXzuCT64JCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-build
 version: "1.0.0"
 description: Build the exact Core generation that will be bound into the first substrate release.
 endpoint: bundle-release.core-seed-build
-class: operator_only
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

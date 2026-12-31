@@ -954,6 +954,15 @@ impl StateStore {
                 "failed to settle the terminal child's link; reconcile will retry"
             );
         }
+        // A parked run that settles, cancelled or otherwise, lets its wait
+        // go. Logged only; the resume sweep clears what this misses.
+        if let Err(error) = g.runtime_db.clear_run_authority_wait(thread_id) {
+            tracing::warn!(
+                thread_id = %thread_id,
+                error = %error,
+                "failed to clear the settled thread's run authority wait; the sweep will retry"
+            );
+        }
 
         Ok((
             persisted_from_append(&result, &events_to_append)?,
@@ -1084,14 +1093,20 @@ impl StateStore {
             }
         }
 
+        let mut successor_payload = json!({
+            "kind": &successor.kind,
+            "item_ref": &successor.item_ref,
+            "continuation_from": source_thread_id,
+        });
+        {
+            let owner =
+                chain_owner::successor_owner_locked(&g, chain_root_id, &successor.thread_id)?;
+            ryeos_state::owner_stamp::stamp(&mut successor_payload, &owner)?;
+        }
         let successor_event = NewEventRecord {
             event_type: "thread_created".to_string(),
             storage_class: "indexed".to_string(),
-            payload: json!({
-                "kind": &successor.kind,
-                "item_ref": &successor.item_ref,
-                "continuation_from": source_thread_id,
-            }),
+            payload: successor_payload,
         };
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);

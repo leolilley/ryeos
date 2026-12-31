@@ -497,7 +497,7 @@ fn timestamp_is_racy(timestamp_seconds: i64, timestamp_nanoseconds: i64, now_sec
     // A zero sub-second field can represent a filesystem whose writable
     // timestamp granule is coarser than one second (not merely an event that
     // happened exactly on a second). Keep the preceding second dirty too,
-    // covering the two-second granule used by the coarsest filesystems RyeOS
+    // covering the two-second granule used by the coarsest filesystems ryeos
     // supports. False dirtiness only rebuilds; false cleanliness is unsafe.
     timestamp_nanoseconds == 0 && timestamp_seconds >= now_seconds.saturating_sub(1)
 }

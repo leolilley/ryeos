@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-08T10:36:33Z:2903bca1202bbac0cebf7f695b06302eae2c3c611258a0b80e6cc79b2461ee3b:K6R5rB9BC+nhAOXaO3kcXUjBfkB17G8UMW/HhGaIgx+YRzqPNZ3e8+XjAgovcoHu/PKH2LKUIZZ2kq5kqJLeAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:09Z:2903bca1202bbac0cebf7f695b06302eae2c3c611258a0b80e6cc79b2461ee3b:ed25519.gVHiZvHu4S/yw9nTeKB2GCT6QpCZJCEVL8wr5sTJ4O9RotVKf8tDpkor+1fNdH8+EJ+zPt5ZIN1yQM6SNcSUBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 version: "1.0.0"
 description: Named retained output from the exact authoring build-support recipe

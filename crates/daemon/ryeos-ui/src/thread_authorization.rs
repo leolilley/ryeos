@@ -1,4 +1,4 @@
-//! Exact-thread authorization shared by RyeOS UI read services.
+//! Exact-thread authorization shared by ryeos UI read services.
 //!
 //! Seat authentication establishes who is reading. It does not prove that the
 //! reader may observe an arbitrary thread ID. This module reads the signed
@@ -26,13 +26,20 @@ pub(crate) fn thread_reader(caller: &SeatCaller) -> Result<ThreadReader, Handler
                 .is_some();
             let binding = &attachment.compiled_binding.binding;
             ThreadReader::for_sealed_seat(
-                &binding.principal_id,
+                binding.named_principal()?,
                 bound_to_checkout,
                 &binding.signer_project,
                 crate::seat_auth::compiled_ui_source_is_project_authored(),
             )
         }
-        SeatCaller::Operator { principal_id } => ThreadReader::for_signed_key(principal_id),
+        SeatCaller::Direct {
+            principal_id,
+            every_owner: false,
+        } => ThreadReader::for_signed_key(principal_id),
+        SeatCaller::Direct {
+            principal_id,
+            every_owner: true,
+        } => ThreadReader::for_signed_key_at_scope_any(principal_id),
     })
 }
 

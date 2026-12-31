@@ -7,7 +7,7 @@ use serde_json::Value;
 
 /// Provider-facing lifecycle tool intercepted by the directive runtime.
 ///
-/// This is not a dispatchable RyeOS item. Keep its wire name centralized so
+/// This is not a dispatchable ryeos item. Keep its wire name centralized so
 /// tool exposure, lifecycle detection, event recording, and replay cannot
 /// silently diverge.
 pub(crate) const DIRECTIVE_RETURN_TOOL: &str = "directive_return";
@@ -357,7 +357,7 @@ pub struct ExecutionConfig {
     #[serde(default = "default_timeout")]
     pub timeout_seconds: u64,
     /// Provider-native output-token ceiling requested for a single model turn.
-    /// Providers apply their own tokenizer; RyeOS does not treat final usage
+    /// Providers apply their own tokenizer; ryeos does not treat final usage
     /// metadata as evidence that locally streamed output crossed this value.
     /// `0` disables the runtime ceiling while preserving any limit authored in
     /// the provider's signed request template/body defaults.

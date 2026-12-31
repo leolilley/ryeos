@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:f6e6406812954449b45c1cae67149a22eb232d54a249fcf01f8b6cdb2568bb49:Oeu9mChrb4KsA5zNvst0NKLLRqtOuZOunTEMiBzyihiFY4kdrtTq2nGcdF2Ol3MZH3rEf/ibHKfaE1RachUwAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:10d36410838c1fefa9b5d13caeaa91451e93102d2de120f45c4e72defe730c51:ed25519.KouZNcJUMFg2rM65FT2XlH//zQa4arqydoAhnJQCHGYej/KK1jzHG5Sk/92566VPWg1D0R3ZGqYxZjsR0YhfBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - s
 description: Cryptographically sign one or more items or item globs by canonical ref or .ryeos path with your operator key, in this CLI
@@ -22,4 +22,4 @@ project:
 dispatch:
   kind: local_handler
   handler: sign_items
-  bootstrap: false
+  resolve: node

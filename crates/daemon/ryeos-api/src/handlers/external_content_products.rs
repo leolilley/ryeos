@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub type Request = ryeos_app::operator_external_content::products::ProductRequest;
+pub type Request = ryeos_app::external_content::products::ProductRequest;
 
 /// The caller selects retained authority, never bytes, a path, or a contact
 /// budget. The installed producer binding supplies all provider authority.
@@ -72,9 +72,7 @@ enum BootstrapSourceRequest {
     },
 }
 
-impl From<BootstrapSourceRequest>
-    for ryeos_app::operator_runtime_snapshot::SnapshotBootstrapSource
-{
+impl From<BootstrapSourceRequest> for ryeos_app::runtime_snapshot::SnapshotBootstrapSource {
     fn from(source: BootstrapSourceRequest) -> Self {
         match source {
             BootstrapSourceRequest::CapturedProduct {
@@ -101,8 +99,8 @@ impl From<BootstrapSourceRequest>
 fn captured_source_occurrence(
     bootstrap_operation_id: Option<String>,
     source_occurrence_id: Option<String>,
-) -> Result<ryeos_app::operator_runtime_snapshot::CapturedSourceOccurrence> {
-    use ryeos_app::operator_runtime_snapshot::CapturedSourceOccurrence;
+) -> Result<ryeos_app::runtime_snapshot::CapturedSourceOccurrence> {
+    use ryeos_app::runtime_snapshot::CapturedSourceOccurrence;
     match (bootstrap_operation_id, source_occurrence_id) {
         (Some(bootstrap_operation_id), None) => Ok(CapturedSourceOccurrence::Bootstrap {
             bootstrap_operation_id,
@@ -125,10 +123,10 @@ pub async fn bootstrap_runtime_source(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::bootstrap_source(
+        ryeos_app::runtime_snapshot::bootstrap_source(
             &state,
             &ctx,
-            ryeos_app::operator_runtime_snapshot::SnapshotBootstrapRequest {
+            ryeos_app::runtime_snapshot::SnapshotBootstrapRequest {
                 binding_id: req.binding_id,
                 source: req.source.into(),
                 maximum_lifetime_seconds: req.maximum_lifetime_seconds,
@@ -142,29 +140,21 @@ pub async fn bootstrap_runtime_source(
 
 pub async fn get_bootstrap_runtime_source(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_bootstrap_source(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )?,
+        ryeos_app::runtime_snapshot::get_bootstrap_source(&state, &req.operation_id)?,
     )?)
 }
 
 pub async fn observe_bootstrap_runtime_source(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::observe_bootstrap_source(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )
+        ryeos_app::runtime_snapshot::observe_bootstrap_source(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("bootstrap readiness join failed: {error}"))??;
@@ -173,15 +163,11 @@ pub async fn observe_bootstrap_runtime_source(
 
 pub async fn terminate_bootstrap_runtime_source(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::terminate_bootstrap_source(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )
+        ryeos_app::runtime_snapshot::terminate_bootstrap_source(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("bootstrap termination join failed: {error}"))??;
@@ -190,15 +176,11 @@ pub async fn terminate_bootstrap_runtime_source(
 
 pub async fn get_bootstrap_runtime_source_termination(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_bootstrap_source_termination(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )?,
+        ryeos_app::runtime_snapshot::get_bootstrap_source_termination(&state, &req.operation_id)?,
     )?)
 }
 
@@ -256,7 +238,7 @@ pub async fn create_runtime_snapshot_qualification(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::create_qualification_occurrence(
+        ryeos_app::runtime_snapshot::create_qualification_occurrence(
             &state,
             &ctx,
             &req.qualification_binding_id,
@@ -270,13 +252,12 @@ pub async fn create_runtime_snapshot_qualification(
 
 pub async fn verify_runtime_snapshot_qualification(
     req: RuntimeSnapshotQualificationRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::verify_qualification_occurrence(
+        ryeos_app::runtime_snapshot::verify_qualification_occurrence(
             &state,
-            &ctx,
             &req.qualification_operation_id,
         )
     })
@@ -287,13 +268,12 @@ pub async fn verify_runtime_snapshot_qualification(
 
 pub async fn observe_runtime_snapshot_qualification(
     req: RuntimeSnapshotQualificationRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::observe_qualification_occurrence(
+        ryeos_app::runtime_snapshot::observe_qualification_occurrence(
             &state,
-            &ctx,
             &req.qualification_operation_id,
         )
     })
@@ -304,13 +284,12 @@ pub async fn observe_runtime_snapshot_qualification(
 
 pub async fn terminate_runtime_snapshot_qualification(
     req: RuntimeSnapshotQualificationRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::terminate_qualification_occurrence(
+        ryeos_app::runtime_snapshot::terminate_qualification_occurrence(
             &state,
-            &ctx,
             &req.qualification_operation_id,
         )
     })
@@ -321,49 +300,41 @@ pub async fn terminate_runtime_snapshot_qualification(
 
 pub async fn get_runtime_snapshot_qualification(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_qualification_operation(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )?,
+        ryeos_app::runtime_snapshot::get_qualification_operation(&state, &req.operation_id)?,
     )?)
 }
 
 pub async fn get_runtime_snapshot_qualification_termination(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_qualification_termination(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )?,
+        ryeos_app::runtime_snapshot::get_qualification_termination(&state, &req.operation_id)?,
     )?)
 }
 
 pub async fn get_runtime_snapshot(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_operation(&state, &ctx, &req.operation_id)?,
+        ryeos_app::runtime_snapshot::get_operation(&state, &req.operation_id)?,
     )?)
 }
 
 pub async fn observe_runtime_snapshot_readiness(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let observed = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::observe_readiness(&state, &ctx, &req.operation_id)
+        ryeos_app::runtime_snapshot::observe_readiness(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("runtime snapshot readiness join failed: {error}"))??;
@@ -372,15 +343,11 @@ pub async fn observe_runtime_snapshot_readiness(
 
 pub async fn continue_runtime_snapshot_create(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::continue_staged_create(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )
+        ryeos_app::runtime_snapshot::continue_staged_create(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("snapshot create continuation join failed: {error}"))??;
@@ -392,13 +359,8 @@ pub async fn produce_runtime_snapshot(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
     let result = tokio::task::spawn_blocking(move || {
-        let ceiling = ryeos_app::operator_runtime_snapshot::staging_source_ceiling(
-            &state,
-            &ctx,
-            &req.binding_id,
-        )?;
+        let ceiling = ryeos_app::runtime_snapshot::staging_source_ceiling(&state, &req.binding_id)?;
         let stage = state.state_store.begin_runtime_snapshot_stage()?;
         let (staged_identity, staged_root, source) = match req.source {
             RuntimeSnapshotSourceRequest::CapturedProduct {
@@ -417,7 +379,7 @@ pub async fn produce_runtime_snapshot(
                 (
                     staged.identity().clone(),
                     staged.root().try_clone()?,
-                    ryeos_app::operator_runtime_snapshot::SnapshotProductionSource::CapturedProduct {
+                    ryeos_app::runtime_snapshot::SnapshotProductionSource::CapturedProduct {
                         witness_hash,
                         source: witness_source,
                         occurrence,
@@ -439,7 +401,7 @@ pub async fn produce_runtime_snapshot(
                 (
                     staged.identity().clone(),
                     staged.root().try_clone()?,
-                    ryeos_app::operator_runtime_snapshot::SnapshotProductionSource::BundleMaterialization {
+                    ryeos_app::runtime_snapshot::SnapshotProductionSource::BundleMaterialization {
                         materialization_binding_id,
                         coordinate_digest,
                         attestation_hash,
@@ -448,10 +410,10 @@ pub async fn produce_runtime_snapshot(
                 )
             }
         };
-        let result = ryeos_app::operator_runtime_snapshot::produce(
+        let result = ryeos_app::runtime_snapshot::produce(
             &state,
             &ctx,
-            ryeos_app::operator_runtime_snapshot::SnapshotProductionRequest {
+            ryeos_app::runtime_snapshot::SnapshotProductionRequest {
                 binding_id: req.binding_id,
                 source,
                 staged_identity,
@@ -465,26 +427,30 @@ pub async fn produce_runtime_snapshot(
     Ok(serde_json::to_value(result)?)
 }
 
-pub async fn capture(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn capture(req: Request, _ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::products::capture(state, ctx, req).await?,
+        ryeos_app::external_content::products::capture(state, req).await?,
     )?)
 }
 
-pub async fn get(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn get(
+    req: ryeos_app::external_content::products::ProductReadRequest,
+    _ctx: HandlerContext,
+    state: Arc<AppState>,
+) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::products::get(state, ctx, req).await?,
+        ryeos_app::external_content::products::get(state, req).await?,
     )?)
 }
 
 pub async fn qualify(
-    req: ryeos_app::operator_external_content::product_qualification::ProductQualificationRequest,
+    req: ryeos_app::external_content::product_qualification::ProductQualificationRequest,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let project_context_resolver = super::qualification_project_context::resolver(state.as_ref());
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::product_qualification::qualify_with_project_context_resolver(
+        ryeos_app::external_content::product_qualification::qualify_with_project_context_resolver(
             state,
             ctx,
             req,
@@ -495,34 +461,30 @@ pub async fn qualify(
 }
 
 pub async fn derive_consumer_qualification_context(
-    req: ryeos_app::operator_external_content::consumer_qualification_context::QualificationContextDerivation,
+    req: ryeos_app::external_content::consumer_qualification_context::QualificationContextDerivation,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
-    ryeos_app::operator_external_content::consumer_qualification_context::derive_any(
-        state, ctx, req,
-    )
-    .await
+    ryeos_app::external_content::consumer_qualification_context::derive_any(state, ctx, req).await
 }
 
 pub async fn qualify_content(
-    req: ryeos_app::operator_external_content::content_qualification::ContentQualificationProofRequest,
+    req: ryeos_app::external_content::content_qualification::ContentQualificationProofRequest,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::content_qualification::qualify(state, ctx, req)
-            .await?,
+        ryeos_app::external_content::content_qualification::qualify(state, ctx, req).await?,
     )?)
 }
 
 pub async fn compose(
-    req: ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest,
+    req: ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     req.validate()?;
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+    ctx.require_verified()?;
     let qualification_project_context_resolver =
         super::qualification_project_context::resolver(state.as_ref());
     let preparation_request = req.clone();
@@ -548,7 +510,7 @@ pub async fn compose(
     .await
     .map_err(|error| anyhow::anyhow!("product consumer preparation failed: {error}"))??;
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::product_composition::compose_selected_products(
+        ryeos_app::external_content::product_composition::compose_selected_products(
             state,
             ctx,
             req,
@@ -563,8 +525,7 @@ pub const CAPTURE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/capture-product",
     endpoint: "external-content.capture-product",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/capture-product"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { capture(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -575,8 +536,7 @@ pub const PRODUCE_RUNTIME_SNAPSHOT_DESCRIPTOR: ServiceDescriptor = ServiceDescri
     service_ref: "service:external-content/produce-runtime-snapshot",
     endpoint: "external-content.produce-runtime-snapshot",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/produce-runtime-snapshot"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             produce_runtime_snapshot(crate::handler_error::parse_request(params)?, ctx, state).await
         })
@@ -587,8 +547,7 @@ pub const CONTINUE_RUNTIME_SNAPSHOT_CREATE_DESCRIPTOR: ServiceDescriptor = Servi
     service_ref: "service:external-content/continue-runtime-snapshot-create",
     endpoint: "external-content.continue-runtime-snapshot-create",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/continue-runtime-snapshot-create"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             continue_runtime_snapshot_create(
                 crate::handler_error::parse_request(params)?,
@@ -604,8 +563,7 @@ pub const BOOTSTRAP_RUNTIME_SOURCE_DESCRIPTOR: ServiceDescriptor = ServiceDescri
     service_ref: "service:external-content/bootstrap-runtime-source",
     endpoint: "external-content.bootstrap-runtime-source",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/bootstrap-runtime-source"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             bootstrap_runtime_source(crate::handler_error::parse_request(params)?, ctx, state).await
         })
@@ -616,8 +574,7 @@ pub const GET_BOOTSTRAP_RUNTIME_SOURCE_DESCRIPTOR: ServiceDescriptor = ServiceDe
     service_ref: "service:external-content/bootstrap-runtime-source-operation",
     endpoint: "external-content.bootstrap-runtime-source-operation",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/bootstrap-runtime-source-operation"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             get_bootstrap_runtime_source(crate::handler_error::parse_request(params)?, ctx, state)
                 .await
@@ -629,8 +586,7 @@ pub const OBSERVE_BOOTSTRAP_RUNTIME_SOURCE_DESCRIPTOR: ServiceDescriptor = Servi
     service_ref: "service:external-content/observe-bootstrap-runtime-source",
     endpoint: "external-content.observe-bootstrap-runtime-source",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/observe-bootstrap-runtime-source"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             observe_bootstrap_runtime_source(
                 crate::handler_error::parse_request(params)?,
@@ -646,8 +602,7 @@ pub const TERMINATE_BOOTSTRAP_RUNTIME_SOURCE_DESCRIPTOR: ServiceDescriptor = Ser
     service_ref: "service:external-content/terminate-bootstrap-runtime-source",
     endpoint: "external-content.terminate-bootstrap-runtime-source",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/terminate-bootstrap-runtime-source"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             terminate_bootstrap_runtime_source(
                 crate::handler_error::parse_request(params)?,
@@ -664,10 +619,7 @@ pub const GET_BOOTSTRAP_RUNTIME_SOURCE_TERMINATION_DESCRIPTOR: ServiceDescriptor
         service_ref: "service:external-content/bootstrap-runtime-source-termination",
         endpoint: "external-content.bootstrap-runtime-source-termination",
         availability: ServiceAvailability::DaemonOnly,
-        required_caps: &[
-            "ryeos.execute.service.external-content/bootstrap-runtime-source-termination",
-        ],
-        handler: |params, ctx, state| {
+        handler: |params, ctx, _proof, state| {
             Box::pin(async move {
                 get_bootstrap_runtime_source_termination(
                     crate::handler_error::parse_request(params)?,
@@ -683,8 +635,7 @@ pub const GET_RUNTIME_SNAPSHOT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor
     service_ref: "service:external-content/runtime-snapshot",
     endpoint: "external-content.runtime-snapshot",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/runtime-snapshot"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             get_runtime_snapshot(crate::handler_error::parse_request(params)?, ctx, state).await
         })
@@ -695,8 +646,7 @@ pub const OBSERVE_RUNTIME_SNAPSHOT_READINESS_DESCRIPTOR: ServiceDescriptor = Ser
     service_ref: "service:external-content/observe-runtime-snapshot-readiness",
     endpoint: "external-content.observe-runtime-snapshot-readiness",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/observe-runtime-snapshot-readiness"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             observe_runtime_snapshot_readiness(
                 crate::handler_error::parse_request(params)?,
@@ -712,10 +662,7 @@ pub const CREATE_RUNTIME_SNAPSHOT_QUALIFICATION_DESCRIPTOR: ServiceDescriptor = 
     service_ref: "service:external-content/create-runtime-snapshot-qualification",
     endpoint: "external-content.create-runtime-snapshot-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.service.external-content/create-runtime-snapshot-qualification",
-    ],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             create_runtime_snapshot_qualification(
                 crate::handler_error::parse_request(params)?,
@@ -731,10 +678,7 @@ pub const VERIFY_RUNTIME_SNAPSHOT_QUALIFICATION_DESCRIPTOR: ServiceDescriptor = 
     service_ref: "service:external-content/verify-runtime-snapshot-qualification",
     endpoint: "external-content.verify-runtime-snapshot-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.service.external-content/verify-runtime-snapshot-qualification",
-    ],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             verify_runtime_snapshot_qualification(
                 crate::handler_error::parse_request(params)?,
@@ -751,10 +695,7 @@ pub const OBSERVE_RUNTIME_SNAPSHOT_QUALIFICATION_DESCRIPTOR: ServiceDescriptor =
         service_ref: "service:external-content/observe-runtime-snapshot-qualification",
         endpoint: "external-content.observe-runtime-snapshot-qualification",
         availability: ServiceAvailability::DaemonOnly,
-        required_caps: &[
-            "ryeos.execute.service.external-content/observe-runtime-snapshot-qualification",
-        ],
-        handler: |params, ctx, state| {
+        handler: |params, ctx, _proof, state| {
             Box::pin(async move {
                 observe_runtime_snapshot_qualification(
                     crate::handler_error::parse_request(params)?,
@@ -770,8 +711,7 @@ pub const RUN_PRODUCT_QUALIFICATION_WORKER_DESCRIPTOR: ServiceDescriptor = Servi
     service_ref: "service:external-content/run-product-qualification-worker",
     endpoint: "external-content.run-product-qualification-worker",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/run-product-qualification-worker"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             run_product_qualification_worker(
                 crate::handler_error::parse_request(params)?,
@@ -788,10 +728,7 @@ pub const TERMINATE_RUNTIME_SNAPSHOT_QUALIFICATION_DESCRIPTOR: ServiceDescriptor
         service_ref: "service:external-content/terminate-runtime-snapshot-qualification",
         endpoint: "external-content.terminate-runtime-snapshot-qualification",
         availability: ServiceAvailability::DaemonOnly,
-        required_caps: &[
-            "ryeos.execute.service.external-content/terminate-runtime-snapshot-qualification",
-        ],
-        handler: |params, ctx, state| {
+        handler: |params, ctx, _proof, state| {
             Box::pin(async move {
                 terminate_runtime_snapshot_qualification(
                     crate::handler_error::parse_request(params)?,
@@ -807,8 +744,7 @@ pub const GET_RUNTIME_SNAPSHOT_QUALIFICATION_DESCRIPTOR: ServiceDescriptor = Ser
     service_ref: "service:external-content/runtime-snapshot-qualification",
     endpoint: "external-content.runtime-snapshot-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/runtime-snapshot-qualification"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             get_runtime_snapshot_qualification(
                 crate::handler_error::parse_request(params)?,
@@ -825,10 +761,7 @@ pub const GET_RUNTIME_SNAPSHOT_QUALIFICATION_TERMINATION_DESCRIPTOR: ServiceDesc
         service_ref: "service:external-content/runtime-snapshot-qualification-termination",
         endpoint: "external-content.runtime-snapshot-qualification-termination",
         availability: ServiceAvailability::DaemonOnly,
-        required_caps: &[
-            "ryeos.execute.service.external-content/runtime-snapshot-qualification-termination",
-        ],
-        handler: |params, ctx, state| {
+        handler: |params, ctx, _proof, state| {
             Box::pin(async move {
                 get_runtime_snapshot_qualification_termination(
                     crate::handler_error::parse_request(params)?,
@@ -844,8 +777,7 @@ pub const GET_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/product",
     endpoint: "external-content.product",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/product"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move { get(crate::handler_error::parse_request(params)?, ctx, state).await })
     },
 };
@@ -854,8 +786,7 @@ pub const COMPOSE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/compose-product",
     endpoint: "external-content.compose-product",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/compose-product"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { compose(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -864,7 +795,7 @@ pub const COMPOSE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 
 #[cfg(test)]
 mod tests {
-    use ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest;
+    use ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest;
     use ryeos_engine::contracts::SubjectResolutionAuthority;
     use serde_json::json;
 
@@ -1065,8 +996,7 @@ pub const QUALIFY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/qualify-product",
     endpoint: "external-content.qualify-product",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/qualify-product"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { qualify(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -1077,8 +1007,7 @@ pub const QUALIFY_CONTENT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/qualify-content",
     endpoint: "external-content.qualify-content",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/qualify-content"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             qualify_content(crate::handler_error::parse_request(params)?, ctx, state).await
         })
@@ -1089,10 +1018,7 @@ pub const DERIVE_CONSUMER_QUALIFICATION_CONTEXT_DESCRIPTOR: ServiceDescriptor = 
     service_ref: "service:external-content/derive-consumer-qualification-context",
     endpoint: "external-content.derive-consumer-qualification-context",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.service.external-content/derive-consumer-qualification-context",
-    ],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             derive_consumer_qualification_context(
                 crate::handler_error::parse_request(params)?,
@@ -1106,7 +1032,7 @@ pub const DERIVE_CONSUMER_QUALIFICATION_CONTEXT_DESCRIPTOR: ServiceDescriptor = 
 
 #[cfg(test)]
 mod content_qualification_service_tests {
-    use super::{QUALIFY_CONTENT_DESCRIPTOR, QUALIFY_DESCRIPTOR};
+    use super::QUALIFY_CONTENT_DESCRIPTOR;
 
     #[test]
     fn acquired_content_publication_has_no_product_capability_alias() {
@@ -1117,14 +1043,6 @@ mod content_qualification_service_tests {
         assert_eq!(
             QUALIFY_CONTENT_DESCRIPTOR.endpoint,
             "external-content.qualify-content"
-        );
-        assert_eq!(
-            QUALIFY_CONTENT_DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.external-content/qualify-content"]
-        );
-        assert_ne!(
-            QUALIFY_CONTENT_DESCRIPTOR.required_caps,
-            QUALIFY_DESCRIPTOR.required_caps
         );
     }
 }

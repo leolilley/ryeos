@@ -166,7 +166,7 @@ fn build_prospective_remove_plan(app_root: &Path, bundle_name: &str) -> Result<B
     .load_registrations()
     .context("load verified installed bundle registrations")?;
     let installed = ryeos_bundle::installed::plan_inputs_from_registrations(
-        &super::bundle_install::registered_bundles(registrations),
+        &ryeos_node::bundle_install::plan::registered_bundles(registrations),
         &node_trust_store,
     )
     .context("load verified installed bundle graph")?;
@@ -295,8 +295,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/remove",
     endpoint: "bundle.remove",
     availability: ServiceAvailability::StoppedNodeOnly,
-    required_caps: &["ryeos.execute.service.bundle/remove"],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request =
                 serde_json::from_value(params).context("bundle.remove requires { name }")?;

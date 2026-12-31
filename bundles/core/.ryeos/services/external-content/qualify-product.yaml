@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:11Z:0015a5a73f43e2364ec30a371e0c6d6dfc0a087721b97214bf74039410f94520:Y/2exzv6BUlSksM9wEHOQjpChGW/CMI1KF2LVwkh7iQtazVdWD24Z8+eB/tXidzsDAhLrpMXyWFeH/sUpiP5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:54Z:4a60df5916645a87fc4436f1d94838af6f7925f5997a72768a5416ca815d6159:ed25519.rH9rAaKVotjFBoRwWprs0OAAEmkWVgxxfparlW34w0VOZLuVpO9Rr5Dnrj0Fmmh/cT3qybg5sO2eOni9SCAcBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.qualify-product
-class: operator_only
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/qualify-product"]
 schema:
   witness_hash: string

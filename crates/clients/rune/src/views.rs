@@ -7,13 +7,14 @@ use rune::{Align, Color, El, Key, KeyEvent, ScrollSpec, Side, col, el, row, text
 use ryeos_client_base::ids::RyeosViewInstanceKey;
 use ryeos_client_base::layout_table::{ColumnWidth, LAYOUT as L, ListInset as ListPad};
 use ryeos_client_base::ui::content::ColumnRole;
+use ryeos_client_base::ui::hero::{RyeosHeroNumeralState, RyeosHeroVm};
 use ryeos_client_base::ui::timeline::RyeosTimelineEntryVm;
 
 use ryeos_client_base::ui::view_model::{
     RyeosInputVm, RyeosRowDetailVm, RyeosRowVm, RyeosSectionVm, RyeosSourceStatusVm,
     RyeosTableHierarchyVm, RyeosTableRowVm, RyeosTextLineVm, RyeosTileIntentVm,
     RyeosTimelineDockActionVm, RyeosTimelineDockVm, RyeosTimelineLaneVm, RyeosTone,
-    RyeosViewHeadingVm, RyeosViewSupplementVm, RyeosViewTabVm, RyeosViewVm,
+    RyeosViewSupplementVm, RyeosViewTabVm, RyeosViewVm,
 };
 use ryeos_client_base::ui::{
     RyeosKey, RyeosKeyEvent, RyeosKeyModifiers, RyeosUiEvent, RyeosUiIntent,
@@ -108,7 +109,6 @@ pub struct FrameSpec<'a> {
     pub chrome_hidden: bool,
     /// `None` for a frame without tile tools.
     pub tile: Option<TileChrome<'a>>,
-    pub heading: Option<&'a RyeosViewHeadingVm>,
     pub supplement: Option<&'a RyeosViewSupplementVm>,
     pub view: &'a RyeosViewVm,
     pub input: Option<&'a RyeosInputVm>,
@@ -147,9 +147,6 @@ pub fn frame(spec: FrameSpec<'_>, local: &crate::Local) -> El {
         .clip_rounded(theme::RADIUS_TILE);
     if !spec.chrome_hidden {
         frame = frame.child(frame_header(&spec, local));
-    }
-    if let Some(heading) = spec.heading {
-        frame = frame.child(content_heading(heading));
     }
     let filter = spec.input.filter(|input| input.live_filter);
     if let Some(input) = filter {
@@ -403,50 +400,6 @@ fn view_tabs(tabs: &[RyeosViewTabVm], grouped: bool) -> El {
     strip
 }
 
-/// The authored heading above a view's content.
-fn content_heading(heading: &RyeosViewHeadingVm) -> El {
-    let p = Palette::get();
-    let mut block = col()
-        .w_full()
-        .pt(L.px.tile.heading_pt)
-        .px(L.px.tile.heading_px)
-        .pb(L.px.tile.heading_pb)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
-        .child(
-            text(heading.eyebrow.to_uppercase())
-                .font(theme::data(L.px.type_scale.s9).tracking(L.px.type_scale.tracking_eyebrow))
-                .color(p.muted),
-        )
-        .child(
-            text(heading.title.clone())
-                .font(theme::ui(L.px.type_scale.s38).tracking(L.px.type_scale.tracking_display))
-                .color(p.text)
-                .wrap()
-                .max_w(L.px.tile.heading_title_max_width)
-                .mt(L.px.tile.heading_title_mt)
-                .mb(L.px.tile.heading_title_mb),
-        );
-    if !heading.summary.is_empty() {
-        block = block.child(
-            text(heading.summary.clone())
-                .font(theme::ui(L.px.type_scale.s13))
-                .color(p.text)
-                .wrap()
-                .max_w(L.px.tile.heading_summary_max_width),
-        );
-    }
-    if !heading.metadata.is_empty() {
-        block = block.child(
-            text(heading.metadata.join("  /  ").to_uppercase())
-                .font(theme::data(L.px.type_scale.s9).tracking(L.px.type_scale.tracking_eyebrow))
-                .color(p.muted)
-                .wrap()
-                .mt(L.px.tile.heading_metadata_mt),
-        );
-    }
-    block
-}
-
 /// The supplement's excerpt and footer under a view.
 fn supplement_footer(mut frame: El, supplement: &RyeosViewSupplementVm) -> El {
     let p = Palette::get();
@@ -660,6 +613,198 @@ fn body_in(
             None => el(),
         },
         RyeosViewVm::Field { field } => crate::field::view(field, instance, local),
+        RyeosViewVm::Hero {
+            title,
+            source_status,
+            hero,
+        } => hero_view(instance, title, source_status.as_ref(), hero),
+    }
+}
+
+/// The hero widget: one record at display size, anchored to the tile's
+/// bottom left (home.png). Sizes come from the shared layout table.
+fn hero_view(
+    instance: &RyeosViewInstanceKey,
+    title: &str,
+    status: Option<&RyeosSourceStatusVm>,
+    hero: &RyeosHeroVm,
+) -> El {
+    let p = Palette::get();
+    let h = L.px.hero;
+    let mut block = col()
+        .w_full()
+        .max_w(h.max_width + h.pad_x)
+        .pl(h.pad_x)
+        .pr(h.pad_x)
+        .pb(h.pad_bottom);
+    if let Some(status) = status {
+        block = block.child(source_status(status));
+    }
+    if !hero.eyebrow.is_empty() {
+        block = block.child(
+            text(hero.eyebrow.to_uppercase())
+                .font(theme::ui(h.eyebrow).tracking(L.px.type_scale.tracking_eyebrow))
+                .color(p.muted)
+                .truncate(),
+        );
+    }
+    block = block.child(
+        text(hero.title.clone())
+            .font(theme::ui(h.title).tracking(L.px.type_scale.tracking_display))
+            .color(p.text)
+            .truncate()
+            .mt(h.eyebrow_to_title),
+    );
+    if !hero.line.is_empty() {
+        block = block.child(
+            text(hero.line.clone())
+                .font(theme::ui(h.line))
+                .color(p.muted)
+                .wrap()
+                .mt(h.title_to_line),
+        );
+    }
+    if !hero.numerals.is_empty() {
+        let mut figures = row().gap(h.numeral_gap).mt(h.line_to_numerals);
+        for numeral in &hero.numerals {
+            let ink = match numeral.state {
+                RyeosHeroNumeralState::Present => p.text,
+                _ => p.faint,
+            };
+            let mut figure = col()
+                .child(
+                    text(numeral.value.clone())
+                        .font(theme::ui(h.numeral))
+                        .color(ink),
+                )
+                .child(
+                    text(numeral.label.clone())
+                        .font(theme::ui(h.numeral_label))
+                        .color(p.muted),
+                );
+            if let RyeosHeroNumeralState::Unavailable { reason, .. } = &numeral.state {
+                figure = figure.label(format!("{}: {reason}", numeral.label));
+            }
+            figures = figures.child(figure);
+        }
+        block = block.child(figures);
+    }
+    if !hero.actions.is_empty() {
+        let mut actions = row()
+            .gap(h.action_gap)
+            .items_center()
+            .mt(h.numerals_to_actions)
+            .role("group")
+            .label("Actions");
+        let mut ordered: Vec<_> = hero.actions.iter().collect();
+        ordered.sort_by_key(|action| !action.primary);
+        for action in ordered {
+            let (fill, ink) = if action.primary {
+                (p.text, p.bg)
+            } else {
+                (p.plane.alpha(0.0), p.text)
+            };
+            let mut button = row()
+                .h(h.action_height)
+                .px(h.action_px)
+                .gap(h.action_gap)
+                .items_center()
+                .radius(h.action_radius)
+                .fill(fill)
+                .border(
+                    1.0,
+                    if action.primary {
+                        p.text
+                    } else {
+                        p.line_strong
+                    },
+                )
+                .role("button")
+                .label(
+                    action
+                        .disabled_reason
+                        .clone()
+                        .filter(|_| !action.enabled)
+                        .map_or_else(
+                            || action.label.clone(),
+                            |reason| format!("{}: {reason}", action.label),
+                        ),
+                )
+                .child(
+                    text(action.label.clone())
+                        .font(theme::ui(h.line))
+                        .color(ink),
+                );
+            if let Some(key) = &action.key {
+                button = button.child(
+                    text(key_glyph(key))
+                        .font(theme::ui(h.small))
+                        .color(ink.alpha(h.key_ink)),
+                );
+            }
+            if action.enabled {
+                let instance_key = instance.clone();
+                let view_ref = hero.view_ref.clone();
+                let affordance_id = action.affordance_id.clone();
+                let record = hero.record.clone();
+                button = button
+                    .hover(p.plane_selected)
+                    .on_press(move |app: &mut App| {
+                        app.ui(RyeosUiEvent::Activate {
+                            intent: RyeosUiIntent::InvokeAffordance {
+                                instance_key: instance_key.clone(),
+                                view_ref: view_ref.clone(),
+                                affordance_id: affordance_id.clone(),
+                                record: record.clone(),
+                            },
+                        });
+                    });
+            } else {
+                button = button.opacity(L.px.list.unavailable_opacity);
+            }
+            actions = actions.child(button);
+        }
+        block = block.child(actions);
+    }
+    if !hero.quiet.is_empty() {
+        block = block.child(
+            text(hero.quiet.clone())
+                .font(theme::ui(h.small))
+                .color(p.muted)
+                .wrap()
+                .mt(h.actions_to_quiet),
+        );
+    }
+    if let Some(provenance) = &hero.provenance {
+        let line = provenance.line();
+        block = block.child(
+            text(line)
+                .font(theme::ui(h.small))
+                .color(p.muted)
+                .truncate()
+                .mt(if hero.quiet.is_empty() {
+                    h.actions_to_quiet
+                } else {
+                    h.quiet_to_provenance
+                }),
+        );
+    }
+    col()
+        .key(format!("hero:{instance:?}"))
+        .w_full()
+        .h_full()
+        .justify_end()
+        .pt(h.pad_top)
+        .label(title.to_owned())
+        .child(block)
+}
+
+/// The key a hero action names, as its chip shows it.
+fn key_glyph(key: &str) -> String {
+    match key {
+        "enter" => "↵".to_string(),
+        "esc" => "Esc".to_string(),
+        other => other.to_uppercase(),
     }
 }
 

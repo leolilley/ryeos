@@ -69,7 +69,7 @@ struct ActivationDirectories {
 #[derive(Debug)]
 struct ImportedComponent {
     component_id: String,
-    import: ryeos_app::operator_external_content::ImportResponse,
+    import: ryeos_app::external_content::ImportResponse,
 }
 
 #[derive(Clone, Copy)]
@@ -89,22 +89,28 @@ impl<'a> ActivationReceiptAuthority<'a> {
     }
 }
 
+const MANAGED_ACTIVATION: ryeos_app::owned_operation::OwnedOperation =
+    ryeos_app::owned_operation::OwnedOperation::ManagedActivation;
+
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    // Managed activation is an operator-owned durable operation. Preserve the
-    // exact admitted operator across a verified source-node forwarding hop;
-    // unlike low-level import/bind maintenance, activation does not require
-    // access to the target node's local operator private key.
-    let operator = ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+    // Managed activation is a durable operation owned by the key that asks
+    // for it. The gate judged that key for this service; the operation
+    // records the key's grant generation, judged again for the same
+    // capability at every later step.
+    let operator = ryeos_app::owned_operation::require_gate_admitted(
+        &ctx,
+        ryeos_app::external_content::binding_capability::ACTIVATE,
+    )?;
     let activation = ryeos_app::managed_external_content::resolve_activation(
         &state,
         &req.activation_ref,
         req.mode,
     )?;
     let operator_authority_digest =
-        ryeos_app::operator_authority::admitted_operator_authority_digest(&state, &operator)
+        ryeos_app::owned_operation::owner_grant_digest(&state, &operator, MANAGED_ACTIVATION)
             .with_context(|| {
                 format!(
-                    "managed activation `{}`: the requesting operator has no admitted operator authority",
+                    "managed activation `{}`: the requesting key's grant does not own it",
                     activation.activation_ref
                 )
             })?;
@@ -138,6 +144,7 @@ fn reserve_activation_job(
             Some(existing) => (existing, true),
             None => (
                 db.create_sync_job(&ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.to_owned(),
                     operation_type: MANAGED_ACTIVATION_OPERATION.to_owned(),
                     operation: operation.clone(),
@@ -257,17 +264,17 @@ impl<'a> CurrentActivationAuthority<'a> {
         activation: &'a ResolvedManagedExternalContentActivation,
         operation: &'a ManagedActivationJobOperation,
     ) -> Result<Self> {
-        let operator_authority_digest =
-            ryeos_app::operator_authority::admitted_operator_authority_digest(
-                state,
-                &operation.operator_fingerprint,
+        let operator_authority_digest = ryeos_app::owned_operation::owner_grant_digest(
+            state,
+            &operation.operator_fingerprint,
+            MANAGED_ACTIVATION,
+        )
+        .with_context(|| {
+            format!(
+                "managed activation operation `{}` ({}): its owner's grant no longer owns it",
+                operation.activation_id, operation.activation_ref
             )
-            .with_context(|| {
-                format!(
-                    "managed activation operation `{}` ({}): its operator no longer has admitted operator authority",
-                    operation.activation_id, operation.activation_ref
-                )
-            })?;
+        })?;
         operation.validate_current(
             activation,
             external_content_policy(state)?,
@@ -704,7 +711,7 @@ fn completed_activation_receipt_is_reusable(
             activation.document.consumer_ref.clone(),
             activation.publisher_fingerprint.clone(),
         )?;
-        let Some((_, binding)) = ryeos_app::operator_external_content::active_binding_from_store(
+        let Some((_, binding)) = ryeos_app::external_content::active_binding_from_store(
             authority.state_store,
             &cas,
             &component.expected_manifest_hash,
@@ -723,7 +730,7 @@ fn completed_activation_receipt_is_reusable(
         if binding.manifest_kind != component.expected_manifest_kind {
             bail!("completed managed activation component manifest kind changed");
         }
-        if binding.authorizer_grant_digest != operation.operator_authority_digest
+        if binding.authorized_by != operation.operator_fingerprint
             || binding_hash != receipt_component.binding_hash
         {
             return Ok(false);
@@ -825,7 +832,7 @@ fn complete_job_from_current_bindings(
         if binding.manifest_kind != component.expected_manifest_kind {
             bail!("current managed activation component manifest kind changed");
         }
-        if binding.authorizer_grant_digest != operation.operator_authority_digest {
+        if binding.authorized_by != operation.operator_fingerprint {
             return Ok(None);
         }
         components.push(
@@ -883,7 +890,7 @@ fn current_activation_binding(
     if cas.get_object(manifest_hash)?.is_none() {
         return Ok(None);
     }
-    ryeos_app::operator_external_content::active_binding_from_store(
+    ryeos_app::external_content::active_binding_from_store(
         state_store,
         cas,
         manifest_hash,
@@ -968,17 +975,16 @@ async fn run_attempt(
 
     let mut receipts = Vec::with_capacity(imported.len());
     for imported in imported {
-        let binding = ryeos_app::operator_external_content::bind_managed_activation_component(
+        let binding = ryeos_app::external_content::bind_managed_activation_component(
             Arc::clone(&state),
             operation.operator_fingerprint.clone(),
             activation,
-            ryeos_app::operator_external_content::BindRequest {
+            ryeos_app::external_content::BindRequest {
                 staging_id: imported.import.staging_id,
                 request_digest: imported.import.request_digest,
                 manifest_hash: imported.import.manifest_hash,
                 consumer_ref: Some(activation.document.consumer_ref.clone()),
-                consumer_kind:
-                    ryeos_app::operator_external_content::BindConsumerKind::InstalledBundle,
+                consumer_kind: ryeos_app::external_content::BindConsumerKind::InstalledBundle,
                 project_identity: None,
                 project_snapshot_hash: None,
                 project_path: None,
@@ -1018,17 +1024,17 @@ fn acquire_and_import(
     cache: &lillux::PinnedDirectory,
     staging: &lillux::PinnedDirectory,
 ) -> Result<Vec<ImportedComponent>> {
-    let operator_authority_digest =
-        ryeos_app::operator_authority::admitted_operator_authority_digest(
-            state,
-            &operation.operator_fingerprint,
+    let operator_authority_digest = ryeos_app::owned_operation::owner_grant_digest(
+        state,
+        &operation.operator_fingerprint,
+        MANAGED_ACTIVATION,
+    )
+    .with_context(|| {
+        format!(
+            "managed activation operation `{}` ({}): its owner's grant no longer owns it",
+            operation.activation_id, operation.activation_ref
         )
-        .with_context(|| {
-            format!(
-                "managed activation operation `{}` ({}): its operator no longer has admitted operator authority",
-                operation.activation_id, operation.activation_ref
-            )
-        })?;
+    })?;
     operation.validate_current(
         activation,
         external_content_policy(state)?,
@@ -1053,7 +1059,7 @@ fn acquire_and_import(
     }
     let mut imported = Vec::with_capacity(activation.components.len());
     for component in &activation.components {
-        let response = ryeos_app::operator_external_content::import_managed_activation_component(
+        let response = ryeos_app::external_content::import_managed_activation_component(
             state,
             &operation.operator_fingerprint,
             activation,
@@ -1313,7 +1319,7 @@ fn obtain_archive(
         bail!("managed archive acquisition has insufficient node-private free space");
     }
 
-    let client = reqwest::blocking::Client::builder()
+    let client = ryeos_http_egress::blocking_client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
@@ -1328,7 +1334,7 @@ fn obtain_archive(
             .get(current_url.clone())
             .header(
                 reqwest::header::USER_AGENT,
-                "RyeOS-managed-external-content/1",
+                "Ryeos-managed-external-content/1",
             )
             .send()
             .map_err(reqwest::Error::without_url)
@@ -2702,8 +2708,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/activate",
     endpoint: "external-content.activate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/activate"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -2913,7 +2918,10 @@ mod tests {
             ryeos_app::state_store::NodeIdentitySigner::from_identity(&identity),
         );
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         ryeos_app::test_support::TestStateStore::open(root, signer, std::sync::Arc::new(trust))
             .unwrap()
     }
@@ -3293,7 +3301,10 @@ mod tests {
             ryeos_app::state_store::NodeIdentitySigner::from_identity(&identity),
         );
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
         let state_store = ryeos_app::test_support::TestStateStore::open_with_barrier(
             root.path(),
@@ -3409,6 +3420,7 @@ mod tests {
         let existing = state_store
             .with_state_db(|db| {
                 db.create_sync_job(&ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: MANAGED_ACTIVATION_OPERATION.to_owned(),
                     operation: operation.to_value()?,

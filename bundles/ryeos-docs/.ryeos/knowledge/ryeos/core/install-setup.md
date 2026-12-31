@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T01:22:15Z:ef18fa40eb5299e850c6ec22b295326b132624910ea4b33efc2301e70a17ef50:6Y5JqrWMtmKfLH50sZl6C94TQ2GxxMJYXNrmjPZ7GkWKcDK+f9mXmY8kQNIGUBSQkxxBzn3zVQL6hxdQ1YXWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T06:34:29Z:b1e094dfd740eb0002a48e8ed1874304ebe61f4f8a87f3ca67b3f5eb9b8d65d4:ed25519.sH63sZBQXva8oOFa4c0IANSgJA2iUsOOV5KxgJ6ZK/f2DKYOh+TzzPEIKYbMCm7En72TVYHU79zYkocVpfc8AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, install, setup, init, bundles, getting-started]
@@ -38,12 +38,20 @@ names another. Package install
 hooks validate `/usr/share/ryeos/*/.ryeos` and print `Initialize with:
 ryeos init --node-profile standard --host-class local`.
 
+A first initialization shows its plan before it writes anything: the profile,
+the host class and how start and stop will supervise the node, each with where
+it came from (the init item, the profile file and the key that signed each),
+and a sentence when the node will run its jobs without the process sandbox.
+On a terminal it then asks for a yes. Without one (`--non-interactive`,
+`--json`, or no terminal) it is refused `init_plan_unconfirmed` unless the
+command names `--confirm-plan`. An existing node is never asked.
+
 ## Lifecycle surface
 
 The user lifecycle surface is exactly `ryeos init`, `ryeos start`,
 `ryeos stop`, and `ryeos node status`, with the one-time
 `ryeos node host setup` (and `ryeos node host retire`) that hands start, stop
-and status to a native host service. Both run their own administrator step: it never uses an administrator credential cached by an earlier command. At a terminal it may ask for the administrator password once, for this command; without a terminal (a script, a service, a worker) it never asks, and runs only if the host's rules allow the exact command without a password, otherwise failing at once with "a password is required". There is no restart, enable/disable, or
+and status to a native host service: runit where a root runsvdir supervises the host, systemd (254 or newer) where it is PID 1, chosen by probing and shown by `ryeos node doctor`; a host with neither is refused with its reason. Both run their own administrator step: it never uses an administrator credential cached by an earlier command. At a terminal it may ask for the administrator password once, for this command; without a terminal (a script, a service, a worker) it never asks, and runs only if the host's rules allow the exact command without a password, otherwise failing at once with "a password is required". There is no restart, enable/disable, or
 separate probe command. Lifecycle commands
 are local-node operations and ignore `RYEOSD_URL`.
 

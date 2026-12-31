@@ -28,7 +28,7 @@ use ryeos_state::{
     NewSyncJobAttempt, SyncJobAttemptState, SyncJobRecord, SyncJobState, SyncJobUpdate,
 };
 
-const OPERATION_TYPE: &str = "remote_project_head_reconciliation";
+pub(crate) const OPERATION_TYPE: &str = "remote_project_head_reconciliation";
 const OPERATION_SCHEMA: &str = "ryeos.remote_project_head_reconciliation_operation.v1";
 const PROGRESS_SCHEMA: &str = "ryeos.remote_project_head_reconciliation_progress.v1";
 const RESPONSE_SCHEMA: &str = "ryeos.remote_project_head_reconciliation_result.v1";
@@ -86,6 +86,9 @@ struct ReconciliationOperation {
     expected_remote_head: String,
     winner: ReconciliationWinner,
     merge_created_at: String,
+    /// When the operation was admitted, in milliseconds, so a list of moves
+    /// orders it among the others of its second. Not part of the intent.
+    started_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,21 +219,27 @@ impl ReconciliationOperation {
     }
 
     /// The sealed local head, parsed structurally. Whether it is the
-    /// configured operator's own is decided on this node by
+    /// requesting key's identity's own is decided on this node by
     /// [`Self::operator_local_head`].
     fn local_head(&self) -> Result<ryeos_state::project_identity::ProjectHeadKey> {
         ryeos_state::project_identity::ProjectHeadKey::parse_ref_path(&self.local_head_ref)
     }
 
-    /// The sealed local head, which must be the configured operator's own:
-    /// the operator key must speak for the head's owner on this node now.
+    /// The sealed local head, which must be the requesting key's own: the
+    /// identity that key acts for on this node now is the head's owner. This
+    /// decides whose head is written, not who may call.
     fn operator_local_head(
         &self,
         state: &AppState,
     ) -> Result<ryeos_state::project_identity::ProjectHeadKey> {
         let head = self.local_head()?;
-        if !ryeos_app::project_owner::speaks_for(state, &self.operator_fingerprint, head.owner()) {
-            bail!("project-head reconciliation local head is not the operator's own");
+        let owns = ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            &self.operator_fingerprint,
+        )
+        .is_ok_and(|identity| &identity == head.owner());
+        if !owns {
+            bail!("project-head reconciliation local head is not the requesting identity's own");
         }
         Ok(head)
     }
@@ -284,6 +293,18 @@ impl ReconciliationOperation {
     }
 }
 
+/// The requesting key's bare fingerprint, the form a run seals as its
+/// driving key.
+pub(crate) fn requesting_key_fingerprint(ctx: &HandlerContext) -> Result<String> {
+    let bare = ctx
+        .fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&ctx.fingerprint);
+    lillux::crypto::Fingerprint::parse(bare)
+        .map_err(|error| anyhow::anyhow!("requesting key is not canonical: {error}"))?;
+    Ok(bare.to_owned())
+}
+
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     for (label, value) in [
         ("expected local HEAD", &req.expected_local_head),
@@ -297,11 +318,17 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             ))
         })?;
     }
-    let operator_fingerprint =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    // The item declares no owner, so the gate admitted the caller at scope
+    // any. The head reconciled is the one the requesting key's identity
+    // owns, and that key (the sealed `operator_fingerprint`) drives the run.
+    ctx.require_verified()?;
+    let operator_fingerprint = requesting_key_fingerprint(&ctx)?;
     let (local_project_path, remote, remote_project_path, project_name, remote_owner) =
         resolve_initial_route(&state, &req.remote, &req.project)?;
-    let operator_owner = ryeos_app::project_owner::owner_principal(&state, &operator_fingerprint)?;
+    let operator_owner = ryeos_app::handler_context::acting_identity_of_key(
+        &state.engine.trust_store,
+        &ctx.fingerprint,
+    )?;
     let local_head_ref =
         ryeos_state::project_identity::ProjectHeadKey::owned_by(&operator_owner, &project_name)
             .ref_path();
@@ -328,6 +355,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         expected_remote_head: req.expected_remote_head,
         winner: req.winner,
         merge_created_at: lillux::time::iso8601_now(),
+        started_at_ms: Some(crate::remote::move_job::now_ms()),
     };
     operation.validate()?;
     // A completed/retryable operation is addressed by its authority tuple,
@@ -373,8 +401,13 @@ async fn execute_operation(
                 proposed.expected_local_head.clone(),
                 proposed.expected_remote_head.clone(),
             ]);
+            let project_identity = crate::remote::move_job::checkout_identity(
+                &state,
+                Path::new(&proposed.local_project_path),
+            )?;
             match state.state_store.with_state_db(|db| {
                 db.create_sync_job(&NewSyncJob {
+                    project_identity: project_identity.map(|identity| identity.to_string()),
                     job_id: job_id.clone(),
                     operation_type: OPERATION_TYPE.to_owned(),
                     operation: proposed.to_value()?,
@@ -520,7 +553,10 @@ async fn execute_operation(
                     },
                     phase: if retryable { "retryable" } else { "failed" },
                     error: Some(message),
-                    result: serde_json::to_value(&progress)?,
+                    result: crate::remote::move_job::with_error_code(
+                        Some(serde_json::to_value(&progress)?),
+                        &crate::remote::move_job::error_code(&failure.error),
+                    ),
                     heads: progress.merge_snapshot_hash.clone().into_iter().collect(),
                 },
             )?;
@@ -830,6 +866,7 @@ fn build_merge_snapshot(
         ]),
         created_at: operation.merge_created_at.clone(),
         source: "remote_project_head_reconcile".to_owned(),
+        restored_from: None,
     }
 }
 
@@ -1179,7 +1216,10 @@ fn terminalize_without_attempt(
                 uploaded_hashes: job.uploaded_hashes.clone(),
                 fetched_hashes: job.fetched_hashes.clone(),
                 last_error: Some(bounded_error(&format!("{error:#}"))),
-                result: job.result.clone(),
+                result: Some(crate::remote::move_job::with_error_code(
+                    job.result.clone(),
+                    &crate::remote::move_job::error_code(error),
+                )),
             },
         )
     })
@@ -1204,7 +1244,10 @@ fn terminalize_if_exhausted(state: &AppState, job_id: &str) -> Result<()> {
                     last_error: Some(
                         "project-head reconciliation exhausted its admitted attempts".to_owned(),
                     ),
-                    result: job.result,
+                    result: Some(crate::remote::move_job::with_error_code(
+                        job.result,
+                        "attempts_exhausted",
+                    )),
                 },
             )
         })?;
@@ -1356,8 +1399,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/reconcile-project-head",
     endpoint: "remote.reconcile-project-head",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/reconcile-project-head"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -1394,6 +1436,7 @@ mod tests {
             expected_remote_head: "b".repeat(64),
             winner: ReconciliationWinner::Remote,
             merge_created_at: "2026-08-29T00:00:00Z".to_owned(),
+            started_at_ms: None,
         }
     }
 
@@ -1430,6 +1473,7 @@ mod tests {
             parent_hashes: vec![],
             created_at: "2026-08-28T00:00:00Z".to_owned(),
             source: "local".to_owned(),
+            restored_from: None,
         };
         let remote = ProjectSnapshot {
             project_tree_hash: "6".repeat(64),
@@ -1438,6 +1482,7 @@ mod tests {
             parent_hashes: vec![],
             created_at: "2026-08-28T01:00:00Z".to_owned(),
             source: "remote".to_owned(),
+            restored_from: None,
         };
         let merge = build_merge_snapshot(&operation, &local, &remote);
         assert_eq!(merge.project_tree_hash, remote.project_tree_hash);

@@ -13,14 +13,14 @@ use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const DECLARED_CAP: &str = "ryeos.execute.tool.echo/echo";
 const SECOND_DECLARED_CAP: &str = "ryeos.execute.service.health/status";
 
 /// A return-only graph that declares two capabilities it never exercises.
-fn plant_declaring_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_declaring_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = format!(

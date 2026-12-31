@@ -2,7 +2,7 @@
 """Credential-free pinned App Server schema/registration probe.
 
 This external E2E diagnostic uses the test host interpreter, not a production
-RyeOS execution path. It starts no model turn, opens no RyeOS node, and never
+Ryeos execution path. It starts no model turn, opens no ryeos node, and never
 inherits the caller's provider credentials. Registration is not tool execution
 evidence. Experimental capability is toggled only in fresh disposable probes;
 this does not enable it in any signed or installed worker profile.

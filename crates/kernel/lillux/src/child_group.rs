@@ -72,7 +72,19 @@ const FORK_BARRIER_WAIT: std::time::Duration = std::time::Duration::from_secs(30
 /// the controlling terminal.
 #[cfg(unix)]
 pub fn spawn_in_own_group(request: GroupChildRequest) -> io::Result<Child> {
-    spawn_in_own_group_with(request, None)
+    spawn_in_own_group_with(request, None, &[])
+}
+
+/// [`spawn_in_own_group`] for a program that is a held descriptor: the
+/// request's `program` is the held descriptor's path, and the descriptors in
+/// `held` stay open across the start, so the file that was checked is the
+/// file that runs.
+#[cfg(unix)]
+pub fn spawn_in_own_group_held(
+    request: GroupChildRequest,
+    held: &[crate::exec::InheritedDescriptorAuthority],
+) -> io::Result<Child> {
+    spawn_in_own_group_with(request, None, held)
 }
 
 /// [`spawn_in_own_group`] with an optional extra hook run in the child after
@@ -82,6 +94,7 @@ pub fn spawn_in_own_group(request: GroupChildRequest) -> io::Result<Child> {
 fn spawn_in_own_group_with(
     request: GroupChildRequest,
     before_exec: Option<Box<dyn FnMut() -> io::Result<()> + Send + Sync>>,
+    held: &[crate::exec::InheritedDescriptorAuthority],
 ) -> io::Result<Child> {
     use std::os::unix::process::CommandExt;
 
@@ -95,10 +108,16 @@ fn spawn_in_own_group_with(
         .stdout(request.stdout.stdio())
         .stderr(request.stderr.stdio())
         .process_group(0);
+    let preserved = held
+        .iter()
+        .map(|authority| std::os::fd::AsRawFd::as_raw_fd(authority.file()))
+        .collect::<std::collections::BTreeSet<i32>>();
+    crate::exec::configure_inherited_descriptor_authorities(&mut command, held)
+        .map_err(io::Error::other)?;
     // The scrub is installed first, so it runs before every hook below.
     let custody = crate::exec::prepare_command_fork_custody(
         &mut command,
-        &std::collections::BTreeSet::new(),
+        &preserved,
         std::time::Instant::now() + FORK_BARRIER_WAIT,
     )
     .map_err(|refusal| io::Error::new(io::ErrorKind::WouldBlock, refusal))?;
@@ -183,6 +202,36 @@ mod tests {
             stdout: GroupChildStdio::Null,
             stderr: GroupChildStdio::Null,
         }
+    }
+
+    #[test]
+    fn a_held_program_runs_from_the_descriptor_it_was_checked_on() {
+        let temp = tempfile::tempdir().unwrap();
+        let copy = temp.path().join("true-copy");
+        std::fs::copy("/bin/true", &copy).unwrap();
+        let directory = crate::PinnedDirectory::open(temp.path()).unwrap().unwrap();
+        let file = directory
+            .open_pinned_regular(std::ffi::OsStr::new("true-copy"), false)
+            .unwrap()
+            .unwrap();
+        let held = file.into_inherited_descriptor_path().unwrap();
+        // The path is replaced after the check; the held file still runs.
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::write(&copy, b"not a program").unwrap();
+        let mut child = spawn_in_own_group_held(
+            GroupChildRequest {
+                program: held.path().to_path_buf(),
+                args: Vec::new(),
+                env: Vec::new(),
+                cwd: std::env::temp_dir(),
+                stdin: GroupChildStdio::Null,
+                stdout: GroupChildStdio::Null,
+                stderr: GroupChildStdio::Null,
+            },
+            std::slice::from_ref(&held),
+        )
+        .unwrap();
+        assert!(child.wait().unwrap().success());
     }
 
     fn pgid_of(pid: u32) -> libc::pid_t {
@@ -299,6 +348,7 @@ mod tests {
                     stderr: GroupChildStdio::Null,
                 },
                 Some(Box::new(hold_hook(child_reached, child_release))),
+                &[],
             )
         });
         hold.wait_reached();

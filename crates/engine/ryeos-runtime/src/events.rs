@@ -80,6 +80,22 @@ impl RuntimeChildObservationRecord {
 /// constants, so producers can form an atomic batch that the event store will
 /// admit without duplicating wire limits.
 pub const MAX_RUNTIME_EVENT_PAYLOAD_BYTES: usize = 256 * 1024;
+/// Room a recorded-state event keeps for its own fields beside the state.
+pub const GRAPH_STATE_EVENT_ENVELOPE_BYTES: usize = 4 * 1024;
+
+/// A graph runtime item's `walker_limits.step_state_max_bytes`, checked at
+/// load: positive, and small enough that a state at the bound still fits one
+/// event with its own fields.
+pub fn validate_step_state_max_bytes(bound: u64) -> Result<u64, String> {
+    let ceiling = (MAX_RUNTIME_EVENT_PAYLOAD_BYTES - GRAPH_STATE_EVENT_ENVELOPE_BYTES) as u64;
+    if bound == 0 || bound > ceiling {
+        return Err(format!(
+            "step_state_max_bytes must be between 1 and {ceiling}, got {bound}"
+        ));
+    }
+    Ok(bound)
+}
+
 pub const MAX_RUNTIME_EVENT_BATCH_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RUNTIME_EVENT_BATCH_ITEMS: usize = 64;
 
@@ -664,6 +680,10 @@ pub enum RuntimeEventType {
     /// Registered so the vocabulary is closed; nothing emits it yet. Always
     /// indexed.
     CognitionCompaction,
+    /// The run stopped carrying one of its recorded inputs: the input's kind
+    /// and why. Reports the resume fold's decision; never a conversation
+    /// input. Always indexed.
+    CognitionInputDropped,
 
     // ── Tool dispatch ───────────────────────────────────────────
     ToolCallStart,
@@ -684,6 +704,9 @@ pub enum RuntimeEventType {
     GraphForeachIteration,
     GraphFollowSuspended,
     GraphNodeRetry,
+    /// The state variables a graph's checkpoint holds, recorded after the
+    /// checkpoint is durable, or a note that the state was over the bound.
+    GraphStateRecorded,
 
     // ── Directive resilience / accounting ───────────────────────
     ProviderRetry,
@@ -701,6 +724,11 @@ pub enum RuntimeEventType {
     /// Operator-authored triage record: one attention item was acknowledged.
     /// Daemon-authored through the attention service; a runtime cannot append it.
     AttentionAcknowledged,
+    ActQueued,
+    ActOutcome,
+    /// Daemon-authored: a parked run's stop and its resume.
+    RunStopped,
+    RunResumed,
 }
 
 impl RuntimeEventType {
@@ -755,6 +783,7 @@ impl RuntimeEventType {
             Self::CognitionReasoning => wire::COGNITION_REASONING,
             Self::CognitionFrame => wire::COGNITION_FRAME,
             Self::CognitionCompaction => wire::COGNITION_COMPACTION,
+            Self::CognitionInputDropped => wire::COGNITION_INPUT_DROPPED,
             Self::ToolCallStart => wire::TOOL_CALL_START,
             Self::ToolCallResult => wire::TOOL_CALL_RESULT,
             Self::GraphStarted => wire::GRAPH_STARTED,
@@ -766,12 +795,17 @@ impl RuntimeEventType {
             Self::GraphForeachIteration => wire::GRAPH_FOREACH_ITERATION,
             Self::GraphFollowSuspended => wire::GRAPH_FOLLOW_SUSPENDED,
             Self::GraphNodeRetry => wire::GRAPH_NODE_RETRY,
+            Self::GraphStateRecorded => wire::GRAPH_STATE_RECORDED,
             Self::ProviderRetry => wire::PROVIDER_RETRY,
             Self::ProviderAttemptBudgetTransitionV1 => wire::PROVIDER_ATTEMPT_BUDGET_TRANSITION_V1,
             Self::CostUntracked => wire::COST_UNTRACKED,
             Self::Milestone => wire::MILESTONE,
             Self::ThreadUsage => wire::THREAD_USAGE,
             Self::AttentionAcknowledged => wire::ATTENTION_ACKNOWLEDGED,
+            Self::ActQueued => wire::ACT_QUEUED,
+            Self::ActOutcome => wire::ACT_OUTCOME,
+            Self::RunStopped => wire::RUN_STOPPED,
+            Self::RunResumed => wire::RUN_RESUMED,
         }
     }
 
@@ -826,6 +860,7 @@ impl RuntimeEventType {
             wire::COGNITION_REASONING => Ok(Self::CognitionReasoning),
             wire::COGNITION_FRAME => Ok(Self::CognitionFrame),
             wire::COGNITION_COMPACTION => Ok(Self::CognitionCompaction),
+            wire::COGNITION_INPUT_DROPPED => Ok(Self::CognitionInputDropped),
             wire::TOOL_CALL_START => Ok(Self::ToolCallStart),
             wire::TOOL_CALL_RESULT => Ok(Self::ToolCallResult),
             wire::GRAPH_STARTED => Ok(Self::GraphStarted),
@@ -837,6 +872,7 @@ impl RuntimeEventType {
             wire::GRAPH_FOREACH_ITERATION => Ok(Self::GraphForeachIteration),
             wire::GRAPH_FOLLOW_SUSPENDED => Ok(Self::GraphFollowSuspended),
             wire::GRAPH_NODE_RETRY => Ok(Self::GraphNodeRetry),
+            wire::GRAPH_STATE_RECORDED => Ok(Self::GraphStateRecorded),
             wire::PROVIDER_RETRY => Ok(Self::ProviderRetry),
             wire::PROVIDER_ATTEMPT_BUDGET_TRANSITION_V1 => {
                 Ok(Self::ProviderAttemptBudgetTransitionV1)
@@ -845,6 +881,10 @@ impl RuntimeEventType {
             wire::MILESTONE => Ok(Self::Milestone),
             wire::THREAD_USAGE => Ok(Self::ThreadUsage),
             wire::ATTENTION_ACKNOWLEDGED => Ok(Self::AttentionAcknowledged),
+            wire::ACT_QUEUED => Ok(Self::ActQueued),
+            wire::ACT_OUTCOME => Ok(Self::ActOutcome),
+            wire::RUN_STOPPED => Ok(Self::RunStopped),
+            wire::RUN_RESUMED => Ok(Self::RunResumed),
             other if other.trim().is_empty() => bail!("event_type must not be empty"),
             other => bail!("invalid event_type: {other}"),
         }
@@ -862,6 +902,7 @@ impl RuntimeEventType {
                 | Self::CognitionOut
                 | Self::CognitionFrame
                 | Self::CognitionCompaction
+                | Self::CognitionInputDropped
                 | Self::ToolCallStart
                 | Self::ToolCallResult
         )
@@ -944,6 +985,7 @@ impl RuntimeEventType {
             | Self::CognitionOut
             | Self::CognitionFrame
             | Self::CognitionCompaction
+            | Self::CognitionInputDropped
             | Self::ToolCallStart
             | Self::ToolCallResult
             | Self::GraphStarted
@@ -954,12 +996,17 @@ impl RuntimeEventType {
             | Self::GraphForeachStarted
             | Self::GraphFollowSuspended
             | Self::GraphNodeRetry
+            | Self::GraphStateRecorded
             | Self::ProviderRetry
             | Self::ProviderAttemptBudgetTransitionV1
             | Self::CostUntracked
             | Self::Milestone
             | Self::ThreadUsage
-            | Self::AttentionAcknowledged => false,
+            | Self::AttentionAcknowledged
+            | Self::ActQueued
+            | Self::ActOutcome
+            | Self::RunStopped
+            | Self::RunResumed => false,
         }
     }
 
@@ -1030,6 +1077,7 @@ impl RuntimeEventType {
             | Self::CognitionOut
             | Self::CognitionFrame
             | Self::CognitionCompaction
+            | Self::CognitionInputDropped
             | Self::ToolCallStart
             | Self::ToolCallResult
             | Self::GraphStarted
@@ -1040,12 +1088,17 @@ impl RuntimeEventType {
             | Self::GraphForeachStarted
             | Self::GraphFollowSuspended
             | Self::GraphNodeRetry
+            | Self::GraphStateRecorded
             | Self::ProviderRetry
             | Self::ProviderAttemptBudgetTransitionV1
             | Self::CostUntracked
             | Self::Milestone
             | Self::ThreadUsage
-            | Self::AttentionAcknowledged => StorageClass::Indexed,
+            | Self::AttentionAcknowledged
+            | Self::ActQueued
+            | Self::ActOutcome
+            | Self::RunStopped
+            | Self::RunResumed => StorageClass::Indexed,
         }
     }
 }
@@ -1157,7 +1210,7 @@ mod tests {
     fn chunks_of_one_input_must_agree_on_origin_and_pin() {
         let content = "y".repeat(MAX_RUNTIME_EVENT_PAYLOAD_BYTES + 1024);
         let mut payloads = encode_cognition_in_payloads(&launch_input(&content)).unwrap();
-        payloads[1]["origin"] = json!("operator");
+        payloads[1]["origin"] = json!("input");
         let mut assembler = CognitionInAssembler::default();
         assembler.push(&payloads[0]).unwrap();
         let error = assembler.push(&payloads[1]).unwrap_err().to_string();
@@ -1179,7 +1232,7 @@ mod tests {
         );
         assert!(matches!(
             assembler
-                .push(&json!({"origin": "operator", "parts": [{"type": "text", "text": "hi"}]}))
+                .push(&json!({"origin": "input", "parts": [{"type": "text", "text": "hi"}]}))
                 .unwrap(),
             CognitionInAssembly::Complete(_)
         ));
@@ -1189,7 +1242,7 @@ mod tests {
         assert!(assembler.push(&json!({})).is_err());
         assert!(
             assembler
-                .push(&json!({"origin": "operator", "parts": []}))
+                .push(&json!({"origin": "input", "parts": []}))
                 .is_err()
         );
     }
@@ -1257,6 +1310,7 @@ mod tests {
             RuntimeEventType::CognitionReasoning,
             RuntimeEventType::CognitionFrame,
             RuntimeEventType::CognitionCompaction,
+            RuntimeEventType::CognitionInputDropped,
             RuntimeEventType::ToolCallStart,
             RuntimeEventType::ToolCallResult,
             RuntimeEventType::GraphStarted,
@@ -1268,12 +1322,15 @@ mod tests {
             RuntimeEventType::GraphForeachIteration,
             RuntimeEventType::GraphFollowSuspended,
             RuntimeEventType::GraphNodeRetry,
+            RuntimeEventType::GraphStateRecorded,
             RuntimeEventType::ProviderRetry,
             RuntimeEventType::ProviderAttemptBudgetTransitionV1,
             RuntimeEventType::CostUntracked,
             RuntimeEventType::Milestone,
             RuntimeEventType::ThreadUsage,
             RuntimeEventType::AttentionAcknowledged,
+            RuntimeEventType::ActQueued,
+            RuntimeEventType::ActOutcome,
         ];
         for v in variants {
             let s = v.as_str();

@@ -4,10 +4,15 @@
 //! terminal event detection, and envelope formatting. Those live here
 //! to avoid duplication.
 
+use crate::route_error::RouteDispatchError;
+use crate::routes::caller_check::check_principal;
+use crate::routes::invocation::RouteInvocationContext;
 use crate::routes::secret_floor_gate::mask_envelope;
 use ryeos_app::secret_floor::SecretFloor;
 use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_app::stream_envelope::RouteStreamEnvelope;
+use ryeos_runtime::authorizer::AuthorizationPolicy;
+use ryeos_runtime::grant_check::{GrantRefusalReason, Owner, Refusal, Target};
 
 /// Number of events to replay per batch during lag recovery.
 pub const REPLAY_BATCH_SIZE: usize = 200;
@@ -20,6 +25,20 @@ pub const TERMINAL_EVENT_TYPES: &[&str] = &[
     "thread_timed_out",
     "thread_continued",
 ];
+
+/// The byte budget of a stream's replay, which no replay service asks for:
+/// `events/replay`'s signed `max_replay_bytes`, read at start. Before the
+/// start has read it the route refuses with a typed 503.
+pub fn shared_replay_budget(
+    events: &ryeos_app::event_store_service::EventStoreService,
+) -> Result<usize, RouteDispatchError> {
+    events
+        .shared_replay_budget()
+        .map_err(|unset| RouteDispatchError::ServiceUnavailable {
+            code: ryeos_app::event_store_service::ReplayBudgetUnset::CODE.to_owned(),
+            message: unset.to_string(),
+        })
+}
 
 pub fn is_terminal(event_type: &str) -> bool {
     TERMINAL_EVENT_TYPES.contains(&event_type)
@@ -111,6 +130,100 @@ fn envelope_for_persisted(ev: &PersistedEventRecord) -> RouteStreamEnvelope {
     }
 }
 
+/// The capability a caller holds to follow a thread's or chain's events live:
+/// the one the `threads.tail` service names, so a caller that was handed the
+/// stream's address by that service already holds it.
+const TAIL_CAPABILITY: &str = "ryeos.execute.service.threads/tail";
+
+/// Refuse a caller whose grant does not carry the tail capability. The owner
+/// check that follows still decides which chains the caller sees.
+pub fn require_tail_capability(ctx: &RouteInvocationContext) -> Result<(), RouteDispatchError> {
+    let principal = ctx
+        .principal
+        .as_ref()
+        .ok_or(RouteDispatchError::Unauthorized)?;
+    // The chain the stream reads is named later, by the owner check that
+    // follows, so the capability is judged at no declared owner.
+    check_principal(
+        &ctx.state.authorizer,
+        principal,
+        &AuthorizationPolicy::require(TAIL_CAPABILITY),
+        &Target::undeclared(),
+    )
+    .map(|_| ())
+    .map_err(|_| {
+        RouteDispatchError::Forbidden(format!("missing required capability: {TAIL_CAPABILITY}"))
+    })
+}
+
+/// Refuse a caller that holds the tail capability at no scope at all. A
+/// caller holding it at a narrower scope passes here: the thread's owner is
+/// judged once the record is read ([`require_tail_at_owner`]), so a caller
+/// without the capability learns nothing of which threads exist.
+pub fn require_tail_capability_held(
+    ctx: &RouteInvocationContext,
+) -> Result<(), RouteDispatchError> {
+    let principal = ctx
+        .principal
+        .as_ref()
+        .ok_or(RouteDispatchError::Unauthorized)?;
+    match check_principal(
+        &ctx.state.authorizer,
+        principal,
+        &AuthorizationPolicy::require(TAIL_CAPABILITY),
+        &Target::undeclared(),
+    ) {
+        Ok(_) => Ok(()),
+        Err(Refusal::Grant(grant))
+            if matches!(
+                grant.reason,
+                GrantRefusalReason::ScopeOutside { .. }
+                    | GrantRefusalReason::ResourceOutside { .. }
+            ) =>
+        {
+            Ok(())
+        }
+        Err(_) => Err(RouteDispatchError::Forbidden(format!(
+            "missing required capability: {TAIL_CAPABILITY}"
+        ))),
+    }
+}
+
+/// Judge the tail capability at the owner of the thread `thread_id`, as the
+/// `threads.tail` service is judged. A scope that does not reach the owner
+/// answers as a thread that does not exist.
+pub fn require_tail_at_owner(
+    ctx: &RouteInvocationContext,
+    thread_id: &str,
+    owner: Option<ryeos_state::principal_id::PrincipalId>,
+) -> Result<(), RouteDispatchError> {
+    let principal = ctx
+        .principal
+        .as_ref()
+        .ok_or(RouteDispatchError::Unauthorized)?;
+    let target = Target {
+        owner: owner.map_or(Owner::NoneDeclared, Owner::Known),
+        resource: Some(thread_id.to_owned()),
+    };
+    match check_principal(
+        &ctx.state.authorizer,
+        principal,
+        &AuthorizationPolicy::require(TAIL_CAPABILITY),
+        &target,
+    ) {
+        Ok(_) => Ok(()),
+        Err(Refusal::Grant(grant))
+            if matches!(grant.reason, GrantRefusalReason::ScopeOutside { .. }) =>
+        {
+            Err(RouteDispatchError::NotFound)
+        }
+        Err(Refusal::Machine(machine)) => Err(RouteDispatchError::Internal(machine.cause)),
+        Err(_) => Err(RouteDispatchError::Forbidden(format!(
+            "missing required capability: {TAIL_CAPABILITY}"
+        ))),
+    }
+}
+
 pub fn is_ephemeral(ev: &PersistedEventRecord) -> bool {
     ev.storage_class == "ephemeral"
 }
@@ -189,5 +302,26 @@ mod tests {
         assert!(is_lifecycle_hint("thread_cancelled"));
         // Non-lifecycle stream events do not warrant a hint.
         assert!(!is_lifecycle_hint("cognition_out"));
+    }
+
+    #[tokio::test]
+    async fn a_stream_replay_before_the_start_reads_the_budget_answers_a_typed_503() {
+        use axum::response::IntoResponse;
+        use ryeos_app::event_store_service::{EventStoreService, ReplayBudgetUnset};
+        let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
+        assert_eq!(shared_replay_budget(&state.events).unwrap(), 6_291_456);
+
+        let unset = EventStoreService::new(state.state_store.clone());
+        let refused = shared_replay_budget(&unset).unwrap_err();
+        let RouteDispatchError::ServiceUnavailable { code, message } = &refused else {
+            panic!("not a node-cause refusal: {refused:?}");
+        };
+        assert_eq!(code, ReplayBudgetUnset::CODE);
+        assert!(message.contains("max_replay_bytes"), "{message}");
+        assert!(message.contains("service:events/replay"), "{message}");
+        assert_eq!(
+            refused.into_response().status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 }

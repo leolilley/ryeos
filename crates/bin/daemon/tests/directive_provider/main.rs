@@ -9,7 +9,9 @@ mod stub_rig;
 
 mod directive_context_pin_e2e;
 mod directive_provider_secret_injection_e2e;
+mod empty_reply_resume_e2e;
 mod image_input_e2e;
 mod prompt_cache_e2e;
 mod provider_bad_turn_e2e;
+mod provider_review_e2e;
 mod reasoning_roundtrip_e2e;

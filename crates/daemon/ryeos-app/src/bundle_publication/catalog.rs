@@ -148,9 +148,13 @@ pub fn inspect_catalog(
         db.read_generic_head_ref(BUNDLE_CATALOG_HEAD_NAMESPACE, catalog_namespace)
     })?;
     let current_hash = head.as_ref().map(|value| value.target_hash.as_str());
-    let candidate = attestation_hash
-        .or(current_hash)
-        .context("catalog head is absent")?;
+    let candidate = attestation_hash.or(current_hash).ok_or_else(|| {
+        crate::handler_error::typed_refusal(
+            "catalog_head_absent",
+            404,
+            "nobody has published to this catalog yet, so it has no head",
+        )
+    })?;
     require_hash(candidate, "catalog publication attestation")?;
     let policy_section_digest = publication_policy.section_digest()?;
     let publisher = format!("fp:{}", catalog_policy.publisher_fingerprint);
@@ -413,9 +417,7 @@ impl CatalogPolicyAuthority for CurrentCatalogPolicyAuthority<'_> {
     fn verify_current_binding(&self, binding: &CatalogPolicyBinding) -> anyhow::Result<()> {
         self.policy.validate()?;
         let catalog = self.policy.require_catalog(&binding.catalog_namespace)?;
-        if catalog.frozen {
-            bail!("catalog namespace is frozen by current node policy");
-        }
+        catalog.ensure_not_frozen()?;
         if binding.policy_section_digest != self.policy_section_digest
             || binding.node_policy_generation_digest != self.node_policy_generation_digest
         {
@@ -486,7 +488,7 @@ impl CatalogPolicyAuthority for CurrentCatalogPolicyAuthority<'_> {
 }
 
 impl CurrentCatalogPolicyAuthority<'_> {
-    fn publisher_key(&self, fingerprint: &str) -> anyhow::Result<&lillux::crypto::VerifyingKey> {
+    fn publisher_key(&self, fingerprint: &str) -> anyhow::Result<&lillux::crypto::PublicKey> {
         self.trust_store
             .get(fingerprint)
             .with_context(|| format!("catalog publisher {fingerprint} is not currently trusted"))
@@ -845,7 +847,9 @@ fn validate_binding(binding: &CatalogPolicyBinding) -> anyhow::Result<()> {
         .publisher_fingerprint
         .strip_prefix("fp:")
         .context("catalog publisher must be a fingerprint principal")?;
-    require_hash(publisher, "catalog publisher fingerprint")?;
+    if let Err(error) = lillux::crypto::Fingerprint::parse(publisher) {
+        bail!("catalog publisher fingerprint must be a lowercase 64-hex digest: {error}");
+    }
     if let Some(uploader) = &binding.authenticated_principal {
         require_hash(uploader, "authenticated catalog uploader")?;
     }
@@ -895,6 +899,23 @@ mod transport_binding_tests {
     use super::*;
 
     #[test]
+    fn an_uppercase_publisher_fingerprint_is_refused_in_a_catalog_binding() {
+        let binding = |publisher: String| CatalogPolicyBinding {
+            authenticated_principal: None,
+            publisher_fingerprint: publisher,
+            catalog_namespace: "main".to_owned(),
+            policy_section_digest: "a".repeat(64),
+            node_policy_generation_digest: "b".repeat(64),
+        };
+        validate_binding(&binding(format!("fp:{}", "a".repeat(64)))).unwrap();
+        let error = validate_binding(&binding(format!("fp:{}", "A".repeat(64))))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("catalog publisher fingerprint"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+    }
+
+    #[test]
     fn trusted_uploader_cannot_sign_publisher_artifacts() {
         let temp = tempfile::tempdir().unwrap();
         let publisher =
@@ -906,9 +927,12 @@ mod transport_binding_tests {
         let mut trust = ryeos_state::TrustStore::new();
         trust.insert(
             publisher.fingerprint().to_owned(),
-            *publisher.verifying_key(),
+            publisher.verifying_key().clone(),
         );
-        trust.insert(uploader.fingerprint().to_owned(), *uploader.verifying_key());
+        trust.insert(
+            uploader.fingerprint().to_owned(),
+            uploader.verifying_key().clone(),
+        );
         let policy = BundlePublicationPolicy {
             schema: 2,
             catalogs: vec![],

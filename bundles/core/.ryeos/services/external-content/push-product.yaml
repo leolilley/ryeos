@@ -1,8 +1,12 @@
-# ryeos:signed:2026-12-01T23:40:11Z:715ddf35e5b72ff9231d06af500a4715577b57f27e5f162bb1f461d6339cf248:C5kJBvgBPIpZMqAxoGuFbMscFqAHkt5+CpHYvC8t6GbP+5cFtTRn9LthIPIw7QLXPCPA2icpnvnU1qPXsxY9Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:28Z:35d14ded8bc83fc268727107fe45050121b1a8dfe720d46f3aa7bd5f7194e0cc:ed25519.stL1iekxvVqeznoTWP80qiyGG3Wo1i3nHC5kWR8Nk2Vwh+Yk2PxLNyqbq+5wsRFKqsa3c6IwaGQlcS2kg7NYDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.push-product
-class: operator_only
+owner:
+  record_kind: product_witness
+  request_field: witness_hash
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/push-product"]
 schema:
   remote: string
@@ -10,5 +14,5 @@ schema:
   origin_admission_hash: string
   maximum_bytes: integer?
 description: "Origin-side push of an exact admitted product to a pinned node remote: offers the closure, streams missing blobs and large objects in bounded chunks under the operator byte bound (absent, the product declaration's maximum_total_bytes; refused above it), then asks the remote to publish its acceptance without transferring consumer or qualification authority"
-# Local configured operator only (the handler refuses any other caller); the answer is the push outcome against a pinned remote.
+# Judged at the owner of the named product witness; the peer is a node-signed pin record named in the request, and the caller's own delegation to it carries the transport.
 disclosure: {}

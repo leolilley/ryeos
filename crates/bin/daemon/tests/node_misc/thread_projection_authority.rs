@@ -73,20 +73,26 @@ fn lifecycle_with_real_kinds() -> (TempDir, TestStateStore, Arc<ThreadLifecycleS
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let store_owner = TestStateStore::open(tmp.path(), signer, Arc::new(head_trust)).unwrap();
     let state_store = std::sync::Arc::clone(store_owner.store());
     let events = Arc::new(EventStoreService::new(state_store.clone()));
+    events.set_shared_replay_budget(6_291_456).unwrap();
     let event_streams = Arc::new(ThreadEventHub::new(DEFAULT_EVENT_STREAM_CAPACITY));
-    let engine = Arc::new(ryeos_engine::engine::Engine::new(
-        ryeos_engine::kind_registry::KindRegistry::empty(),
-        ryeos_engine::parsers::ParserDispatcher::new(
-            ryeos_engine::parsers::ParserRegistry::empty(),
-            Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
-        ),
-        Vec::new(),
-    ));
+    let engine = Arc::new(
+        ryeos_engine::engine::Engine::new(
+            ryeos_engine::kind_registry::KindRegistry::empty(),
+            ryeos_engine::parsers::ParserDispatcher::new(
+                ryeos_engine::parsers::ParserRegistry::empty(),
+                Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
+            ),
+            Vec::new(),
+        )
+        // Roots in these tests carry a requesting key, so the node must resolve
+        // owners: the registry store, which carries the succession graph.
+        .with_trust_store(trust_store),
+    );
     let threads = Arc::new(
         ThreadLifecycleService::new_for_test_with_site_id(
             state_store,
@@ -109,6 +115,7 @@ fn create_params(thread_id: &str, kind: &str) -> ThreadCreateParams {
         other => panic!("unsupported fixture kind: {other}"),
     };
     ThreadCreateParams {
+        run_owner: Some(ryeos_app::state_store::fixture_owner()),
         thread_id: thread_id.to_string(),
         chain_root_id: thread_id.to_string(),
         kind: kind.to_string(),
@@ -197,6 +204,35 @@ fn get_thread_view_reflects_real_kind_continuation_authority() {
     assert_eq!(
         worker["execution"]["supports_operator_followup"], false,
         "worker_execution refuses operator follow-up: {worker:#?}"
+    );
+}
+
+#[test]
+fn a_worker_thread_that_sealed_no_acts_reads_none_and_takes_no_follow_up() {
+    let (_tmp, _store_owner, threads) = lifecycle_with_real_kinds();
+    for (id, kind) in [("T-worker", "worker_execution"), ("T-dir", "directive_run")] {
+        threads
+            .create_thread_for_test(&create_params(id, kind))
+            .unwrap();
+        let view = serde_json::to_value(threads.get_thread_view(id).unwrap().expect("thread view"))
+            .unwrap();
+        // Nothing sealed is absent, never the mode `none`.
+        assert!(
+            view.get("acts").is_none(),
+            "{kind} with no sealed acts must not project acts: {view:#?}"
+        );
+    }
+    assert!(
+        !threads
+            .supports_operator_followup_for_thread("worker_execution", "T-worker")
+            .unwrap(),
+        "a worker thread that sealed nothing takes no operator follow-up"
+    );
+    assert!(
+        threads
+            .supports_operator_followup_for_thread("directive_run", "T-dir")
+            .unwrap(),
+        "a kind that does not read its acts from the item keeps its own follow-up fact"
     );
 }
 

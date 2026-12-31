@@ -20,7 +20,7 @@ use lillux::process_control::{
 use ryeos_engine::isolation::add_pid_namespace_containment;
 use serde::{Deserialize, Serialize};
 
-pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v12";
+pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v14";
 /// Provider-delivered environment values available for authorized delivery.
 pub const SECRETS_PROVIDER_ENV: &str = "secrets:provider_env";
 /// Provider id of the environment the hosting provider delivers to the node
@@ -206,8 +206,51 @@ pub struct RetiredPublicationFacts {
     pub id: String,
     pub bundle_name: String,
     pub retired_at: String,
-    /// `operator`, `expired` or `version_cut`; never free text.
+    /// `retired`, `expired` or `version_cut`; never free text.
     pub reason: String,
+}
+
+/// The node's limits on keyless routes, as its loaded policy states them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeylessLimitFacts {
+    /// Requests on keyless routes the node works on at once, across them.
+    pub keyless_in_flight_max: u32,
+    /// The most requests one source address may make in a burst.
+    pub per_address_capacity: u32,
+    /// Milliseconds to add one request back to an address's allowance.
+    pub per_address_refill_millis: u64,
+    /// How many source addresses are remembered at once.
+    pub per_address_tracked_max: u32,
+    /// The ids of the keyless routes the node serves.
+    pub keyless_routes: Vec<String>,
+}
+
+/// The bundle set a node last applied, named by its selection hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActiveBundleSet {
+    pub selection_hash: String,
+}
+
+fn required_nullable_set<'de, D>(deserializer: D) -> Result<Option<ActiveBundleSet>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<ActiveBundleSet>::deserialize(deserializer)
+}
+
+/// The set the node at `app_root` last applied, read from its active-selection
+/// record: `None` when none was applied, an error when the record cannot be
+/// read. The capability report and `ryeos node doctor` both read it here.
+pub fn read_active_bundle_set(app_root: &Path) -> Result<Option<ActiveBundleSet>> {
+    Ok(
+        ryeos_app::bundle_set_transaction::read_active_selection(app_root)?.map(|selection| {
+            ActiveBundleSet {
+                selection_hash: selection.selection_hash,
+            }
+        }),
+    )
 }
 
 /// What the node publishes to strangers and the limits it publishes under.
@@ -225,7 +268,12 @@ pub struct PublicationsReport {
     /// Set when the publication store could not be read.
     pub store_error: Option<String>,
     pub cap_note: String,
+    /// Whether keyless routes are limited per source address.
     pub per_address_limits: bool,
+    /// The limits and the keyless routes they apply to, read from the node's
+    /// loaded `public_routes` policy; `None` when the report was not given
+    /// that policy.
+    pub address_limits: Option<KeylessLimitFacts>,
     pub copies_note: String,
     pub retirement_note: String,
     pub node_key_rotation_note: String,
@@ -281,11 +329,35 @@ impl PublicationsReport {
             store_error: None,
             cap_note: "there are no per-address limits yet: a stranger can exhaust both the daily byte cap (every read is then refused until the window rolls) and the in-flight request slots (a request beyond them is answered publication_busy); the caps protect the node's bill, not its availability".to_owned(),
             per_address_limits: false,
+            address_limits: None,
             copies_note: ryeos_engine::trust::PUBLICATION_STATEMENT.to_owned(),
             retirement_note: ryeos_engine::trust::PUBLICATION_RETIREMENT_NOTE.to_owned(),
             node_key_rotation_note: ryeos_engine::trust::PUBLICATION_KEY_ROTATION_NOTE.to_owned(),
             operator_key_rotation_note: "a publication is served only while the operator key that signed it is active; after an operator key rotation, sign publications again".to_owned(),
         }
+    }
+
+    /// This report with the per-address limits of `policy`: the facts, and a
+    /// cap note that says what they protect and what they do not.
+    pub fn with_address_limits(
+        mut self,
+        policy: &ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
+    ) -> Self {
+        self.per_address_limits = true;
+        self.address_limits = Some(KeylessLimitFacts {
+            keyless_in_flight_max: policy.keyless_in_flight_max,
+            per_address_capacity: policy.per_address_capacity,
+            per_address_refill_millis: policy.per_address_refill_millis,
+            per_address_tracked_max: policy.per_address_tracked_max,
+            keyless_routes: policy.routes.keys().cloned().collect(),
+        });
+        self.cap_note = format!(
+            "each keyless route is limited per source address to a burst of {} requests with one added back every {} ms, and to {} requests in flight across the node; a stranger can still exhaust the daily byte cap (every read is then refused until the window rolls) from many addresses, and the caps protect the node's bill, not its availability",
+            policy.per_address_capacity,
+            policy.per_address_refill_millis,
+            policy.keyless_in_flight_max,
+        );
+        self
     }
 
     /// No publications, under `daily_byte_cap`.
@@ -297,13 +369,12 @@ impl PublicationsReport {
     /// store that cannot be read is reported, never fatal.
     pub fn observe(
         app_root: &Path,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
         daily_byte_cap: u64,
+        retired_report_days: u32,
         now: u64,
     ) -> Self {
-        use ryeos_engine::trust::{
-            PublicationLedger, PublicationReason, RETIRED_REPORT_WINDOW_SECS,
-        };
+        use ryeos_engine::trust::{PublicationLedger, PublicationReason};
         let mut report =
             Self::with_notes(lillux::time::iso8601_from_unix_secs(now), daily_byte_cap);
         let ledger = match PublicationLedger::load(app_root, node_key) {
@@ -313,7 +384,7 @@ impl PublicationsReport {
                 return report;
             }
         };
-        let window_start = now.saturating_sub(RETIRED_REPORT_WINDOW_SECS);
+        let window_start = now.saturating_sub(u64::from(retired_report_days) * 24 * 60 * 60);
         for stored in &ledger.publications {
             let record = &stored.record;
             let retired_at = ledger
@@ -344,13 +415,19 @@ impl PublicationsReport {
                         ));
                     }
                 }
-                None => report.live.push(LivePublicationFacts {
-                    id: record.id.clone(),
-                    bundle_name: record.bundle_name.clone(),
-                    version: record.version.clone(),
-                    manifest_hash: record.root.manifest_hash.clone(),
-                    not_after: record.not_after.clone(),
-                }),
+                // The report lists what the node serves as a bundle; a run
+                // publication is not served as one.
+                None => {
+                    if let Some(manifest_hash) = record.root.bundle_export_manifest_hash() {
+                        report.live.push(LivePublicationFacts {
+                            id: record.id.clone(),
+                            bundle_name: record.bundle_name.clone(),
+                            version: record.version.clone(),
+                            manifest_hash: manifest_hash.to_owned(),
+                            not_after: record.not_after.clone(),
+                        })
+                    }
+                }
             }
         }
         report.live.sort_by(|a, b| a.id.cmp(&b.id));
@@ -364,18 +441,22 @@ impl PublicationsReport {
 /// there is nothing to refresh.
 pub fn refresh_publications(
     app_root: &Path,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     daily_byte_cap: u64,
+    retired_report_days: u32,
+    public_routes: &ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
 ) -> Result<bool> {
     let Some(signed) = SignedNodeCapabilityReport::read_verified(app_root)? else {
         return Ok(false);
     };
     let publications = PublicationsReport::observe(
         app_root,
-        &signing_key.verifying_key(),
+        &signing_key.public_key(),
         daily_byte_cap,
+        retired_report_days,
         lillux::time::unix_secs_now(),
-    );
+    )
+    .with_address_limits(public_routes);
     let mut report = signed.report;
     report.publications = publications;
     report.sign(signing_key)?.write(app_root)?;
@@ -417,6 +498,11 @@ pub struct NodeCapabilityReport {
     pub established_residency: Option<ResidencyProof>,
     /// What the node publishes to strangers, and under what limits.
     pub publications: PublicationsReport,
+    /// The bundle set the node last applied, or an explicit `null` when none
+    /// was applied. Always present, so a `null` is never a report from a
+    /// build that does not know the field.
+    #[serde(deserialize_with = "required_nullable_set")]
+    pub active_bundle_set: Option<ActiveBundleSet>,
     /// What the node withholds from a caller that is not its operator.
     pub secret_floor: SecretFloorReport,
 }
@@ -573,6 +659,8 @@ impl NodeCapabilityReport {
             floor,
             established_residency: None,
             publications: inputs.publications,
+            active_bundle_set: read_active_bundle_set(inputs.app_root)
+                .context("read the active bundle set for the node capability report")?,
             secret_floor: SecretFloorReport::current(),
         })
     }
@@ -588,16 +676,15 @@ impl NodeCapabilityReport {
 
     pub fn sign(
         self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<SignedNodeCapabilityReport> {
-        use lillux::crypto::Signer as _;
         let digest = self.digest()?;
         let signature = signing_key.sign(signed_message(&digest).as_bytes());
         Ok(SignedNodeCapabilityReport {
             signer: format!("fp:{}", self.node_fingerprint),
             report: self,
             digest,
-            signature: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            signature: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         })
     }
 
@@ -800,16 +887,8 @@ impl SignedNodeCapabilityReport {
         {
             return Err(ReportReadFailure::WrongSigner.into());
         }
-        let key_bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-            .decode(
-                identity
-                    .signing_key
-                    .strip_prefix("ed25519:")
-                    .context("public node identity requires an ed25519 key")?,
-            )?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("invalid public node key length"))?;
-        let key = lillux::crypto::VerifyingKey::from_bytes(&key_bytes)?;
+        let key = lillux::crypto::PublicKey::parse_ed25519(&identity.signing_key)
+            .context("public node identity requires an ed25519 key")?;
         if !lillux::signature::verify_signature(
             &signed_message(&self.digest),
             &self.signature,
@@ -851,7 +930,7 @@ impl SignedNodeCapabilityReport {
     pub fn with_established_residency(
         self,
         proof: ResidencyProof,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<Self> {
         let mut report = self.report;
         report.establish_residency(proof);
@@ -1195,7 +1274,8 @@ fn add_daemon_dumpability(view: &mut HostCapabilities, dumpable: Result<bool, St
         Ok(true) => view.refuse(
             PROCESS_DAEMON_DUMPABLE,
             "daemon_dumpable: true: the daemon is dumpable, so a same-uid process can read \
-             its memory or attach",
+             its memory or attach; cure: restart the node (`ryeos stop`, then `ryeos start`) \
+             so the daemon clears its own dumpable flag at start",
         ),
         Err(reason) => view.refuse(
             PROCESS_DAEMON_DUMPABLE,
@@ -1348,19 +1428,23 @@ fn current_report_and_view(
     SignedNodeCapabilityReport,
     lillux::process_control::HostCapabilities,
 )> {
-    use ryeos_app::node_requirement_admission::{NodeReportUnreadable, NodeRequirementRefused};
+    use ryeos_app::node_requirement_admission::{
+        NodeReportUnreadable, NodeRequirementRefused, NodeRequirementRefusedCode,
+    };
     let signed = SignedNodeCapabilityReport::read_verified(app_root)?.ok_or_else(|| {
-        NodeRequirementRefused(
-            "launch refused: no verified node capability report is recorded".to_owned(),
+        NodeRequirementRefused::new(
+            NodeRequirementRefusedCode::ReportAbsent,
+            "launch refused: no verified node capability report is recorded",
         )
     })?;
     let staleness = signed.staleness(Some(policy_generation)).map_err(|error| {
         NodeReportUnreadable(format!("observe this host's generation: {error:#}"))
     })?;
     if let Some(reason) = staleness {
-        anyhow::bail!(NodeRequirementRefused(format!(
-            "launch refused: the recorded node capability report is stale: {reason}"
-        )));
+        anyhow::bail!(NodeRequirementRefused::new(
+            NodeRequirementRefusedCode::ReportInvalid,
+            format!("launch refused: the recorded node capability report is stale: {reason}"),
+        ));
     }
     let mut view = lillux::process_control::HostCapabilities {
         provided: signed.report.provided.clone(),
@@ -1398,11 +1482,12 @@ mod tests {
     #[test]
     fn publications_section_states_the_limits_a_stranger_should_know() {
         let directory = tempfile::tempdir().unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[5; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[5; 32]);
         let observed = PublicationsReport::observe(
             directory.path(),
-            &key.verifying_key(),
+            &key.public_key(),
             1 << 20,
+            30,
             1_800_000_000,
         );
         assert!(observed.live.is_empty() && observed.retired.is_empty());
@@ -1426,9 +1511,9 @@ mod tests {
         assert!(
             observed
                 .retirement_note
-                .contains("does not record which operator request")
+                .contains("the identity that retired the publication")
         );
-        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v12"));
+        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v14"));
     }
 
     #[test]
@@ -1488,9 +1573,9 @@ mod tests {
         let store = ryeos_engine::trust::publications_dir(directory.path());
         std::fs::create_dir_all(&store).unwrap();
         std::fs::write(store.join(format!("{}.json", "1".repeat(32))), "unsigned").unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[5; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[5; 32]);
         let observed =
-            PublicationsReport::observe(directory.path(), &key.verifying_key(), 1, 1_800_000_000);
+            PublicationsReport::observe(directory.path(), &key.public_key(), 1, 30, 1_800_000_000);
         assert!(observed.store_error.is_some());
         assert!(observed.live.is_empty());
     }
@@ -1554,7 +1639,9 @@ mod tests {
         let mut dumpable = HostCapabilities::default();
         add_daemon_dumpability(&mut dumpable, Ok(true));
         assert!(!dumpable.provided.contains_key(PROCESS_DAEMON_DUMPABLE));
-        assert!(dumpable.missing[PROCESS_DAEMON_DUMPABLE].starts_with("daemon_dumpable: true:"));
+        let refusal = &dumpable.missing[PROCESS_DAEMON_DUMPABLE];
+        assert!(refusal.starts_with("daemon_dumpable: true:"));
+        assert!(refusal.contains("cure: restart the node"), "{refusal}");
 
         let mut unread = HostCapabilities::default();
         add_daemon_dumpability(&mut unread, Err("no prctl".to_owned()));
@@ -1643,6 +1730,7 @@ mod tests {
             capacity: BTreeMap::new(),
             established_residency: None,
             publications: PublicationsReport::empty(1 << 30),
+            active_bundle_set: None,
             secret_floor: SecretFloorReport::current(),
         }
     }
@@ -2348,7 +2436,7 @@ mod tests {
     #[test]
     fn the_established_residency_re_decides_the_floor() {
         use lillux::process_control::{ACCOUNTING, RESIDENCY_LOCKED, RESIDENCY_SWAP_ABSENT};
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
         let mut planned = view(&["time"], &[]);
         let lock = ResidencyProof::Locked {
             basis: "cap".to_owned(),
@@ -2456,7 +2544,7 @@ mod tests {
 
     #[test]
     fn the_report_carries_the_daemon_digest_and_an_unattested_exposure() {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
         let fixture = report(view(&["time"], &[]), floor(&["time"]));
         assert_eq!(fixture.exposure.listeners, ["127.0.0.1:7400"]);
         assert_eq!(fixture.exposure.ingress, None);
@@ -2560,6 +2648,35 @@ mod tests {
     }
 
     #[test]
+    fn the_active_bundle_set_is_always_present_and_null_when_none_applied() {
+        let mut base = report(HostCapabilities::default(), Vec::new());
+        assert_eq!(base.active_bundle_set, None);
+        let value = serde_json::to_value(&base).unwrap();
+        assert!(value["active_bundle_set"].is_null(), "present as null");
+        let back: NodeCapabilityReport = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(back.active_bundle_set, None);
+        // A report with the field absent is not read as "none applied".
+        let mut absent = value;
+        absent.as_object_mut().unwrap().remove("active_bundle_set");
+        assert!(serde_json::from_value::<NodeCapabilityReport>(absent).is_err());
+        base.active_bundle_set = Some(ActiveBundleSet {
+            selection_hash: "b".repeat(64),
+        });
+        let value = serde_json::to_value(&base).unwrap();
+        assert_eq!(value["active_bundle_set"]["selection_hash"], "b".repeat(64));
+    }
+
+    #[test]
+    fn the_set_is_read_from_the_active_selection_record() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_active_bundle_set(dir.path()).unwrap(), None);
+        let path = ryeos_app::bundle_set_transaction::active_selection_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(read_active_bundle_set(dir.path()).is_err());
+    }
+
+    #[test]
     fn a_report_in_an_older_format_is_refused_as_stale() {
         let current = serde_json::json!({
             "report": {"schema": CAPABILITY_REPORT_SCHEMA, "host": {"version": lillux::process_control::HOST_FACTS_VERSION}}
@@ -2572,6 +2689,14 @@ mod tests {
             stale_format(&older_schema)
                 .unwrap()
                 .contains("capability-report/v6")
+        );
+        let v12 = serde_json::json!({
+            "report": {"schema": "ryeos.node.capability-report/v12", "host": {"version": lillux::process_control::HOST_FACTS_VERSION}}
+        });
+        assert!(
+            stale_format(&v12)
+                .unwrap()
+                .contains("capability-report/v12")
         );
         let older_host = serde_json::json!({
             "report": {"schema": CAPABILITY_REPORT_SCHEMA, "host": {"version": 5}}

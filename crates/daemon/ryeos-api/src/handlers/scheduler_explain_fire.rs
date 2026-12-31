@@ -1,10 +1,10 @@
 //! `scheduler.explain_fire` — explain one scheduler fire from what was recorded.
 //!
 //! Read-only: nothing is written and nothing is inferred. Every answer is a
-//! recorded value, or the literal `not_recorded`. Ownership fails closed as
-//! `scheduler.explain` does: the owner sees their fire, the configured local
-//! operator also sees node-owned schedules' fires, and anyone else gets the
-//! same refusal whether or not the fire exists.
+//! recorded value, or the literal `not_recorded`. The service gate judges the
+//! caller's capability scope at the owner of the fire's schedule, as
+//! `scheduler.explain` is judged; a caller it does not reach gets the same
+//! refusal whether or not the fire exists.
 
 use std::sync::Arc;
 
@@ -30,12 +30,23 @@ pub struct Request {
 
 /// Split a fire id into its schedule id and scheduled time. The id is
 /// accepted only when it is exactly the canonical id of that pair.
-fn parse_fire_id(fire_id: &str) -> Result<(String, i64), HandlerError> {
+pub(crate) fn parse_fire_id(fire_id: &str) -> Result<(String, i64), HandlerError> {
     let malformed = || HandlerError::BadRequest(format!("malformed fire_id: {fire_id}"));
     let (schedule_id, scheduled_at) = fire_id.rsplit_once('@').ok_or_else(malformed)?;
     ryeos_scheduler_contract::validate_schedule_id(schedule_id).map_err(|_| malformed())?;
-    let scheduled_at: i64 = scheduled_at.parse().map_err(|_| malformed())?;
-    if scheduled_at < 0 || ryeos_scheduler::types::fire_id(schedule_id, scheduled_at) != fire_id {
+    // A fire an owner started by hand carries a `manual-` marker before its
+    // millisecond; every other id is the plain boundary form.
+    let manual = scheduled_at.strip_prefix("manual-");
+    let scheduled_at: i64 = manual
+        .unwrap_or(scheduled_at)
+        .parse()
+        .map_err(|_| malformed())?;
+    let canonical = if manual.is_some() {
+        ryeos_scheduler::types::manual_fire_id(schedule_id, scheduled_at)
+    } else {
+        ryeos_scheduler::types::fire_id(schedule_id, scheduled_at)
+    };
+    if scheduled_at < 0 || canonical != fire_id {
         return Err(malformed());
     }
     Ok((schedule_id.to_owned(), scheduled_at))
@@ -53,6 +64,7 @@ fn path_class(trigger_reason: &str) -> &'static str {
         | "misfire_skipped_window" => "misfire_skip",
         "recovery" | "recovery_thread_lost" => "recovery",
         "overlap_policy_skip" => "overlap_skip",
+        "manual" => "manual_run",
         _ => NOT_RECORDED,
     }
 }
@@ -76,16 +88,10 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    // The owner is judged before the fire is looked up, so a caller who may
-    // not see the schedule learns nothing about its fires.
-    let sees_node_owned = super::scheduler_list::operator_sees_node_owned(state.as_ref(), &ctx);
-    if sees_node_owned
-        && super::scheduler_list::visible_to(&spec.execution.authority, &ctx.fingerprint, true)
-    {
-        // visible
-    } else {
-        ctx.require_owner(Some(spec.execution.principal_id()))?;
-    }
+    // The service gate judged the caller at the schedule's owner before the
+    // fire is looked up, so a caller who may not see the schedule learns
+    // nothing about its fires.
+    crate::owner_filter::require_seat_owns(&ctx, &state.engine.trust_store, &spec.execution.owner)?;
 
     let journal = read_fire_journal_entries(scheduler.app_root(), &schedule_id, &req.fire_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
@@ -149,8 +155,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/explain_fire",
     endpoint: "scheduler.explain_fire",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -161,6 +166,13 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manual_fire_id_parses_to_its_own_instant() {
+        let (schedule, at) = parse_fire_id("nightly@manual-1700000000000").unwrap();
+        assert_eq!(schedule, "nightly");
+        assert_eq!(at, 1_700_000_000_000);
+    }
 
     #[test]
     fn a_fire_id_must_be_canonical() {
@@ -179,6 +191,10 @@ mod tests {
             "nightly@1.5",
             "../x@1",
             "a b@1",
+            "nightly@manual-",
+            "nightly@manual-01",
+            "nightly@manual--1",
+            "nightly@manual-manual-1",
         ] {
             assert!(
                 matches!(parse_fire_id(bad), Err(HandlerError::BadRequest(_))),
@@ -194,6 +210,7 @@ mod tests {
         assert_eq!(path_class("misfire_skipped_window"), "misfire_skip");
         assert_eq!(path_class("recovery_thread_lost"), "recovery");
         assert_eq!(path_class("overlap_policy_skip"), "overlap_skip");
+        assert_eq!(path_class("manual"), "manual_run");
         assert_eq!(path_class("manual_resume"), NOT_RECORDED);
         assert_eq!(path_class(""), NOT_RECORDED);
     }

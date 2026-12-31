@@ -306,7 +306,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         &ctx,
         Path::new(&req.project_path),
     )?;
-    let project_path = admitted.canonical;
+    let (project_path, project_directory) = admitted.into_parts();
     let canonical_project_path = project_path
         .to_str()
         .ok_or_else(|| {
@@ -317,7 +317,6 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             )
         })?
         .to_owned();
-    let project_directory = admitted.directory;
     project_directory.ensure_path_binding()?;
     let project_hash = ryeos_state::refs::deployed_project_key(&canonical_project_path);
     let apply_lock = project_apply_lock(&project_hash);
@@ -383,7 +382,8 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             req.project_name,
             declared.map_or_else(|| "no name".to_owned(), |name| name.to_string()))).into());
     }
-    ryeos_state::project_sync::validate_project_tree_paths(&tree, &policy, &state.sync_include)?;
+    ryeos_state::project_sync::validate_project_tree_paths(&tree, &policy, &state.sync_include)
+        .map_err(crate::handlers::sync_table::typed_sync_table_refusal)?;
     ryeos_state::project_sync::validate_project_tree_against_target_ignore(
         &tree,
         &target_ignore.matcher,
@@ -1562,6 +1562,7 @@ fn create_apply_job(state: &AppState, operation: &ApplyOperation) -> Result<Sync
     }
     let job = state.state_store.with_state_db(|db| {
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: operation.job_id.clone(),
             operation_type: APPLY_OPERATION_TYPE.to_owned(),
             operation: serde_json::to_value(operation)?,
@@ -2770,8 +2771,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:project/apply-snapshot",
     endpoint: "project.apply-snapshot",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.project/apply-snapshot"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -2983,6 +2983,7 @@ mod tests {
         let third_job_id = third_operation.job_id.clone();
         let insert_running_job = |operation: &ApplyOperation| {
             let job = ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: operation.job_id.clone(),
                 operation_type: APPLY_OPERATION_TYPE.to_owned(),
                 operation: serde_json::to_value(operation).unwrap(),
@@ -3846,8 +3847,12 @@ schedules:
             Ok(())
         }
 
-        fn require_owner(&self, _: &str, _: &str) -> Result<()> {
+        fn require_owner(&self, _: &str, _: &ryeos_state::principal_id::PrincipalId) -> Result<()> {
             Ok(())
+        }
+
+        fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
+            "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e".parse()
         }
 
         fn require_capability(&self, _: &str) -> Result<()> {
@@ -3909,7 +3914,7 @@ schedules:
             let trust = Arc::new(ryeos_engine::trust::TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
                     fingerprint: identity.fingerprint().to_owned(),
-                    verifying_key: *identity.verifying_key(),
+                    verifying_key: identity.verifying_key().clone(),
                     label: Some(signer_label.to_owned()),
                 },
             ]));
@@ -4450,6 +4455,7 @@ schedules:
             "00000000-0000-4000-8000-0000000000aa",
         );
         let job = ryeos_state::NewSyncJob {
+            project_identity: None,
             job_id: operation.job_id.clone(),
             operation_type: APPLY_OPERATION_TYPE.to_owned(),
             operation: serde_json::to_value(&operation).unwrap(),
@@ -4557,12 +4563,14 @@ schedules:
             message: None,
             created_at: lillux::time::iso8601_now(),
             source: "test".to_owned(),
+            restored_from: None,
         };
         cas.store_object(&snapshot.to_value()).unwrap()
     }
 
     fn insert_planned_job(state: &AppState, operation: &Value, job_id: &str, roots: Vec<String>) {
         let job = ryeos_state::NewSyncJob {
+            project_identity: None,
             job_id: job_id.to_owned(),
             operation_type: APPLY_OPERATION_TYPE.to_owned(),
             operation: operation.clone(),
@@ -4845,6 +4853,7 @@ schedules:
             parent_hashes: Vec::new(),
             created_at: "2026-11-30T00:00:00Z".to_owned(),
             source: "test".to_owned(),
+            restored_from: None,
         }
         .to_value();
         superseded["schema"] = serde_json::Value::from(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);

@@ -80,16 +80,35 @@ impl SchedulerService {
         }
         // Successful task drain must leave this exact gate immediately free.
         // Contention is retained unresolved work, not a new waiting interval.
-        let _guard =
-            self.runtime_gate.clone().try_write_owned().map_err(|_| {
-                anyhow::anyhow!("scheduler shutdown gate remains occupied after drain")
-            })?;
+        let _guard = self
+            .runtime_gate
+            .clone()
+            .try_write_owned()
+            .map_err(|_| self.occupied_gate_refusal())?;
         self.db
             .close()
             .map_err(anyhow::Error::new)
             .context("close selected scheduler database after shutdown drain")?;
         self.closed_for_finalization.store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// The refusal for an occupied gate, naming what the gate holds so a later
+    /// sighting shows the cause: whether a reader or a writer stands in the
+    /// way, and how many owners of the gate (this service's own handle
+    /// included) are alive, each an owned guard or a clone of the handle.
+    fn occupied_gate_refusal(&self) -> anyhow::Error {
+        // A read lock is granted only when no writer holds or waits for the
+        // gate, so a granted read means the occupants are readers.
+        let occupants = if self.runtime_gate.clone().try_read_owned().is_ok() {
+            "readers hold it"
+        } else {
+            "a writer holds it or waits for it"
+        };
+        anyhow::anyhow!(
+            "scheduler shutdown gate remains occupied after drain: {occupants}; {} owners of the gate are alive",
+            Arc::strong_count(&self.runtime_gate)
+        )
     }
 
     /// Transfer the exact closed scheduler DB out of its service only after
@@ -172,10 +191,29 @@ impl SchedulerService {
     pub fn notify_reload(&self, schedule_id: Option<String>) {
         let sender = self.reload_tx.read().ok().and_then(|slot| slot.clone());
         if let Some(sender) = sender
-            && let Err(error) = sender.try_send(ryeos_scheduler::ReloadSignal { schedule_id })
+            && let Err(error) = sender.try_send(ryeos_scheduler::ReloadSignal::reload(schedule_id))
         {
             tracing::warn!(%error, "scheduler reload notification was not queued; timer repair will reconcile state");
         }
+    }
+
+    /// Ask the timer loop, which owns dispatch, to fire one schedule by hand
+    /// and wait for its answer.
+    pub async fn run_now(&self, schedule_id: &str) -> Result<ryeos_scheduler::RunNowOutcome> {
+        let sender = self
+            .reload_tx
+            .read()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .ok_or_else(|| anyhow::anyhow!("the scheduler timer is not running"))?;
+        let (signal, answer) = ryeos_scheduler::ReloadSignal::run_now(schedule_id.to_owned());
+        sender
+            .try_send(signal)
+            .map_err(|error| anyhow::anyhow!("run-now request was not queued: {error}"))?;
+        answer
+            .await
+            .map_err(|_| anyhow::anyhow!("the scheduler timer stopped before answering"))?
+            .map_err(|error| anyhow::anyhow!(error))
     }
 
     pub fn require_dispatch_available(&self) -> Result<()> {

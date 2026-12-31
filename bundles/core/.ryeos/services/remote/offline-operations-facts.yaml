@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:12Z:db6eb35c236a9d85b9fe0ba7a49e5a0428abee3206110992418220356c76cc27:ikCZNTdOa5uUd2mcI17Eeb9cZedInxH4n6vQfqmJ9FJtgTdOS54WmBJv7jQBT8V1F+JCaWh/p+O7XvVZKI9/Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:eff471a6459e834c9d466a4c23c54b31476cab7d468a99696afa6966a2c1d8c6:ed25519.2v5nvk+g9gIoYatJ0v3DAk1Z83p2va+Gbdvei+MGmm3Ze0z0U4lA2UBosfwbXEUGbaaHze1/Rv8YjCTQAxiACA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.offline-operations-facts
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/offline-operations-facts"]
 schema:
   remote: string
@@ -12,6 +14,7 @@ disclosure:
     - "/remote"
     - "/node_fingerprint"
     - "/facts/*"
+    - "/offline_limits/*"
     - "/ledger_head"
     - "/ledger_sequence"
     - "/signer/fingerprint"

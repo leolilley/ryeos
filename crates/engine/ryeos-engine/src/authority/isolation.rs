@@ -1,6 +1,6 @@
 //! Node-owned subprocess isolation policy and its immutable runtime form.
 //!
-//! Production composition receives the already compiled policy from RyeOS's
+//! Production composition receives the already compiled policy from ryeos's
 //! atomic node-policy snapshot. Launch paths share the resolved runtime and
 //! never reopen a raw policy pathname at the process boundary.
 
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::canonical_ref::CanonicalRef;
-use crate::error::EngineError;
+use crate::error::{CommandCaptureStep, EngineError, ExecutableNotPinnedReason};
 use crate::trust::TrustStore;
 use ryeos_isolation_protocol::{
     AdapterLaunchLifecycle, AdapterLaunchRequest, AdapterWorkspaceRequest,
@@ -22,6 +22,11 @@ use ryeos_isolation_protocol::{
     IsolationProjectWorkspace, IsolationTarget, IsolationTargetChannel,
     IsolationTargetSealedPayload, IsolationWorkspaceDescendantMount, MAX_AUTHORITIES,
     WorkspaceLifecycleOperation,
+};
+use unverified_command::{
+    UnverifiedCommandClass, UnverifiedCommandPlace, classify_unverified_command,
+    inspect_system_command, not_captured, require_absolute_command, resolve_unverified_command,
+    seal_unverified_command_for_disabled,
 };
 
 /// Modes a realization-member command may have on disk: a content tree's
@@ -34,9 +39,13 @@ mod generation_scope;
 mod inspection;
 mod network_inputs;
 mod policy;
+mod program_record;
 mod provenance;
+mod sandbox_mount;
+mod unverified_command;
 
 use authority::IsolationReadOnlyMountScope;
+use sandbox_mount::{WRITABLE_MOUNT_LAYER, sandbox_mount};
 
 pub use authority::{
     BUNDLE_STATE_ISOLATION_DESTINATION, IsolationAdmittedCommand, IsolationBundleStateHome,
@@ -48,7 +57,7 @@ pub use authority::{
     IsolationTargetChannelAuthority, IsolationTargetSealedPayloadAuthority, IsolationVerifiedCode,
     IsolationWritableRuntimeViewMountAuthority, OriginalProductManifestRole,
 };
-pub use backend::{ResolvedIsolationBackend, VerifiedIsolationBackendCapture};
+pub use backend::{BackendInspection, ResolvedIsolationBackend, VerifiedIsolationBackendCapture};
 pub use generation_scope::VerifiedGeneration;
 pub use inspection::{
     CALLBACK_CAPTURED_COMPATIBLE, DescendantContainmentGuarantee, DescendantContainmentReadiness,
@@ -66,10 +75,12 @@ pub use policy::{
     IsolationEnvironmentPolicy, IsolationFilesystemPolicy, IsolationHostClass, IsolationHostDirect,
     IsolationLimitsPolicy, IsolationLiveProjectPolicy, IsolationMode, IsolationNetworkMode,
     IsolationNetworkPolicy, IsolationNetworkRuntimeFile, IsolationPolicy, IsolationPolicyDocument,
-    IsolationProcessScopePolicy, IsolationSharedFilesystemPolicy, MAX_HOST_CLASSES,
-    MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR, floor_requires_outright,
-    member_tool_enforcement_gap, nested_sandbox_from, valid_host_class_name,
+    IsolationProcessScopePolicy, IsolationProgramChange, IsolationSharedFilesystemPolicy,
+    MAX_HOST_CLASSES, MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR,
+    floor_requires_outright, member_tool_enforcement_gap, nested_sandbox_from,
+    valid_host_class_name,
 };
+pub use program_record::{ProgramRecord, ProgramRecordState, ProgramRecordUnavailable};
 use provenance::redacted_plan_digest;
 pub use provenance::{
     AppliedIsolationLaunch, AppliedIsolationLaunchAwaitingAttachment,
@@ -416,6 +427,11 @@ pub struct IsolationRuntime {
     /// which this one launch runs on the host. The node's shared runtime
     /// never carries it.
     host_direct: Option<Arc<IsolationHostDirectGrant>>,
+    /// The daemon's record of the programs it has launched (see
+    /// [`ProgramRecord`]). Present on every runtime a node launches under;
+    /// the explicit policy-free authoring boundary has none and checks
+    /// nothing.
+    program_record: Arc<std::sync::OnceLock<Arc<dyn ProgramRecord>>>,
 }
 
 /// Kind-neutral evidence for one daemon-owned workspace lifecycle transition.
@@ -1068,6 +1084,30 @@ fn open_backend_relative_directory(
     Ok(current)
 }
 
+/// Why a scope could not be allocated.
+#[derive(Debug)]
+pub enum ScopeAllocationRefusal {
+    /// The delegation holds as many scopes as its descendant budget allows;
+    /// one ending frees a slot, so a caller may wait.
+    NoCapacity(EngineError),
+    /// Any other refusal; waiting would not change it.
+    Other(EngineError),
+}
+
+impl ScopeAllocationRefusal {
+    pub fn into_error(self) -> EngineError {
+        match self {
+            Self::NoCapacity(error) | Self::Other(error) => error,
+        }
+    }
+}
+
+impl From<EngineError> for ScopeAllocationRefusal {
+    fn from(error: EngineError) -> Self {
+        Self::Other(error)
+    }
+}
+
 impl IsolationRuntime {
     fn verify_runtime_workspace_layout(
         &self,
@@ -1161,7 +1201,10 @@ impl IsolationRuntime {
     /// fenced to the same implementation and build.
     pub fn workspace_backend_identity(&self) -> Result<(&str, &str), EngineError> {
         match self.backend_capture.as_ref() {
-            Some(backend) => Ok((&backend.declaration.id, &backend.adapter_build)),
+            Some(backend) => {
+                backend.inspected_capabilities()?;
+                Ok((&backend.declaration.id, &backend.adapter_build))
+            }
             None if self.state == IsolationRuntimeState::Disabled => Ok((
                 DAEMON_PRIVATE_WORKSPACE_BACKEND_ID,
                 DAEMON_PRIVATE_WORKSPACE_BACKEND_VERSION,
@@ -1322,7 +1365,7 @@ impl IsolationRuntime {
                 ryeos_isolation_protocol::IsolationCapability::FilesystemProjectWorkspaceCow,
                 ryeos_isolation_protocol::IsolationCapability::FilesystemWorkspaceDelta,
             ] {
-                if !backend.effective_capabilities.contains(&capability) {
+                if !backend.inspected_capabilities()?.contains(&capability) {
                     return Err(refused(format!(
                         "isolation backend lacks required workspace capability {capability:?}"
                     )));
@@ -2131,19 +2174,39 @@ impl IsolationRuntime {
         &self,
         allocation: &lillux::ProcessScopeAllocation,
     ) -> Result<lillux::ProcessScope, EngineError> {
+        self.allocate_process_scope_classified(allocation)
+            .map_err(ScopeAllocationRefusal::into_error)
+    }
+
+    /// `allocate_process_scope`, with the one refusal a caller may wait out
+    /// (the delegation holds no more scopes) told apart from the rest.
+    pub fn allocate_process_scope_classified(
+        &self,
+        allocation: &lillux::ProcessScopeAllocation,
+    ) -> Result<lillux::ProcessScope, ScopeAllocationRefusal> {
         self.ensure_registered_generation_current()?;
         let timeout = self.process_scope_control_timeout()?;
         let provider = self
             .process_scope_provider
             .as_ref()
             .ok_or_else(|| refused("node process-scope qualification is unavailable".to_owned()))?;
-        let scope = provider.allocate(allocation).map_err(refused)?;
+        let scope = provider
+            .allocate_classified(allocation)
+            .map_err(|error| match error {
+                lillux::ProcessScopeAllocateError::NoCapacity(message) => {
+                    ScopeAllocationRefusal::NoCapacity(refused(message))
+                }
+                lillux::ProcessScopeAllocateError::Refused(message) => {
+                    ScopeAllocationRefusal::Other(refused(message))
+                }
+            })?;
         if let Err(error) = self.ensure_registered_generation_current() {
             let retirement = provider.retire(scope.recovery(), timeout);
             return Err(refused(format!(
                 "process-scope reservation lost its generation: {error}; retirement: {retirement:?}; recovery: {:?}",
                 scope.recovery()
-            )));
+            ))
+            .into());
         }
         Ok(scope)
     }
@@ -2332,6 +2395,72 @@ impl IsolationRuntime {
         self.state == IsolationRuntimeState::Enforced
     }
 
+    /// Attach the daemon's record of launched programs, over which every
+    /// launch of a program with no admitted content identity is checked. The
+    /// record is shared by every copy of this runtime, and the first one
+    /// attached stays: a second attach is refused.
+    pub fn attach_program_record(&self, record: Arc<dyn ProgramRecord>) -> Result<(), EngineError> {
+        self.program_record
+            .set(record)
+            .map_err(|_| refused("a program record is already attached to this runtime".to_owned()))
+    }
+
+    /// This runtime with `record` attached, for a runtime built in one
+    /// expression.
+    #[must_use]
+    pub fn with_program_record(self, record: Arc<dyn ProgramRecord>) -> Self {
+        let _ = self.program_record.set(record);
+        self
+    }
+
+    /// Check the bytes of a program about to run, hashed to `digest`,
+    /// against the record, as the host class's `on_program_change` says.
+    /// A runtime with no record (the authoring boundary) checks nothing.
+    fn check_program_record(&self, program: &Path, digest: &str) -> Result<(), EngineError> {
+        match self.program_record.get() {
+            Some(record) => program_record::check_program(
+                record.as_ref(),
+                self.inspection.on_program_change,
+                program,
+                digest,
+            ),
+            None => Ok(()),
+        }
+    }
+
+    /// A command classified onto the system runtime surface, settled for
+    /// the record of launched programs, by one function for both isolation
+    /// modes. A file only root can change is hashed from the descriptor it
+    /// was opened on and checked against the record, then runs from its
+    /// resolved path. A file anyone else can change is treated as any other
+    /// command with no admitted identity: captured, and only the copy runs.
+    fn settle_system_command(
+        &self,
+        class: UnverifiedCommandClass,
+        canonical: &Path,
+    ) -> Result<UnverifiedCommandClass, EngineError> {
+        if class != UnverifiedCommandClass::SystemSurface {
+            return Ok(class);
+        }
+        match inspect_system_command(
+            canonical,
+            self.inspection.limits.verified_artifact_file_bytes,
+        )? {
+            unverified_command::SystemCommand::Fixed { digest } => {
+                self.check_program_record(canonical, &digest)?;
+                Ok(UnverifiedCommandClass::SystemSurface)
+            }
+            unverified_command::SystemCommand::TooLarge => {
+                tracing::warn!(
+                    command = %canonical.display(),
+                    "system command is larger than the per-file ceiling; it runs from its resolved path and is not recorded"
+                );
+                Ok(UnverifiedCommandClass::SystemSurface)
+            }
+            unverified_command::SystemCommand::Changeable => Ok(UnverifiedCommandClass::Captured),
+        }
+    }
+
     /// The per-launch view under which one operator-granted host-authority
     /// launch runs on the host.
     ///
@@ -2397,6 +2526,7 @@ impl IsolationRuntime {
     /// policy decision.
     pub fn enforces_isolated_network(&self) -> bool {
         self.is_enforced()
+            && self.inspection.backend.status == IsolationBackendStatus::Available
             && self
                 .inspection
                 .backend
@@ -2415,12 +2545,7 @@ impl IsolationRuntime {
         project_root: Option<&Path>,
         live_access: Option<&IsolationLiveAccessAuthority>,
     ) -> Result<IsolationVerifiedCode, EngineError> {
-        if !command.is_absolute() {
-            return Err(refused(format!(
-                "captured command path must be absolute: {}",
-                command.display()
-            )));
-        }
+        require_absolute_command(command)?;
         if command.components().enumerate().any(|(index, component)| {
             !matches!(
                 (index, component),
@@ -2497,7 +2622,8 @@ impl IsolationRuntime {
                             canonical_command.display()
                         ))
                     })?;
-                read_descriptor_relative_regular_file_limited(root, relative, max_file_bytes)?
+                read_descriptor_relative_regular_file_limited(root, relative, max_file_bytes)
+                    .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?
             } else {
                 if origin == CommandOrigin::NotAdmitted {
                     return Err(interpreter_not_admitted(command, &canonical_command));
@@ -2506,7 +2632,8 @@ impl IsolationRuntime {
                     "captured command",
                     &canonical_command,
                     max_file_bytes,
-                )?
+                )
+                .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?
             };
             root.ensure_path_binding().map_err(|error| {
                 refused(format!(
@@ -2518,7 +2645,8 @@ impl IsolationRuntime {
             if origin == CommandOrigin::NotAdmitted {
                 return Err(interpreter_not_admitted(command, &canonical_command));
             }
-            read_regular_file_bytes_limited("captured command", &canonical_command, max_file_bytes)?
+            read_regular_file_bytes_limited("captured command", &canonical_command, max_file_bytes)
+                .map_err(|error| not_captured(CommandCaptureStep::Read, error.to_string()))?
         };
 
         if !metadata.is_executable().map_err(|error| {
@@ -2589,10 +2717,13 @@ impl IsolationRuntime {
                     )
                 })
         {
-            return Err(refused(format!(
-                "admitted command source path must be absolute and normalized: {}",
-                identity.source_path.display()
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::InvalidSourcePath,
+                format!(
+                    "admitted command source path must be absolute and normalized: {}",
+                    identity.source_path.display()
+                ),
+            ));
         }
         if identity.content_hash.len() != 64
             || !identity
@@ -2600,10 +2731,13 @@ impl IsolationRuntime {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
-            return Err(refused(format!(
-                "admitted command has invalid SHA-256 digest `{}`",
-                identity.content_hash
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::InvalidDigest,
+                format!(
+                    "admitted command has invalid SHA-256 digest `{}`",
+                    identity.content_hash
+                ),
+            ));
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -2640,11 +2774,14 @@ impl IsolationRuntime {
                     })?;
             let observed_hash = lillux::cas::sha256_hex(&content);
             if observed_hash != identity.content_hash {
-                return Err(refused(format!(
-                    "admitted command source {} failed its content check (expected {}, got {observed_hash})",
-                    identity.source_path.display(),
-                    identity.content_hash,
-                )));
+                return Err(not_pinned(
+                    ExecutableNotPinnedReason::ContentMismatch,
+                    format!(
+                        "admitted command source {} failed its content check (expected {}, got {observed_hash})",
+                        identity.source_path.display(),
+                        identity.content_hash,
+                    ),
+                ));
             }
             lillux::sealed_executable_memfd(c"ryeos-admitted-command", &content)
                 .map_err(|error| refused(format!("seal admitted command executable: {error}")))?
@@ -2697,9 +2834,10 @@ impl IsolationRuntime {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
-            return Err(refused(format!(
-                "realization-member command has invalid SHA-256 digest `{expected_hash}`"
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::InvalidDigest,
+                format!("realization-member command has invalid SHA-256 digest `{expected_hash}`"),
+            ));
         }
         let root = mount.source();
         let member = root
@@ -2733,9 +2871,12 @@ impl IsolationRuntime {
             .digest_regular_file_stable_exact(&observed)
             .map_err(|error| refused(format!("digest realization command member: {error}")))?;
         if observed_hash != expected_hash {
-            return Err(refused(format!(
-                "realization command member failed its content check (expected {expected_hash}, got {observed_hash})"
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::ContentMismatch,
+                format!(
+                    "realization command member failed its content check (expected {expected_hash}, got {observed_hash})"
+                ),
+            ));
         }
         let executable = member;
         let file_identity = descriptor_file_identity(&executable)?;
@@ -3343,17 +3484,25 @@ impl IsolationRuntime {
             // policy, with any lower caller limit preserved.
             let mut request = request;
             let mut command_delivery = None;
+            // A command with no admitted authority never runs by its path: it
+            // resolves first, and either runs from its resolved system-surface
+            // file or from a sealed copy of the bytes it named.
+            let unverified_command = match verified_command_authority {
+                None => {
+                    let lexical = PathBuf::from(&request.cmd);
+                    require_absolute_command(&lexical)?;
+                    let canonical = resolve_unverified_command(&lexical)?;
+                    Some((lexical, canonical))
+                }
+                Some(_) => None,
+            };
+            let mut unverified_command_sealed = false;
             if !context.verified_code.is_empty() || context.verified_command.is_some() {
                 let lexical_command = verified_command_authority
                     .map(|authority| {
                         let admitted = authority.identity();
                         let lexical_command = PathBuf::from(&request.cmd);
-                        if !lexical_command.is_absolute() {
-                            return Err(refused(format!(
-                                "command path must be absolute: {}",
-                                lexical_command.display()
-                            )));
-                        }
+                        require_absolute_command(&lexical_command)?;
                         match authority {
                             IsolationCommandAuthorityRef::Revalidate(_) => {
                                 let canonical_command =
@@ -3364,7 +3513,7 @@ impl IsolationRuntime {
                                 )?;
                                 if canonical_command != canonical_admitted {
                                     return Err(refused(format!(
-                                        "command {} no longer matches its admitted verified identity {}",
+                                        "command {} no longer matches its admitted identity {}",
                                         lexical_command.display(),
                                         admitted.source_path.display()
                                     )));
@@ -3402,7 +3551,17 @@ impl IsolationRuntime {
                 for identity in verified {
                     let command_authority = verified_command_authority
                         .filter(|authority| authority.identity() == identity);
-                    let is_command = command_authority.is_some();
+                    // A command spelled as verified code runs from that code's
+                    // sealed copy.
+                    let is_unverified_command =
+                        unverified_command
+                            .as_ref()
+                            .is_some_and(|(lexical, canonical)| {
+                                *lexical == identity.source_path
+                                    || lillux::canonicalize_existing_path(&identity.source_path)
+                                        .is_ok_and(|source| source == *canonical)
+                            });
+                    let is_command = command_authority.is_some() || is_unverified_command;
                     let descriptor_bound = matches!(
                         command_authority,
                         Some(IsolationCommandAuthorityRef::DescriptorBound(_))
@@ -3443,9 +3602,10 @@ impl IsolationRuntime {
                         &canonical_source,
                         &identity.content_hash,
                     )?;
-                    if is_command {
+                    if is_command && sealed_command.is_none() {
                         sealed_command = Some(destination.to_string_lossy().into_owned());
                         command_delivery = Some(delivery);
+                        unverified_command_sealed = is_unverified_command;
                     }
                     request.inherited_fds.push(handle);
                 }
@@ -3457,6 +3617,63 @@ impl IsolationRuntime {
                         )
                     })?;
                     request.argv0 = Some(lexical_command.to_string_lossy().into_owned());
+                } else if unverified_command_sealed {
+                    let sealed = sealed_command.ok_or_else(|| {
+                        refused(
+                            "verified command was not sealed for disabled isolation".to_string(),
+                        )
+                    })?;
+                    let lexical = std::mem::replace(&mut request.cmd, sealed);
+                    request.argv0.get_or_insert(lexical);
+                }
+            }
+            if let Some((lexical, canonical)) = unverified_command
+                && !unverified_command_sealed
+            {
+                let canonical_project = (context.project_authority
+                    == IsolationProjectAuthority::RuntimeWorkspace)
+                    .then(|| canonicalize_context_mount("project", context.project_path))
+                    .transpose()?;
+                let class = classify_unverified_command(&UnverifiedCommandPlace {
+                    lexical: &lexical,
+                    canonical: &canonical,
+                    app_root: self.app_root.as_deref(),
+                    app_root_destination: self.app_root_destination.as_deref(),
+                    runtime_workspace_project: canonical_project
+                        .as_deref()
+                        .map(|canonical_project| (context.project_path, canonical_project)),
+                    bundle_roots: context.bundle_roots,
+                });
+                let class = self.settle_system_command(class, &canonical)?;
+                let command = match class {
+                    UnverifiedCommandClass::SystemSurface => canonical
+                        .to_str()
+                        .ok_or_else(|| {
+                            refused(format!(
+                                "command {} resolves to a path that is not valid UTF-8",
+                                lexical.display()
+                            ))
+                        })?
+                        .to_owned(),
+                    UnverifiedCommandClass::NodeOrBundle => {
+                        return Err(unverified_node_code(&canonical));
+                    }
+                    UnverifiedCommandClass::Captured => {
+                        let (handle, digest) = seal_unverified_command_for_disabled(
+                            &lexical,
+                            &canonical,
+                            self.inspection.limits.verified_artifact_file_bytes,
+                        )?;
+                        self.check_program_record(&canonical, &digest)?;
+                        let command = handle.path().to_string_lossy().into_owned();
+                        request.inherited_fds.push(handle);
+                        command_delivery = Some(IsolationCommandDelivery::SealedCopy);
+                        command
+                    }
+                };
+                if command != request.cmd {
+                    let lexical = std::mem::replace(&mut request.cmd, command);
+                    request.argv0.get_or_insert(lexical);
                 }
             }
             for channel in context.target_channels {
@@ -4179,12 +4396,7 @@ impl IsolationRuntime {
         push_verified_code_handoff(&mut envs, verified_code_handoff)?;
 
         let lexical_command = PathBuf::from(&cmd);
-        if !lexical_command.is_absolute() {
-            return Err(refused(format!(
-                "command path must be absolute: {}",
-                lexical_command.display()
-            )));
-        }
+        require_absolute_command(&lexical_command)?;
         let (canonical_command, command_argv0) = match verified_command_authority {
             Some(IsolationCommandAuthorityRef::DescriptorBound(command)) => {
                 if lexical_command != command.identity().source_path {
@@ -4250,38 +4462,29 @@ impl IsolationRuntime {
                 verified_command_authority.map(IsolationCommandAuthorityRef::identity)
             {
                 return Err(refused(format!(
-                    "command {} no longer matches its admitted verified identity {}",
+                    "command {} no longer matches its admitted identity {}",
                     lexical_command.display(),
                     admitted.source_path.display()
                 )));
             }
-            let on_system_surface = is_lexically_on_system_runtime_surface(&lexical_command)
-                && is_on_system_runtime_surface(&canonical_command);
-            if on_system_surface {
+            let class = classify_unverified_command(&UnverifiedCommandPlace {
+                lexical: &lexical_command,
+                canonical: &canonical_command,
+                app_root: self.app_root.as_deref(),
+                app_root_destination: self.app_root_destination.as_deref(),
+                runtime_workspace_project: (context.project_authority
+                    == IsolationProjectAuthority::RuntimeWorkspace)
+                    .then_some((project_destination.as_path(), canonical_project.as_path())),
+                bundle_roots: context.bundle_roots,
+            });
+            let class = self.settle_system_command(class, &canonical_command)?;
+            if class == UnverifiedCommandClass::SystemSurface {
                 canonical_command.clone()
             } else {
-                let is_runtime_workspace_project_code = context.project_authority
-                    == IsolationProjectAuthority::RuntimeWorkspace
-                    && lexical_command.starts_with(&project_destination);
-                let is_node_code = self.app_root.as_deref().is_some_and(|root| {
-                    canonical_command.starts_with(root)
-                        && !(is_runtime_workspace_project_code
-                            && canonical_command.starts_with(&canonical_project))
-                }) || self.app_root_destination.as_deref().is_some_and(|root| {
-                    lexical_command.starts_with(root) && !is_runtime_workspace_project_code
-                });
-                let is_bundle_code = context.bundle_roots.iter().any(|root| {
-                    lexical_command.starts_with(root)
-                        || lillux::canonicalize_existing_path(root)
-                            .ok()
-                            .is_some_and(|root| canonical_command.starts_with(root))
-                });
-                if is_node_code || is_bundle_code {
-                    return Err(refused(format!(
-                        "node or bundle executable {} lacks a verified content identity",
-                        canonical_command.display()
-                    )));
-                }
+                refuse_unverified_node_code(
+                    class == UnverifiedCommandClass::NodeOrBundle,
+                    &canonical_command,
+                )?;
                 // Operator/project executables such as a virtual-environment
                 // interpreter are not signed bundle material. Capture the
                 // exact opened bytes now and execute only the immutable copy.
@@ -4987,10 +5190,8 @@ impl IsolationRuntime {
             };
 
             let mut system_readable_mounts = Vec::new();
-            if context.filesystem_authority_ceiling
-                == IsolationFilesystemAuthorityCeiling::NodePolicy
             {
-                for path in ["/usr", "/bin", "/lib", "/lib64"] {
+                for path in system_runtime_mount_roots(context.filesystem_authority_ceiling) {
                     let destination = PathBuf::from(path);
                     if destination.exists() {
                         let source =
@@ -5052,7 +5253,7 @@ impl IsolationRuntime {
                     &mount.destination,
                     IsolationMountAccess::Writable,
                     IsolationAuthorityPurpose::WritableMount,
-                    10,
+                    WRITABLE_MOUNT_LAYER,
                 )?;
             }
             if project_workspace.is_none() {
@@ -5802,6 +6003,9 @@ impl IsolationRuntime {
         } else {
             None
         };
+        let backend_not_inspected = captured_backend
+            .as_ref()
+            .is_some_and(|backend| backend.inspection == BackendInspection::NotInspected);
         let bundle_manifest_digest = captured_backend
             .as_ref()
             .map(|backend| backend.bundle_manifest_digest.clone());
@@ -5823,6 +6027,7 @@ impl IsolationRuntime {
             .map(|backend| backend.effective_capabilities.clone())
             .unwrap_or_default();
         if policy.nested_sandbox()
+            && !backend_not_inspected
             && !effective_capabilities.contains(&IsolationCapability::ProcessNestedSandbox)
         {
             return Err(refused(
@@ -5916,16 +6121,19 @@ impl IsolationRuntime {
                 enclosure_inits: policy.enclosure_inits,
                 host_lifetime_bound: policy.host_lifetime_bound,
                 host_direct: policy.host_direct,
+                on_program_change: policy.on_program_change,
                 process_scope_capabilities,
                 process_scope_resource_limits,
                 job_memory_ceiling,
                 process_scope_readiness,
                 backend: IsolationBackendInspection {
                     selection: policy.backend,
-                    status: if state == IsolationRuntimeState::Enforced {
-                        IsolationBackendStatus::Available
-                    } else {
+                    status: if state != IsolationRuntimeState::Enforced {
                         IsolationBackendStatus::Disabled
+                    } else if backend_not_inspected {
+                        IsolationBackendStatus::NotInspected
+                    } else {
+                        IsolationBackendStatus::Available
                     },
                     bundle_manifest_digest,
                     signer_fingerprint,
@@ -5957,6 +6165,7 @@ impl IsolationRuntime {
             generation_bundle_roots: None,
             generation_registered_bundle_roots: None,
             host_direct: None,
+            program_record: Arc::default(),
         })
     }
 
@@ -6493,6 +6702,7 @@ impl IsolationRuntime {
             )));
         }
         let content_hash = lillux::cas::sha256_hex(&content);
+        self.check_program_record(command, &content_hash)?;
         self.prepare_code_bytes(command, Some(command), &content_hash, &content, namespace)
     }
 
@@ -6647,9 +6857,10 @@ fn require_compiled_launch_capabilities(
     if original_occupancy {
         required.insert(IsolationCapability::ProcessOriginalNamespaceTerminalReporting);
     }
-    if !required.is_subset(&backend.effective_capabilities) {
+    let inspected = backend.inspected_capabilities()?;
+    if !required.is_subset(inspected) {
         let missing = required
-            .difference(&backend.effective_capabilities)
+            .difference(inspected)
             .map(|capability| format!("{capability:?}"))
             .collect::<Vec<_>>()
             .join(", ");
@@ -7337,8 +7548,23 @@ fn interpreter_not_admitted(command: &Path, canonical_command: &Path) -> EngineE
     }
 }
 
+const NODE_POLICY_SYSTEM_RUNTIME_ROOTS: [&str; 4] = ["/usr", "/bin", "/lib", "/lib64"];
+
+/// The host directories every enclosure under node policy binds read-only so
+/// that dynamically linked programs can run. A captured ceiling binds none of
+/// them. The spawn path and the admission check both read this one function.
+pub fn system_runtime_mount_roots(
+    ceiling: IsolationFilesystemAuthorityCeiling,
+) -> &'static [&'static str] {
+    match ceiling {
+        IsolationFilesystemAuthorityCeiling::NodePolicy => &NODE_POLICY_SYSTEM_RUNTIME_ROOTS,
+        IsolationFilesystemAuthorityCeiling::CapturedExecution
+        | IsolationFilesystemAuthorityCeiling::CapturedInputs => &[],
+    }
+}
+
 fn is_on_system_runtime_surface(path: &Path) -> bool {
-    ["/usr", "/bin", "/lib", "/lib64"]
+    system_runtime_mount_roots(IsolationFilesystemAuthorityCeiling::NodePolicy)
         .iter()
         .filter_map(|root| lillux::canonicalize_existing_path(Path::new(root)).ok())
         .any(|root| path.starts_with(root))
@@ -7713,6 +7939,102 @@ fn withheld_endpoint_spellings(endpoint: &Path) -> Result<Vec<PathBuf>, EngineEr
     }
     spellings.dedup();
     Ok(spellings)
+}
+
+/// The project mount a launch of this authority would carry, built by the
+/// same resolvers `apply` calls for the policy entry `{project}`: the proof's
+/// descriptor (re-verified now, as at launch) is the source handle, a read
+/// grant comes out of `resolve_readable_mounts` and is mounted read-only, and a
+/// write grant comes out of `resolve_writable_mount` and is mounted writable.
+/// A qualification probe runs a real process against it; the returned handle
+/// owns the descriptor the mount names.
+#[cfg(any(test, feature = "test-support"))]
+pub fn project_mount_for_probe(
+    proof: &ryeos_state::PinnedProjectMaterialization,
+    destination: &Path,
+    writable: bool,
+) -> Result<
+    (
+        lillux::LinuxSandboxMount,
+        lillux::InheritedDescriptorAuthority,
+    ),
+    EngineError,
+> {
+    let canonical_project = canonicalize_context_mount("project", proof.path())?;
+    if !proof.owns_path(&canonical_project).map_err(|error| {
+        refused(format!(
+            "immutable project binding cannot be checked: {error}"
+        ))
+    })? {
+        return Err(refused(
+            "immutable project proof does not own the execution input".to_string(),
+        ));
+    }
+    let handle = proof.verified_mount_descriptor().map_err(|error| {
+        refused(format!(
+            "immutable project content changed before launch: {error}"
+        ))
+    })?;
+    let namespace = MountNamespace {
+        project_destination: destination,
+        canonical_project: &canonical_project,
+        cwd_destination: destination,
+        canonical_cwd: &canonical_project,
+    };
+    let (source_handle, destination, access, layer) = if writable {
+        let mount = resolve_writable_mount(
+            "{project}",
+            &WritableMountResolution {
+                namespace,
+                checkpoint_destination: None,
+                canonical_checkpoint_dir: None,
+                checkpoint_source_handle: None,
+                project_source_handle: Some(&handle),
+            },
+        )?
+        .ok_or_else(|| refused("a project write grant resolved to no mount".to_string()))?;
+        (
+            mount.source_handle,
+            mount.destination,
+            IsolationMountAccess::Writable,
+            WRITABLE_MOUNT_LAYER,
+        )
+    } else {
+        let mut mounts = resolve_readable_mounts(
+            "{project}",
+            &ReadableMountResolution {
+                namespace,
+                project_source_handle: Some(&handle),
+                app_root: None,
+                app_root_authority: None,
+                app_root_destination: None,
+                daemon_socket: None,
+                requested_daemon_socket: None,
+                bundle_roots: &[],
+                verified_code_mounts: &[],
+            },
+        )?;
+        let mount = mounts
+            .pop()
+            .filter(|_| mounts.is_empty())
+            .ok_or_else(|| refused("a project read grant resolved to no one mount".to_string()))?;
+        (
+            mount.source_handle,
+            mount.destination,
+            IsolationMountAccess::ReadOnly,
+            // The layer the resolver gave this mount, as apply reads it.
+            mount.layer,
+        )
+    };
+    let source_fd = source_handle
+        .inherited_descriptor()
+        .map_err(|error| refused(format!("project mount descriptor: {error}")))?;
+    // The handle owns the descriptor the mount names: the caller keeps it
+    // alive until the sandbox has been prepared.
+    Ok((
+        sandbox_mount(source_fd, destination, access, layer),
+        source_handle,
+    ))
 }
 
 /// Resolve one readable policy entry, refusing any mount that equals or
@@ -8258,15 +8580,12 @@ fn expected_mount_preparation_commitments(
             let source_fd = *by_id.get(&mount.source).ok_or_else(|| {
                 refused("compiled mount source has no admitted descriptor".into())
             })?;
-            Ok(lillux::LinuxSandboxMount {
+            Ok(sandbox_mount(
                 source_fd,
-                destination: PathBuf::from(mount.destination.as_str()),
-                access: match mount.access {
-                    IsolationMountAccess::ReadOnly => lillux::LinuxSandboxMountAccess::ReadOnly,
-                    IsolationMountAccess::Writable => lillux::LinuxSandboxMountAccess::Writable,
-                },
-                layer: mount.layer,
-            })
+                PathBuf::from(mount.destination.as_str()),
+                mount.access,
+                mount.layer,
+            ))
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
     let descendants = plan
@@ -8317,6 +8636,33 @@ fn overlay_placeholders_beneath_view(
 
 fn refused(reason: String) -> EngineError {
     EngineError::IsolationPolicyRefused { reason }
+}
+
+fn not_pinned(reason: ExecutableNotPinnedReason, detail: String) -> EngineError {
+    EngineError::ExecutableNotPinned { reason, detail }
+}
+
+/// Node and bundle executables run only with an admitted content identity.
+fn refuse_unverified_node_code(
+    is_node_or_bundle_code: bool,
+    canonical_command: &Path,
+) -> Result<(), EngineError> {
+    if is_node_or_bundle_code {
+        return Err(unverified_node_code(canonical_command));
+    }
+    Ok(())
+}
+
+/// The refusal of node or bundle code that carries no admitted content
+/// identity.
+fn unverified_node_code(canonical_command: &Path) -> EngineError {
+    not_pinned(
+        ExecutableNotPinnedReason::NoVerifiedIdentity,
+        format!(
+            "node or bundle executable {} lacks a verified content identity",
+            canonical_command.display()
+        ),
+    )
 }
 
 /// Open-file limit the target runs under: the caller's request, narrowed by
@@ -8644,6 +8990,22 @@ mod tests {
     }
 
     #[test]
+    fn node_or_bundle_code_without_a_verified_identity_is_refused_with_its_typed_code() {
+        let path = Path::new("/node/bundles/tool");
+        match refuse_unverified_node_code(true, path).unwrap_err() {
+            EngineError::ExecutableNotPinned { reason, detail } => {
+                assert_eq!(reason.code(), "executable_not_pinned_no_verified_identity");
+                assert!(
+                    detail.contains("lacks a verified content identity"),
+                    "{detail}"
+                );
+            }
+            other => panic!("unexpected error {other:?}"),
+        }
+        assert!(refuse_unverified_node_code(false, path).is_ok());
+    }
+
+    #[test]
     fn adapter_open_files_refuse_above_the_policy_ceiling_with_a_clear_reason() {
         let error = adapter_setup_open_files(1000, None, Some(64), Some(128)).unwrap_err();
         match error {
@@ -8825,6 +9187,7 @@ mod tests {
     fn resolved_backend() -> ResolvedIsolationBackend {
         let launcher = lillux::sealed_memfd(c"test-launcher", b"").unwrap();
         ResolvedIsolationBackend {
+            inspection: BackendInspection::Inspected,
             selection: IsolationBackendSelection {
                 bundle: "example-isolation-backend".to_string(),
                 implementation: "example".to_string(),
@@ -8876,7 +9239,7 @@ mod tests {
         // a qualified native publisher or a protected App acceptance fixture.
     }
 
-    fn write_policy(app_root: &Path, policy: &IsolationPolicy) {
+    pub(super) fn write_policy(app_root: &Path, policy: &IsolationPolicy) {
         let policy_path = app_root
             .join(crate::AI_DIR)
             .join(TEST_ISOLATION_POLICY_RELATIVE_PATH);
@@ -9559,13 +9922,13 @@ mod tests {
             command.executable().file_identity().unwrap().mode() & 0o111,
             0
         );
-        let seals = unsafe {
-            libc::fcntl(
-                command.executable().inherited_descriptor().unwrap() as i32,
-                libc::F_GET_SEALS,
+        assert!(
+            lillux::descriptor_seals::memfd_seals(
+                command.executable().inherited_descriptor().unwrap() as i32
             )
-        };
-        assert_ne!(seals, -1, "retained command must be a sealed memfd");
+            .is_ok(),
+            "retained command must be a sealed memfd"
+        );
 
         let mut wrong_identity = identity;
         wrong_identity.content_hash = "0".repeat(64);
@@ -9576,6 +9939,42 @@ mod tests {
             )
             .unwrap_err();
         assert!(error.to_string().contains("failed its content check"));
+        match error {
+            EngineError::ExecutableNotPinned { reason, .. } => {
+                assert_eq!(reason.code(), "executable_not_pinned_content_mismatch");
+            }
+            other => {
+                panic!("an unpinned executable must be refused with its typed code: {other:?}")
+            }
+        }
+
+        let malformed = IsolationVerifiedCode {
+            source_path: source_path.clone(),
+            content_hash: "not-a-digest".to_owned(),
+        };
+        match runtime
+            .bind_admitted_verified_command(malformed, std::fs::File::open(&source_path).unwrap())
+            .unwrap_err()
+        {
+            EngineError::ExecutableNotPinned { reason, .. } => {
+                assert_eq!(reason.code(), "executable_not_pinned_invalid_digest");
+            }
+            other => panic!("a malformed digest must be refused with its typed code: {other:?}"),
+        }
+
+        let relative = IsolationVerifiedCode {
+            source_path: PathBuf::from("relative/cas-blob"),
+            content_hash: lillux::cas::sha256_hex(&bytes),
+        };
+        match runtime
+            .bind_admitted_verified_command(relative, std::fs::File::open(&source_path).unwrap())
+            .unwrap_err()
+        {
+            EngineError::ExecutableNotPinned { reason, .. } => {
+                assert_eq!(reason.code(), "executable_not_pinned_invalid_source_path");
+            }
+            other => panic!("a relative source must be refused with its typed code: {other:?}"),
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -9601,14 +10000,9 @@ mod tests {
             .unwrap()
             .unwrap();
         let original_inode = executable.file_identity().unwrap().inode();
-        assert_eq!(
-            unsafe {
-                libc::fcntl(
-                    executable.inherited_descriptor().unwrap() as i32,
-                    libc::F_GET_SEALS,
-                )
-            },
-            -1,
+        assert!(
+            lillux::descriptor_seals::memfd_seals(executable.inherited_descriptor().unwrap() as i32)
+                .is_err(),
             "fixture must begin as an ordinary unsealed cache file"
         );
         let retained_inode_path = cache.path().join("retained-original-inode");
@@ -9693,14 +10087,11 @@ mod tests {
             .read_regular_file_stable_bounded(admitted_bytes.len() as u64)
             .unwrap();
         assert_eq!(prepared_bytes, admitted_bytes);
-        let required_seals =
-            libc::F_SEAL_SEAL | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE;
-        let seals = unsafe {
-            libc::fcntl(
-                prepared.inherited_descriptor().unwrap() as i32,
-                libc::F_GET_SEALS,
-            )
-        };
+        // F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE
+        let required_seals = 0x1 | 0x2 | 0x4 | 0x8;
+        let seals =
+            lillux::descriptor_seals::memfd_seals(prepared.inherited_descriptor().unwrap() as i32)
+                .unwrap();
         assert_eq!(seals & required_seals, required_seals);
         assert_ne!(prepared.file_identity().unwrap().mode() & 0o111, 0);
         assert!(std::fs::write(prepared.path(), b"mutate").is_err());
@@ -9773,7 +10164,7 @@ mod tests {
         // A root-owned system command runs from its own inode, so a multi-call
         // binary's self lookup names the real file; a root daemon can write
         // every file and therefore seals a copy.
-        if unsafe { libc::geteuid() } == 0 {
+        if lillux::guest_account::effective_uid().unwrap() == 0 {
             assert_eq!(
                 applied.provenance.command_delivery,
                 Some(IsolationCommandDelivery::SealedCopy)
@@ -9871,7 +10262,7 @@ mod tests {
             &origin,
         )
         .unwrap();
-        if unsafe { libc::geteuid() } == 0 {
+        if lillux::guest_account::effective_uid().unwrap() == 0 {
             assert_eq!(
                 applied.provenance.command_delivery,
                 Some(IsolationCommandDelivery::SealedCopy)
@@ -9892,7 +10283,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn disabled_admitted_command_refuses_a_host_origin_with_other_bytes() {
-        if unsafe { libc::geteuid() } == 0 {
+        if lillux::guest_account::effective_uid().unwrap() == 0 {
             return;
         }
         let app_root = tempfile::tempdir().unwrap();
@@ -10631,6 +11022,8 @@ mod tests {
                         },
                     )
                     .err()
+                    // The bare ceiling: no proof for a project under node
+                    // storage refuses, whatever kind of run asked.
                     .expect("unproved node-storage project must refuse");
                 assert!(
                     error.to_string().contains("protected app root")
@@ -14037,6 +14430,49 @@ mod tests {
     }
 
     #[test]
+    fn a_verified_but_not_inspected_backend_reports_no_capabilities_and_cannot_launch() {
+        let app_root = tempfile::tempdir().unwrap();
+        let mut backend = resolved_backend();
+        backend.inspection = BackendInspection::NotInspected;
+        backend.effective_capabilities.clear();
+        backend.inspected_artifacts.clear();
+        backend.adapter_build = "not-inspected".to_owned();
+        backend.validate().unwrap();
+        // The typed state answers with a refusal, never an empty set.
+        assert!(
+            backend
+                .inspected_capabilities()
+                .unwrap_err()
+                .to_string()
+                .contains("not inspected")
+        );
+        // Facts the adapter alone can give may not be smuggled in.
+        let mut smuggled = backend.clone();
+        smuggled.effective_capabilities = resolved_backend().effective_capabilities;
+        assert!(smuggled.validate().is_err());
+
+        let backend = Arc::new(backend);
+        let mut policy = IsolationPolicy::disabled_for_authoring();
+        policy.mode = IsolationMode::Enforce;
+        policy.backend = Some(backend.selection.clone());
+        let runtime = IsolationRuntime::resolve_compiled_policy_for_definition_validation(
+            app_root.path(),
+            policy,
+            app_root.path().join("isolation.yaml"),
+            lillux::Sha256Digest::of(b"policy").to_string(),
+            Some(backend),
+        )
+        .unwrap();
+        assert_eq!(
+            runtime.inspection().backend.status,
+            IsolationBackendStatus::NotInspected
+        );
+        assert!(!runtime.enforces_isolated_network());
+        assert!(runtime.workspace_backend_identity().is_err());
+        assert!(runtime.inspection().job_controls_gap().is_some());
+    }
+
+    #[test]
     fn prospective_validation_preserves_policy_without_granting_controller_scopes() {
         let app_root = tempfile::tempdir().unwrap();
         let backend = Arc::new(resolved_backend());
@@ -14346,7 +14782,7 @@ mod tests {
         });
         assert!(
             serde_json::from_value::<IsolationPolicy>(value.clone()).is_err(),
-            "native Lillux configuration must not be accepted in signed RyeOS policy"
+            "native Lillux configuration must not be accepted in signed ryeos policy"
         );
         value["process_scopes"]
             .as_object_mut()

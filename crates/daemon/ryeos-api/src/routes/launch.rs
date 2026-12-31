@@ -481,12 +481,14 @@ fn preflight_dispatch_launch_core(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: request.principal_id.to_string(),
         caller_scopes: request.principal_scopes.to_vec(),
+        caller_grant: None,
         engine: std::sync::Arc::clone(request.request_engine),
         plan_ctx,
         requested_call: request.call.cloned(),
         // Admission planning resolves and verifies; it never runs a handler,
         // so it holds the lowest class.
         disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Public,
+        handler_dispatch_refs: Vec::new(),
     };
     let project_binding = ryeos_app::thread_lifecycle::AdmittedProjectBinding::from_provenance(
         request.request_engine,
@@ -778,10 +780,12 @@ fn spawn_dispatch_launch_inner(
         let exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: principal_id.clone(),
             caller_scopes: principal_scopes,
+            caller_grant: None,
             engine: request_engine,
             plan_ctx,
             requested_call: call,
             disclosure_class,
+            handler_dispatch_refs: Vec::new(),
         };
 
         let dispatch_req = ryeos_executor::dispatch::DispatchRequest {
@@ -792,6 +796,7 @@ fn spawn_dispatch_launch_inner(
             ref_bindings,
             product_selections,
             acting_principal: principal_id.as_str(),
+            run_owner: None,
             project_path: project_path_buf.as_path(),
             provenance,
             lifecycle_authority,

@@ -10,6 +10,8 @@ mod compose;
 mod dispatch;
 mod frontmatter;
 mod graph;
+#[cfg(test)]
+mod misleading_context_tests;
 mod ordering;
 mod query;
 mod render;

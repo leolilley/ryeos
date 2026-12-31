@@ -20,7 +20,7 @@ use ryeos_node_runtime::identity::NodeIdentity;
 use serde_json::{Value, json};
 
 use super::apply::{Ledger, check_pins};
-use super::contract::{MAX_INBOX_REQUESTS, Refusal, RefusalReason, SignedRequest};
+use super::contract::{Refusal, RefusalReason, SignedRequest};
 use super::envelope::Envelope;
 use super::facts::{FACT_LEDGER_HEAD, measure};
 use super::store::{Read, Store};
@@ -78,6 +78,11 @@ pub struct Accepted {
 /// `submitted_by` is the fingerprint of the key that authenticated the
 /// delivery. It must be the request's signer: a delivery cannot launder
 /// another key's request through its own authority.
+///
+/// `arrived_local` is whether the delivery reached this node on its own
+/// machine: the operator socket, or the command writing the inbox itself.
+/// The delivery's writer says so; it is recorded beside the queued request
+/// and is never read from the signed request.
 pub fn accept(
     app_root: &Path,
     node: &NodeIdentity,
@@ -85,14 +90,42 @@ pub fn accept(
     request: &SignedRequest,
     inputs: &BTreeMap<String, Vec<u8>>,
     now_secs: u64,
+    arrived_local: bool,
+) -> Result<Accepted, DeliveryError> {
+    accept_with(
+        app_root,
+        node,
+        submitted_by,
+        request,
+        inputs,
+        now_secs,
+        arrived_local,
+        &|_, _| Ok(()),
+    )
+}
+
+/// [`accept`] with one step before anything is queued: `before_queue` is given
+/// the judged request and its digest, and a refusal from it answers the
+/// delivery with nothing queued. It runs only for a request the envelope, the
+/// ledger and the pins have already admitted, so work that touches the network
+/// is never done for a caller that was not allowed to ask.
+#[allow(clippy::too_many_arguments)]
+pub fn accept_with(
+    app_root: &Path,
+    node: &NodeIdentity,
+    submitted_by: &str,
+    request: &SignedRequest,
+    inputs: &BTreeMap<String, Vec<u8>>,
+    now_secs: u64,
+    arrived_local: bool,
+    before_queue: &dyn Fn(&SignedRequest, &str) -> Result<(), Refusal>,
 ) -> Result<Accepted, DeliveryError> {
     let bytes = request.to_bytes().map_err(|error| {
         DeliveryError::Refused(Refusal::new(RefusalReason::Malformed, format!("{error:#}")))
     })?;
     // The bytes are what the applier reads back, so they are what is checked.
-    let request = SignedRequest::parse(&bytes).map_err(|error| {
-        DeliveryError::Refused(Refusal::new(RefusalReason::Malformed, format!("{error:#}")))
-    })?;
+    let request = SignedRequest::parse(&bytes)
+        .map_err(|error| DeliveryError::Refused(Refusal::unparsed(&error)))?;
     let body = &request.body;
     if body.signer_fingerprint != submitted_by {
         return Err(Refusal::new(
@@ -101,13 +134,18 @@ pub fn accept(
         )
         .into());
     }
+    let limits = super::limits::read(app_root).map_err(DeliveryError::Failed)?;
     Envelope {
         app_root,
         node,
         now: now_secs,
         enforce_clock: true,
+        arrived_local,
+        limits,
     }
     .check(&request)?;
+    // The envelope refused a node that records no limits.
+    let max_inbox = limits.map_or(usize::MAX, |limits| limits.max_inbox_requests as usize);
     let request_digest = request
         .digest()
         .map_err(|error| DeliveryError::Failed(error.context("digest the request")))?;
@@ -141,6 +179,7 @@ pub fn accept(
         .into());
     }
     check_pins(app_root, spec, body, &state.head)?;
+    before_queue(&request, &request_digest)?;
 
     let wanted: BTreeSet<&String> = body.inputs.values().collect();
     for given in inputs.keys() {
@@ -208,17 +247,22 @@ pub fn accept(
         Err(error) => return Err(DeliveryError::Failed(error.context("read the inbox"))),
     }
     let queued = store
-        .list_inbox()
+        .list_inbox(Some(max_inbox))
         .map_err(|error| DeliveryError::Failed(error.context("list the inbox")))?;
-    if queued.overflow || queued.requests.len() >= MAX_INBOX_REQUESTS {
+    if queued.overflow || queued.requests.len() >= max_inbox {
         return Err(Refusal::new(
             RefusalReason::InboxFull,
-            format!("the inbox already holds {MAX_INBOX_REQUESTS} requests"),
+            format!("the inbox already holds {max_inbox} requests"),
         )
         .into());
     }
-    queue_with_cleanup(&store, inputs, || store.queue_request(&name, &bytes))
-        .map_err(DeliveryError::Failed)?;
+    queue_with_cleanup(&store, inputs, || {
+        if arrived_local {
+            store.record_local_arrival(&name)?;
+        }
+        store.queue_request(&name, &bytes)
+    })
+    .map_err(DeliveryError::Failed)?;
     Ok(accepted)
 }
 
@@ -238,6 +282,8 @@ pub fn accept_local(
         request,
         inputs,
         lillux::time::unix_secs_now(),
+        // The command writes the node's own inbox on this machine.
+        true,
     )
 }
 
@@ -315,6 +361,11 @@ pub fn facts_report(app_root: &Path, node: &NodeIdentity, signer: Option<&str>) 
         "ledger_head": state.head,
         "ledger_sequence": state.last_sequence,
     });
+    // The limits the signer reads; a node that records none reports none, and
+    // the signer refuses.
+    if let Some(limits) = super::limits::read(app_root)? {
+        report["offline_limits"] = serde_json::to_value(limits)?;
+    }
     if let Some(fingerprint) = signer {
         report["signer"] = signer_report(app_root, node, fingerprint);
     }
@@ -323,7 +374,6 @@ pub fn facts_report(app_root: &Path, node: &NodeIdentity, signer: Option<&str>) 
 
 /// The closed codes of `signer.grant_error_code`: lowercase letters, digits
 /// and `_` only, never message text, since a non-operator reads them.
-pub const GRANT_ERROR_CODE_OPERATOR_IDENTITY_UNREADABLE: &str = "operator_identity_unreadable";
 pub const GRANT_ERROR_CODE_GRANT_UNVERIFIABLE: &str = "grant_unverifiable";
 
 /// Under what authority the key `fingerprint` signs a request for this node,
@@ -339,32 +389,16 @@ pub fn signer_report(app_root: &Path, node: &NodeIdentity, fingerprint: &str) ->
     let ungranted = |code: Option<&str>, error: Option<String>| {
         json!({
             "fingerprint": fingerprint,
-            "local_operator": false,
             "grant_digest": Value::Null,
             "grant_error": error,
             "grant_error_code": code,
         })
     };
-    match super::envelope::local_operator(app_root) {
-        Ok(Some((local, _))) if local == fingerprint => {
-            return json!({ "fingerprint": fingerprint, "local_operator": true });
-        }
-        Ok(_) => {}
-        Err(error) => {
-            return ungranted(
-                Some(GRANT_ERROR_CODE_OPERATOR_IDENTITY_UNREADABLE),
-                Some(format!(
-                    "the local operator identity cannot be read: {error:#}"
-                )),
-            );
-        }
-    }
     let directory = super::envelope::authorized_keys_dir(app_root);
     match ryeos_node_runtime::identity::load_verified_authorized_key(fingerprint, &directory, node)
     {
         Ok(Some(grant)) => json!({
             "fingerprint": fingerprint,
-            "local_operator": false,
             "principal_class": grant.principal_class.as_str(),
             "grant_digest": grant.source_file_hash,
             "origin_site_id": grant.configured_origin_site_id,
@@ -386,7 +420,8 @@ pub fn status_report(app_root: &Path, node: &NodeIdentity) -> Result<Value> {
         .load()
         .context("verify the offline-operation ledger")?;
     let mut queued = Vec::new();
-    for name in store.list_inbox()?.requests {
+    let max_inbox = super::limits::read(app_root)?.map(|limits| limits.max_inbox_requests as usize);
+    for name in store.list_inbox(max_inbox)?.requests {
         let Ok(Read::Bytes(bytes)) = store.read_request(&name) else {
             continue;
         };
@@ -461,7 +496,7 @@ pub fn status_report(app_root: &Path, node: &NodeIdentity) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use base64::Engine as _;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::roots::RuntimeRoot;
     use ryeos_node_runtime::identity::{WildcardPolicy, reconcile_authorized_key_toml_scopes};
 
@@ -477,10 +512,13 @@ mod tests {
     struct Fixture {
         root: tempfile::TempDir,
         node: NodeIdentity,
-        operator: SigningKey,
+        operator: Ed25519SigningKey,
     }
 
     fn fixture() -> Fixture {
+        crate::offline_operation::limits::test_limits::set(Some(
+            crate::offline_operation::limits::test_limits::FIXTURE,
+        ));
         let root = tempfile::tempdir().unwrap();
         let runtime = RuntimeRoot::new(root.path().to_path_buf());
         let node = NodeIdentity::create(&runtime.node_signing_key_path()).unwrap();
@@ -494,6 +532,27 @@ mod tests {
             &operator,
         );
         std::fs::create_dir_all(runtime.state()).unwrap();
+        // The operator holds the grant genesis gives a first holder.
+        let directory = crate::offline_operation::envelope::authorized_keys_dir(root.path());
+        std::fs::create_dir_all(&directory).unwrap();
+        crate::init::genesis::write_genesis_grant(
+            &directory,
+            &operator.public_key(),
+            &crate::init::genesis::first_holder_content(
+                &ryeos_node_runtime::operator_identity::test_support::holder_identity(
+                    root.path(),
+                    &operator.public_key(),
+                ),
+                "full",
+                None,
+            ),
+            Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
+            &ryeos_node_runtime::grant_body::test_identity(),
+            node.signing_key(),
+            "2026-01-01T00:00:00Z",
+            None,
+        )
+        .unwrap();
         Fixture {
             root,
             node,
@@ -501,8 +560,8 @@ mod tests {
         }
     }
 
-    fn fingerprint(key: &SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn fingerprint(key: &Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     fn stamp(offset_secs: i64) -> String {
@@ -525,7 +584,13 @@ mod tests {
                 schema: REQUEST_SCHEMA.to_owned(),
                 node_fingerprint: self.node.fingerprint().to_owned(),
                 signer_fingerprint: fingerprint(&self.operator),
-                signer_grant_digest: None,
+                signer_grant_digest: Some(lillux::sha256_hex(
+                    &std::fs::read(
+                        authorized_keys_dir(self.path())
+                            .join(format!("{}.toml", fingerprint(&self.operator))),
+                    )
+                    .unwrap(),
+                )),
                 signer_origin_site_id: None,
                 operation: "node.allow-restart".to_owned(),
                 arguments: json!({}),
@@ -553,22 +618,26 @@ mod tests {
                 request,
                 &BTreeMap::new(),
                 lillux::time::unix_secs_now(),
+                true,
             )
         }
 
-        fn grant(&self, key: &SigningKey, scopes: &[&str], wildcard: WildcardPolicy) -> String {
+        fn grant(
+            &self,
+            key: &Ed25519SigningKey,
+            scopes: &[&str],
+            wildcard: WildcardPolicy,
+        ) -> String {
             let fp = fingerprint(key);
             let encoded =
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
             let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
             let directory = authorized_keys_dir(self.path());
             reconcile_authorized_key_toml_scopes(
                 &directory,
                 &fp,
                 &encoded,
-                &scopes,
-                "remote operator",
-                "test",
+                &ryeos_node_runtime::identity::GrantContent::for_tests("remote operator", &scopes),
                 "2026-01-01T00:00:00Z",
                 &ryeos_node_runtime::identity::GrantTerms::for_tests(),
                 &self.node,
@@ -602,6 +671,301 @@ mod tests {
         }
     }
 
+    fn machine_only_operation() -> &'static crate::offline_operation::table::OperationSpec {
+        crate::offline_operation::table::operations()
+            .iter()
+            .find(|spec| spec.local_socket_only)
+            .expect("the table has an operation that needs the machine")
+    }
+
+    fn signed_for_machine_only(fx: &Fixture) -> SignedRequest {
+        let mut body = fx.body();
+        body.operation = machine_only_operation().id.to_owned();
+        fx.signed(body)
+    }
+
+    /// What the envelope answers one request, as the refusal's reason, or
+    /// `None` when it passed the checks this table is about: a refusal for
+    /// the request's own shape or the node's facts is not one of them.
+    fn judged(
+        fx: &Fixture,
+        key: &Ed25519SigningKey,
+        grant: String,
+        site: Option<&str>,
+        operation: &str,
+        arrived_local: bool,
+    ) -> Option<(RefusalReason, String)> {
+        let mut body = fx.body();
+        body.operation = operation.to_owned();
+        body.signer_fingerprint = fingerprint(key);
+        body.signer_grant_digest = Some(grant);
+        body.signer_origin_site_id = site.map(str::to_owned);
+        let request = SignedRequest::sign(body, key).unwrap();
+        match accept(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            arrived_local,
+        ) {
+            Err(DeliveryError::Refused(refusal)) => Some((refusal.reason, refusal.detail)),
+            _ => None,
+        }
+    }
+
+    /// Every offline operation, judged by its exact capability alone: the
+    /// capability is a named entry, a wildcard and the full role do not meet
+    /// it, and an operation that must be asked for on the node's own machine
+    /// carries that condition on its entry, so the same capability granted
+    /// without the condition works from a remote site.
+    #[test]
+    fn every_offline_operation_is_judged_by_its_exact_capability_and_its_arrival_condition() {
+        let fx = fixture();
+        for spec in crate::offline_operation::table::operations() {
+            let scope = spec.scope();
+
+            // No entry naming it: refused, naming the capability.
+            let other = lillux::crypto::generate_signing_key();
+            let other_scope = crate::offline_operation::table::operations()
+                .iter()
+                .map(|candidate| candidate.scope())
+                .find(|candidate| *candidate != scope)
+                .unwrap();
+            let grant = fx.grant(&other, &[other_scope.as_str()], WildcardPolicy::Reject);
+            let (reason, detail) = judged(&fx, &other, grant, Some(SITE), spec.id, false)
+                .unwrap_or_else(|| panic!("{}: a key with no entry for it was admitted", spec.id));
+            assert_eq!(reason, RefusalReason::ScopeNotGranted, "{}", spec.id);
+            assert!(detail.contains(&scope), "{}: {detail}", spec.id);
+
+            // A wildcard on the machine meets no exact entry.
+            let wildcard = lillux::crypto::generate_signing_key();
+            reconcile_authorized_key_toml_scopes(
+                &authorized_keys_dir(fx.path()),
+                &fingerprint(&wildcard),
+                &base64::engine::general_purpose::STANDARD
+                    .encode(wildcard.public_key().raw_bytes()),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "local wildcard",
+                    &["*".to_owned()],
+                ),
+                "2026-01-01T00:00:00Z",
+                &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+                &fx.node,
+                WildcardPolicy::AllowBootstrap,
+                false,
+                None,
+                true,
+            )
+            .unwrap();
+            let digest = lillux::sha256_hex(
+                &std::fs::read(
+                    authorized_keys_dir(fx.path()).join(format!("{}.toml", fingerprint(&wildcard))),
+                )
+                .unwrap(),
+            );
+            let (reason, _) = judged(&fx, &wildcard, digest, None, spec.id, true)
+                .unwrap_or_else(|| panic!("{}: a wildcard holder was admitted", spec.id));
+            assert_eq!(reason, RefusalReason::ScopeNotGranted, "{}", spec.id);
+
+            // The node's genesis entry for it: the arrival condition is
+            // there exactly when the operation asks for it.
+            let operator_digest = fx.body().signer_grant_digest.unwrap();
+            let over_http = judged(
+                &fx,
+                &fx.operator,
+                operator_digest.clone(),
+                None,
+                spec.id,
+                false,
+            );
+            let on_machine = judged(&fx, &fx.operator, operator_digest, None, spec.id, true);
+            assert_eq!(
+                matches!(over_http, Some((RefusalReason::ConditionUnmet, _))),
+                spec.local_socket_only,
+                "{}: {over_http:?}",
+                spec.id
+            );
+            assert!(
+                !matches!(
+                    on_machine,
+                    Some((
+                        RefusalReason::ConditionUnmet | RefusalReason::ScopeNotGranted,
+                        _
+                    ))
+                ),
+                "{}: {on_machine:?}",
+                spec.id
+            );
+
+            // The same capability granted as an exact entry without the
+            // condition works from a remote site.
+            let remote = lillux::crypto::generate_signing_key();
+            let grant = fx.grant(&remote, &[scope.as_str()], WildcardPolicy::Reject);
+            let remote_result = judged(&fx, &remote, grant, Some(SITE), spec.id, false);
+            assert!(
+                !matches!(
+                    remote_result,
+                    Some((
+                        RefusalReason::ConditionUnmet | RefusalReason::ScopeNotGranted,
+                        _
+                    ))
+                ),
+                "{}: {remote_result:?}",
+                spec.id
+            );
+        }
+    }
+
+    #[test]
+    fn a_genesis_grant_signs_a_machine_only_operation_only_for_a_local_arrival() {
+        let fx = fixture();
+        let request = signed_for_machine_only(&fx);
+        let over_http = accept(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            false,
+        );
+        let detail = match over_http {
+            Err(DeliveryError::Refused(refusal)) => {
+                assert_eq!(refusal.reason, RefusalReason::ConditionUnmet);
+                refusal.detail
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert!(detail.contains("local_socket"), "{detail}");
+        let over_socket = accept(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            true,
+        );
+        if let Err(DeliveryError::Refused(refusal)) = over_socket {
+            assert_ne!(
+                refusal.reason,
+                RefusalReason::ConditionUnmet,
+                "the socket arrival meets the condition: {}",
+                refusal.detail
+            );
+        }
+    }
+
+    #[test]
+    fn an_exact_entry_without_the_condition_admits_a_remote_request() {
+        let fx = fixture();
+        let operation = machine_only_operation();
+        let key = lillux::crypto::generate_signing_key();
+        let scope = operation.scope();
+        let grant = fx.grant(&key, &[scope.as_str()], WildcardPolicy::Reject);
+        let mut body = fx.body();
+        body.operation = operation.id.to_owned();
+        body.signer_fingerprint = fingerprint(&key);
+        body.signer_grant_digest = Some(grant);
+        body.signer_origin_site_id = Some(SITE.to_owned());
+        let request = SignedRequest::sign(body, &key).unwrap();
+        let result = accept(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            false,
+        );
+        if let Err(DeliveryError::Refused(refusal)) = result {
+            assert_ne!(
+                refusal.reason,
+                RefusalReason::ConditionUnmet,
+                "{}",
+                refusal.detail
+            );
+            assert_ne!(
+                refusal.reason,
+                RefusalReason::ScopeNotGranted,
+                "{}",
+                refusal.detail
+            );
+        }
+    }
+
+    #[test]
+    fn a_wildcard_holder_without_the_exact_entry_is_refused_a_machine_only_operation() {
+        let fx = fixture();
+        let operation = machine_only_operation();
+        let key = lillux::crypto::generate_signing_key();
+        // A signer on this machine holding `*` and no exact entry.
+        reconcile_authorized_key_toml_scopes(
+            &authorized_keys_dir(fx.path()),
+            &fingerprint(&key),
+            &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "local wildcard",
+                &["*".to_owned()],
+            ),
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            &fx.node,
+            WildcardPolicy::AllowBootstrap,
+            false,
+            None,
+            true,
+        )
+        .unwrap();
+        let mut body = fx.body();
+        body.operation = operation.id.to_owned();
+        body.signer_fingerprint = fingerprint(&key);
+        body.signer_grant_digest = Some(lillux::sha256_hex(
+            &std::fs::read(
+                authorized_keys_dir(fx.path()).join(format!("{}.toml", fingerprint(&key))),
+            )
+            .unwrap(),
+        ));
+        let request = SignedRequest::sign(body, &key).unwrap();
+        let result = accept(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            true,
+        );
+        assert_eq!(refused(result), RefusalReason::ScopeNotGranted);
+    }
+
+    #[test]
+    fn only_a_local_delivery_leaves_a_local_arrival_record() {
+        let fx = fixture();
+        let request = fx.signed(fx.body());
+        let name = lillux::sha256_hex(&request.to_bytes().unwrap());
+        fx.submit(&request).unwrap();
+        let store = Store::for_app_root(fx.path());
+        assert!(store.arrived_local(&name));
+        store.remove_request(&name).unwrap();
+        assert!(!store.arrived_local(&name), "removed with its request");
+        let network = fx.signed(fx.body());
+        let network_name = lillux::sha256_hex(&network.to_bytes().unwrap());
+        accept(
+            fx.path(),
+            &fx.node,
+            &network.body.signer_fingerprint,
+            &network,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            false,
+        )
+        .unwrap();
+        assert!(!store.arrived_local(&network_name));
+    }
+
     #[test]
     fn a_valid_request_is_queued_for_the_next_startup() {
         let fx = fixture();
@@ -633,11 +997,126 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_before_queueing_queues_nothing_and_runs_only_for_a_judged_request() {
+        let fx = fixture();
+        let request = fx.signed(fx.body());
+        let called = std::cell::Cell::new(0);
+        let refuse = |_: &SignedRequest, digest: &str| {
+            called.set(called.get() + 1);
+            assert_eq!(digest.len(), 64);
+            Err(Refusal::new(
+                RefusalReason::PreconditionFailed,
+                "the set could not be staged",
+            ))
+        };
+        let outcome = accept_with(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            true,
+            &refuse,
+        );
+        assert_eq!(refused(outcome), RefusalReason::PreconditionFailed);
+        assert_eq!(called.get(), 1);
+        assert!(fx.inbox().is_empty(), "nothing was queued");
+
+        // A forged request is refused by the envelope before the step runs.
+        let mut forged = fx.signed(fx.body());
+        forged.body.arguments = json!({ "tampered": true });
+        let outcome = accept_with(
+            fx.path(),
+            &fx.node,
+            &forged.body.signer_fingerprint,
+            &forged,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            true,
+            &refuse,
+        );
+        assert_eq!(refused(outcome), RefusalReason::BadSignature);
+        assert_eq!(
+            called.get(),
+            1,
+            "the step never ran for an unjudged request"
+        );
+    }
+
+    /// The submit-time step of `node.bundle-set.update` reaches the network, so
+    /// it must never run for a signer without the exact scope, nor for one
+    /// that holds it without the local-socket condition arriving remotely.
+    #[test]
+    fn the_update_step_never_runs_for_a_signer_without_the_scope_or_off_the_local_socket() {
+        let fx = fixture();
+        let called = std::cell::Cell::new(0);
+        let spy = |_: &SignedRequest, _: &str| {
+            called.set(called.get() + 1);
+            Ok(())
+        };
+        let deliver = |key: &Ed25519SigningKey, grant: String, site: Option<&str>, local: bool| {
+            let mut body = fx.body();
+            body.operation = "node.bundle-set.update".to_owned();
+            body.signer_fingerprint = fingerprint(key);
+            body.signer_grant_digest = Some(grant);
+            body.signer_origin_site_id = site.map(str::to_owned);
+            let request = SignedRequest::sign(body, key).unwrap();
+            accept_with(
+                fx.path(),
+                &fx.node,
+                &request.body.signer_fingerprint,
+                &request,
+                &BTreeMap::new(),
+                lillux::time::unix_secs_now(),
+                local,
+                &spy,
+            )
+        };
+        // A validly signed request from a key whose grant lacks the scope.
+        let other = lillux::crypto::generate_signing_key();
+        let grant = fx.grant(
+            &other,
+            &["ryeos.offline.node.allow-restart"],
+            WildcardPolicy::Reject,
+        );
+        assert_eq!(
+            refused(deliver(&other, grant, Some(SITE), false)),
+            RefusalReason::ScopeNotGranted
+        );
+        // The same scope granted without the local-socket condition and
+        // delivered from another machine is not enough either.
+        let holder = lillux::crypto::generate_signing_key();
+        let grant = fx.grant(
+            &holder,
+            &["ryeos.offline.node.bundle-set.update"],
+            WildcardPolicy::Reject,
+        );
+        let outcome = deliver(&holder, grant, Some(SITE), false);
+        let reason = refused(outcome);
+        assert_eq!(reason, RefusalReason::NotDelegable, "off the local socket");
+        assert_eq!(called.get(), 0, "the step never ran");
+        assert!(fx.inbox().is_empty());
+    }
+
+    #[test]
     fn a_forged_signature_is_refused_and_nothing_is_queued() {
         let fx = fixture();
         let mut request = fx.signed(fx.body());
         request.body.arguments = json!({ "tampered": true });
         assert_eq!(refused(fx.submit(&request)), RefusalReason::BadSignature);
+        assert!(fx.inbox().is_empty());
+    }
+
+    #[test]
+    fn a_request_naming_no_grant_is_refused_at_submit_with_its_own_reason() {
+        let fx = fixture();
+        let mut body = fx.body();
+        body.signer_grant_digest = None;
+        assert_eq!(
+            refused(fx.submit(&fx.signed(body))),
+            RefusalReason::GrantMissing
+        );
         assert!(fx.inbox().is_empty());
     }
 
@@ -717,16 +1196,14 @@ mod tests {
             let key = lillux::crypto::generate_signing_key();
             let fp = fingerprint(&key);
             let encoded =
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
             let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
             let directory = authorized_keys_dir(fx.path());
             let error = reconcile_authorized_key_toml_scopes(
                 &directory,
                 &fp,
                 &encoded,
-                &scopes,
-                "remote operator",
-                "test",
+                &ryeos_node_runtime::identity::GrantContent::for_tests("remote operator", &scopes),
                 "2026-01-01T00:00:00Z",
                 &ryeos_node_runtime::identity::GrantTerms::for_tests(),
                 &fx.node,
@@ -785,6 +1262,7 @@ mod tests {
             &request,
             &BTreeMap::new(),
             lillux::time::unix_secs_now(),
+            true,
         );
         assert_eq!(refused(result), RefusalReason::UnknownSigner);
     }
@@ -801,6 +1279,7 @@ mod tests {
             &request,
             &BTreeMap::from([(lillux::sha256_hex(&stray), stray)]),
             lillux::time::unix_secs_now(),
+            true,
         );
         assert_eq!(refused(result), RefusalReason::InvalidInputs);
         assert!(fx.inbox().is_empty());
@@ -834,11 +1313,64 @@ mod tests {
         let fx = fixture();
         let store = Store::for_app_root(fx.path());
         store.create_layout().unwrap();
-        for index in 0..MAX_INBOX_REQUESTS {
+        for index in 0..crate::offline_operation::limits::test_limits::FIXTURE.max_inbox_requests {
             std::fs::write(store.inbox_dir().join(format!("{index:064x}.json")), b"{}").unwrap();
         }
         let request = fx.signed(fx.body());
         assert_eq!(refused(fx.submit(&request)), RefusalReason::InboxFull);
+    }
+
+    #[test]
+    fn the_inbox_bound_is_the_recorded_limit() {
+        use crate::offline_operation::limits::test_limits;
+        let fx = fixture();
+        test_limits::set(Some(ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 2,
+            ..test_limits::FIXTURE
+        }));
+        let store = Store::for_app_root(fx.path());
+        store.create_layout().unwrap();
+        for index in 0..2 {
+            std::fs::write(store.inbox_dir().join(format!("{index:064x}.json")), b"{}").unwrap();
+        }
+        let request = fx.signed(fx.body());
+        assert_eq!(refused(fx.submit(&request)), RefusalReason::InboxFull);
+    }
+
+    #[test]
+    fn a_request_over_the_recorded_maximum_lifetime_is_refused_at_delivery() {
+        use crate::offline_operation::limits::test_limits;
+        let fx = fixture();
+        test_limits::set(Some(ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_request_lifetime_secs: 600,
+            default_request_lifetime_secs: 300,
+            ..test_limits::FIXTURE
+        }));
+        let request = fx.signed(fx.body());
+        assert_eq!(refused(fx.submit(&request)), RefusalReason::InvalidLifetime);
+    }
+
+    #[test]
+    fn a_node_that_records_no_limits_refuses_every_request_typed() {
+        use crate::offline_operation::limits::test_limits;
+        let fx = fixture();
+        test_limits::set(None);
+        let request = fx.signed(fx.body());
+        let reason = refused(fx.submit(&request));
+        assert_eq!(reason, RefusalReason::OfflineLimitsUnconfigured);
+        assert_eq!(reason.code(), "offline_limits_unconfigured");
+        assert!(fx.inbox().is_empty());
+    }
+
+    #[test]
+    fn the_facts_report_carries_the_recorded_limits_and_omits_them_when_none() {
+        use crate::offline_operation::limits::{self, test_limits};
+        let fx = fixture();
+        let report = facts_report(fx.path(), &fx.node, None).unwrap();
+        assert_eq!(limits::from_report(&report).unwrap(), test_limits::FIXTURE);
+        test_limits::set(None);
+        let report = facts_report(fx.path(), &fx.node, None).unwrap();
+        assert!(limits::from_report(&report).is_err());
     }
 
     #[test]
@@ -868,13 +1400,14 @@ mod tests {
         let operator = fingerprint(&fx.operator);
         let local = facts_report(fx.path(), &fx.node, Some(&operator)).unwrap();
         assert_eq!(local["signer"]["fingerprint"], operator.as_str());
-        assert_eq!(local["signer"]["local_operator"], true);
-        assert!(local["signer"].get("grant_digest").is_none());
+        assert!(local["signer"].get("local_operator").is_none());
+        assert_eq!(local["signer"]["principal_class"], "local_client");
+        assert!(local["signer"]["grant_digest"].is_string());
 
         let key = lillux::crypto::generate_signing_key();
         let grant = fx.grant(&key, &[RESTART_SCOPE], WildcardPolicy::Reject);
         let remote = signer_report(fx.path(), &fx.node, &fingerprint(&key));
-        assert_eq!(remote["local_operator"], false);
+        assert!(remote.get("local_operator").is_none());
         assert_eq!(remote["grant_digest"], grant.as_str());
         assert_eq!(remote["origin_site_id"], SITE);
         assert_eq!(remote["principal_class"], "remote_principal");
@@ -887,17 +1420,13 @@ mod tests {
 
     #[test]
     fn the_grant_error_codes_are_closed_identifiers() {
-        for code in [
-            GRANT_ERROR_CODE_OPERATOR_IDENTITY_UNREADABLE,
-            GRANT_ERROR_CODE_GRANT_UNVERIFIABLE,
-        ] {
-            assert!(
-                !code.is_empty()
-                    && code.bytes().all(|byte| byte.is_ascii_lowercase()
-                        || byte.is_ascii_digit()
-                        || byte == b'_'),
-                "{code}"
-            );
-        }
+        let code = GRANT_ERROR_CODE_GRANT_UNVERIFIABLE;
+        assert!(
+            !code.is_empty()
+                && code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'),
+            "{code}"
+        );
     }
 }

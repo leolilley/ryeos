@@ -1,6 +1,6 @@
 //! Browser-session adapter for the signed chain-tail source.
 //!
-//! Native `EventSource` cannot attach RyeOS request-signature headers. This
+//! Native `EventSource` cannot attach ryeos request-signature headers. This
 //! UI-owned source accepts the already-verified browser session, restores the
 //! session's authenticated user principal for the chain ownership check, and
 //! emits every upstream envelope as an unnamed SSE message so the browser does
@@ -26,7 +26,9 @@ use ryeos_engine::route_raw::RawRouteSpec;
 use serde_json::Value;
 
 use crate::seat_auth::SeatCaller;
-use crate::seat_stream_policy::{FrameMode, admit_open, shape_events};
+use crate::seat_stream_policy::{
+    FrameMode, StreamStanding, admit_open, hold_to_standing, shape_events,
+};
 use crate::state::UiState;
 
 const SOURCE: &str = "browser_chain_tail";
@@ -113,13 +115,13 @@ impl CompiledRouteInvocation for CompiledBrowserChainTailInvocation {
             .as_mut()
             .ok_or(RouteDispatchError::Unauthorized)?;
         let session_id = principal
-            .id
-            .strip_prefix("session:")
-            .ok_or(RouteDispatchError::Unauthorized)?;
+            .browser_session_id()
+            .ok_or(RouteDispatchError::Unauthorized)?
+            .to_owned();
         let session = self
             .ui
             .browser_sessions
-            .get_session(session_id)
+            .get_session(&session_id)
             .ok_or(RouteDispatchError::Unauthorized)?;
         principal.id = session.principal_id.clone();
         principal.scopes = session.granted_caps.clone();
@@ -153,8 +155,9 @@ impl CompiledRouteInvocation for CompiledBrowserChainTailInvocation {
         // The seat may see this chain only when the signed subject of its root
         // thread says so. An absent chain, a thread that is not a chain root
         // and an unauthorized chain are the same answer.
-        let caller = SeatCaller::Operator {
+        let caller = SeatCaller::Direct {
             principal_id: session.principal_id.clone(),
+            every_owner: false,
         };
         let subjects = crate::thread_authorization::authorize_exact_thread_subjects_for(
             &ctx.state,
@@ -185,7 +188,15 @@ impl CompiledRouteInvocation for CompiledBrowserChainTailInvocation {
             ));
         };
         let keep_alive_secs = stream.keep_alive_secs;
-        let events = shape_events(stream.events, admitted, FrameMode::WrapAsMessage);
+        let events = hold_to_standing(
+            shape_events(stream.events, admitted, FrameMode::WrapAsMessage),
+            StreamStanding::of_session(
+                self.ui.browser_sessions.clone(),
+                &session.session_id,
+                self.ui.stream_standing_interval(),
+            ),
+            FrameMode::WrapAsMessage,
+        );
         Ok(RouteInvocationResult::Stream(RouteEventStream {
             events,
             keep_alive_secs,

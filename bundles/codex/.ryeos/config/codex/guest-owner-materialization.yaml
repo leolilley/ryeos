@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-03T00:21:36Z:893bacb4cc957b9d86d1264e4bacfb3c0565ab412be210c097e4c015d3b51145:yDg/cm29iepUpJ0cNLMOfMjSvIX4X6YcIW7Bwg7woEREpjhliUVksljAmRgvfpXm5rOml9OWf9fmMd9Pksx/DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:30Z:893bacb4cc957b9d86d1264e4bacfb3c0565ab412be210c097e4c015d3b51145:ed25519.9Q9Uus80JzGAD6dc813Kv93RqTC61UJVZnpa/btw6QfJpOQ5v9sx/ngd9nO/9V/iUP0t763lwgS1CelxkIgsDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: codex
 version: "1.0.0"
 description: Exact signed input for controller-local guest owner materialization

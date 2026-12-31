@@ -23,7 +23,6 @@ use ryeos_handler_protocol::{
     LaunchDiagnosticScalarWire, LaunchPrepareError, LaunchPrepareErrorClass, LaunchPrepareRequest,
     LaunchPrepareResponse, LaunchPreparedItemWire, LaunchSecretOriginWire, TrustClassWire,
 };
-use ryeos_runtime::authorizer::{AuthorizationPolicy, canonical_cap};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -1610,7 +1609,6 @@ fn prepare_runtime_launch_inputs(
     )?;
     validate_ref_bindings(&effective_ref_bindings)?;
 
-    let scopes = principal_scopes(request.principal);
     let mut binding_wires = BTreeMap::new();
     let mut binding_records = BTreeMap::new();
     let mut binding_resolutions = BTreeMap::new();
@@ -1625,16 +1623,6 @@ fn prepare_runtime_launch_inputs(
                     "invalid_ref_binding",
                     format!("ref binding `{name}` is not a canonical ref"),
                     LaunchPrepareErrorClass::Caller,
-                    Some(name.clone()),
-                )
-            })?;
-        let required_cap = canonical_cap(&canonical.kind, &canonical.bare_id, "execute");
-        ryeos_runtime::authorizer::Authorizer::new()
-            .authorize(&scopes, &AuthorizationPolicy::require(&required_cap))
-            .map_err(|_| {
-                launch_policy_forbidden(
-                    "ref_binding_unauthorized",
-                    format!("ref binding `{name}` is not authorized"),
                     Some(name.clone()),
                 )
             })?;
@@ -4205,6 +4193,9 @@ fn json_depth(value: &Value) -> usize {
     }
 }
 
+/// The capability list a launch's principal carries: a local principal's
+/// scopes (a route invoker's are the ones its signed route sealed), or a
+/// delegated caller's delegated scopes.
 pub(crate) fn principal_scopes(principal: &EffectivePrincipal) -> Vec<String> {
     match principal {
         EffectivePrincipal::Local(principal) => principal.scopes.clone(),
@@ -4237,6 +4228,19 @@ fn map_binding_resolution_error(
     use ryeos_engine::resolution::ResolutionError;
 
     let detail = error.to_string();
+    // A binding whose item a signer's standing refuses answers with that
+    // refusal's own code, as a launch item does; any other integrity failure
+    // keeps the binding's generic code.
+    if let ResolutionError::IntegrityFailure {
+        refusal: Some(refusal),
+        ..
+    } = &error
+    {
+        return DispatchError::Internal(
+            anyhow::Error::new(EngineError::Shared(std::sync::Arc::clone(refusal)))
+                .context(format!("binding `{binding}` is refused")),
+        );
+    }
     match error {
         ResolutionError::MissingItem { .. } => DispatchError::LaunchResourceNotFound {
             code: "ref_binding_not_found".to_owned(),
@@ -4252,7 +4256,8 @@ fn map_binding_resolution_error(
         | ResolutionError::MetadataAnchoringFailed { .. }
         | ResolutionError::KindNotExecutable { .. }
         | ResolutionError::ProjectShadowsBundleItem { .. }
-        | ResolutionError::ComposedValueContractViolation { .. } => preparation_error_with_binding(
+        | ResolutionError::ComposedValueContractViolation { .. }
+        | ResolutionError::SourceValueContractViolation { .. } => preparation_error_with_binding(
             "ref_binding_resolution_failed",
             format!("binding `{binding}` has an invalid definition: {detail}"),
             LaunchPrepareErrorClass::Configuration,
@@ -4719,5 +4724,42 @@ mod financial_authority_unit_tests {
             }
             other => panic!("expected a launch preparation refusal, got {other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod binding_refusal_tests {
+    use super::*;
+    use ryeos_engine::resolution::ResolutionError;
+
+    #[test]
+    fn a_binding_refused_by_a_signers_standing_answers_that_refusals_own_code_and_status() {
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let code = refusal.code();
+            let status = refusal.signer_standing_status();
+            let error = map_binding_resolution_error(
+                "model",
+                ResolutionError::IntegrityFailure {
+                    item_ref: "tool:x".into(),
+                    reason: refusal.to_string(),
+                    refusal: Some(std::sync::Arc::new(EngineError::Trust(refusal))),
+                },
+            );
+            assert_eq!(error.code(), code);
+            assert_eq!(error.http_status().as_u16(), status, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_binding_integrity_failure_that_is_not_a_standing_refusal_keeps_the_binding_code() {
+        let error = map_binding_resolution_error(
+            "model",
+            ResolutionError::IntegrityFailure {
+                item_ref: "tool:x".into(),
+                reason: "bad signature".into(),
+                refusal: None,
+            },
+        );
+        assert_eq!(error.code(), "ref_binding_resolution_failed");
     }
 }

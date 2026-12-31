@@ -2116,7 +2116,7 @@ impl ProductQualificationEvidence {
         if attestation.claim != PRODUCT_QUALIFICATION_CLAIM
             || attestation.policy != PRODUCT_QUALIFICATION_ATTESTATION_POLICY
         {
-            bail!("attestation is not product qualification testimony");
+            return Err(crate::caller_refusal::ATTESTATION_NOT_PRODUCT_QUALIFICATION.into_error());
         }
         let evidence = Self::from_value(&attestation.evidence)?;
         if attestation.subject_hash != evidence.result.subject_manifest_hash {
@@ -2129,7 +2129,7 @@ impl ProductQualificationEvidence {
     /// are intentionally separate admission duties, not ignored permissions.
     pub fn verify_attestation_for_owner(
         attestation: &Attestation,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
         owner_principal: &str,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(node_key)?;
@@ -2345,5 +2345,16 @@ pub mod test_support {
 
     pub fn launch_artifact_identity() -> crate::objects::AdmittedLaunchArtifactIdentity {
         super::tests::artifact_identity()
+    }
+
+    /// A structurally valid product qualification whose product belongs to
+    /// `owner_principal`, for planting a node-signed record in a test node.
+    pub fn product_qualification_evidence(
+        owner_principal: &str,
+    ) -> anyhow::Result<super::ProductQualificationEvidence> {
+        let mut evidence = super::tests::evidence();
+        evidence.product_coordinate.owner_principal = owner_principal.to_owned();
+        evidence.validate()?;
+        Ok(evidence)
     }
 }

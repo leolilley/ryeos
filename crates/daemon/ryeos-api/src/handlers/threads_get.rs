@@ -1,8 +1,13 @@
 //! `threads.get` — fetch one thread row plus result, artifacts, and facets.
 //!
-//! Ownership check: callers can only access their own threads.
-//! Returns 404 (not 403) for a thread that is not the caller's and for one
-//! that does not exist alike, so existence does not leak.
+//! The service gate judges the caller's scope at the thread's owner before
+//! this handler runs. A thread outside that scope answers 404 (not 403),
+//! exactly as one that does not exist, so existence does not leak.
+//!
+//! A request that names `include: ["inspect"]` also gets the thread's
+//! inspection (`thread_inspection`) under `inspect`. Without it the answer is
+//! the plain read, field for field. A call that arrived from another site
+//! reads no inspection.
 
 use std::sync::Arc;
 
@@ -19,6 +24,40 @@ use ryeos_executor::executor::ServiceAvailability;
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub thread_id: String,
+    /// Optional parts of the answer. A value this does not name is refused.
+    #[serde(default)]
+    pub include: Vec<Include>,
+    /// Most recent events the inspection carries; clamped to the node
+    /// policy's `max_event_limit`. Only with `include: ["inspect"]`.
+    #[serde(default)]
+    pub event_limit: Option<usize>,
+}
+
+#[derive(serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Include {
+    Inspect,
+}
+
+/// The inspection of the thread, read against its signed subject.
+fn inspection(
+    req: &Request,
+    ctx: &HandlerContext,
+    state: &AppState,
+) -> Result<Value, HandlerError> {
+    if ctx.authenticated_origin_site_id.is_some() {
+        return Err(HandlerError::NotFound);
+    }
+    let signed = ryeos_app::seat_authority::load_thread_subjects(state, &[&req.thread_id])?
+        .pop()
+        .flatten()
+        .ok_or(HandlerError::NotFound)?;
+    crate::thread_inspection::inspect(state, &signed, req.event_limit.unwrap_or(100)).map_err(
+        |error| match error.downcast::<HandlerError>() {
+            Ok(handler) => handler,
+            Err(error) => HandlerError::Internal(format!("{error:#}")),
+        },
+    )
 }
 
 pub async fn handle(
@@ -31,9 +70,14 @@ pub async fn handle(
         .get_thread_view(&req.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
 
+    if req.event_limit.is_some() && !req.include.contains(&Include::Inspect) {
+        return Err(HandlerError::BadRequest(
+            "event_limit is read only with include: [\"inspect\"]".to_string(),
+        ));
+    }
     match thread {
         Some(view) => {
-            ctx.require_owner(view.thread.requested_by.as_deref())?;
+            crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &view.thread.thread_id)?;
 
             let facets = state
                 .state_store
@@ -90,7 +134,12 @@ pub async fn handle(
                         )
                     }
                 };
-            serde_json::to_value(serde_json::json!({
+            let inspect = if req.include.contains(&Include::Inspect) {
+                Some(inspection(&req, &ctx, &state)?)
+            } else {
+                None
+            };
+            let mut answer = serde_json::json!({
                 "thread": view,
                 "edit_counts": edit_counts,
                 "edit_counts_unavailable": edit_counts_unavailable,
@@ -98,8 +147,11 @@ pub async fn handle(
                 "result_digest": result_digest,
                 "artifacts": artifacts,
                 "facets": facets_map,
-            }))
-            .map_err(|e| HandlerError::Internal(e.to_string()))
+            });
+            if let Some(inspect) = inspect {
+                answer["inspect"] = inspect;
+            }
+            Ok(answer)
         }
         // A thread that does not exist and one that is not the caller's are
         // one answer, so a thread id's existence is not readable by a key that
@@ -112,8 +164,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/get",
     endpoint: "threads.get",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

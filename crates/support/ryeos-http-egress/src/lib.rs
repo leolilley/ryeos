@@ -1,11 +1,11 @@
-//! Proxy settings for the HTTP clients RyeOS builds.
+//! Proxy settings for the HTTP clients ryeos builds.
 //!
 //! `reqwest` reads `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` from the
 //! environment and exempts only what `NO_PROXY` names. A container with an
 //! egress proxy and a `NO_PROXY` that does not cover loopback therefore sent
 //! every call to the node's own local daemon to the proxy, where it hung. A
 //! call to loopback never leaves the machine, so no environment may route it
-//! anywhere: every client RyeOS builds takes its proxies from here, with
+//! anywhere: every client ryeos builds takes its proxies from here, with
 //! `localhost`, `127.0.0.0/8` and `::1` exempt first and the operator's own
 //! `NO_PROXY` entries kept after them.
 //!

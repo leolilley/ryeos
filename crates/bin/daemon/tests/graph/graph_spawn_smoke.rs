@@ -14,7 +14,7 @@ use std::path::Path;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 /// Plant ZEN_API_KEY in the sealed vault so the preflight passes.
 fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
@@ -36,7 +36,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 
 /// Plant a trivial return-only graph in the project's `.ryeos/graphs/`
 /// directory. No action nodes, so no callback cap enforcement needed.
-fn plant_smoke_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_smoke_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test

@@ -28,7 +28,9 @@ pub use result_outcome::{
     ThreadResultOutcome, classify_result_payload, completed_fire_outcome,
     fire_outcome_for_terminal, fire_status_for_thread_status, thread_status_is_terminal,
 };
-pub use types::{FireRecord, PendingFire, ReloadSignal, ScheduleSpecRecord};
+pub use types::{
+    FireRecord, PendingFire, ReloadSignal, RunNowOutcome, RunNowRequest, ScheduleSpecRecord,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduledDispatchReceipt {
@@ -50,6 +52,44 @@ use std::sync::Arc;
 use anyhow::Result;
 use ryeos_engine::trust::TrustStore;
 use tokio::sync::RwLock;
+
+/// The daemon refused to admit one more detached dispatch because shutdown
+/// has closed its task tracker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DispatchClosed;
+
+impl std::fmt::Display for DispatchClosed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("scheduler dispatch refused: the daemon is shutting down")
+    }
+}
+
+impl std::error::Error for DispatchClosed {}
+
+/// A place the daemon holds for one detached dispatch. Shutdown waits for a
+/// held place before the scheduler database closes, so a dispatch never
+/// outlives the database it settles into.
+pub struct DispatchTask {
+    start: Box<dyn FnOnce(std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>) + Send>,
+}
+
+impl DispatchTask {
+    /// A place whose `start` runs the dispatch inside the daemon's own task
+    /// tracker.
+    pub fn new<S>(start: S) -> Self
+    where
+        S: FnOnce(std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>) + Send + 'static,
+    {
+        Self {
+            start: Box::new(start),
+        }
+    }
+
+    /// Run `dispatch` in the held place.
+    pub fn spawn(self, dispatch: impl std::future::Future<Output = ()> + Send + 'static) {
+        (self.start)(Box::pin(dispatch));
+    }
+}
 
 /// Trait that the daemon's `AppState` implements.
 ///
@@ -122,6 +162,18 @@ pub trait SchedulerContext: Send + Sync + 'static {
         thread_id: &str,
     ) -> impl std::future::Future<Output = Result<ScheduledProjectBinding>> + Send;
 
+    /// Check, without claiming anything, that this schedule's retained
+    /// authority still holds. A manual "run now" calls it before it claims a
+    /// fire, so an authority that cannot hold is refused with no fire row and
+    /// no auto-pause. The default accepts; the daemon revalidates the retained
+    /// delegation and the execution policy.
+    fn precheck_scheduled_authority(
+        &self,
+        _spec: &ScheduleSpecRecord,
+    ) -> impl std::future::Future<Output = Result<()>> + Send {
+        async { Ok(()) }
+    }
+
     /// Pause one schedule by itself, through the same signed pause write an
     /// operator's `scheduler.pause` uses, recording `reason` in the signed
     /// source. The implementation takes the scheduler mutation gate, so the
@@ -137,6 +189,12 @@ pub trait SchedulerContext: Send + Sync + 'static {
         expected_spec_hash: &str,
         reason: ryeos_scheduler_contract::ScheduleAutoPauseReason,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
+
+    /// Take a place for one detached dispatch before its fire is written.
+    /// The daemon's shutdown joins every held place before it closes the
+    /// scheduler database; once shutdown has begun this refuses, and the
+    /// caller writes nothing.
+    fn reserve_dispatch_task(&self) -> std::result::Result<DispatchTask, DispatchClosed>;
 
     /// Dispatch a scheduled item from an already-durable project binding.
     ///
@@ -192,6 +250,10 @@ impl<T: SchedulerContext> SchedulerContext for Arc<T> {
         (**self).submit_cancel(thread_id)
     }
 
+    fn reserve_dispatch_task(&self) -> std::result::Result<DispatchTask, DispatchClosed> {
+        (**self).reserve_dispatch_task()
+    }
+
     async fn wait_for_recovery_execution_release(&self) -> bool {
         (**self).wait_for_recovery_execution_release().await
     }
@@ -217,6 +279,10 @@ impl<T: SchedulerContext> SchedulerContext for Arc<T> {
         (**self)
             .bind_scheduled_project_authority(spec, fire, thread_id)
             .await
+    }
+
+    async fn precheck_scheduled_authority(&self, spec: &ScheduleSpecRecord) -> Result<()> {
+        (**self).precheck_scheduled_authority(spec).await
     }
 
     async fn auto_pause_schedule(

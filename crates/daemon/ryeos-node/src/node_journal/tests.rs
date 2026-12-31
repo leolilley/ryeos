@@ -67,6 +67,7 @@ fn unclean(pid: u32) -> UncleanExit {
         identity: identity_at(pid, 5),
         started_at: "2026-11-19T00:00:00Z".into(),
         launch_route: Some(LaunchRoute::Supervised),
+        cause: None,
     }
 }
 
@@ -354,6 +355,49 @@ fn a_handled_exit_records_reason_and_cleanliness() {
 }
 
 #[test]
+fn an_unclean_exit_journals_its_cause_once_and_a_later_start_without_it_adds_nothing() {
+    let fx = Fixture::new();
+    let journal = fx.journal();
+    let mut with_cause = unclean(77);
+    with_cause.cause = Some("panic in thread main at src/x.rs:1: planted".into());
+    journal
+        .record_start(Some(&InferredExit::Unclean(with_cause)), &started_facts(41))
+        .unwrap();
+    // The cause file was removed once journaled: the next start sees the same
+    // lost run with no cause and must not write a second inference.
+    journal
+        .record_start(
+            Some(&InferredExit::Unclean(unclean(77))),
+            &started_facts(42),
+        )
+        .unwrap();
+    let records = journal.read().unwrap().records;
+    let inferred: Vec<_> = records
+        .iter()
+        .filter(|record| record.body.record_type == JournalType::NodeExitInferredUnclean)
+        .collect();
+    assert_eq!(inferred.len(), 1);
+    assert_eq!(
+        inferred[0].body.detail["cause"],
+        "panic in thread main at src/x.rs:1: planted"
+    );
+    let last = journal.last_exit().unwrap().unwrap();
+    assert_eq!(last.record_type, "node.exit_inferred_unclean");
+    assert_eq!(
+        last.cause.as_deref(),
+        Some("panic in thread main at src/x.rs:1: planted")
+    );
+}
+
+#[test]
+fn the_last_exit_of_a_journal_with_none_is_absent() {
+    let fx = Fixture::new();
+    let journal = fx.journal();
+    journal.record_start(None, &started_facts(41)).unwrap();
+    assert_eq!(journal.last_exit().unwrap(), None);
+}
+
+#[test]
 fn an_inferred_unclean_exit_is_written_once_before_the_start() {
     let fx = Fixture::new();
     let journal = fx.journal();
@@ -593,6 +637,31 @@ fn an_initialization_is_recorded_with_its_profile() {
 }
 
 #[test]
+fn a_registered_projects_attachment_row_names_its_identity_and_no_path() {
+    let fx = Fixture::new();
+    let principal = format!("fp:{}", "d".repeat(64));
+    let identity = format!("pid:v1:{}/alpha", "a".repeat(64));
+    let record = fx
+        .journal()
+        .record_project_attachment_opened(&ProjectAttachmentFacts {
+            principal: &principal,
+            local_id: "proj-1",
+            root: "/srv/projects/alpha",
+            project: Some(&identity),
+            session_id: "session-1",
+            presentation_id: "presentation-1",
+            requesting_attachment_id: "attachment-root",
+            attachment_id: "attachment-new",
+            creation_request_id: "creation-1",
+        })
+        .unwrap();
+    assert_eq!(record.body.subject_ref.as_deref(), Some(identity.as_str()));
+    assert_eq!(record.body.detail["project"], identity.as_str());
+    let text = serde_json::to_string(&record.body).unwrap();
+    assert!(!text.contains("/srv/projects/alpha"), "{text}");
+}
+
+#[test]
 fn project_attachment_opening_is_journaled_with_who_root_attachment_and_time() {
     let fx = Fixture::new();
     let principal = format!("fp:{}", "d".repeat(64));
@@ -602,6 +671,7 @@ fn project_attachment_opening_is_journaled_with_who_root_attachment_and_time() {
             principal: &principal,
             local_id: "proj-1",
             root: "/srv/projects/alpha",
+            project: None,
             session_id: "session-1",
             presentation_id: "presentation-1",
             requesting_attachment_id: "attachment-root",
@@ -630,6 +700,7 @@ fn project_attachment_opening_is_journaled_with_who_root_attachment_and_time() {
             principal: &principal,
             local_id: "proj-1",
             root: "/srv/projects/alpha",
+            project: None,
             session_id: "session-1",
             presentation_id: "presentation-1",
             requesting_attachment_id: "attachment-root",

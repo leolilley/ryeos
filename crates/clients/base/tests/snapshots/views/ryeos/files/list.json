@@ -145,7 +145,7 @@
         "tone": "accent"
       }
     },
-    "schema_version": "ryeos.ui.vm.v3",
+    "schema_version": "ryeos.ui.vm.v4",
     "session": {
       "posture": "observation_only",
       "project_path": null,

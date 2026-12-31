@@ -10,9 +10,9 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use ryeos_app::external_content::qualification_testimony::accept_testimony;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::typed_refusal;
-use ryeos_app::operator_external_content::qualification_testimony::accept_testimony_for_owner;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::objects::Attestation;
@@ -50,12 +50,14 @@ impl Request {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+    // The testimony names its owner, and the gate judged this call at that
+    // owner. The origin is authenticated here; the owner's own signature over
+    // the testimony is verified before anything is written.
     let authority = authenticate_push_origin(&state, &ctx)?;
     let testimony = req.attestation()?;
     tokio::task::spawn_blocking(move || {
-        let accepted = accept_testimony_for_owner(
+        let accepted = accept_testimony(
             &state,
-            &authority.owner_principal,
             &authority.origin_key,
             testimony,
             &lillux::time::iso8601_now(),
@@ -75,8 +77,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/accept-qualification-testimony",
     endpoint: "external-content.accept-qualification-testimony",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/accept-qualification-testimony"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { handle(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -95,10 +96,6 @@ mod tests {
         )))
         .unwrap();
         assert_eq!(descriptor["endpoint"], DESCRIPTOR.endpoint);
-        assert_eq!(
-            descriptor["required_caps"],
-            serde_json::json!(DESCRIPTOR.required_caps)
-        );
         assert_eq!(
             descriptor["schema"],
             serde_json::json!({ "testimony": "object" })
@@ -135,10 +132,6 @@ mod tests {
         assert_eq!(
             DESCRIPTOR.endpoint,
             "external-content.accept-qualification-testimony"
-        );
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            ["ryeos.execute.service.external-content/accept-qualification-testimony"]
         );
     }
 }

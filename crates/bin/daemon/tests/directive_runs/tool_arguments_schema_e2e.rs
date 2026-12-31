@@ -125,23 +125,34 @@ async fn on_the_serial_path_a_refused_call_is_not_charged() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_tool_advertising_another_schema_is_dispatched_unchecked() {
-    let script = "steps:\n  - tool_calls:\n      - { id: \"call_loose\", name: loose_loose, arguments: \"{\\\"count\\\": \\\"many\\\"}\" }\n  - text: \"done\"\n";
-    let rig = start_rig(script, RigOptions::default())
-        .await
-        .expect("start rig");
-    plant_logging_tool(&rig, "loose", &format!("#   input_schema:\n{COUNT_SCHEMA}"));
+async fn a_tool_declaring_a_retired_schema_key_is_refused_and_never_runs() {
+    for (name, key) in [
+        ("retired_input", "input_schema"),
+        ("retired_params", "parameters"),
+    ] {
+        let script = format!(
+            "steps:\n  - tool_calls:\n      - {{ id: \"call_old\", name: {name}_{name}, arguments: \"{{\\\"count\\\": 1}}\" }}\n  - text: \"done\"\n"
+        );
+        let rig = start_rig(&script, RigOptions::default())
+            .await
+            .expect("start rig");
+        plant_logging_tool(&rig, name, &format!("#   {key}:\n{COUNT_SCHEMA}"));
 
-    let thread_id = launch_on(&rig).await.expect("launch");
-    let (status, _) = wait_terminal(&rig.h, &thread_id, MAX_WAIT).await;
-    assert_eq!(status, "completed");
-    assert_eq!(
-        runs_of(&rig, "loose"),
-        1,
-        "no config_schema: launch checks nothing"
-    );
-    let result = tool_result_text(&rig, 1, "call_loose").await;
-    assert!(!result.contains("tool_arguments_invalid"), "{result}");
+        let thread_id = launch_on(&rig).await.expect("launch");
+        let (status, _) = wait_terminal(&rig.h, &thread_id, MAX_WAIT).await;
+        assert_eq!(status, "completed");
+        assert_eq!(
+            runs_of(&rig, name),
+            0,
+            "a tool carrying `{key}` is refused before it runs"
+        );
+        // The model sees the platform's one refusal for a plan that could
+        // not be built, not the key: the typed code and `retryable: false`.
+        let refused = tool_result_text(&rig, 1, "call_old").await;
+        let body: Value = serde_json::from_str(&refused).expect("a JSON result");
+        assert_eq!(body["error"]["code"], "subprocess_run_failed", "{refused}");
+        assert_eq!(body["error"]["retryable"], false, "{refused}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -200,7 +200,7 @@ pub struct LaunchContractDecl {
     pub execution_dependencies: LaunchExecutionDependencyPolicy,
     // Keep deferred child execution out of this contract. The targets below
     // belong to the managed runtime being launched, not to future ordinary
-    // RyeOS children. A child owns a separately admitted effective program;
+    // Ryeos children. A child owns a separately admitted effective program;
     // its content, command, effects, limits, and recovery authority must not
     // be copied into this parent runtime declaration.
     /// Signed mechanical ceiling for non-executable bound items whose exact
@@ -329,16 +329,24 @@ pub struct RefBindingDecl {
 /// Whether a continuation may bind a different item at a ref-binding name.
 ///
 /// `never` keeps the binding sealed at first admission for the whole chain.
-/// `operator` lets an operator continuation name a different item; the
-/// replacement is still parsed, authorized, resolved and trust-checked as a
-/// binding, and every other part of the admitted program stays fixed. An
-/// absent field is `never`, so a runtime opts in by signing the word.
+/// `by_capability` lets a continuation name a different item when the
+/// service it arrives through has judged the caller for it: who may is the
+/// service item's data, never this word. The replacement is still parsed,
+/// authorized, resolved and trust-checked as a binding, and every other part
+/// of the admitted program stays fixed. An absent field is `never`, so a
+/// runtime opts in by signing the word.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContinuationRebind {
     #[default]
     Never,
-    Operator,
+    ByCapability,
+    /// The word `operator`, which a runtime contract sealed in a thread's
+    /// capsule before `by_capability` may still hold. It is read so that the
+    /// thread's other uses of its contract go on; a rebind of such a name is
+    /// refused, and a runtime loaded now that states it is refused at load.
+    #[serde(rename = "operator")]
+    SealedOldWord,
 }
 
 /// Signed owner of a managed runtime's ref-binding coordinate.
@@ -580,8 +588,18 @@ impl RuntimeRegistry {
         let mut by_kind: HashMap<String, Vec<VerifiedRuntime>> = HashMap::new();
         let mut by_ref: HashMap<CanonicalRef, VerifiedRuntime> = HashMap::new();
 
+        let directory =
+            kinds
+                .boot_directory("runtime")
+                .ok_or_else(|| {
+                    EngineError::SchemaLoaderError {
+                reason:
+                    "runtime kind schema not registered — required to build the runtime registry"
+                        .into(),
+            }
+                })?;
         for (bundle_root, root_trust) in bundle_roots {
-            let runtimes_dir = bundle_root.join(crate::AI_DIR).join("runtimes");
+            let runtimes_dir = bundle_root.join(crate::AI_DIR).join(directory);
             if !runtimes_dir.is_dir() {
                 continue;
             }
@@ -802,8 +820,11 @@ fn load_and_verify_runtime_yaml(
         }
     })?;
 
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &sig_header.timestamp,
         &sig_header.content_hash,
+        &sig_header.signer_fingerprint,
         &sig_header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -815,6 +836,7 @@ fn load_and_verify_runtime_yaml(
 
     let yaml: RuntimeYaml = parse_runtime_yaml(yaml_path, &body)?;
     validate_runtime_yaml(yaml_path, &yaml)?;
+    refuse_sealed_old_rebind_word(yaml_path, &yaml)?;
 
     let bare_id = yaml_path
         .file_stem()
@@ -840,6 +862,27 @@ fn load_and_verify_runtime_yaml(
         bundle_root: bundle_root.to_owned(),
         descriptor_path: yaml_path.to_owned(),
     })
+}
+
+/// A runtime loaded now states `by_capability` or `never`: the old word is
+/// read only from a contract already sealed in a thread's capsule.
+fn refuse_sealed_old_rebind_word(yaml_path: &Path, yaml: &RuntimeYaml) -> Result<(), EngineError> {
+    match yaml
+        .launch_contract
+        .ref_bindings
+        .iter()
+        .find(|(_, binding)| binding.continuation_rebind == ContinuationRebind::SealedOldWord)
+    {
+        Some((name, _)) => Err(EngineError::RuntimeYamlInvalid {
+            path: yaml_path.to_owned(),
+            reason: format!(
+                "runtime_continuation_rebind_old_word: ref binding `{name}` states \
+                 `continuation_rebind: operator`; state `by_capability` and name who may \
+                 rebind in the service item"
+            ),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Parse a runtime YAML body into the typed view.

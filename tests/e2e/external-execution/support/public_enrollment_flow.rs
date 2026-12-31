@@ -29,21 +29,26 @@ fn expected_runtime_manifest() -> Result<String> {
 /// Author the one explicit trusted-hosted opt-in for this disposable fixture.
 /// This permits a trusted process group, NOT qualified process-scope isolation.
 /// Preserve every other policy value and verify the original node signature.
-fn trusted_enrollment_policy(raw: &str, node: &lillux::crypto::SigningKey) -> Result<String> {
+fn trusted_enrollment_policy(
+    raw: &str,
+    node: &lillux::crypto::Ed25519SigningKey,
+) -> Result<String> {
     let header = raw
         .lines()
         .next()
         .and_then(|line| lillux::signature::parse_signature_line(line, "#", None))
         .context("preboot isolation policy has no signature")?;
     let body = lillux::signature::strip_signature_lines(raw);
-    let fingerprint = lillux::signature::compute_fingerprint(&node.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&node.public_key());
     ensure!(
         lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
             &body,
-            &node.verifying_key(),
+            &node.public_key(),
             &fingerprint
         ),
         "preboot isolation policy is not signed by this fixture node"
@@ -221,9 +226,9 @@ async fn enroll(
     );
     let imported = crate::production_service(
         harness,
-        "service:external-content/import",
+        "service:external-content/import-retained-product",
         json!({
-            "source":"retained_product", "witness_hash":captured["witness_hash"],
+            "witness_hash":captured["witness_hash"],
             "witness_source":{"kind":"local_capture"}, "maximum_bytes":32768,
         }),
     )
@@ -234,11 +239,10 @@ async fn enroll(
     );
     let bound = crate::production_service(
         harness,
-        "service:external-content/bind",
+        "service:external-content/bind-installed",
         json!({
             "staging_id":imported["staging_id"], "request_digest":imported["request_digest"],
             "manifest_hash":expected_manifest, "consumer_ref":public_enrollment::WORKER_REF,
-            "consumer_kind":"installed_bundle",
         }),
     )
     .await?;
@@ -480,12 +484,14 @@ mod tests {
             lillux::signature::parse_signature_line(signed.lines().next().unwrap(), "#", None)
                 .unwrap();
         assert!(lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
             &body,
-            &node.verifying_key(),
-            &lillux::signature::compute_fingerprint(&node.verifying_key())
+            &node.public_key(),
+            &lillux::signature::compute_fingerprint(&node.public_key())
         ));
         assert!(trusted_enrollment_policy(&raw, &fast_fixture::publisher_signing_key()).is_err());
         assert!(trusted_enrollment_policy(&body, &node).is_err());
@@ -509,7 +515,7 @@ mod tests {
         let manifest = expected_runtime_manifest().unwrap();
         let files = public_enrollment::signed_sources(
             &manifest,
-            &lillux::crypto::SigningKey::from_bytes(&[42; 32]),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]),
         )
         .unwrap();
         let worker: Value =

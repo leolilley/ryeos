@@ -12,8 +12,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use common::DaemonHarness;
-use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::{Signer as _, SigningKey};
+use common::fast_fixture::{
+    FAST_FIXTURE_TIME, FastFixture, register_presigned_fixture_bundle, register_workflow_bundles,
+};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::identity::{AuthorizedBy, GrantExpiry, GrantTerms};
 
 const AUTHORIZE_KEY_CAP: &str = "ryeos.execute.service.identity/authorize-key";
@@ -21,24 +23,24 @@ const RENEW_KEY_CAP: &str = "ryeos.execute.service.identity/renew-key";
 const LIST_CAP: &str = "ryeos.execute.service.vault/list";
 const LOCAL_CLIENT_MAX_SECS: u64 = 365 * 24 * 60 * 60;
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+pub(crate) fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-fn public_key_text(key: &SigningKey) -> String {
+pub(crate) fn public_key_text(key: &Ed25519SigningKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     )
 }
 
-/// Sign one request the way every RyeOS client does, naming `key_id`'s
+/// Sign one request the way every ryeos client does, naming `key_id`'s
 /// fingerprint and signing with `signer`.
-fn signed_post(
+pub(crate) fn signed_post(
     harness: &DaemonHarness,
-    audience_key: &SigningKey,
-    key_id: &SigningKey,
-    signer: &SigningKey,
+    audience_key: &Ed25519SigningKey,
+    key_id: &Ed25519SigningKey,
+    signer: &Ed25519SigningKey,
     path: &str,
     body: serde_json::Value,
 ) -> reqwest::RequestBuilder {
@@ -59,7 +61,7 @@ fn signed_post(
         audience,
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
-    let signature: lillux::crypto::Signature = signer.sign(content_hash.as_bytes());
+    let signature = signer.sign(content_hash.as_bytes());
     reqwest::Client::new()
         .post(format!("http://{}{}", harness.bind, path))
         .header("content-type", "application/json")
@@ -68,7 +70,7 @@ fn signed_post(
         .header("x-ryeos-nonce", nonce)
         .header(
             "x-ryeos-signature",
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         )
         .body(body)
 }
@@ -77,13 +79,22 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
     state_path.join(".ryeos/node/auth/authorized_keys")
 }
 
+/// The identity a fixture key acts for: its solo principal, as the node's
+/// resolver gives it for a key no record names.
+fn identity_of(fingerprint: &str) -> ryeos_node_runtime::identity::PrincipalId {
+    ryeos_engine::trust::SuccessionGraph::default()
+        .ownership_of(fingerprint.strip_prefix("fp:").unwrap_or(fingerprint))
+        .expect("a fixture key resolves to its solo principal")
+        .principal
+}
+
 /// Write a grant for `subject` with explicit expiry, granted by `granted_by`.
 fn plant_grant(
     state_path: &Path,
     fixture: &FastFixture,
-    subject: &SigningKey,
+    subject: &Ed25519SigningKey,
     scopes: &[&str],
-    granted_by: &SigningKey,
+    granted_by: &Ed25519SigningKey,
     expires_at: GrantExpiry,
 ) -> anyhow::Result<()> {
     let granter = format!("fp:{}", fingerprint(granted_by));
@@ -91,21 +102,95 @@ fn plant_grant(
         &authorized_keys_dir(state_path),
         &fingerprint(subject),
         &public_key_text(subject)["ed25519:".len()..],
-        &scopes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
-        "lifecycle-fixture",
-        &granter,
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            identity_of(&fingerprint(subject)),
+            "lifecycle-fixture",
+            &scopes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+        ),
         "2026-01-01T00:00:00Z",
         &GrantTerms {
             expires_at,
-            offline_constraints: Vec::new(),
             authorized_by: AuthorizedBy::principal_request(&granter, None),
+            // Passed on by the granter's identity: it stands while the
+            // granter's own grant on the node holds what it gives.
+            issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                identity_of(&fingerprint(granted_by)),
+                &granter,
+            ),
         },
         &fixture.node,
     )?;
     Ok(())
 }
 
-async fn body_of(response: reqwest::Response) -> (reqwest::StatusCode, serde_json::Value) {
+const ISSUER_ROLE: &str = "lifecycle-issuer";
+
+/// A role holding exactly `caps` at scope any, passed on, with the longest
+/// grant it may issue: a granter issues only under a role.
+fn plant_issuer_role(
+    state_path: &Path,
+    fixture: &FastFixture,
+    caps: &[&str],
+) -> anyhow::Result<()> {
+    let entries: String = caps
+        .iter()
+        .map(|cap| format!("\n  - name: {cap}\n    scope: any\n    pass_on: true"))
+        .collect();
+    let body = format!(
+        "capabilities:{entries}\nlimits:\n  {}: {LOCAL_CLIENT_MAX_SECS}\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: leaver\n",
+        ryeos_node_runtime::issued_grant_lifetime::ISSUED_GRANT_LIFETIME_LIMIT,
+    );
+    let bundle = state_path.join(".ryeos/bundles/lifecycle-issuer-fixture");
+    let roles = bundle.join(".ryeos/node/roles");
+    std::fs::create_dir_all(&roles)?;
+    let sign = |text: &str| {
+        lillux::signature::sign_content_at(text, &fixture.publisher, "#", None, FAST_FIXTURE_TIME)
+    };
+    std::fs::write(roles.join(format!("{ISSUER_ROLE}.yaml")), sign(&body))?;
+    let manifest = "name: lifecycle-issuer-fixture\nversion: 1.0.0\ndescription: a role that holds a granter's capabilities and may issue grants\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n";
+    std::fs::write(bundle.join(".ryeos/manifest.yaml"), sign(manifest))?;
+    register_presigned_fixture_bundle(state_path, "lifecycle-issuer-fixture", &bundle, fixture)
+}
+
+/// Write a grant for `subject` that names [`ISSUER_ROLE`] and no direct
+/// capability, granted by the operator.
+fn plant_issuer_grant(
+    state_path: &Path,
+    fixture: &FastFixture,
+    subject: &Ed25519SigningKey,
+    expires_at: GrantExpiry,
+) -> anyhow::Result<()> {
+    let granter = format!("fp:{}", fingerprint(&fixture.user));
+    let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
+        identity_of(&fingerprint(subject)),
+        "lifecycle-fixture",
+        &[],
+    );
+    content.capabilities.clear();
+    content.roles = vec![ISSUER_ROLE.to_owned()];
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &authorized_keys_dir(state_path),
+        &fingerprint(subject),
+        &public_key_text(subject)["ed25519:".len()..],
+        &content,
+        "2026-01-01T00:00:00Z",
+        &GrantTerms {
+            expires_at,
+            authorized_by: AuthorizedBy::principal_request(&granter, None),
+            // A grant that names a role is admitted, never passed on.
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "admission:lifecycle-fixture",
+            ),
+        },
+        &fixture.node,
+    )?;
+    Ok(())
+}
+
+pub(crate) async fn body_of(
+    response: reqwest::Response,
+) -> (reqwest::StatusCode, serde_json::Value) {
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     (
@@ -116,8 +201,8 @@ async fn body_of(response: reqwest::Response) -> (reqwest::StatusCode, serde_jso
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_expired_grant_is_refused_with_a_typed_401_only_after_its_signature_verifies() {
-    let holder = SigningKey::from_bytes(&[71u8; 32]);
-    let stranger = SigningKey::from_bytes(&[72u8; 32]);
+    let holder = Ed25519SigningKey::from_seed(&[71u8; 32]);
+    let stranger = Ed25519SigningKey::from_seed(&[72u8; 32]);
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             register_workflow_bundles(state_path, fixture)?;
@@ -180,17 +265,16 @@ async fn an_expired_grant_is_refused_with_a_typed_401_only_after_its_signature_v
 
 #[tokio::test(flavor = "multi_thread")]
 async fn issuance_above_the_class_maximum_is_refused_and_writes_no_grant() {
-    let granter = SigningKey::from_bytes(&[73u8; 32]);
-    let grantee = SigningKey::from_bytes(&[74u8; 32]);
+    let granter = Ed25519SigningKey::from_seed(&[73u8; 32]);
+    let grantee = Ed25519SigningKey::from_seed(&[74u8; 32]);
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             register_workflow_bundles(state_path, fixture)?;
-            plant_grant(
+            plant_issuer_role(state_path, fixture, &[AUTHORIZE_KEY_CAP, LIST_CAP])?;
+            plant_issuer_grant(
                 state_path,
                 fixture,
                 &granter,
-                &[AUTHORIZE_KEY_CAP, LIST_CAP],
-                &fixture.user,
                 GrantExpiry::At(4_102_444_800),
             )
         },
@@ -231,21 +315,19 @@ async fn issuance_above_the_class_maximum_is_refused_and_writes_no_grant() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_granter_renews_and_the_renewed_grant_authenticates_again() {
-    let granter = SigningKey::from_bytes(&[75u8; 32]);
-    let other = SigningKey::from_bytes(&[76u8; 32]);
-    let grantee = SigningKey::from_bytes(&[77u8; 32]);
+    let granter = Ed25519SigningKey::from_seed(&[75u8; 32]);
+    let other = Ed25519SigningKey::from_seed(&[76u8; 32]);
+    let grantee = Ed25519SigningKey::from_seed(&[77u8; 32]);
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             register_workflow_bundles(state_path, fixture)?;
+            plant_issuer_role(
+                state_path,
+                fixture,
+                &[AUTHORIZE_KEY_CAP, RENEW_KEY_CAP, LIST_CAP],
+            )?;
             for key in [&granter, &other] {
-                plant_grant(
-                    state_path,
-                    fixture,
-                    key,
-                    &[AUTHORIZE_KEY_CAP, RENEW_KEY_CAP, LIST_CAP],
-                    &fixture.user,
-                    GrantExpiry::At(4_102_444_800),
-                )?;
+                plant_issuer_grant(state_path, fixture, key, GrantExpiry::At(4_102_444_800))?;
             }
             Ok(())
         },
@@ -352,7 +434,7 @@ async fn only_the_granter_renews_and_the_renewed_grant_authenticates_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_grant_of_the_retired_class_keeps_the_node_from_starting_and_names_re_admission() {
-    let stale = SigningKey::from_bytes(&[78u8; 32]);
+    let stale = Ed25519SigningKey::from_seed(&[78u8; 32]);
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         let dir = authorized_keys_dir(state_path);
         std::fs::create_dir_all(&dir)?;
@@ -384,7 +466,7 @@ const REVOKE_KEY_CAP: &str = "ryeos.execute.service.identity/revoke-key";
 async fn call(
     harness: &DaemonHarness,
     fixture: &FastFixture,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     path: &str,
     body: serde_json::Value,
 ) -> (reqwest::StatusCode, serde_json::Value) {
@@ -399,21 +481,19 @@ async fn call(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn revoked_key_cannot_call_and_restored_file_stays_dead() {
-    let granter = SigningKey::from_bytes(&[81u8; 32]);
-    let stranger = SigningKey::from_bytes(&[82u8; 32]);
-    let grantee = SigningKey::from_bytes(&[83u8; 32]);
+    let granter = Ed25519SigningKey::from_seed(&[81u8; 32]);
+    let stranger = Ed25519SigningKey::from_seed(&[82u8; 32]);
+    let grantee = Ed25519SigningKey::from_seed(&[83u8; 32]);
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             register_workflow_bundles(state_path, fixture)?;
+            plant_issuer_role(
+                state_path,
+                fixture,
+                &[AUTHORIZE_KEY_CAP, RENEW_KEY_CAP, REVOKE_KEY_CAP, LIST_CAP],
+            )?;
             for key in [&granter, &stranger] {
-                plant_grant(
-                    state_path,
-                    fixture,
-                    key,
-                    &[AUTHORIZE_KEY_CAP, RENEW_KEY_CAP, REVOKE_KEY_CAP, LIST_CAP],
-                    &fixture.user,
-                    GrantExpiry::At(4_102_444_800),
-                )?;
+                plant_issuer_grant(state_path, fixture, key, GrantExpiry::At(4_102_444_800))?;
             }
             plant_grant(
                 state_path,
@@ -476,11 +556,14 @@ async fn revoked_key_cannot_call_and_restored_file_stays_dead() {
 
     // The key can no longer authenticate, and putting the file back changes
     // nothing: the tombstone names the exact bytes.
-    let (status, _) = call(&harness, &fixture, &grantee, "/renew-key", probe.clone()).await;
+    // Its holder is told why, by code.
+    let (status, json) = call(&harness, &fixture, &grantee, "/renew-key", probe.clone()).await;
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    assert_eq!(json["error_code"], "grant_revoked", "{json}");
     std::fs::write(&grant_file, &saved).unwrap();
-    let (status, _) = call(&harness, &fixture, &grantee, "/renew-key", probe.clone()).await;
+    let (status, json) = call(&harness, &fixture, &grantee, "/renew-key", probe.clone()).await;
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    assert_eq!(json["error_code"], "grant_revoked", "{json}");
     std::fs::remove_file(&grant_file).unwrap();
 
     // Authorizing the key afresh is a new generation, which is allowed.
@@ -505,7 +588,7 @@ async fn revoked_key_cannot_call_and_restored_file_stays_dead() {
 async fn thread_status(
     harness: &DaemonHarness,
     fixture: &FastFixture,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     thread_id: &str,
 ) -> String {
     let body = serde_json::json!({
@@ -526,7 +609,7 @@ async fn thread_status(
 }
 
 /// A project tool that runs until it is cancelled.
-fn plant_sleeper_tool(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_sleeper_tool(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/tools/sleeper");
     std::fs::create_dir_all(&dir)?;
     let body = r#"#!/usr/bin/env python3
@@ -550,8 +633,8 @@ print(json.dumps({"slept": True}))
 
 #[tokio::test(flavor = "multi_thread")]
 async fn revoke_cancels_live_threads_of_principal() {
-    let granter = SigningKey::from_bytes(&[84u8; 32]);
-    let grantee = SigningKey::from_bytes(&[85u8; 32]);
+    let granter = Ed25519SigningKey::from_seed(&[84u8; 32]);
+    let grantee = Ed25519SigningKey::from_seed(&[85u8; 32]);
     let sleeper_caps = [
         "ryeos.execute.tool.sleeper/sleeper",
         "ryeos.read.project.live",
@@ -568,12 +651,11 @@ async fn revoke_cancels_live_threads_of_principal() {
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             register_workflow_bundles(state_path, fixture)?;
-            plant_grant(
+            plant_issuer_role(state_path, fixture, &granter_caps)?;
+            plant_issuer_grant(
                 state_path,
                 fixture,
                 &granter,
-                &granter_caps,
-                &fixture.user,
                 GrantExpiry::At(4_102_444_800),
             )?;
             plant_grant(

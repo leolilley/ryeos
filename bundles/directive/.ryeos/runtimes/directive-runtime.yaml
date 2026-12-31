@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T02:09:38Z:491dd2e5601d353bc8ae94c81856281d01ab7ac5dd5ab256d457c1c44e643350:D8/ktlbNTjXipQjNiHtEmXFpTjgoOUMHQJLqZIRvIUz0PH0emxVz5yf2kssKoqJQsRX7IUfwbbK87/ZxSWxaDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T10:06:53Z:5cfa5c1178c72e64f20c9566891072611388312a347ee6d1cca10db566b9f0d8:ed25519.CmG5BpFE+4w4huNODxuFgI0LOAcGcvwDtwsIMXozEHxW1jozySJ2MT31j62XKlyqfNdS8OuSj5FukvCdgcBLAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: runtime
 serves: directive
 default: true
@@ -26,9 +26,10 @@ launch_contract:
       # An explicit caller binding wins; otherwise the directive models itself.
       source:
         kind: caller_or_primary_ref
-      # An operator continuation may bind a different model directive; every
-      # other continuation inherits the binding sealed in its predecessor.
-      continuation_rebind: operator
+      # A continuation may bind a different model directive when the caller
+      # holds the rebind capability `threads/input` names; every other
+      # continuation inherits the binding sealed in its predecessor.
+      continuation_rebind: by_capability
       allowed_kinds:
         - directive
       allowed_spaces:
@@ -194,11 +195,11 @@ launch_contract:
     - capability_risk
     - capability_risk_floor
   runtime_facts:
-    # The record of an operator rebind carries the three facts marked
+    # The record of a rebind carries the three facts marked
     # rebind_record, before and after; no other fact is written to it.
     provider_id: {required: true, kind: string, max_bytes: 128, rebind_record: true}
     model_name: {required: true, kind: string, max_bytes: 256, rebind_record: true}
-    # An operator rebind is refused below the token budget of the
+    # A rebind is refused below the token budget of the
     # conversation a successor starts from.
     context_window: {required: true, kind: integer, max_bytes: 32, rebind_minimum: 16000, rebind_record: true}
     sampling: {required: true, kind: json, max_bytes: 4096}

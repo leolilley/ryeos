@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T05:15:46Z:66429e362b5867275cc62efeea96439fedab746b6352fc0ac996694227ae91c3:L05m3R6hj+OswQV0zWZA8k1RhoByrnCMus2GW947QSst1Il6zNH6SwC8+NAJVEEFS2fF67JTtwXinEvSMB96Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:03Z:66429e362b5867275cc62efeea96439fedab746b6352fc0ac996694227ae91c3:ed25519.pZffF2ARdqhW6WRhGxsX1jFnVf/ripZBjYD0VOHeJR/zQtIzZsFXvpHPFP/9cdlXWJ61LIaneZT7b1sDHO5cCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.0.0"
 description: The words the machines view shows for locality groups, nodes, answers and relations.

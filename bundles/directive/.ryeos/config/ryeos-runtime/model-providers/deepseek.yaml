@@ -1,6 +1,8 @@
-# ryeos:signed:2026-12-05T07:30:14Z:217620fb5f35246bf93cfb0da616ade62f7379d9eccc09f413b2f91a5499a387:1tXd7dyxjL+ND5ESnN18X7s8/t6xAcZUJHM36M/HEzvzgbH/q32ggvQV5isQAqi7wpmhS0JRjucm8jXx2HK0AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T07:43:33Z:7ddcfcf10e1408e10378cad9592ebc34519cdd5fda78e9756446e668a10cbed2:ed25519.zlFl111H/JC/AWgJoSoyDkmOio45qLV1171YUcbF4xIpGG8HZlY85foz8XEalnWhtX+Nt0REn9CSRJ/QYUCKBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
+capabilities: {seed: true, temperature: true}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "https://api.deepseek.com"
@@ -67,6 +69,7 @@ schemas:
     effort:
       path: reasoning_effort
       values: {high: high, max: max}
+      order: [high, max]
     capture:
       - {id: text, kind: text_delta, fields: [reasoning_content]}
     replay:

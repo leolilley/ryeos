@@ -9,6 +9,7 @@
 mod boot;
 // The runtime's deterministic platform, for tests that drive a running client.
 mod field;
+mod field_radial;
 mod icons;
 mod launcher;
 mod marks;

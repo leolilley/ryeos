@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-02T07:16:51Z:6455a73cddf0dcc4789d9c052634558e37b57bf06c2866925131fec30cabfcb1:qVCoQpf7P2v8BxPSg23I+re4KW+eTRk3jktivMX8B6wrbrtPN/ojJZ5S6/LyaNaZK9DkIGJRBB3K/DOHWOpvDA==:8faa64a253fbe14970a4ef4f65ed9725c5163ba4defd74591599424c412efb96 -->
+<!-- ryeos:signed:2026-12-18T18:30:10Z:6455a73cddf0dcc4789d9c052634558e37b57bf06c2866925131fec30cabfcb1:ed25519.L1D3hyufGxKVFRrk7pDgforMZu14o4J44JA5Cmw11eq96X/1uosIYAka6Hz1gWmhTdc74GNK5eCa1K4sFjdqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: provider-reasoning-latency-policy

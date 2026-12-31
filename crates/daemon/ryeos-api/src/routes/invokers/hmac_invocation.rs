@@ -1293,7 +1293,7 @@ mod tests {
         let mut head_trust = ryeos_state::refs::TrustStore::new();
         head_trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
         let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -1317,6 +1317,7 @@ mod tests {
         let events = std::sync::Arc::new(ryeos_app::event_store_service::EventStoreService::new(
             state_store.clone(),
         ));
+        events.set_shared_replay_budget(6_291_456).unwrap();
         let event_streams = std::sync::Arc::new(ryeos_app::event_stream::ThreadEventHub::new(16));
         let threads = std::sync::Arc::new(
             ryeos_app::thread_lifecycle::ThreadLifecycleService::new_for_test_with_site_id(
@@ -1336,6 +1337,7 @@ mod tests {
         ));
         let snapshot = ryeos_app::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: Vec::new(),
             guest_runtime_materialization: Vec::new(),
             runtime_snapshot_production: Vec::new(),
@@ -1473,6 +1475,7 @@ mod tests {
             state,
             publication: None,
             webhook_dedupe,
+            arrival: Default::default(),
         }
     }
 

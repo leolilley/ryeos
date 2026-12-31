@@ -39,7 +39,7 @@ case "$event_name" in
         ;;
 esac
 
-# Docker tags cannot contain SemVer build metadata (`+...`), so RyeOS release
+# Docker tags cannot contain SemVer build metadata (`+...`), so ryeos release
 # versions intentionally support core SemVer plus an optional prerelease only.
 if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+)(\.[0-9A-Za-z-]+)*)?$ ]]; then
     echo "release version: '$version' is not supported SemVer (expected X.Y.Z or X.Y.Z-prerelease)" >&2

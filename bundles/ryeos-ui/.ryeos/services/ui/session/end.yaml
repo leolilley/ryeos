@@ -1,11 +1,13 @@
-# ryeos:signed:2026-12-01T23:40:13Z:7fbcea9f9d4f24146145beabe2f2c97e69915e5e8c9ff51c36650af8ea4bb344:V7+F7Dtftk3JMGpdCG2w9/H0auGDs1is4nq8G5wMt72fXHf68k3PVWvgwIEOWIETxgK6lVAfp94aIVoGx8g8AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:b17ead613b63c3c37fb54731aaf89106987c7c61111149e7ba270b73a07fac9f:ed25519.A5NzGmdUAlqjMjZbalGV48vv51CQDCuNkQMg4wOwsMIh6Erd/GhhnX0eHCUYVc7UyAlr9Hz1NQghC+1K8/cBAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: session-end
 version: "1.0.0"
 description: Ends the authenticated browser session and clears its cookie.
 endpoint: ui.session.end
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
 availability: daemon_only
 disclosure:

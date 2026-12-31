@@ -20,8 +20,9 @@ pub use accounting::{SchedulerFireHistoryAccounting, SchedulerFireHistoryDiscard
 pub use authority::{ScheduledAuthorityRefusal, ScheduledAuthorityRefusalKind};
 pub use cron::{Boundaries, CronSchedule, ScheduleZone};
 pub use execution::{
-    SCHEDULE_MAX_FIRES_LIMIT, ScheduleExecution, ScheduleExecutionAuthority,
-    validate_schedule_bounds, validate_schedule_execution, validate_schedule_ref_bindings,
+    SCHEDULE_MAX_FIRES_LIMIT, SCHEDULE_SPEC_VERSION, ScheduleExecution, ScheduleExecutionAuthority,
+    ScheduleNode, validate_schedule_bounds, validate_schedule_execution,
+    validate_schedule_ref_bindings,
 };
 pub use expression::{parse_iso_ts, validate_expression, validate_schedule_id, validate_timezone};
 pub use launch_refusal::ScheduledLaunchRefusal;

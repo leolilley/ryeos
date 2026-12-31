@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:dab3b77e71106b7ee45dbca4463614c818ce30413302fe4834b8a1b543e8fc34:pHdhBqGjLY930iOUF75k3OSQ+KWiW802c40ruMq6eHR/5DW8a3QStpH1C4S4cfXTvYcLIoKQTKWbsB7cgv60AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-21T13:54:44Z:a50513868846d6f0a414cf1044723b44cb342156b653547979ef9b025b4f5773:ed25519.UxcMEfYRm4MRcqQrB/4xfnYV/LRCSDH7yz7YVigmK6D2gKCbtSjGkv7j0tzNwxV4eX8/lbn76n6XlqwRClB7CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signing"
@@ -64,6 +64,16 @@ Dev fingerprint:
 ```text
 741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ```
+
+The private key is public and tracked in git: it signs development bundles
+only and carries no authority anywhere else. `RYEOS_DEV_KEY` overrides the
+path for `sign-dev.sh` (default `.dev-keys/PUBLISHER_DEV.pem`).
+
+`sign-dev.sh --check` signs nothing. It exits 0 only when the key file exists,
+parses as an Ed25519 key and its fingerprint equals the one in
+`PUBLISHER_DEV_TRUST.toml`; otherwise it exits 1 with one line saying which of
+the three failed, and prints no key material. The Static repository policy job
+runs it and its test (`test-sign-dev-check.sh`).
 
 Never trust this key in production. Never use old `--seed 42` instructions for
 bundle artifacts; that key is not trusted by the engine test harness.

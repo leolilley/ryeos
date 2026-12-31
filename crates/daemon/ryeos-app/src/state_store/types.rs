@@ -59,16 +59,15 @@ impl NodeIdentitySigner {
 
 impl Signer for NodeIdentitySigner {
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        use lillux::crypto::Signer as Ed25519Signer;
-        self.identity.signing_key().sign(data).to_bytes().to_vec()
+        self.identity.signing_key().sign(data).as_bytes().to_vec()
     }
 
     fn fingerprint(&self) -> &str {
         self.identity.fingerprint()
     }
 
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        *self.identity.verifying_key()
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        self.identity.verifying_key().clone()
     }
 }
 
@@ -391,6 +390,9 @@ pub struct AuthoritativeThreadSubject {
     pub finished_at: Option<String>,
     pub status: ryeos_state::objects::ThreadStatus,
     pub requested_by: Option<String>,
+    /// The identity stamped on the thread's birth; `None` for a thread owned
+    /// by no identity.
+    pub owner: Option<ryeos_state::principal_id::PrincipalId>,
     pub project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     pub admitted_launch_capsule_hash: Option<String>,
     pub result_project_snapshot_hash: Option<String>,
@@ -548,6 +550,11 @@ pub struct ThreadDetail {
     pub status: String,
     pub item_ref: String,
     pub executor_ref: String,
+    /// The thread's stored title (its `title` facet), read from the facet by
+    /// the exact thread read. Absent on list-built details and on a thread that
+    /// has none; never derived at read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub launch_mode: String,
     pub current_site_id: String,
     pub origin_site_id: String,
@@ -628,11 +635,48 @@ pub enum ChildLineageAppendOutcome {
     Appended,
     AlreadyPresent,
     ParentSettled,
+    /// The child is linked and no lineage event is authored for it (a hook's
+    /// own dispatch).
+    NotAuthored,
 }
 
 pub struct ChildLineageAppend {
     pub outcome: ChildLineageAppendOutcome,
     pub persisted: Vec<PersistedEventRecord>,
+}
+
+/// The birth a child admission performs. Absent when the child's row already
+/// exists (a re-drive of an earlier admission).
+pub struct ChildBirth<'a> {
+    pub thread: &'a NewThreadRecord,
+    pub initial_events: Vec<NewEventRecord>,
+    pub launch_metadata: Option<&'a crate::launch_metadata::RuntimeLaunchMetadata>,
+}
+
+/// Result of [`StateStore::admit_child_with_lineage`].
+#[derive(Debug)]
+pub(crate) enum ChildAdmission {
+    /// The parent could not admit a child (gone, not running, stop-requested,
+    /// or admission closed). Nothing was written: no child row, no link, no
+    /// event.
+    ParentSettled,
+    /// The child (born here when a birth was given), its link and the
+    /// parent's lineage event were written in one critical section.
+    Admitted {
+        /// The child's birth, when this admission performed it as a chain
+        /// root.
+        birth: Option<CreatedThreadPublication>,
+        /// The events of the child's birth when it was born as a member of
+        /// the parent's chain, to publish.
+        member_persisted: Vec<PersistedEventRecord>,
+        /// A stop the child inherited when it was linked.
+        inherited_stop: Option<StopIntent>,
+        /// The parent's lineage event: `Appended`, or `AlreadyPresent` on a
+        /// re-drive.
+        lineage: ChildLineageAppendOutcome,
+        /// The lineage event this call appended, to publish.
+        persisted: Vec<PersistedEventRecord>,
+    },
 }
 
 /// Result of the atomic pre-launch cleanup transition used after child-lineage
@@ -706,12 +750,12 @@ pub struct RunChainRow {
     pub chain_root_id: String,
     /// `None` for the run's root chain.
     pub link: Option<RunChainLink>,
-    /// The chain's root thread was requested by a principal other than the
-    /// one who requested the run's root chain. Such a chain carries no head
-    /// and no spawn event, and the walk does not descend below it.
+    /// The chain's root thread is owned by an identity the reader's scope
+    /// does not reach (or by none, outside scope any). Such a chain carries
+    /// no head and no spawn event, and the walk does not descend below it.
     pub other_owner: bool,
     /// The chain's highest projected event. `None` when the chain has none,
-    /// and always `None` for a chain with another owner.
+    /// and always `None` for a chain outside the reader's scope.
     pub head: Option<ChainEventRef>,
 }
 

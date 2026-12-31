@@ -1,11 +1,17 @@
-# ryeos:signed:2026-12-01T23:40:13Z:f968fd0b030acd2868218cc9ecf3807c9b486e79f44010c7f7567047336256c0:WFRaqBebeXpeAgRz/0eSuz4Q7KkBRdfgOPEQGYWe2Nhk3/TorblsoO32RZGUv7q3FnCpJKRAUfid9dGLBMB3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:89b15d7e50d8a6a39c218837e32e721dc9e8e64de2aa40e0b96e4f4299346b94:ed25519.Aeq/MLgJql5PdaEsERGSdU4SNE88glTymR6K1+Y5Ed9/Gnpxkbf+vlNzvoFAyi8X28XuwW08Vw5AQyx6O5FtCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/files/tree"]
 name: ryeos-ui/files/tree
 version: "1.0.0"
 description: Bounded file-space tree snapshot for RyeOS UI — constrained to session project roots with traversal caps and built-in heavy-directory skips.
 endpoint: ui.ryeos.files.tree
-class: owner_filtered
+owner:
+  record_kind: project
+  request_field: [project_path]
+  when_absent: node_wide
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

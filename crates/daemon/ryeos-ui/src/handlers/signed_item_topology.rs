@@ -288,12 +288,13 @@ impl TopologyBuilder {
 pub(crate) fn seat_live_project(
     state: &AppState,
     principal: &str,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
     scopes: &[String],
     checkout: Option<&std::path::Path>,
 ) -> ryeos_engine::contracts::LogicalProject {
     match checkout {
         Some(root) => {
-            ryeos_app::project_registry::live_logical_project(state, principal, scopes, root)
+            ryeos_app::project_registry::live_logical_project(state, principal, grant, scopes, root)
         }
         None => ryeos_engine::contracts::unestablished_project(
             &ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,

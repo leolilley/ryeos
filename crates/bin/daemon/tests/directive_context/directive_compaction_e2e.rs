@@ -342,8 +342,17 @@ async fn over_the_window_without_continuation_is_a_typed_failure() {
     .await
     .expect("start rig");
     let id = launch_on(&rig).await.expect("launch");
-    let (status, _) = wait_terminal(&rig.h, &id, Duration::from_secs(120)).await;
-    assert_eq!(status, "failed", "{}", thread_text(&rig, &id).await);
+    // The run answers `context_window_exhausted` after a few turns; on a loaded
+    // runner finalising it has been seen to take longer than two minutes, so the
+    // wait is the one the chain waits use rather than a tight bound on a
+    // typed failure that is already decided.
+    let (status, waited) = wait_terminal(&rig.h, &id, Duration::from_secs(300)).await;
+    assert_eq!(
+        status,
+        "failed",
+        "after {waited:?}: {}",
+        thread_text(&rig, &id).await
+    );
     let text = thread_text(&rig, &id).await;
     assert!(text.contains("context_window_exhausted"), "{text}");
 }

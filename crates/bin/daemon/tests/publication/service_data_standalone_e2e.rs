@@ -47,6 +47,142 @@ async fn standalone_rebuild_runs_on_fresh_state() {
     );
 }
 
+// ── a stopped-node call is judged by the same check as a live one ───────
+
+/// `ryeosd run-service` is judged from the local operator's stored grant. A
+/// node whose operator's grant holds no capability for a service that requires
+/// one refuses it with the check's typed refusal; the same call under the full
+/// role is admitted (`standalone_service_under_the_full_role_is_admitted_by_custody`).
+/// The grant is the node's recorded one, so the refusal is the check's own and
+/// not the completion's judgement of a signer that holds no grant.
+#[tokio::test(flavor = "multi_thread")]
+async fn standalone_service_without_the_operators_grant_is_refused_by_the_check() {
+    use base64::Engine as _;
+    let harness = StandaloneHarness::new_initialized()
+        .await
+        .expect("stopped node");
+    let operator =
+        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&harness.app_root)
+            .expect("configured operator");
+    let mut content =
+        ryeos_node_runtime::identity::GrantContent::for_tests("operator-no-capability", &[]);
+    content.capabilities.clear();
+    content.roles.clear();
+    let node_fp = lillux::signature::compute_fingerprint(&harness.fixture.node.public_key());
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &harness.app_root.join(".ryeos/node/auth/authorized_keys"),
+        operator.fingerprint(),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
+        &content,
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms {
+            expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
+            authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
+                &node_fp, None,
+            ),
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
+        },
+        &harness.fixture.node,
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+    )
+    .expect("write the operator's grant holding no capability");
+    let operator_key = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(harness.app_root.clone())
+            .operator_signing_key_path(),
+    )
+    .expect("the operator's key");
+    ryeosd::test_support::fast_fixture::log_grant_as_it_stands(
+        &harness.app_root,
+        &operator_key,
+        &harness.fixture.node,
+    )
+    .expect("log the operator's grant");
+
+    let out = harness
+        .run_service("service:projection/verify", None)
+        .await
+        .expect("run-service verify");
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(
+        !out.status.success(),
+        "admitted with no capability: {combined}"
+    );
+    assert!(
+        combined.contains("ryeos.execute.service.projection/verify"),
+        "the refusal names the capability the check required: {combined}"
+    );
+}
+
+/// An operator whose stored grant names the shipped full role, whose `*`
+/// entry requires the key to be held in a file, is admitted on a stopped
+/// node: custody is worked out as at the live gate, and the node finds the
+/// operator's key file on its own volume.
+#[tokio::test(flavor = "multi_thread")]
+async fn standalone_service_under_the_full_role_is_admitted_by_custody() {
+    use base64::Engine as _;
+    let harness = StandaloneHarness::new_initialized()
+        .await
+        .expect("stopped node");
+    let operator =
+        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&harness.app_root)
+            .expect("configured operator");
+    let mut content =
+        ryeos_node_runtime::identity::GrantContent::for_tests("operator-full-role", &[]);
+    content.capabilities.clear();
+    content.roles = vec!["full".to_owned()];
+    let node_fp = lillux::signature::compute_fingerprint(&harness.fixture.node.public_key());
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &harness.app_root.join(".ryeos/node/auth/authorized_keys"),
+        operator.fingerprint(),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
+        &content,
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms {
+            expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
+            authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
+                &node_fp, None,
+            ),
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
+        },
+        &harness.fixture.node,
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+    )
+    .expect("write the operator's grant naming the full role");
+    // The grant is in the authority log, as an offline operation leaves it.
+    let operator_key = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(harness.app_root.clone())
+            .operator_signing_key_path(),
+    )
+    .expect("the operator's key");
+    ryeosd::test_support::fast_fixture::log_grant_as_it_stands(
+        &harness.app_root,
+        &operator_key,
+        &harness.fixture.node,
+    )
+    .expect("log the operator's grant");
+
+    let out = harness
+        .run_service("service:projection/rebuild", None)
+        .await
+        .expect("run-service rebuild");
+    assert!(
+        out.status.success(),
+        "the full role's operator was refused: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
+
 /// A minimal published candidate with its own kind namespace.
 fn write_testbundle_source(harness: &StandaloneHarness) -> tempfile::TempDir {
     // Build a minimal published candidate with its own kind namespace. Reusing
@@ -98,7 +234,7 @@ async fn standalone_bundle_install_then_list_then_remove() {
     // `testbundle` is granted explicit (empty) command-registration
     // authority in the sealed node policy; install refuses any active bundle
     // the node policy does not name.
-    let harness = StandaloneHarness::new_initialized_authorizing(&["testbundle"])
+    let harness = StandaloneHarness::new_initialized()
         .await
         .expect("standalone harness init");
 
@@ -168,7 +304,7 @@ async fn standalone_bundle_install_then_list_then_remove() {
 /// stderr after the one-line error.
 #[tokio::test(flavor = "multi_thread")]
 async fn standalone_structured_refusal_prints_its_body() {
-    let harness = StandaloneHarness::new_initialized_authorizing(&["testbundle"])
+    let harness = StandaloneHarness::new_initialized()
         .await
         .expect("standalone harness init");
     let src = write_testbundle_source(&harness);
@@ -214,7 +350,7 @@ async fn standalone_structured_refusal_prints_its_body() {
 /// after each change; a refusal to boot fails the test at the restart.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_boots_after_a_stopped_node_install_and_after_a_stopped_node_remove() {
-    let mut harness = StandaloneHarness::new_initialized_authorizing(&["testbundle"])
+    let mut harness = StandaloneHarness::new_initialized()
         .await
         .expect("standalone harness init");
     let src = write_testbundle_source(&harness);

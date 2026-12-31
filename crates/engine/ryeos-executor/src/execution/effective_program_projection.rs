@@ -603,7 +603,7 @@ fn capture_and_finalize_fresh_effective_program_once(
         .unwrap_or(&projectless_authority);
     let qualification_project_context_resolver =
         super::project_source::qualification_project_context_resolver(state);
-    ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
+    ryeos_app::external_content::product_composition::admit_root_product_selections(
         state,
         current_site_id,
         engine,
@@ -1043,14 +1043,14 @@ mod tests {
             builtin: EffectiveHookLayer::empty(),
             infrastructure: EffectiveHookLayer::empty(),
             context: EffectiveHookLayer::empty(),
-            operator: EffectiveHookLayer {
+            node: EffectiveHookLayer {
                 hooks: vec![hook],
                 dispatch_caps: caps.into_iter().map(str::to_string).collect(),
             },
             project: EffectiveHookLayer::empty(),
             sources: vec![HookSourceEvidence {
-                layer: HookLayer::Operator,
-                canonical_ref: "config:ryeos-runtime/hooks/operator".to_string(),
+                layer: HookLayer::Node,
+                canonical_ref: "config:ryeos-runtime/hooks/node".to_string(),
                 source_space: ItemSpace::Node,
                 trust_class: TrustClass::TrustedNode,
                 signer_fingerprint: "f".repeat(64),
@@ -1107,7 +1107,7 @@ mod tests {
             }),
             vec!["ryeos.execute.tool.test/audit"],
         );
-        invalid.operator.hooks[0].result = HookResultMode::Observation;
+        invalid.node.hooks[0].result = HookResultMode::Observation;
         let error = validate_captured_hook_plan_pre_spawn(&invalid).unwrap_err();
         assert!(error.to_string().contains("undeclared root `state`"));
     }

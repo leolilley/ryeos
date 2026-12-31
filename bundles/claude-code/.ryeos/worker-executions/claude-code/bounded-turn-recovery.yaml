@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T01:34:29Z:6f8d01074ca940aac6f33285ff471fdcc2e1e64d7e3f1ccab167fedb8fa780ae:PeP04bMyZB82+xYha4E7W4eyrMiHl7a9ZNnaLCf4wYETSYxfxgFsMYO2Ft4l2lUW6OHm3sHz8Q8iJMczfr8CCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:59:38Z:05d8e7707fb213c9a890525dcf390fbd75cb85fc8186869a4533848d1ec61e20:ed25519.AbleffObhV4ppAf0fkJCi9bSpXMaYnpn78OL94Xq0+gpAoDU/bKZrbCQTEzL+dtLrVcqKl1AgiYDvlyYMlWDDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: claude-code
 description: "Run one completion-fenced read-write Claude Code turn, require a recovered worker epoch, and retain its private candidate for owner review."
@@ -7,6 +7,14 @@ config:
   environment_binding: environment
   required_credential_state: active
   route_set: session
+  # The thread act each route of the set is, as the word a service
+  # item's capability clause maps to a capability.
+  route_acts:
+    session.read: none
+    session.resume: none
+    session.start: none
+    turn.interrupt: interrupt
+    turn.start: followup
   allowed_effect_classes:
     - external_effect
     - pure_read
@@ -32,6 +40,12 @@ config:
       tools: [Read, Grep, Glob, Edit, Write, Bash]
   # The worker never calls back into RyeOS tools.
   workload_client_delegation_caps: []
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
 limits:
   turns: 1
   duration_seconds: 15000

@@ -95,17 +95,14 @@ pub fn repair_capacity_account(request: RepairRequest<'_>) -> Result<RepairRepor
     state_lock.ensure_protects_app_root(app_root)?;
     let report = crate::init::verify_init_completion(app_root)?
         .ok_or_else(|| anyhow::anyhow!("account repair requires completed initialization"))?;
-    let operator_fingerprint = signer.operator_fingerprint().ok_or_else(|| {
+    signer.operator_fingerprint().ok_or_else(|| {
         anyhow::anyhow!(
             "account repair needs the operator's consent: run it under the operator key or the \
              operator's signed request"
         )
     })?;
-    ensure!(
-        operator_fingerprint == report.operator_fingerprint,
-        "operator key differs from the one that initialized this node"
-    );
-    super::OperatorLineage::load(app_root)?.require_member(&operator_fingerprint)?;
+    // Who may act was judged by the key's grant (or, for a queued request, by
+    // the request's envelope); no check here asks which kind of signer it is.
     let binding: NativeCapacityAccountBinding = report.capacity_account;
     let policy = binding.policy.clone();
     binding.require_installed(app_root, &report.node_fingerprint, &policy)?;

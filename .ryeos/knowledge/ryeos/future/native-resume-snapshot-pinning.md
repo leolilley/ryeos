@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:eb80bf8b46db87a667ccefcc948e5f536a80441b9581025d4e6d7d5a1cf6b70f:lpM0Uj5Yp6/yRMoL7xfSDYPPxSvquQ7kcSEQ3eL4RDbFYs0r7qiH7mypBxRHDi6kMuQFKsIva7jP8asl6QphCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:eb80bf8b46db87a667ccefcc948e5f536a80441b9581025d4e6d7d5a1cf6b70f:ed25519.51vr3TEmOruZyxMLJQKbD95tYwvJw9tE+791nIc87FeS76B+gMN4eABvqRLP3OsZf1HIDBQWf2oGzv9FJYQbBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: native-resume-snapshot-pinning

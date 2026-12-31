@@ -39,7 +39,7 @@ from their default format.
 
 ## The constraint our model imposes
 
-The entire RyeOS signing scheme is **in-band comment signatures**:
+The entire ryeos signing scheme is **in-band comment signatures**:
 
 - `sign_in_place` strips the signature lines from the file, hashes the
   literal remaining bytes, and appends a `<prefix> ryeos:signed:...`
@@ -93,15 +93,15 @@ the signature is a trailing line it never has to think about. YAML-only
 fights the author's instinct; JSONC goes with it.
 
 **Cost to document:** a *signed* `.json` file is no longer strict
-RFC-8259 (it has a `//` line). Anything **outside** RyeOS that does
+RFC-8259 (it has a `//` line). Anything **outside** ryeos that does
 `JSON.parse` on the on-disk file chokes. This is acceptable iff these
-files are only ever read by RyeOS's own `ParserDispatcher` — which is
+files are only ever read by ryeos's own `ParserDispatcher` — which is
 the case for kind-items.
 
 ### 2. Sidecar `.sig` file — fallback only
 
 `config.json` stays byte-for-byte pristine; the signature lives in a
-detached `config.json.sig`. Choose this **only** if some non-RyeOS tool
+detached `config.json.sig`. Choose this **only** if some non-ryeos tool
 genuinely must consume the file as strict JSON.
 
 Cost is real and structural:
@@ -131,15 +131,15 @@ Do not do this.
 It reduces to one question:
 
 > Do signed JSON configs need to stay strict-JSON for consumers
-> **outside** RyeOS, or are they only ever parsed by RyeOS's own
+> **outside** ryeos, or are they only ever parsed by ryeos's own
 > `ParserDispatcher`?
 
-- Only RyeOS parses them → **JSONC.** Small, clean, preserves every
+- Only ryeos parses them → **JSONC.** Small, clean, preserves every
   invariant, removes the reason LLMs avoid the config format.
 - Arbitrary external strict-JSON tools must read them → **sidecar**, and
   accept the two-file cost.
 
-Current read: it is the former — these are RyeOS kind-items resolved
+Current read: it is the former — these are ryeos kind-items resolved
 through our own dispatcher, never `JSON.parse`d by a third party — so
 the recommendation is **JSONC**.
 
@@ -151,7 +151,7 @@ choice, not a constraint.
 
 - **Keep `.json`** — goes *with* the LLM instinct (they write `.json`,
   it works). This is the entire reason for the feature. Cost: we are
-  quietly redefining what `.json` means inside RyeOS.
+  quietly redefining what `.json` means inside ryeos.
 - **Use `.jsonc`** — honest about the bytes, misleads no external tool.
   Cost: it is the less-instinctive extension, reintroducing the exact
   friction we have today with YAML (milder, but the same kind).
@@ -189,4 +189,4 @@ default reach; `.jsonc` would reintroduce that friction. The
 - Do not adopt JCS / in-document signature fields to support JSON.
 - Do not break the literal-bytes-minus-signature-lines invariant.
 - Do not make signed `.json` claim to be strict RFC-8259 to external
-  consumers — document that signed RyeOS JSON is JSONC.
+  consumers — document that signed ryeos JSON is JSONC.

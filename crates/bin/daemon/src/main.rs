@@ -20,6 +20,7 @@ use ryeos_app::{kind_profiles, process, state, state_store};
 use ryeos_executor::executor as service_executor;
 use ryeos_node::lifecycle_marker;
 use ryeos_node_runtime::identity::NodeIdentity;
+use ryeos_node_runtime::startup_refusal::StartupRefused;
 use ryeos_node_runtime::state_lock;
 use ryeosd::config::{self, Cli, Config};
 #[cfg(feature = "scheduling")]
@@ -31,6 +32,7 @@ mod kernel_floor;
 #[cfg(feature = "scheduling")]
 mod maintenance_schedule;
 mod offline_host;
+mod standalone_authority;
 #[cfg(feature = "scheduling")]
 mod standalone_scheduler;
 mod startup;
@@ -271,6 +273,12 @@ impl NativeFinalizerAttempts {
     }
 }
 
+/// How many groups of late tasks the custody record names before "and N more".
+/// A starting value drafted from the few tasks seen live at a shutdown join
+/// (one in every observed refusal); it bounds the record, it is not a tuning
+/// knob.
+const LATE_TASK_GROUPS_NAMED: usize = 8;
+
 /// Secret-free snapshot of which composition owners remain when bounded
 /// finalization cannot continue. This contains custody-presence facts only;
 /// it deliberately excludes paths, identifiers, errors, credentials and data.
@@ -466,6 +474,9 @@ struct DaemonSelectedComposition {
     // App root of a placed native host-service controller. Taken once by the
     // failure exits that must not let the supervisor restart this node.
     supervised_app_root: Option<std::path::PathBuf>,
+    // Set once this run has inhibited its supervised restart, so a failure
+    // exit that follows carries a status the service manager never restarts.
+    restart_inhibited: bool,
     process_state_lock: Option<state_lock::StateLock>,
     #[cfg(target_os = "linux")]
     native_operator_lock: Option<ryeos_node::native_capacity::OperatorLockCustody>,
@@ -488,6 +499,9 @@ struct DaemonSelectedComposition {
     services_drained: bool,
     native_closed_store: Option<state_store::ClosedLiveStateStore>,
     native_outside_store: Option<state_store::LiveStateStoreOutsideCustody>,
+    /// The tracked tasks still live when the shutdown join ended, grouped and
+    /// counted, as the custody record states them.
+    late_state_tasks: Option<String>,
     native_prepared_registry:
         Option<lillux_sqlite::original_physical_custody::OriginalPhysicalRegistry>,
     native_store_close_failure: Option<state_store::LiveStateStoreCloseFailure>,
@@ -560,6 +574,7 @@ impl DaemonSelectedComposition {
             root,
             launch_route: None,
             supervised_app_root: None,
+            restart_inhibited: false,
             process_state_lock: None,
             #[cfg(target_os = "linux")]
             native_operator_lock: None,
@@ -579,6 +594,7 @@ impl DaemonSelectedComposition {
             services_drained: false,
             native_closed_store: None,
             native_outside_store: None,
+            late_state_tasks: None,
             native_prepared_registry: None,
             native_store_close_failure: None,
             native_reservation_close_failure: None,
@@ -667,6 +683,9 @@ impl DaemonSelectedComposition {
                     .get::<ryeos_scheduler_service::SchedulerService>()
             });
             if let Some(service) = service {
+                if let Some(app) = self.app_state_custody.as_ref() {
+                    ryeosd::scheduler_impl::require_no_live_dispatch(app)?;
+                }
                 service.close_after_shutdown_drain()?;
             }
             self.retain_scheduler_terminals_after_close()?;
@@ -2752,7 +2771,27 @@ impl DaemonSelectedComposition {
             "native custody remains held; exiting with status 70 while original owners remain resident");
         let killed = self.kill_retained_process_groups_before_exit();
         tracing::error!(%killed, "best-effort process group kill before exit 70");
-        let detail = format!("{custody}; {killed}");
+        // Name what still holds the Store: the retained close failure carries the
+        // refusal that lists the owners, and a Store not yet handed to a close
+        // lists them itself.
+        let holders = if let Some(failure) = &self.native_store_close_failure {
+            format!("; {failure}")
+        } else if let Some(store) = &self.live_state_store_custody {
+            let owners = store.service_owner_summary();
+            if owners.is_empty() {
+                String::new()
+            } else {
+                format!("; live Store service owners: {owners}")
+            }
+        } else {
+            String::new()
+        };
+        let late = self.late_tasks_note();
+        let detail = format!("{custody}; {killed}{holders}");
+        let detail = match &late {
+            Some(late) => format!("{detail}; {late}"),
+            None => detail,
+        };
         if let Some(lifecycle) = self.lifecycle_exit.as_mut() {
             if !self.operator_target_retirement_entered && !lifecycle.recorded {
                 lifecycle.record(reason, Some(&detail));
@@ -2760,8 +2799,8 @@ impl DaemonSelectedComposition {
                 lifecycle.complete_provisional(reason, Some(&detail));
             }
         }
-        self.inhibit_supervised_restart(reason);
-        std::process::exit(70)
+        self.inhibit_supervised_restart_with_detail(reason, late.as_deref());
+        std::process::exit(NATIVE_CUSTODY_HELD_EXIT.into())
     }
 
     /// A supervisor restarts any exit while its service is wanted up. After
@@ -2775,11 +2814,19 @@ impl DaemonSelectedComposition {
     /// action. Best-effort: the exit proceeds either way and each outcome is
     /// logged. Unresolved custody can also end a graceful stop; its operator
     /// already set the service down, so this repeats that state.
+    /// What the custody record says held the shutdown join, if anything did.
+    fn late_tasks_note(&self) -> Option<String> {
+        self.late_state_tasks
+            .as_ref()
+            .map(|tasks| format!("state tasks still live at the shutdown join: {tasks}"))
+    }
+
     fn inhibit_supervised_restart(&mut self, reason: &str) {
         self.inhibit_supervised_restart_with_detail(reason, None);
     }
 
     fn inhibit_supervised_restart_with_detail(&mut self, reason: &str, detail: Option<&str>) {
+        self.restart_inhibited = true;
         match self.lifecycle_exit.as_ref() {
             Some(lifecycle) => {
                 match lifecycle_marker::inhibit_restart(&lifecycle.state_dir, reason, detail) {
@@ -2796,6 +2843,13 @@ impl DaemonSelectedComposition {
                 "no lifecycle state directory to record the restart inhibition in"
             ),
         }
+        self.set_supervised_service_down(reason);
+    }
+
+    /// Set the host service down so its supervisor stops relaunching this
+    /// node, without signalling this process. The next explicit start sets it
+    /// up again.
+    fn set_supervised_service_down(&mut self, reason: &str) {
         let Some(app_root) = self.supervised_app_root.take() else {
             return;
         };
@@ -2813,6 +2867,19 @@ impl DaemonSelectedComposition {
             Err(error) => tracing::error!(reason, error = %format!("{error:#}"),
                 "could not set host service down before exit; the supervisor may restart this node"),
         }
+    }
+
+    /// A start refused for what a file says stops the supervisor and leaves
+    /// the next explicit start free: the failure is a fact about files a
+    /// person changes, so no persistent restart inhibition is recorded and
+    /// nothing but a fresh `ryeos start` is needed after the fix.
+    fn stop_supervisor_after_startup_refusal(&mut self, refusal: &StartupRefused) {
+        self.restart_inhibited = true;
+        tracing::warn!(
+            code = refusal.code(),
+            "start refused for what a file says; the host service is set down and the next start is free to retry"
+        );
+        self.set_supervised_service_down("startup_refused");
     }
 
     /// A capability floor refusal inhibits the restart at any stage. Native
@@ -2833,6 +2900,10 @@ impl DaemonSelectedComposition {
         // A capability floor refusal is a deterministic fact of this host and
         // policy, so it inhibits even before native bootstrap, where a start
         // spends nothing but would otherwise repeat the same refusal forever.
+        if let Some(refusal) = failure.and_then(StartupRefused::find) {
+            self.stop_supervisor_after_startup_refusal(refusal);
+            return;
+        }
         if let Some(refusal) =
             failure.and_then(ryeos_node::capability_report::CapabilityFloorRefused::find)
         {
@@ -2983,6 +3054,15 @@ impl DaemonSelectedComposition {
         let _ = self.root.close();
     }
 
+    /// Record a startup failure with its full text as the exit's testimony
+    /// and hand the error back, so `ryeos start` and `ryeos node status` name
+    /// the cause of a refused start.
+    fn fail_startup(&mut self, error: anyhow::Error) -> anyhow::Error {
+        let detail = StartupRefused::shown(&error);
+        self.record_exit("startup_failed", Some(&detail), Some(&error));
+        error
+    }
+
     /// `failure` is the error that ended the run, when there is one; it
     /// decides whether a startup failure inhibits the restart.
     fn record_exit(&mut self, reason: &str, error: Option<&str>, failure: Option<&anyhow::Error>) {
@@ -3105,8 +3185,8 @@ impl ServiceStopOutcome {
 
     fn exit_code(self) -> i32 {
         match self {
-            Self::ServiceRefusalStop => 76,
-            Self::ServiceWindowRollover => 75,
+            Self::ServiceRefusalStop => SERVICE_REFUSAL_STOP_EXIT.into(),
+            Self::ServiceWindowRollover => SERVICE_WINDOW_ROLLOVER_EXIT.into(),
         }
     }
 
@@ -3585,7 +3665,9 @@ fn build_service_registry() -> Result<ryeos_app::service_registry::ServiceRegist
 }
 
 enum ServiceCatalogCheck {
-    Healthy,
+    /// The verified item's signed `limits`, kept so start can hand a bound
+    /// that other code reads to the service that owns it.
+    Healthy(ryeos_app::service_registry::ServiceLimits),
     Failed(String),
 }
 
@@ -3595,6 +3677,7 @@ fn check_service_catalog_entry(
     engine: &ryeos_engine::engine::Engine,
     plan_ctx: &ryeos_engine::contracts::PlanContext,
     services: &ryeos_app::service_registry::ServiceRegistry,
+    namespaces: &ryeosd::service_owner_check::InstalledServiceNamespaces,
 ) -> ServiceCatalogCheck {
     let resolved = match resolved {
         Ok(resolved) => resolved,
@@ -3641,33 +3724,62 @@ fn check_service_catalog_entry(
         );
         return ServiceCatalogCheck::Failed(message);
     }
-    let mut signed_caps =
-        ryeos_app::service_registry::extract_required_caps(&verified.resolved.metadata.extra);
-    signed_caps.sort();
-    signed_caps.dedup();
-    let mut compiled_caps = desc
-        .required_caps
-        .iter()
-        .map(|value| (*value).to_owned())
-        .collect::<Vec<_>>();
-    compiled_caps.sort();
-    compiled_caps.dedup();
-    if signed_caps != compiled_caps {
+    if let Err(message) = ryeosd::service_owner_check::check_service_owner(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
+    let Some(schema) = engine.kinds.get(&verified.resolved.kind) else {
         let message = format!(
-            "signed capability requirements {signed_caps:?} differ from compiled descriptor assertion {compiled_caps:?}"
+            "service_field_unreadable: {}: no kind schema `{}` to read its fields from",
+            desc.service_ref, verified.resolved.kind
         );
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    };
+    if let Err(message) = ryeosd::service_owner_check::check_service_fields(
+        desc.service_ref,
+        &verified.resolved.source_path,
+        &schema.composed_value_contract,
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
+    if let Err(message) = ryeosd::service_owner_check::check_service_limits(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+        ryeos_api::handlers::declared_limits(desc.service_ref),
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
+    if let Err(message) = ryeosd::service_owner_check::check_service_media_types(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+        ryeos_api::handlers::reads_media_types(desc.service_ref),
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
+    if let Err(message) = namespaces.check_item(
+        desc.service_ref,
+        &verified.resolved.source_path,
+        &verified.resolved.metadata.extra,
+    ) {
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
     if let Err(refusal) =
-        ryeos_app::service_registry::extract_service_class(&verified.resolved.metadata.extra)
+        ryeos_app::service_registry::extract_issues_authority(&verified.resolved.metadata.extra)
     {
         let message = format!("{}: {refusal}", refusal.code());
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
     if let Err(refusal) =
-        ryeos_app::service_registry::extract_issues_authority(&verified.resolved.metadata.extra)
+        ryeos_app::service_registry::extract_requires_fresh_act(&verified.resolved.metadata.extra)
     {
         let message = format!("{}: {refusal}", refusal.code());
         tracing::error!(service = desc.service_ref, %message);
@@ -3686,7 +3798,13 @@ fn check_service_catalog_entry(
         %endpoint,
         "operational service verified"
     );
-    ServiceCatalogCheck::Healthy
+    match ryeos_app::service_registry::extract_service_limits(&verified.resolved.metadata.extra) {
+        Ok(limits) => ServiceCatalogCheck::Healthy(limits),
+        Err(error) => ServiceCatalogCheck::Failed(format!(
+            "service_limit_invalid: {}: {error:#}",
+            desc.service_ref
+        )),
+    }
 }
 
 fn installed_service_refs(
@@ -3706,18 +3824,40 @@ fn installed_service_refs(
     .context("enumerate installed Services-registry items")
 }
 
+/// What the node's no-key role holds, read from the live role now, for
+/// composing a route table.
+fn no_key_holds(
+    engine: &ryeos_engine::engine::Engine,
+    caller_roles: &ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy,
+    node_fingerprint: &str,
+) -> anyhow::Result<Vec<String>> {
+    ryeos_node_runtime::role_gate::no_key_holds(engine, caller_roles, node_fingerprint).map_err(
+        |refusal| {
+            anyhow::anyhow!(
+                "read the node's no-key role `{}`: {}: {refusal}",
+                caller_roles.no_key,
+                refusal.code()
+            )
+        },
+    )
+}
+
 fn prospective_node_config_validator(
     ui: Arc<ryeos_ui::UiState>,
     engine: Arc<ryeos_engine::engine::Engine>,
     public_routes: Arc<
         ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
     >,
+    caller_roles: Arc<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>,
+    node_fingerprint: String,
 ) -> Arc<ryeos_app::prospective_admission::ProspectiveNodeConfigValidator> {
     Arc::new(
         ryeos_app::prospective_admission::ProspectiveNodeConfigValidator::new(move |snapshot| {
+            let holds = no_key_holds(&engine, &caller_roles, &node_fingerprint)?;
             ryeosd::route_composition::compose_route_table(
                 snapshot,
                 &public_routes,
+                &holds,
                 ui.clone(),
                 &engine.kinds,
             )
@@ -3730,21 +3870,54 @@ fn prospective_node_config_validator(
 const INSTALL_TRANSACTION_FD_ENV: &str = "RYEOS_INSTALL_TRANSACTION_FD";
 const INSTALL_PREPARED_ENV: &str = "RYEOS_INSTALL_PREPARED";
 
+/// The custody exit: native owners remain resident, restart inhibited.
+const NATIVE_CUSTODY_HELD_EXIT: u8 = 70;
+/// A planned service-window rollover; the next incarnation starts as usual.
+const SERVICE_WINDOW_ROLLOVER_EXIT: u8 = 75;
+/// An orderly stop after the native service refused a durable fact.
+const SERVICE_REFUSAL_STOP_EXIT: u8 = 76;
+/// A failed run that inhibited its own restart first (a capability floor or
+/// a startup fact refusal). Ordinary failures exit 1 and stay restartable.
+const RESTART_INHIBITED_FAILURE_EXIT: u8 = 77;
+
+/// Every exit the daemon takes after inhibiting its supervised restart. A
+/// host service manager is told never to restart after these statuses, and
+/// no restartable exit uses one. This is the only list of them.
+const RESTART_INHIBITED_EXITS: [(&str, u8); 3] = [
+    ("native custody held", NATIVE_CUSTODY_HELD_EXIT),
+    ("service refusal stop", SERVICE_REFUSAL_STOP_EXIT),
+    (
+        "failure after restart inhibited",
+        RESTART_INHIBITED_FAILURE_EXIT,
+    ),
+];
+
+/// The sorted statuses of [`RESTART_INHIBITED_EXITS`].
+fn restart_prevent_exit_statuses() -> Vec<u8> {
+    let mut statuses: Vec<u8> = RESTART_INHIBITED_EXITS
+        .iter()
+        .map(|(_, status)| *status)
+        .collect();
+    statuses.sort_unstable();
+    statuses.dedup();
+    statuses
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Some(config::DaemonCommand::InitPolicyPreflight {
         app_root,
         schema_cut,
-        active_bundles,
     }) = &cli.command
     {
-        ryeos_node::preflight_existing_policy_generation(app_root, *schema_cut, active_bundles)?;
+        ryeos_node::preflight_existing_policy_generation(app_root, *schema_cut)?;
         return Ok(());
     }
     if let Some(config::DaemonCommand::HostProvision {
         app_root,
         controller_account_json,
         node_resources_json,
+        service_path_json,
         bundle_publisher_json,
     }) = &cli.command
     {
@@ -3752,13 +3925,22 @@ fn main() -> Result<()> {
         let account: lillux::ControllerAccount = serde_json::from_str(controller_account_json)
             .context("parse explicit host controller account")?;
         let node_resources = config::parse_node_resources(node_resources_json)?;
+        let probe = lillux::host_service_manager().map_err(anyhow::Error::new)?;
+        println!(
+            "service manager: {} ({})",
+            probe.manager.as_str(),
+            probe.reason
+        );
         let bundle_publisher =
             config::parse_bundle_publisher_declaration(bundle_publisher_json.as_deref())?;
+        let service_path = ryeos_node::service_path::parse_json(service_path_json)?;
         let desired = ryeos_node::supervision::provision_host_service(
             app_root,
             account,
             node_resources,
             bundle_publisher,
+            service_path,
+            restart_prevent_exit_statuses(),
         )?;
         println!(
             "host service provisioned {}; use ryeos start/stop for ordinary lifecycle",
@@ -3954,6 +4136,8 @@ fn main() -> Result<()> {
         .context("initialize exact command-settlement crash gate")?;
     #[cfg(feature = "crash-qualification-test-support")]
     snapshot_hold::initialize_from_env().context("initialize the held attached snapshot")?;
+    #[cfg(feature = "crash-qualification-test-support")]
+    ryeos_app::env_contract::install_pending_removal_cut();
     ryeos_api::maintenance::install_retention_composition(retention_composition())
         .context("install the retention composition")?;
     // Recovery and launch reconstruction deserialize the complete retained
@@ -3983,6 +4167,19 @@ fn main() -> Result<()> {
             provider_environment,
         ))
     }));
+    finish_run(runtime, composition, result)
+}
+
+/// What follows the run on the process's way out, in order: hold unresolved
+/// native custody (ending with status 70 when it cannot be resolved), close
+/// the composition, drain the runtime, then end with the exit status a
+/// latched or rollover stop recorded (75 for a completed rollover) or one of
+/// a restart-inhibited failure.
+fn finish_run(
+    runtime: tokio::runtime::Runtime,
+    mut composition: DaemonSelectedComposition,
+    result: std::thread::Result<Result<()>>,
+) -> Result<()> {
     if composition.has_unresolved_custody() {
         // Exit 70 while the composition and runtime still own every
         // unresolved source; neither Drop nor runtime shutdown runs.
@@ -4009,6 +4206,13 @@ fn main() -> Result<()> {
     if let (Ok(()), Some(outcome)) = (&result, composition.service_stop.outcome) {
         drop(composition);
         std::process::exit(outcome.exit_code());
+    }
+    // A failure after this run inhibited its restart exits with a status the
+    // service manager never restarts; any other failure stays restartable.
+    if let (Err(error), true) = (&result, composition.restart_inhibited) {
+        eprintln!("Error: {error:?}");
+        drop(composition);
+        std::process::exit(RESTART_INHIBITED_FAILURE_EXIT.into());
     }
     result
 }
@@ -4238,11 +4442,6 @@ async fn run(
         .as_ref()
         .context("daemon state lock is absent")?
         .ensure_protects_app_root(&selected_app_root)?;
-    // The state lock proves no earlier incarnation is still writing, so a
-    // section a failed removal left in quarantine goes back under its own
-    // name now, before the first read of node configuration composes policy.
-    ryeos_state::settle_node_config_quarantine_leftovers(&selected_app_root)
-        .context("settle node-config quarantine leftovers before loading node config")?;
 
     // Mark the attempt before complete config decoding. The explicit app root
     // is already fenced by StateLock, so a malformed bootstrap document now
@@ -4261,11 +4460,51 @@ async fn run(
     // Fatal before any native debit: a start without its own running record
     // could not bind the previous stop's unapplied facts.
     let lifecycle_started_at = lifecycle_marker::record_running(&state_dir, launch_route)?;
+    let stop_cause_state_dir = state_dir.clone();
     composition.lifecycle_exit = Some(LifecycleExitGuard::new(
         state_dir,
         lifecycle_started_at,
         launch_route,
     ));
+
+    // The state lock proves no earlier incarnation is still writing, so a
+    // section a failed removal left in quarantine goes back under its own
+    // name now, before the first read of node configuration composes policy.
+    if let Err(error) = ryeos_state::settle_node_config_quarantine_leftovers(&selected_app_root) {
+        return Err(composition.fail_startup(
+            error.context("settle node-config quarantine leftovers before loading node config"),
+        ));
+    }
+    // Under the same lock and before anything reads grants, roles or
+    // policy: finish or drop what a crash left between an authority act's
+    // steps, so a logged revocation is in force from the first request,
+    // then judge any node-space file edited by hand while the node was
+    // stopped; an unsigned or unadmitted edit stops the start here.
+    let settled = match ryeos_node::offline_operation::settle_authority_acts(
+        &selected_app_root,
+        composition
+            .process_state_lock
+            .as_ref()
+            .context("daemon state lock is absent")?,
+    ) {
+        Ok(settled) => settled,
+        Err(error) => {
+            return Err(composition.fail_startup(
+                error.context("settle staged authority acts before the daemon serves"),
+            ));
+        }
+    };
+    for seq in settled.acts.finished {
+        eprintln!("authority act {seq}: finished after an interruption");
+    }
+    for edit in settled.edits {
+        eprintln!(
+            "authority act {}: took the edit of {} signed by {}",
+            edit.seq,
+            edit.file.display(),
+            edit.signer
+        );
+    }
 
     let mut config = match Config::load(&config_sources) {
         Ok(config) => config,
@@ -4306,6 +4545,7 @@ async fn run(
             &registry_lock,
             &ryeos_app::bundle_set_transaction::BootstrapBundleSetRecoveryExecutor::new(
                 &config.app_root,
+                &ryeos_node::init::ChainCompletionPublisher,
             ),
         )?
     };
@@ -4326,9 +4566,12 @@ async fn run(
 
     // Initialize tracing with file sink only after init-state passes so direct
     // `ryeosd` startup on a fresh system cannot create runtime state.
-    ryeos_tracing::init_subscriber(ryeos_tracing::SubscriberConfig::for_daemon_with_file_sink(
-        &config.app_root,
-    ));
+    // The file itself is opened below, once the signed `trace` policy names
+    // its size; lines written until then wait in a bounded buffer.
+    let (trace_config, trace_sink) =
+        ryeos_tracing::subscriber::SubscriberConfig::for_daemon_with_file_sink(&config.app_root);
+    ryeos_tracing::init_subscriber(trace_config);
+    let mut trace_sink = Some(trace_sink);
 
     // Repair only daemon-local artifacts. Missing operator artifacts
     // (user signing key, signer record) fail with guidance to run
@@ -4488,7 +4731,10 @@ async fn run(
                     .lifecycle_exit
                     .as_mut()
                     .context("daemon lifecycle owner is absent")?;
-                let inferred = lifecycle_marker::inferred_exit(previous_exit.as_ref());
+                let inferred = ryeos_node::stop_cause::with_cause(
+                    lifecycle_marker::inferred_exit(previous_exit.as_ref()),
+                    &stop_cause_state_dir,
+                );
                 let version = build.version.to_string();
                 let revision = build.revision.to_string();
                 let profile = build.profile.to_string();
@@ -4501,7 +4747,17 @@ async fn run(
                     launch_route: guard.launch_route,
                 };
                 match journal.record_start(inferred.as_ref(), &started) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        // The cause is journaled (or there was none to give):
+                        // this incarnation starts its own cause file.
+                        ryeos_node::stop_cause::remove(&stop_cause_state_dir);
+                        if let Err(error) = ryeos_node::stop_cause::install(
+                            &stop_cause_state_dir,
+                            &guard.started_at,
+                        ) {
+                            tracing::warn!(error = %format!("{error:#}"), "failed to start the stop-cause recorder");
+                        }
+                    }
                     Err(JournalError::Integrity(error)) => {
                         return Err(error).context(
                             "node journal does not verify; start refused and the journal left in place",
@@ -4562,6 +4818,13 @@ async fn run(
                     host_runtime,
                     &provider_environment,
                 )?;
+            if let Some(sink) = trace_sink.take() {
+                let trace_policy = node_policy_snapshot
+                    .require::<ryeos_node_runtime::node_policy::sections::trace::TracePolicy>(
+                )?;
+                sink.open(trace_policy.rotate_bytes)
+                    .context("open the trace sink at the size the node's trace policy names")?;
+            }
             let external_artifacts = engine.with_checked_bundle_generation(|_| {
                 ryeos_app::external_artifacts::resolve_external_execution_artifacts(
                     &engine.bundle_roots,
@@ -4576,6 +4839,9 @@ async fn run(
             // Self-check: verify every registered service resolves and is trusted.
             // Every service must resolve, verify, extract an endpoint, AND have a
             // registered handler. Any failure prevents daemon start (fail-closed).
+            // The replay byte bound that every internal replay shares, read
+            // from the signed `events/replay` item while the catalog verifies.
+            let shared_replay_budget = std::cell::Cell::new(None::<u64>);
             let catalog_health = engine.with_checked_bundle_generation(
                 |generation| -> anyhow::Result<ryeos_app::state::CatalogHealth> {
                     // Signed installed service items define the operational
@@ -4604,6 +4870,19 @@ async fn run(
                     };
 
                     let mut failed = Vec::new();
+                    let installed_namespaces =
+                        ryeosd::service_owner_check::InstalledServiceNamespaces::read(
+                            &engine.resolution_roots(
+                                None,
+                                ryeos_engine::contracts::LogicalProject::Absent(
+                                    ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+                                ),
+                            ),
+                        )
+                        .map_err(|message| {
+                            tracing::error!(%message, "refusing to start: installed bundles overlap");
+                            anyhow::anyhow!("{message}")
+                        })?;
                     let installed_refs = installed_service_refs(&engine)?;
                     let effective_requests = installed_refs
                         .iter()
@@ -4665,10 +4944,20 @@ async fn run(
                     for ((desc, _), resolved) in operational_services.into_iter().zip(resolved) {
                         let service_ref = desc.service_ref;
                         let check = check_service_catalog_entry(
-                            desc, resolved, &engine, &plan_ctx, &services,
+                            desc,
+                            resolved,
+                            &engine,
+                            &plan_ctx,
+                            &services,
+                            &installed_namespaces,
                         );
                         match check {
-                            ServiceCatalogCheck::Healthy => {}
+                            ServiceCatalogCheck::Healthy(limits) => {
+                                if service_ref == event_store_service::SHARED_REPLAY_BUDGET_SERVICE {
+                                    shared_replay_budget
+                                        .set(limits.get(event_store_service::MAX_REPLAY_BYTES_LIMIT));
+                                }
+                            }
                             ServiceCatalogCheck::Failed(error) => {
                                 failed.push((service_ref.to_owned(), error));
                             }
@@ -4728,6 +5017,17 @@ async fn run(
                 );
             }
 
+            let caller_roles = Arc::new(
+                node_policy_snapshot
+                    .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()?
+                    .clone(),
+            );
+            ryeos_node_runtime::role_gate::require_caller_roles_installed(
+                &engine,
+                &caller_roles,
+                identity.fingerprint(),
+            )?;
+
             // Build UI state (browser sessions + session bus).
             let ui_state = std::sync::Arc::new(ryeos_ui::UiState::new());
             let ui_state_for_hints = ui_state.clone();
@@ -4740,6 +5040,8 @@ async fn run(
                 ui_state.clone(),
                 engine.clone(),
                 public_routes.clone(),
+                caller_roles.clone(),
+                identity.fingerprint().to_string(),
             );
 
             // Build the route table from the node-config snapshot. A public
@@ -4749,6 +5051,7 @@ async fn run(
                 let composed = ryeosd::route_composition::compose_route_table(
                     &node_config_snapshot,
                     &public_routes,
+                    &no_key_holds(&engine, &caller_roles, identity.fingerprint())?,
                     ui_state.clone(),
                     &engine.kinds,
                 )
@@ -4758,7 +5061,8 @@ async fn run(
                         route = %skipped.id,
                         path = %skipped.path,
                         code = skipped.reason,
-                        "public route not served: the node's public_routes policy does not name it"
+                        "route not served (see its code): a public route the node's public_routes \
+                         policy does not name, or a keyless route lending beyond the no-key role"
                     );
                 }
                 (Arc::new(composed.table), composed.skipped)
@@ -4803,7 +5107,7 @@ async fn run(
             let mut head_trust = ryeos_state::refs::TrustStore::new();
             head_trust.insert(
                 identity.fingerprint().to_string(),
-                *identity.verifying_key(),
+                identity.verifying_key().clone(),
             );
             let head_trust = Arc::new(head_trust);
 
@@ -5021,6 +5325,14 @@ async fn run(
             };
 
             let events = Arc::new(EventStoreService::new(state_store.clone()));
+            // Bundle install needs a stopped node, so the bound read at start
+            // holds for the daemon's life. An unset bound refuses each
+            // internal replay with a typed 503.
+            if let Some(bytes) = shared_replay_budget.get() {
+                events.set_shared_replay_budget(
+                    usize::try_from(bytes).context("events/replay max_replay_bytes")?,
+                )?;
+            }
             // The hub is shared with the lifecycle service so its create/start/
             // finalize/continuation writes publish live (persist-then-publish),
             // and stored as `event_streams` for the SSE endpoints + events.append.
@@ -5188,6 +5500,14 @@ async fn run(
                 &node_policy_snapshot,
                 &config.app_root,
             )?);
+            // Every launch of a program with no admitted content identity is
+            // checked against the node's record of launched programs, which
+            // lives in its runtime store.
+            isolation
+                .attach_program_record(Arc::new(
+                    state_store::program_records::StoreProgramRecord::new(Arc::clone(&state_store)),
+                ))
+                .context("attach the record of launched programs to the isolation runtime")?;
             let app_state = AppState {
                 config: Arc::new(config.clone()),
                 daemon_build: build.clone(),
@@ -5218,6 +5538,16 @@ async fn run(
                     ext.insert(Arc::new(
                         ryeos_api::project_deploy::ProjectScheduleRecoveryOwners::default(),
                     ));
+                    ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
+                    ext.insert(Arc::new(ryeos_api::value_resolvers::registry()));
+                    {
+                        let launch_ui = ui_state.clone();
+                        ext.insert(Arc::new(
+                            ryeos_app::launch_token_minter::LaunchTokenMinterReader::new(
+                                move |token| launch_ui.browser_sessions.peek_launch_minter(token),
+                            ),
+                        ));
+                    }
                     ext.insert(ui_state);
                     ext.insert(route_diagnostics);
                     ext.insert(prospective_node_config_validator);
@@ -5860,6 +6190,14 @@ async fn run(
             let projection = serde_json::to_value(projection_snapshot)
                 .context("serialize final projection readiness snapshot")?;
 
+            // The depths installed items declare join the recorded capability
+            // report now that the node is built, before readiness is published.
+            bootstrap::record_installed_recording_depths(
+                &app_state.engine,
+                &config.app_root,
+                app_state.identity.signing_key(),
+            );
+
             let recovery_release_for_ready = recovery_execution_release.clone();
             startup.ready(projection, move || {
                 recovery_release_for_ready.open();
@@ -6033,16 +6371,23 @@ async fn run(
             // with it a clone of the live Store and a possible scheduler gate.
             // Admission stayed open through the running-thread drain above, so
             // a launch a finishing runtime started is in the count; join them
-            // all before the scheduler database and the live Store close.
+            // all before the scheduler database and the live Store close. The
+            // bound is the node's own budget for a killed runtime's owners to
+            // settle, not a number of this call's own.
             let state_tasks_left = startup
                 .uds_state()
-                .join_state_tasks(Duration::from_secs(
-                    process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS,
-                ))
+                .join_state_tasks(process::POST_SIGKILL_SETTLE_BOUND)
                 .await;
             if state_tasks_left != 0 {
+                composition.late_state_tasks = Some(
+                    startup
+                        .uds_state()
+                        .state_tasks()
+                        .live_label_summary(LATE_TASK_GROUPS_NAMED),
+                );
                 tracing::error!(
                     state_tasks_left,
+                    late_state_tasks = ?composition.late_state_tasks,
                     "tasks holding the application state outlived the shutdown grace"
                 );
             }
@@ -6052,7 +6397,8 @@ async fn run(
                     .extensions
                     .get::<ryeos_scheduler_service::SchedulerService>();
                 let close_result = match &scheduler_service {
-                    Some(service) => service.close_after_shutdown_drain(),
+                    Some(service) => ryeosd::scheduler_impl::require_no_live_dispatch(&state)
+                        .and_then(|()| service.close_after_shutdown_drain()),
                     None if composition.has_scheduler_custody() => Err(anyhow::anyhow!(
                         "selected scheduler database has no retained service close owner"
                     )),
@@ -6182,10 +6528,7 @@ async fn run(
     let exit_reason = service_outcome
         .map(ServiceStopOutcome::reason)
         .unwrap_or_else(|| exit_reason(&daemon_result));
-    let exit_detail = daemon_result
-        .as_ref()
-        .err()
-        .map(|error| format!("{error:#}"));
+    let exit_detail = daemon_result.as_ref().err().map(StartupRefused::shown);
     composition.record_exit(
         exit_reason,
         exit_detail.as_deref(),
@@ -6613,7 +6956,7 @@ fn prepare_follow_recovery_actions(
 /// Verify the pre-Ready recovery ownership boundary for the complete initial
 /// `created|running` set. The startup execution gate keeps every detached
 /// recovery task inert here, so each row must be terminal, attached to a
-/// verified RyeOS process, protected by a launch claim, or owned by a durable
+/// verified ryeos process, protected by a launch claim, or owned by a durable
 /// follow/launch-window/remote-adoption state machine. The same check runs in
 /// live reconciliation: the existing daemon-handler registry is also an exact
 /// live owner there, never a substitute for durable recovery after restart.
@@ -7068,6 +7411,8 @@ async fn run_periodic_recovery_pass(
     >,
 ) -> Result<()> {
     spawn_parent_end_sweep(state);
+    log_run_resume_sweep(state);
+    log_run_at_once_sweep(state).await;
     let recovered_project_applies =
         ryeos_api::handlers::project_apply_snapshot::retry_retained_project_snapshot_applies(state)
             .await
@@ -7222,6 +7567,43 @@ async fn run_periodic_recovery_pass(
 /// sweep waits out the stop grace, so it runs on its own host task instead of
 /// holding up the rest of the pass; one sweep runs at a time and the next pass
 /// starts another if work remains. A failure is logged and retried.
+/// Under `at_once`, cancel the running threads their owners' grants no
+/// longer admit. A failure is logged and the next pass retries.
+async fn log_run_at_once_sweep(state: &AppState) {
+    match ryeos_api::handlers::threads_cancel::stop_runs_at_once(Arc::new(state.clone())).await {
+        Ok(report) if report != Default::default() => tracing::info!(
+            cancelled = report.cancelled.len(),
+            failed = report.failed.len(),
+            "stopped at once the runs their owners' grants no longer admit"
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!(
+            error = %format!("{error:#}"),
+            "at-once run sweep failed; the next pass retries"
+        ),
+    }
+}
+
+/// Resume the parked runs whose owners hold their steps again. A failure is
+/// logged and the next pass retries.
+fn log_run_resume_sweep(state: &AppState) {
+    match ryeosd::run_resume_sweep::sweep(state) {
+        Ok(report) if report != Default::default() => tracing::info!(
+            resumed = report.resumed.len(),
+            still_waiting = report.still_waiting,
+            moved = report.moved,
+            cleared = report.cleared,
+            faults = report.faults.len(),
+            "parked run sweep"
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!(
+            error = %format!("{error:#}"),
+            "parked run sweep failed; the next pass retries"
+        ),
+    }
+}
+
 fn spawn_parent_end_sweep(state: &AppState) {
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     struct Release;
@@ -7288,11 +7670,10 @@ async fn recover_external_candidate_cleanups_async(
 
 async fn recover_bootstrap_source_cleanups_async(
     state: AppState,
-) -> Result<ryeos_app::operator_runtime_snapshot::BootstrapSourceCleanupRecovery> {
+) -> Result<ryeos_app::runtime_snapshot::BootstrapSourceCleanupRecovery> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let task = lillux::task::spawn_host_task("bootstrap-source-cleanup-recovery", move || {
-        let _ = sender
-            .send(ryeos_app::operator_runtime_snapshot::recover_bootstrap_source_cleanups(&state));
+        let _ = sender.send(ryeos_app::runtime_snapshot::recover_bootstrap_source_cleanups(&state));
     })
     .context("start Lillux bootstrap source cleanup recovery owner")?;
     task.detach();
@@ -7342,7 +7723,7 @@ fn log_external_candidate_cleanup_recovery(
 }
 
 fn log_bootstrap_source_cleanup_recovery(
-    report: ryeos_app::operator_runtime_snapshot::BootstrapSourceCleanupRecovery,
+    report: ryeos_app::runtime_snapshot::BootstrapSourceCleanupRecovery,
     pass: &'static str,
 ) {
     if report.discovered != 0 {
@@ -7511,7 +7892,7 @@ async fn reconcile_item_revisions(
     hub: &Arc<ryeos_app::item_revised::ItemRevisedHub>,
 ) {
     let app_root = state.config.app_root.clone();
-    let node_key = *state.identity.verifying_key();
+    let node_key = state.identity.verifying_key().clone();
     let hub = hub.clone();
     // The identity the registry holds for each checkout, resolved by the
     // registry as it stands now; a checkout it holds none for announces with
@@ -8118,8 +8499,15 @@ fn kill_and_prove_group_dead(identity: &process::ExecutionProcessIdentity) -> bo
 }
 
 async fn drain_running_threads(state: &AppState, latch: &DrainLatch) -> DrainOutcome {
+    tracing::info!(
+        live = %state.state_tasks.live_label_summary(16),
+        "state tasks live as the drain begins"
+    );
     let mut mode = latch.mode();
     let mut deferred = DeferredRows::default();
+    // A launch waiting for capacity holds a thread and would start work after
+    // the drain began: wake every one now so each is refused as interrupted.
+    ryeos_app::execution_resources::stop_capacity_waits();
     // Serialize shutdown against every future UDS/internal attachment. An
     // attach that committed first appears below; one that arrives later is
     // rejected and its spawn owner aborts the exact process.
@@ -9153,14 +9541,20 @@ fn ensure_runtime_paths(config: &Config) -> Result<()> {
 /// keep this proof here, never infer it in the generic service executor.
 fn standalone_operator_handler_context(
     operator_principal: String,
+    scopes: Vec<String>,
 ) -> ryeos_app::handler_context::HandlerContext {
+    // The handler acts with the names the operator's stored grant hands on,
+    // the same names its sealed execution carries.
     ryeos_app::handler_context::HandlerContext::new_with_authority(
         operator_principal,
-        vec![], // Existing standalone filesystem authority does not mint live scopes.
+        scopes,
         true,
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
     )
+    // The stopped-node host is the operator's own act at the console, from the
+    // key it loaded.
+    .with_fresh_act(true)
 }
 
 /// Finish a standalone native host. A refusal keeps its owners inside the
@@ -9244,6 +9638,30 @@ fn with_structured_service_body(error: anyhow::Error) -> anyhow::Error {
 ///
 /// Performs bootstrap: load config, build engine + trust store,
 /// load full node-config, build service registry, acquire state lock, dispatch via shared executor.
+/// The shared replay byte bound for a stopped-node service run, read from the
+/// signed `events/replay` item. A node without that item, or with one that
+/// does not verify, leaves the bound unset, so an internal replay refuses
+/// typed instead of taking a number from code.
+fn standalone_shared_replay_budget(
+    engine: &ryeos_engine::engine::Engine,
+    plan_ctx: &ryeos_engine::contracts::PlanContext,
+) -> Option<u64> {
+    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(
+        event_store_service::SHARED_REPLAY_BUDGET_SERVICE,
+    )
+    .ok()?;
+    let verified = engine
+        .resolve(plan_ctx, &canonical)
+        .and_then(|resolved| engine.verify(plan_ctx, resolved))
+        .map_err(|error| {
+            tracing::warn!(%error, "shared replay byte bound unread: events/replay did not verify");
+        })
+        .ok()?;
+    ryeos_app::service_registry::extract_service_limits(&verified.resolved.metadata.extra)
+        .ok()?
+        .get(event_store_service::MAX_REPLAY_BYTES_LIMIT)
+}
+
 async fn run_service_standalone(
     config: &config::Config,
     service_ref: &str,
@@ -9304,8 +9722,18 @@ async fn run_service_standalone(
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&config.app_root)
             .context("load configured local operator identity for standalone service")?;
     let standalone_principal = standalone_operator.principal_id();
-    let standalone_handler_context =
-        standalone_operator_handler_context(standalone_principal.clone());
+    // The gate judges the operator's stored grant here as it does live.
+    let operator_caller = standalone_authority::operator_caller(
+        &config.app_root,
+        &config.authorized_keys_dir,
+        &engine,
+        &identity,
+        standalone_operator.fingerprint(),
+    )?;
+    let standalone_handler_context = standalone_operator_handler_context(
+        standalone_principal.clone(),
+        operator_caller.scopes.clone(),
+    );
     let standalone_plan_ctx = ryeos_engine::contracts::PlanContext {
         logical_project: ryeos_engine::contracts::LogicalProject::Absent(
             ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
@@ -9313,7 +9741,9 @@ async fn run_service_standalone(
         requested_by: ryeos_engine::contracts::EffectivePrincipal::Local(
             ryeos_engine::contracts::Principal {
                 fingerprint: standalone_principal.clone(),
-                scopes: vec![],
+                // The names the operator's grant hands on, as the execution
+                // context below carries them.
+                scopes: operator_caller.scopes.clone(),
             },
         ),
         project_context: ryeos_engine::contracts::ProjectContext::None,
@@ -9371,7 +9801,7 @@ async fn run_service_standalone(
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
     let head_trust = Arc::new(head_trust);
@@ -9551,6 +9981,11 @@ async fn run_service_standalone(
     let events = Arc::new(event_store_service::EventStoreService::new(
         state_store.clone(),
     ));
+    if let Some(bytes) = standalone_shared_replay_budget(&engine, &standalone_plan_ctx) {
+        events.set_shared_replay_budget(
+            usize::try_from(bytes).context("events/replay max_replay_bytes")?,
+        )?;
+    }
     let event_streams = Arc::new(ThreadEventHub::new(DEFAULT_EVENT_STREAM_CAPACITY));
     let threads = match thread_lifecycle::ThreadLifecycleService::new(
         state_store.clone(),
@@ -9592,6 +10027,12 @@ async fn run_service_standalone(
                 .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>()?
                 .clone(),
         ),
+        Arc::new(
+            node_policy_snapshot
+                .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()?
+                .clone(),
+        ),
+        identity.fingerprint().to_string(),
     );
     let app_state = state::AppState {
         config: Arc::new(config.clone()),
@@ -9619,6 +10060,8 @@ async fn run_service_standalone(
             extensions.insert(Arc::new(
                 ryeos_api::project_deploy::ProjectScheduleRecoveryOwners::default(),
             ));
+            extensions.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
+            extensions.insert(Arc::new(ryeos_api::value_resolvers::registry()));
             // This is the stopped-node invocation's actual exclusion guard,
             // retained through service completion. Never install the running
             // daemon's lifecycle lock as standalone authority in extensions.
@@ -9777,13 +10220,15 @@ async fn run_service_standalone(
 
     let ctx = ExecutionContext {
         principal_fingerprint: standalone_principal,
-        caller_scopes: vec![], // standalone: operator authority, no caps
+        caller_scopes: operator_caller.scopes,
         engine,
+        caller_grant: operator_caller.grant,
         plan_ctx: standalone_plan_ctx,
         requested_call: None,
         // Standalone service execution runs with the stopped node's own
         // operator authority.
         disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+        handler_dispatch_refs: Vec::new(),
     };
 
     let outcome = service_executor::execute_service_verified(
@@ -9898,6 +10343,15 @@ mod structured_service_body_tests {
 mod recovery_tests;
 
 #[cfg(test)]
+mod restart_skipped_tests;
+
+#[cfg(test)]
+mod exit_custody_tests;
+
+#[cfg(all(test, feature = "test-support"))]
+mod exit_custody_native_tests;
+
+#[cfg(test)]
 mod selected_composition_tests {
     use super::*;
     use ryeos_executor::{SelectedInstallationRefusal, SelectedInvocationAttachment};
@@ -9948,7 +10402,7 @@ mod selected_composition_tests {
         composition.close_after_run();
     }
 
-    fn fixture(
+    pub(super) fn fixture(
         root: &std::path::Path,
     ) -> (DaemonSelectedComposition, SelectedInvocationAttachment) {
         let (barrier, attachment) =
@@ -9965,6 +10419,7 @@ mod selected_composition_tests {
                 root: barrier,
                 launch_route: Some(lifecycle_marker::LaunchRoute::Direct),
                 supervised_app_root: None,
+                restart_inhibited: false,
                 process_state_lock: Some(lock),
                 #[cfg(target_os = "linux")]
                 native_operator_lock: None,
@@ -9988,6 +10443,7 @@ mod selected_composition_tests {
                 services_drained: false,
                 native_closed_store: None,
                 native_outside_store: None,
+                late_state_tasks: None,
                 native_prepared_registry: None,
                 native_store_close_failure: None,
                 native_reservation_close_failure: None,
@@ -10109,6 +10565,94 @@ mod selected_composition_tests {
                 .unwrap_or_default()
                 .contains("requires accounting: fixture"),
             "{inhibition:?}"
+        );
+    }
+
+    #[test]
+    fn a_start_refused_for_what_a_file_says_records_it_and_leaves_the_next_start_free() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut composition, _attachment) = fixture(root.path());
+        let state_dir = composition
+            .lifecycle_exit
+            .as_ref()
+            .unwrap()
+            .state_dir
+            .clone();
+        let refused = anyhow::Error::new(StartupRefused::new(
+            "fixture_refused",
+            "fixture_refused: the role file differs from the log; sign an edit or restore it",
+        ))
+        .context("settle staged authority acts before the daemon serves");
+        let error = composition.fail_startup(refused);
+        // The failure is recorded as the exit, with the refusal's code and
+        // fix line in the text a status reads.
+        let Some(lifecycle_marker::LifecycleMarker::Exited {
+            reason,
+            error: text,
+            ..
+        }) = lifecycle_marker::read(&state_dir)
+        else {
+            panic!("a refused start records an exit")
+        };
+        assert_eq!(reason, "startup_failed");
+        let text = text.unwrap_or_default();
+        // The text a status shows begins with the code, whatever context the
+        // error was wrapped in on its way up.
+        assert!(
+            text.starts_with("fixture_refused: the role file differs"),
+            "{text}"
+        );
+        assert!(text.contains("sign an edit or restore it"), "{text}");
+        assert!(StartupRefused::find(&error).is_some());
+        // The process exits with the status the supervisor never restarts on,
+        // but no restart inhibition is recorded: the next explicit start is
+        // not refused and needs no `allow-restart`.
+        assert!(composition.restart_inhibited);
+        assert!(
+            lifecycle_marker::read_restart_inhibition(&state_dir)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!state_dir.join("restart-inhibited.json").exists());
+        lifecycle_marker::require_restart_allowed(&state_dir)
+            .expect("a refused start leaves the next start free");
+    }
+
+    #[test]
+    fn a_failure_that_is_not_a_refusal_of_what_a_file_says_does_not_stop_the_supervisor() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut composition, _attachment) = fixture(root.path());
+        let unreadable = anyhow::Error::new(std::io::Error::other("read failed"))
+            .context("settle staged authority acts before the daemon serves");
+        let error = composition.fail_startup(unreadable);
+        assert!(StartupRefused::find(&error).is_none());
+        assert!(!composition.restart_inhibited);
+    }
+
+    #[test]
+    fn the_custody_record_names_the_tasks_that_held_the_shutdown_join() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut composition, _attachment) = fixture(root.path());
+        let state_dir = composition
+            .lifecycle_exit
+            .as_ref()
+            .unwrap()
+            .state_dir
+            .clone();
+        assert!(composition.late_tasks_note().is_none());
+        composition.late_state_tasks =
+            Some("runtime.spawn_follow_child x2, uds:unrouted".to_owned());
+        let note = composition.late_tasks_note();
+        composition
+            .inhibit_supervised_restart_with_detail("native_custody_unresolved", note.as_deref());
+        let record = lifecycle_marker::read_restart_inhibition(&state_dir)
+            .unwrap()
+            .expect("the inhibition is recorded");
+        assert_eq!(record.reason, "native_custody_unresolved");
+        let detail = record.detail.expect("the record carries its detail");
+        assert!(
+            detail.contains("runtime.spawn_follow_child x2, uds:unrouted"),
+            "{detail}"
         );
     }
 
@@ -10404,18 +10948,35 @@ mod shutdown_mapping_tests {
         let operator =
             ryeos_node_runtime::identity::NodeIdentity::create(&root.path().join("operator.pem"))
                 .unwrap();
-        let context = super::standalone_operator_handler_context(operator.principal_id());
+        let scopes = vec!["ryeos.execute.service.node/status".to_owned()];
+        let context =
+            super::standalone_operator_handler_context(operator.principal_id(), scopes.clone());
         assert!(context.verified);
         assert_eq!(context.fingerprint, operator.principal_id());
-        assert!(context.scopes.is_empty());
+        assert_eq!(context.scopes, scopes);
         assert_eq!(
             context.authorized_key_class,
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient)
         );
         assert!(context.authenticated_origin_site_id.is_none());
         context
-            .validate_execution_authority(&operator.principal_id(), &[], "site:local", "site:local")
+            .validate_execution_authority(
+                &operator.principal_id(),
+                &scopes,
+                "site:local",
+                "site:local",
+            )
             .unwrap();
+        assert!(
+            context
+                .validate_execution_authority(
+                    &operator.principal_id(),
+                    &[],
+                    "site:local",
+                    "site:local"
+                )
+                .is_err()
+        );
     }
 
     #[test]
@@ -11168,6 +11729,7 @@ mod node_capability_report_reader_tests {
             capacity: Default::default(),
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            active_bundle_set: None,
             secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         report
@@ -11234,7 +11796,7 @@ mod node_capability_report_reader_tests {
         let text = error
             .downcast_ref::<NodeRequirementRefused>()
             .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
-            .0
+            .message
             .clone();
         assert!(
             text.contains(&format!(
@@ -11256,18 +11818,27 @@ mod node_capability_report_reader_tests {
             && !ryeos_app::node_requirement_admission::is_report_unreadable(error)
     }
 
+    fn refusal_code(error: &anyhow::Error) -> &'static str {
+        error
+            .downcast_ref::<NodeRequirementRefused>()
+            .map(|refused| refused.code.as_str())
+            .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
+    }
+
     #[test]
     fn a_report_that_cannot_stand_is_refused_and_only_unreadable_io_is_retryable() {
         // No report recorded: a refusal, not a transient read failure.
         let empty = tempfile::tempdir().unwrap();
         let error = admit_login(&node_reading(empty.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_absent");
 
         // A report from another policy generation: a refusal.
         let overwritten = tempfile::tempdir().unwrap();
         record_report(overwritten.path(), "sha256:another-daemon-generation");
         let error = admit_login(&node_reading(overwritten.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_invalid");
 
         // A report whose content no longer matches its digest: a refusal.
         let tampered = tempfile::tempdir().unwrap();
@@ -11279,6 +11850,7 @@ mod node_capability_report_reader_tests {
         std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         let error = admit_login(&node_reading(tampered.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_invalid");
         assert!(
             format!("{error:#}").contains("digest does not match"),
             "{error:#}"
@@ -11332,5 +11904,39 @@ mod quarantine_settlement_order_tests {
             let load_at = production.find(load).expect(load);
             assert!(lock_at < settle_at && settle_at < load_at, "{load}");
         }
+    }
+}
+
+#[cfg(test)]
+mod restart_inhibited_exit_tests {
+    use super::*;
+
+    #[test]
+    fn every_inhibiting_exit_is_in_the_prevent_set_and_no_restartable_exit_is() {
+        let prevent = restart_prevent_exit_statuses();
+        assert_eq!(prevent, vec![70, 76, 77]);
+        // The inhibiting sites' statuses.
+        assert!(prevent.contains(&NATIVE_CUSTODY_HELD_EXIT));
+        assert!(prevent.contains(&RESTART_INHIBITED_FAILURE_EXIT));
+        let refusal = u8::try_from(ServiceStopOutcome::ServiceRefusalStop.exit_code()).unwrap();
+        assert!(prevent.contains(&refusal));
+        // Restartable exits: a planned rollover, an ordinary failure returned
+        // from main (1) and a panic (101). A signal ends the process with no
+        // status and is always restarted.
+        let rollover = u8::try_from(ServiceStopOutcome::ServiceWindowRollover.exit_code()).unwrap();
+        for restartable in [rollover, 1, 101] {
+            assert!(!prevent.contains(&restartable), "{restartable}");
+        }
+        assert!(
+            lillux::HostServicePolicy {
+                resources: lillux::ProcessScopeResourceLimits {
+                    maximum_memory_bytes: 1,
+                    maximum_processes: 1,
+                },
+                restart_prevent_exit_statuses: prevent,
+            }
+            .validate()
+            .is_ok()
+        );
     }
 }

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T23:40:12Z:79e0e1033443cfc079fce35cdd30383a1c0aed606f5117fce3ae0c48782441b5:ZsSXR2XHTUjs5fa/3aRzaCZxry144L3KG4VOUwljtm34klG/lOeYtCUoShBz/lPqT8Hi6oOLoEEUFZkRSwIYDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:79e0e1033443cfc079fce35cdd30383a1c0aed606f5117fce3ae0c48782441b5:ed25519.R6bKqjwF+OB4Tzln2WCnIjbkabgiBCsiwPJ3Z66eG2SxxX0T10VN4WiLB5lnRRSuoyhVo8CWebVUTD3erslPDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/kinds
 tags: [kind, service, daemon, offline, availability]

@@ -63,7 +63,41 @@ pub async fn handle(
         ));
     }
 
-    let client = named_remote_client(&state, &req.remote, &ctx)?;
+    // Only a pull of a named project's head is a move of that project; a pull
+    // of a thread's result or of another root leaves no project record.
+    let job = match &req.root {
+        crate::objects_read_scope::ReadRoot::ProjectHead {
+            project: ryeos_state::project_identity::PushedProject::Named { name },
+            ..
+        } => Some(crate::remote::move_job::begin(
+            &state,
+            crate::remote::move_job::MoveKind::Pull,
+            &req.remote,
+            name,
+            // The head is read in the namespace of the principal the node
+            // says the caller speaks for, so that is the project's owner.
+            ryeos_app::project_owner::owner_principal(&state, &ctx.fingerprint)
+                .ok()
+                .map(|owner| {
+                    ryeos_state::project_identity::ProjectIdentity::new(owner, name.clone())
+                })
+                .as_ref(),
+        )?),
+        _ => None,
+    };
+    let outcome = pull(&req, &ctx, &state).await;
+    if let Some(job) = &job {
+        crate::remote::move_job::finish(&state, job, &outcome);
+    }
+    outcome
+}
+
+async fn pull(
+    req: &Request,
+    ctx: &crate::handler_context::HandlerContext,
+    state: &Arc<AppState>,
+) -> Result<Value> {
+    let client = named_remote_client(state, &req.remote, ctx)?;
     let presence = client
         .objects_has(&req.root, &req.object_hashes, &req.blob_hashes)
         .await?;
@@ -259,13 +293,11 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/pull",
     endpoint: "remote.pull",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/pull"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             // The output directory is a host path this service creates and
-            // writes into, so the service is the operator's alone; judged
-            // before the request is read.
-            ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+            // writes into; the item declares no owner, so the gate admitted
+            // the caller only at scope any.
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
         })

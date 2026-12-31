@@ -222,8 +222,8 @@ impl HostRuntimeBinding {
             );
         }
         self.process_scopes.validate().map_err(anyhow::Error::msg)?;
-        if !lillux::valid_hash(&self.node_fingerprint) {
-            bail!("host runtime has an invalid node public identity");
+        if let Err(error) = lillux::crypto::Fingerprint::parse(&self.node_fingerprint) {
+            bail!("host runtime has an invalid node public identity: {error}");
         }
         let app_root =
             PinnedDirectory::open(expected_root)?.context("host-runtime app root is absent")?;
@@ -530,6 +530,22 @@ mod tests {
                 "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope"}
             }
         })
+    }
+
+    #[test]
+    fn uppercase_node_fingerprint_is_refused() {
+        let mut value = binding_value();
+        value["node_fingerprint"] = serde_json::json!("A".repeat(64));
+        let binding: HostRuntimeBinding = serde_json::from_value(value).unwrap();
+        let error = binding
+            .validate(Path::new("/node"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("host runtime has an invalid node public identity"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
     }
 
     #[test]

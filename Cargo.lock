@@ -2772,7 +2772,7 @@ name = "ryeos-browser-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
+ "lillux",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -2921,7 +2921,6 @@ version = "0.1.0"
 dependencies = [
  "crossterm",
  "dirs",
- "ed25519-dalek",
  "futures-util",
  "lillux",
  "notify",
@@ -3462,7 +3461,6 @@ name = "ryeos-lillux-oci-hook"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
  "lillux",
  "ryeos-node",
  "serde",
@@ -3638,8 +3636,6 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
- "ed25519-dalek",
- "libc",
  "lillux",
  "regex",
  "rmp-serde",
@@ -3754,7 +3750,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "jsonschema",
- "libc",
  "lillux",
  "reqwest",
  "ryeos-engine",
@@ -3882,7 +3877,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "lillux",
- "ryeos-engine",
+ "ryeos-state",
  "serde",
  "tempfile",
  "toml",
@@ -4079,9 +4074,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.149"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83fc039473c5595ace860d8c4fafa220ff474b3fc6bfdb4293327f1a37e94d86"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

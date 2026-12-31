@@ -47,6 +47,10 @@ pub use ryeos_state::queries::{ThreadListFilter, ThreadSort};
 mod direct_execution;
 #[cfg(test)]
 mod dispatch_child_lineage_tests;
+#[cfg(test)]
+mod dispatch_child_settle_tests;
+#[cfg(test)]
+mod engine_error_context_tests;
 mod fenced_retirement;
 pub mod managed_runtime_identity;
 mod sealed_request;
@@ -55,14 +59,15 @@ mod validation;
 #[cfg(test)]
 pub(crate) use direct_execution::external_direct_program_test_fixture;
 pub use direct_execution::{
-    ADMITTED_DIRECT_PROJECT_ROOT, ItemReleaseError, PreparedExternalDirectProjectFile,
-    PreparedItemPlan, ProcessContainmentRequirement, RealizationMemberRefused, RunningItem,
-    SpawnItemFailure, SpawnItemFailureDisposition, SpawnItemParams, SpawnedItemAwaitingAttachment,
-    SpawnedPersistentSessionAwaitingAttachment, capsule_requires_external_direct,
-    effective_child_external_content_declarations, external_direct_environment,
-    prepare_bundle_item_plan_for_qualification, prepare_captured_item_plan,
-    prepare_external_direct_project_file, prepare_external_qualification_local_worker_plan,
-    prepare_item_plan, qualification_worker_selection_admits_posture, spawn_item,
+    ADMITTED_DIRECT_PROJECT_ROOT, ItemReleaseError, PlanProgram, PreparedExternalDirectProjectFile,
+    PreparedItemPlan, ProcessContainmentRequirement, ProcessContainmentUnavailable,
+    RealizationMemberRefused, RunningItem, SpawnItemFailure, SpawnItemFailureDisposition,
+    SpawnItemParams, SpawnedItemAwaitingAttachment, SpawnedPersistentSessionAwaitingAttachment,
+    capsule_requires_external_direct, effective_child_external_content_declarations,
+    external_direct_environment, prepare_bundle_item_plan_for_qualification,
+    prepare_captured_item_plan, prepare_external_direct_project_file,
+    prepare_external_qualification_local_worker_plan, prepare_item_plan,
+    qualification_worker_selection_admits_posture, spawn_item,
     with_prepared_external_qualification_local_worker_plan,
 };
 pub(crate) use direct_execution::{
@@ -112,17 +117,6 @@ impl DurableThreadTerminal<'_> {
 
 /// Typed code for a child with an upstream that no signed parent event can record.
 pub const CHILD_LINEAGE_UNRECORDABLE: &str = "child_lineage_unrecordable";
-
-/// Result of recording the daemon's lineage event for a dispatched child.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DispatchChildLineage {
-    /// The daemon owes no event: the child was not created through the
-    /// runtime action callback, or the calling runtime writes its own
-    /// lineage.
-    NotOwed,
-    /// The idempotent append ran with this outcome.
-    Recorded(ChildLineageAppendOutcome),
-}
 
 pub struct ThreadLifecycleService {
     state_store: Arc<StateStore>,
@@ -201,6 +195,12 @@ pub struct ThreadCreateParams {
     pub usage_subject_asserted_by: Option<String>,
     #[serde(default)]
     pub captured_history_policy: Option<ryeos_state::objects::CapturedThreadHistoryPolicy>,
+    /// A root's owner named outright: a handler route's verified caller, or a
+    /// fixture that has no succession graph to resolve `requested_by` through.
+    /// Never read off the wire; otherwise `None`, and the owner is resolved
+    /// from `requested_by`.
+    #[serde(skip)]
+    pub run_owner: Option<ryeos_state::principal_id::PrincipalId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -242,6 +242,65 @@ pub struct ThreadGetParams {
 pub struct ThreadChainResult {
     pub threads: Vec<ThreadView>,
     pub edges: Vec<ThreadEdgeRecord>,
+}
+
+/// A list row's execution facts from the read of its thread: the facts and
+/// sealed acts, or, when the read failed, the kind's continuation, no follow-up,
+/// and the failure as the row's error, so one unreadable thread never fails
+/// the list.
+/// The row's error when its sealed acts cannot be read. The cause goes to the
+/// log, never into the row, where a path or an internal chain could be
+/// disclosed.
+const SEALED_ACTS_UNREADABLE: &str = "sealed_acts_unreadable";
+
+/// A row's error from its terminal summary and its unreadable seal: both stay.
+fn combine_row_errors(terminal: Option<String>, acts: Option<String>) -> Option<String> {
+    match (terminal, acts) {
+        (Some(terminal), Some(acts)) => Some(format!("{terminal}; {acts}")),
+        (terminal, acts) => terminal.or(acts),
+    }
+}
+
+fn list_row_facts(
+    continues: bool,
+    thread_id: &str,
+    read: Result<(ExecutionFacts, Option<crate::thread_acts::SealedThreadActs>)>,
+) -> (
+    ExecutionFacts,
+    Option<crate::thread_acts::SealedThreadActs>,
+    Option<String>,
+) {
+    match read {
+        Ok((facts, acts)) => (facts, acts, None),
+        Err(error) => (
+            ExecutionFacts {
+                supports_continuation: continues,
+                supports_operator_followup: false,
+            },
+            None,
+            {
+                tracing::warn!(thread_id, error = %format!("{error:#}"), "a thread's sealed acts could not be read");
+                Some(SEALED_ACTS_UNREADABLE.to_string())
+            },
+        ),
+    }
+}
+
+/// Whether a thread takes an operator follow-up: continuation, and then
+/// either the kind's own fact or, for a kind that reads its acts from the item,
+/// the follow-up mode its launch sealed (a thread that sealed none takes none).
+fn followup_fact(
+    continues: bool,
+    profile: &crate::kind_profiles::ThreadKindProfile,
+    sealed: Option<&crate::thread_acts::SealedThreadActs>,
+) -> bool {
+    if !continues {
+        return false;
+    }
+    if profile.acts_from_item {
+        return sealed.is_some_and(|acts| acts.takes_followup());
+    }
+    profile.supports_operator_followup
 }
 
 /// Daemon-authored execution facts decorated onto a client-facing thread
@@ -464,6 +523,11 @@ pub struct ThreadView {
     #[serde(flatten)]
     pub thread: ThreadDetail,
     pub execution: ExecutionFacts,
+    /// The acts the thread's item signed and its launch sealed, for a kind
+    /// that declares them per item. Left out when nothing is sealed, which is
+    /// not the same as `none`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acts: Option<crate::thread_acts::SealedThreadActs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowFact>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -475,6 +539,76 @@ pub struct ThreadView {
 /// The facet key under which a thread's title is stored.
 pub const TITLE_FACET_KEY: &str = "title";
 
+/// Longest accepted stated title (and rename), in Unicode scalar values.
+pub const TITLE_MAX_SCALARS: usize = 160;
+
+/// Longest stretch of text a derived title keeps, in Unicode scalar values.
+pub const DERIVED_TITLE_MAX_SCALARS: usize = 80;
+
+/// A stated title or rename: trimmed, `1..=TITLE_MAX_SCALARS` Unicode scalars,
+/// no control characters. The refusal is the sentence a caller reads. This is
+/// the one check every path that stores a stated title runs.
+pub fn validate_title(raw: &str) -> Result<String, String> {
+    let title = raw.trim();
+    let scalars = title.chars().count();
+    if scalars == 0 || scalars > TITLE_MAX_SCALARS {
+        return Err(format!(
+            "title must be 1..={TITLE_MAX_SCALARS} characters after trimming; got {scalars}"
+        ));
+    }
+    if title.chars().any(char::is_control) {
+        return Err("title must not contain control characters".to_string());
+    }
+    Ok(title.to_string())
+}
+
+/// The default title for `text`: its first non-empty line with whitespace and
+/// control characters collapsed to single spaces, cut to at most
+/// `DERIVED_TITLE_MAX_SCALARS` Unicode scalar values on a scalar boundary, with
+/// a single `…` appended only when something was cut. `None` when no line has
+/// any text.
+pub fn derive_title(text: &str) -> Option<String> {
+    let line = text.split(['\n', '\r']).find_map(|line| {
+        let collapsed = line
+            .split(|c: char| c.is_whitespace() || c.is_control())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        (!collapsed.is_empty()).then_some(collapsed)
+    })?;
+    let mut scalars = line.chars();
+    let kept: String = scalars.by_ref().take(DERIVED_TITLE_MAX_SCALARS).collect();
+    if scalars.next().is_none() {
+        return Some(kept);
+    }
+    Some(format!("{}…", kept.trim_end()))
+}
+
+/// The title a launch with no stated title and no input text gets: the last
+/// segment of its item ref (`directive:a/b/plan` titles `plan`), cleaned as
+/// [`derive_title`] cleans text. Reads the item ref and nothing else.
+pub fn item_ref_title(item_ref: &str) -> Option<String> {
+    let segment = item_ref
+        .rsplit(['/', ':'])
+        .find(|segment| !segment.trim().is_empty())?;
+    derive_title(segment)
+}
+
+/// `facets` with a title added from `item_ref` when none is stated. A stated
+/// title (a caller's, a schedule's, or one derived from input) always wins.
+pub fn facets_with_default_title(
+    facets: &BTreeMap<String, String>,
+    item_ref: &str,
+) -> BTreeMap<String, String> {
+    let mut out = facets.clone();
+    if !out.contains_key(TITLE_FACET_KEY)
+        && let Some(title) = item_ref_title(item_ref)
+    {
+        out.insert(TITLE_FACET_KEY.to_string(), title);
+    }
+    out
+}
+
 /// A `ThreadListItem` projection decorated with daemon-authored
 /// [`ExecutionFacts`], follow lineage, and staged-input depth — the list-row
 /// analogue of [`ThreadView`].
@@ -483,6 +617,10 @@ pub struct ThreadListView {
     #[serde(flatten)]
     pub item: ThreadListItem,
     pub execution: ExecutionFacts,
+    /// The acts the thread's item signed and its launch sealed, for a kind
+    /// that declares them per item; left out when nothing is sealed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acts: Option<crate::thread_acts::SealedThreadActs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowFact>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -567,7 +705,7 @@ pub struct CurrentNode {
 }
 
 /// Project context attached to a thread from its launch metadata. This is
-/// display/scoping metadata for the RyeOS UI, not an authorization boundary.
+/// display/scoping metadata for the ryeos UI, not an authorization boundary.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProjectSummary {
     pub path: String,
@@ -910,6 +1048,11 @@ pub struct ResolvedExecutionRequest {
     pub requested_by: Option<String>,
     pub usage_subject: Option<UsageSubject>,
     pub usage_subject_asserted_by: Option<String>,
+    /// The identity that owns the root this request starts, when the route's
+    /// own principal is not a key: a handler route's verified caller. Set only
+    /// by the route invoker from the verified caller, never read from a
+    /// request; the root's owner stamp is the sealed record of it.
+    pub run_owner: Option<ryeos_state::principal_id::PrincipalId>,
     pub parameters: Value,
     pub ref_bindings: BTreeMap<String, String>,
     /// Invocation-time product selectors, keyed by the exact environment
@@ -2267,6 +2410,9 @@ pub struct RootExecutionAdmission {
     thread_profile: String,
     usage_subject: Option<UsageSubject>,
     usage_subject_asserted_by: Option<String>,
+    /// See [`ResolvedExecutionRequest::run_owner`]; never serialized, set once
+    /// by the route invoker after admission.
+    run_owner: Option<ryeos_state::principal_id::PrincipalId>,
     ref_bindings: BTreeMap<String, String>,
     product_selections:
         ryeos_state::external_content::products::composition::ProductSelectionInputs,
@@ -2290,6 +2436,15 @@ pub struct RootExecutionAdmission {
 }
 
 impl RootExecutionAdmission {
+    /// The identity that owns the root this admission starts (a handler
+    /// route's verified caller). Only the route invoker calls this, with the
+    /// caller its authentication verified.
+    #[must_use]
+    pub fn with_run_owner(mut self, owner: Option<ryeos_state::principal_id::PrincipalId>) -> Self {
+        self.run_owner = owner;
+        self
+    }
+
     /// The request's frozen trust view.
     pub fn request_trust(&self) -> &ryeos_engine::trust::TrustStore {
         &self.request_trust
@@ -2389,7 +2544,7 @@ impl RootExecutionAdmission {
         state: &crate::state::AppState,
         context: &crate::handler_context::HandlerContext,
         acquisition_mode: crate::managed_external_content_operation::AcquisitionMode,
-        prepared: &crate::operator_external_content::content_qualification::PreparedContentQualificationSource,
+        prepared: &crate::external_content::content_qualification::PreparedContentQualificationSource,
         purpose: QualificationLaunchPurpose,
     ) -> Result<Self> {
         self.validate()?;
@@ -2756,6 +2911,7 @@ impl RootExecutionAdmission {
             requested_by: Some(plan_principal_identifier(&self.plan_context).to_string()),
             usage_subject: self.usage_subject.clone(),
             usage_subject_asserted_by: self.usage_subject_asserted_by.clone(),
+            run_owner: self.run_owner.clone(),
             parameters,
             ref_bindings: self.ref_bindings.clone(),
             product_selections: self.product_selections.clone(),
@@ -3489,6 +3645,7 @@ impl RecordedServiceAdmission {
         }
         let authority = self.root.project_authority().clone();
         Ok(ThreadCreateParams {
+            run_owner: None,
             chain_root_id,
             thread_id,
             kind: self.root.thread_profile.clone(),
@@ -3730,9 +3887,9 @@ fn validate_resolution_signer_authority(
                     node.resolved_ref
                 )
             })?;
-            if !lillux::valid_hash(signer) || signer.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            if let Err(error) = lillux::crypto::Fingerprint::parse(signer) {
                 bail!(
-                    "admitted resolution node `{}` has a non-canonical signer fingerprint",
+                    "admitted resolution node `{}` has a non-canonical signer fingerprint: {error}",
                     node.resolved_ref
                 );
             }
@@ -3989,6 +4146,24 @@ impl ThreadLifecycleService {
         if let Some(queue) = self.live_input.read().unwrap().as_ref() {
             queue.close(thread_id);
         }
+        // Whatever was queued and not judged has lost its staging: each such
+        // act gets its one outcome now. A failure here is repeated by the
+        // sweep at the next start, so it never fails the finalization.
+        match self.state_store.get_thread(thread_id) {
+            Ok(Some(thread)) => {
+                if let Err(error) = crate::queued_acts::close_unjudged(
+                    &self.state_store,
+                    &thread.chain_root_id,
+                    thread_id,
+                ) {
+                    tracing::warn!(thread_id, %error, "could not close the queued acts of a finished thread");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(thread_id, %error, "could not read a finished thread to close its queued acts");
+            }
+        }
     }
 
     /// Publish persisted lifecycle records to live subscribers after the
@@ -4167,16 +4342,14 @@ impl ThreadLifecycleService {
         )
     }
 
-    /// Managed-launch root creation with its durable resume identity prepared
-    /// before the authoritative root commit is published.
-    pub fn create_root_thread_with_events_and_launch_metadata(
+    /// The record of a managed root, checked against its sealed admission.
+    fn managed_root_record(
         &self,
         thread_id: &str,
         request: &ResolvedExecutionRequest,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority,
-        initial_events: Vec<NewEventRecord>,
         launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
-    ) -> Result<ThreadDetail> {
+    ) -> Result<NewThreadRecord> {
         validate_kind(&request.kind, self.kind_profiles())?;
         validate_thread_id_format(thread_id)?;
         let admission = request.root_admission.as_ref().ok_or_else(|| {
@@ -4188,7 +4361,7 @@ impl ThreadLifecycleService {
             bail!("managed root project authority does not exactly match its sealed admission");
         }
         let project_authority = admission.project_authority().clone();
-        let thread_record = NewThreadRecord {
+        Ok(NewThreadRecord {
             thread_id: thread_id.to_string(),
             chain_root_id: thread_id.to_string(),
             kind: request.kind.clone(),
@@ -4210,8 +4383,25 @@ impl ThreadLifecycleService {
             usage_subject: request.usage_subject.clone(),
             usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
             captured_history_policy: Some(admission.captured_history_policy.clone()),
-            owner: None,
-        };
+            owner: match &request.run_owner {
+                Some(owner) => Some(owner.clone()),
+                None => self.root_owner(request.requested_by.as_deref())?,
+            },
+        })
+    }
+
+    /// Managed-launch root creation with its durable resume identity prepared
+    /// before the authoritative root commit is published.
+    pub fn create_root_thread_with_events_and_launch_metadata(
+        &self,
+        thread_id: &str,
+        request: &ResolvedExecutionRequest,
+        project_authority: ryeos_state::objects::ExecutionProjectAuthority,
+        initial_events: Vec<NewEventRecord>,
+        launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
+    ) -> Result<ThreadDetail> {
+        let thread_record =
+            self.managed_root_record(thread_id, request, project_authority, launch_metadata)?;
         let publication = self
             .state_store
             .create_root_thread_with_events_and_launch_metadata(
@@ -4221,6 +4411,262 @@ impl ThreadLifecycleService {
             )?;
         self.publish_records(&publication.persisted);
         Ok(publication.successor)
+    }
+
+    /// Admit one cross-chain child of a running parent: its managed-root birth
+    /// (when `birth` is given; absent on a re-drive whose row exists), its link
+    /// and the parent's signed lineage event, in one store critical section.
+    /// `None` means the parent could not admit a child and nothing was written.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit_child_with_lineage(
+        &self,
+        parent_chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: Option<ManagedChildBirth<'_>>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        lineage_payload: Value,
+    ) -> Result<Option<AdmittedChild>> {
+        self.admit_with_lineage(
+            parent_chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            birth,
+            relation,
+            cancel_on_parent_end,
+            lineage_payload,
+            None,
+        )
+    }
+
+    /// Admit the child a runtime's `runtime.dispatch_action` callback reserved:
+    /// its birth, its link and the lineage event, all under the operation's
+    /// first caller read from the retained action intent. `None` means the first
+    /// caller could not admit a child: nothing was written, and the
+    /// reservation records [`PARENT_CANNOT_ADMIT_CHILD`] in the same store
+    /// hold, so it is never born. A replay from a later thread of the chain
+    /// meets this refusal: that thread exists only once the first caller has
+    /// continued.
+    pub fn admit_dispatch_child(
+        &self,
+        child_thread_id: &str,
+        birth: ManagedChildBirth<'_>,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<AdmittedChild>> {
+        let intent = self
+            .state_store
+            .get_runtime_action_intent_by_child(child_thread_id)?
+            .ok_or_else(|| {
+                anyhow!("dispatched child {child_thread_id} has no retained action intent")
+            })?;
+        let parent_thread_id = intent.first_caller_thread_id.as_str();
+        // A child born here has no earlier link, so its relation is the one
+        // this admission records.
+        let mut payload = json!({
+            "child_thread_id": child_thread_id,
+            "item_id": birth.request.item_ref,
+            "operation_id": intent.operation_id,
+            "spawn_reason": "dispatch",
+        });
+        if cancel_on_parent_end {
+            payload["cancel_on_parent_end"] = json!(true);
+        }
+        self.admit_with_lineage(
+            &intent.chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            Some(birth),
+            "dispatch",
+            cancel_on_parent_end,
+            payload,
+            Some((intent.operation_id.as_str(), PARENT_CANNOT_ADMIT_CHILD)),
+        )
+    }
+
+    /// Admit a child the parent's callback declares a hook's own dispatch: its
+    /// row and its link in one store critical section, after the same check
+    /// that the parent can admit a child, and no lineage event, because no
+    /// caller authors one for a hook. `None` means the parent could not admit
+    /// a child and nothing was written. A parent that does not exist admits
+    /// nothing.
+    pub fn admit_hook_child(
+        &self,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: ManagedChildBirth<'_>,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<AdmittedChild>> {
+        let Some(parent) = self.state_store.get_thread(parent_thread_id)? else {
+            return Ok(None);
+        };
+        let record = self.managed_root_record(
+            child_thread_id,
+            birth.request,
+            birth.project_authority.clone(),
+            birth.launch_metadata,
+        )?;
+        match self.state_store.admit_link_only_child(
+            &parent.chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            crate::state_store::ChildBirth {
+                thread: &record,
+                initial_events: birth.initial_events,
+                launch_metadata: birth.launch_metadata,
+            },
+            "dispatch",
+            cancel_on_parent_end,
+        )? {
+            crate::state_store::ChildAdmission::ParentSettled => Ok(None),
+            crate::state_store::ChildAdmission::Admitted {
+                birth,
+                inherited_stop,
+                lineage,
+                ..
+            } => {
+                if let Some(birth) = &birth {
+                    self.publish_records(&birth.persisted);
+                }
+                Ok(Some(AdmittedChild {
+                    inherited_stop,
+                    lineage,
+                }))
+            }
+        }
+    }
+
+    /// Admit the child a runtime's `runtime.dispatch_action` callback
+    /// reserved when it runs as a member of its parent's chain: its row, its
+    /// link and the parent's lineage event, in one store critical section,
+    /// under the operation's first caller read from the retained action
+    /// intent. `None` means the parent could not admit a child and nothing was
+    /// written. A child with no retained intent has no caller to author its
+    /// event and is refused before anything is written.
+    pub fn admit_dispatch_chain_child(
+        &self,
+        params: &ThreadCreateParams,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<AdmittedChild>> {
+        if params.thread_id == params.chain_root_id {
+            bail!(
+                "chain child `{}` must not be its chain's root",
+                params.thread_id
+            );
+        }
+        if params.captured_history_policy.is_some() {
+            bail!("non-root threads cannot carry a captured history policy");
+        }
+        let record = self.new_thread_record(params)?;
+        let Some(intent) = self
+            .state_store
+            .get_runtime_action_intent_by_child(&params.thread_id)?
+        else {
+            bail!(
+                "{CHILD_LINEAGE_UNRECORDABLE}: child {} has upstream {:?} but no runtime action intent, so no signed parent event can record it",
+                params.thread_id,
+                params.upstream_thread_id
+            );
+        };
+        let parent_thread_id = intent.first_caller_thread_id.as_str();
+        if params.upstream_thread_id.as_deref() != Some(parent_thread_id) {
+            bail!(
+                "child {} names upstream {:?}, not its operation's first caller {parent_thread_id}",
+                params.thread_id,
+                params.upstream_thread_id
+            );
+        }
+        let mut payload = json!({
+            "child_thread_id": params.thread_id,
+            "item_id": params.item_ref,
+            "operation_id": intent.operation_id,
+            "spawn_reason": "dispatch",
+        });
+        if cancel_on_parent_end {
+            payload["cancel_on_parent_end"] = json!(true);
+        }
+        match self.state_store.admit_chain_member_with_lineage(
+            &record,
+            parent_thread_id,
+            "dispatch",
+            cancel_on_parent_end,
+            payload,
+        )? {
+            crate::state_store::ChildAdmission::ParentSettled => Ok(None),
+            crate::state_store::ChildAdmission::Admitted {
+                member_persisted,
+                inherited_stop,
+                lineage,
+                persisted,
+                ..
+            } => {
+                self.publish_records(&member_persisted);
+                self.publish_records(&persisted);
+                Ok(Some(AdmittedChild {
+                    inherited_stop,
+                    lineage,
+                }))
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn admit_with_lineage(
+        &self,
+        parent_chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: Option<ManagedChildBirth<'_>>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        lineage_payload: Value,
+        birth_refusal: Option<(&str, &str)>,
+    ) -> Result<Option<AdmittedChild>> {
+        let record = match &birth {
+            Some(birth) => Some(self.managed_root_record(
+                child_thread_id,
+                birth.request,
+                birth.project_authority.clone(),
+                birth.launch_metadata,
+            )?),
+            None => None,
+        };
+        let store_birth = match (birth, record.as_ref()) {
+            (Some(birth), Some(thread)) => Some(crate::state_store::ChildBirth {
+                thread,
+                initial_events: birth.initial_events,
+                launch_metadata: birth.launch_metadata,
+            }),
+            _ => None,
+        };
+        match self.state_store.admit_child_with_lineage(
+            parent_chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            store_birth,
+            relation,
+            cancel_on_parent_end,
+            lineage_payload,
+            birth_refusal,
+        )? {
+            crate::state_store::ChildAdmission::ParentSettled => Ok(None),
+            crate::state_store::ChildAdmission::Admitted {
+                birth,
+                inherited_stop,
+                lineage,
+                persisted,
+                ..
+            } => {
+                if let Some(birth) = &birth {
+                    self.publish_records(&birth.persisted);
+                }
+                self.publish_records(&persisted);
+                Ok(Some(AdmittedChild {
+                    inherited_stop,
+                    lineage,
+                }))
+            }
+        }
     }
 
     /// Create a chain successor for `source_thread_id` with a pre-minted id and
@@ -4359,8 +4805,7 @@ impl ThreadLifecycleService {
         // OPERATOR follow-up gate: the source kind must accept operator input,
         // not merely support (machine) continuation. A graph self-continues by
         // machine only, so it is refused here even though it IS continuable.
-        let profile = self.kind_profiles().get(&source.kind);
-        if !profile.is_some_and(|p| p.supports_continuation && p.supports_operator_followup) {
+        if !self.supports_operator_followup_for_thread(&source.kind, source_thread_id)? {
             bail!(
                 "operator follow-up is not supported for kind '{}'",
                 source.kind
@@ -4448,11 +4893,11 @@ impl ThreadLifecycleService {
         self.persist_thread(params)
     }
 
-    fn persist_thread(&self, params: &ThreadCreateParams) -> Result<ThreadDetail> {
+    fn new_thread_record(&self, params: &ThreadCreateParams) -> Result<NewThreadRecord> {
         validate_kind(&params.kind, self.kind_profiles())?;
         validate_launch_mode(&params.launch_mode)?;
 
-        let thread_record = NewThreadRecord {
+        Ok(NewThreadRecord {
             thread_id: params.thread_id.clone(),
             chain_root_id: params.chain_root_id.clone(),
             kind: params.kind.clone(),
@@ -4474,8 +4919,36 @@ impl ThreadLifecycleService {
             } else {
                 None
             },
-            owner: None,
-        };
+            // A root carries its owner; every other thread of the chain is
+            // owned through its root.
+            owner: if params.thread_id == params.chain_root_id {
+                match &params.run_owner {
+                    Some(owner) => Some(owner.clone()),
+                    None => self.root_owner(params.requested_by.as_deref())?,
+                }
+            } else {
+                None
+            },
+        })
+    }
+
+    /// The identity a new root is owned by: the one its requesting key acts
+    /// for on this node. When the node cannot resolve owners at all
+    /// (`owner_resolution_unavailable`) or its succession records are damaged
+    /// (`owner_chain_corrupt`), the admission is refused with that typed 503
+    /// and nothing is stored: a root is never saved ownerless because the
+    /// lookup failed. A key the registry refuses for any other cause (not
+    /// active, not a key) leaves the root unowned, and an unowned thread is
+    /// read by no caller.
+    fn root_owner(
+        &self,
+        requested_by: Option<&str>,
+    ) -> Result<Option<ryeos_state::principal_id::PrincipalId>> {
+        root_owner_in(&self.engine.trust_store, requested_by)
+    }
+
+    fn persist_thread(&self, params: &ThreadCreateParams) -> Result<ThreadDetail> {
+        let thread_record = self.new_thread_record(params)?;
 
         if params.thread_id == params.chain_root_id {
             let publication = self
@@ -4524,8 +4997,11 @@ impl ThreadLifecycleService {
         let persisted = self
             .state_store
             .create_in_process_root_with_events_and_launch_metadata(
-                &recorded_service_thread_record(&admitted, launch_metadata),
-                recorded_service_birth_events(admission),
+                &NewThreadRecord {
+                    owner: self.root_owner(admitted.requested_by.as_deref())?,
+                    ..recorded_service_thread_record(&admitted, launch_metadata)
+                },
+                recorded_service_birth_events(admission, &admitted.item_ref),
                 launch_metadata,
                 owner,
             )?;
@@ -4553,14 +5029,51 @@ impl ThreadLifecycleService {
         let params = admission.child_thread_create_params(thread_id.to_string(), parent)?;
         let admitted =
             self.admitted_inline_child_create_params(&params, &admission.root, parent)?;
+        let lineage =
+            self.recorded_service_child_lineage(&parent.thread_id, thread_id, &admitted.item_ref)?;
         let (persisted, unspawned) = self.publish_recorded_service_child_birth(
             &recorded_service_thread_record(&admitted, launch_metadata),
-            recorded_service_birth_events(admission),
+            recorded_service_birth_events(admission, &admitted.item_ref),
             launch_metadata,
             owner,
+            lineage,
         )?;
         self.publish_records(&persisted);
         self.state_store.link_unspawned_in_process_child(unspawned)
+    }
+
+    /// The parent's `child_thread_spawned` payload for an in-process child.
+    /// The callback reserved this child's action intent before its birth and
+    /// the birth writes the event from it in the same hold, so a child with no
+    /// intent has no author for the event and is refused, as is one reserved
+    /// by a thread other than its parent. Nothing is written either way.
+    fn recorded_service_child_lineage(
+        &self,
+        parent_thread_id: &str,
+        thread_id: &str,
+        item_ref: &str,
+    ) -> Result<Value> {
+        let intent = self
+            .state_store
+            .get_runtime_action_intent_by_child(thread_id)?
+            .ok_or_else(|| {
+                anyhow!(
+                    "{CHILD_LINEAGE_UNRECORDABLE}: in-process child {thread_id} has no retained \
+                     action intent, so no signed parent event can record it"
+                )
+            })?;
+        if intent.first_caller_thread_id != parent_thread_id {
+            bail!(
+                "in-process child {thread_id} was reserved by {}, not by its parent {parent_thread_id}",
+                intent.first_caller_thread_id
+            );
+        }
+        Ok(json!({
+            "child_thread_id": thread_id,
+            "item_id": item_ref,
+            "operation_id": intent.operation_id,
+            "spawn_reason": crate::state_store::DISPATCH_CHILD_RELATION,
+        }))
     }
 
     /// The in-process child birth is one store commit: the child's
@@ -4574,6 +5087,7 @@ impl ThreadLifecycleService {
         initial_events: Vec<NewEventRecord>,
         launch_metadata: &crate::launch_metadata::RuntimeLaunchMetadata,
         owner: &crate::state_store::InProcessHandlerControl,
+        lineage: Value,
     ) -> Result<(
         Vec<PersistedEventRecord>,
         crate::state_store::UnspawnedInProcessChild,
@@ -4590,6 +5104,7 @@ impl ThreadLifecycleService {
                 initial_events,
                 launch_metadata,
                 owner,
+                lineage,
             )
     }
 
@@ -4767,15 +5282,26 @@ fn recorded_service_thread_record(
 
 /// The `thread_started` successor committed with a recorded service birth,
 /// carrying the admitted parameter digest as the thread's birth testimony.
-fn recorded_service_birth_events(admission: &RecordedServiceAdmission) -> Vec<NewEventRecord> {
-    vec![NewEventRecord {
+fn recorded_service_birth_events(
+    admission: &RecordedServiceAdmission,
+    item_ref: &str,
+) -> Vec<NewEventRecord> {
+    // The audit thread carries a title derived from its service, as every
+    // other launch path gives its thread.
+    let titled = NewEventRecord::thread_facet_set_events(&facets_with_default_title(
+        &BTreeMap::new(),
+        item_ref,
+    ));
+    let mut events = vec![NewEventRecord {
         event_type: ryeos_state::event_types::THREAD_STARTED.to_string(),
         storage_class: "indexed".to_string(),
         payload: json!({
             "schema": RECORDED_SERVICE_ADMISSION_SCHEMA,
             (RECORDED_SERVICE_PARAMETERS_DIGEST_FIELD): admission.parameters_digest,
         }),
-    }]
+    }];
+    events.extend(titled);
+    events
 }
 
 impl ThreadLifecycleService {
@@ -4879,7 +5405,7 @@ impl ThreadLifecycleService {
             usage_subject: params.usage_subject.clone(),
             usage_subject_asserted_by: params.usage_subject_asserted_by.clone(),
             captured_history_policy: params.captured_history_policy.clone(),
-            owner: None,
+            owner: params.run_owner.clone(),
         };
         let publication = self
             .state_store
@@ -6218,25 +6744,120 @@ impl ThreadLifecycleService {
             .is_some_and(|p| p.supports_continuation)
     }
 
-    /// Whether an operator follow-up (`threads.input`) can continue this kind.
-    /// Operator follow-up IMPLIES continuation — a kind that cannot continue at
-    /// all cannot accept operator input — so the effective fact is
-    /// `supports_continuation && supports_operator_followup`. That prevents a
-    /// non-continuable kind (which defaults `supports_operator_followup: true`)
-    /// from projecting the contradictory `{continuation: false, followup: true}`.
-    /// A graph is `{continuation: true, followup: false}` (machine only). Unknown
-    /// kinds fail closed.
-    pub fn supports_operator_followup_for_kind(&self, kind: &str) -> bool {
-        self.kind_profiles()
-            .get(kind)
-            .is_some_and(|p| p.supports_continuation && p.supports_operator_followup)
+    /// Whether this thread takes an operator follow-up: continuation, and then
+    /// either the kind's own fact or, for a kind that reads its acts from the
+    /// item, the follow-up mode its launch sealed. A thread that sealed none
+    /// takes none. Unknown kinds fail closed.
+    pub fn supports_operator_followup_for_thread(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<bool> {
+        Ok(self
+            .execution_for_thread(kind, thread_id)?
+            .0
+            .supports_operator_followup)
     }
 
-    fn execution_facts(&self, kind: &str) -> ExecutionFacts {
-        ExecutionFacts {
-            supports_continuation: self.supports_continuation_for_kind(kind),
-            supports_operator_followup: self.supports_operator_followup_for_kind(kind),
+    /// The refusal for an operator follow-up on a thread of a kind that reads
+    /// its acts from the item and whose sealed acts do not take it: mode `none`
+    /// when the item signed it so, `not_sealed` when the launch sealed none.
+    /// `None` when the kind does not read its acts from the item (its own facts
+    /// decide) or the thread takes the follow-up.
+    pub fn follow_up_refusal_for_thread(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<Option<crate::thread_acts::ThreadActNotSupported>> {
+        if !self
+            .kind_profiles()
+            .get(kind)
+            .is_some_and(|profile| profile.acts_from_item)
+        {
+            return Ok(None);
         }
+        let mode = match self.sealed_acts_of(kind, thread_id)? {
+            Some(acts) if acts.takes_followup() => return Ok(None),
+            Some(_) => "none",
+            None => "not_sealed",
+        };
+        Ok(Some(crate::thread_acts::ThreadActNotSupported {
+            act: "follow_up".to_string(),
+            thread_id: thread_id.to_string(),
+            mode,
+        }))
+    }
+
+    /// The acts sealed with a thread's launch, for a kind whose profile reads
+    /// them per item; `None` for any other kind and for a thread that sealed
+    /// none.
+    fn sealed_acts_of(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<Option<crate::thread_acts::SealedThreadActs>> {
+        if !self
+            .kind_profiles()
+            .get(kind)
+            .is_some_and(|profile| profile.acts_from_item)
+        {
+            return Ok(None);
+        }
+        let Some(capsule) = self.state_store.admitted_launch_capsule(thread_id)? else {
+            return Ok(None);
+        };
+        crate::thread_acts::SealedThreadActs::from_capsule(&capsule)
+            .with_context(|| format!("read the acts sealed for thread {thread_id}"))
+    }
+
+    /// The execution facts of one thread, with the acts its launch sealed
+    /// (read once). Continuation is a fact of the kind. The operator follow-up
+    /// is the kind's own fact, or, for a kind that reads its acts from the item,
+    /// the follow-up mode the launch sealed; a thread that sealed none takes
+    /// none. There is no kind-level answer for follow-up, so a worker thread
+    /// cannot get one that its sealed acts contradict. Unknown kinds fail closed.
+    pub fn execution_for_thread(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<(ExecutionFacts, Option<crate::thread_acts::SealedThreadActs>)> {
+        let acts = self.sealed_acts_of(kind, thread_id)?;
+        let profile = self.kind_profiles().get(kind);
+        let facts = ExecutionFacts {
+            supports_continuation: profile.is_some_and(|p| p.supports_continuation),
+            supports_operator_followup: profile
+                .is_some_and(|p| followup_fact(p.supports_continuation, p, acts.as_ref())),
+        };
+        Ok((facts, acts))
+    }
+
+    /// The execution facts of one thread (see [`Self::execution_for_thread`]).
+    pub fn execution_facts_for_thread(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<ExecutionFacts> {
+        Ok(self.execution_for_thread(kind, thread_id)?.0)
+    }
+
+    /// The execution facts of one list row. A row whose sealed acts cannot be
+    /// read keeps its place: the read failure is that row's `error`, its
+    /// follow-up is `false` with that error beside it, and the other rows
+    /// are unaffected.
+    fn list_row_execution(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> (
+        ExecutionFacts,
+        Option<crate::thread_acts::SealedThreadActs>,
+        Option<String>,
+    ) {
+        list_row_facts(
+            self.supports_continuation_for_kind(kind),
+            thread_id,
+            self.execution_for_thread(kind, thread_id),
+        )
     }
 
     /// The count of operator inputs staged (not yet folded) for a thread, read
@@ -6289,7 +6910,7 @@ impl ThreadLifecycleService {
     /// not state-store row data. Single-thread path: for the top-level list use
     /// `decorate_list_items`, which batches the follow-waiter read.
     fn decorate_thread(&self, thread: ThreadDetail) -> Result<ThreadView> {
-        let execution = self.execution_facts(&thread.kind);
+        let (execution, acts) = self.execution_for_thread(&thread.kind, &thread.thread_id)?;
         let follow = self.follow_fact_for(
             &thread.thread_id,
             &thread.status,
@@ -6304,6 +6925,7 @@ impl ThreadLifecycleService {
         Ok(ThreadView {
             thread,
             execution,
+            acts,
             follow,
             project,
             pending,
@@ -6336,16 +6958,20 @@ impl ThreadLifecycleService {
     ) -> Vec<ThreadListView> {
         items
             .into_iter()
-            .map(|item| ThreadListView {
-                execution: self.execution_facts(&item.kind),
-                item,
-                follow: None,
-                project: None,
-                pending: 0,
-                facets: Default::default(),
-                title: None,
-                current_node: None,
-                error: None,
+            .map(|item| {
+                let (execution, acts, error) = self.list_row_execution(&item.kind, &item.thread_id);
+                ThreadListView {
+                    execution,
+                    acts,
+                    item,
+                    follow: None,
+                    project: None,
+                    pending: 0,
+                    facets: Default::default(),
+                    title: None,
+                    current_node: None,
+                    error,
+                }
             })
             .collect()
     }
@@ -6378,7 +7004,8 @@ impl ThreadLifecycleService {
         items
             .into_iter()
             .map(|item| {
-                let execution = self.execution_facts(&item.kind);
+                let (execution, acts, acts_error) =
+                    self.list_row_execution(&item.kind, &item.thread_id);
                 let follow = if item.status == ThreadStatus::Continued.as_str() {
                     by_parent
                         .get(item.thread_id.as_str())
@@ -6406,12 +7033,16 @@ impl ThreadLifecycleService {
                 let current_node = current_graph_nodes
                     .remove(&item.thread_id)
                     .map(|(node, step)| CurrentNode { node, step });
-                let error = terminal_error_previews
+                // Both causes stay: a failed thread's terminal summary and an
+                // unreadable seal.
+                let terminal = terminal_error_previews
                     .remove(&item.thread_id)
                     .and_then(|raw| terminal_error_summary(&raw));
+                let error = combine_row_errors(terminal, acts_error);
                 ThreadListView {
                     item,
                     execution,
+                    acts,
                     follow,
                     project,
                     pending,
@@ -6888,95 +7519,6 @@ impl ThreadLifecycleService {
             self.publish_records(&result.persisted);
         }
         Ok(result.outcome)
-    }
-
-    /// Record the portable parent→child lineage event for a child created
-    /// through a runtime's `runtime.dispatch_action` callback. The daemon is
-    /// the only writer: a runtime append of `child_thread_spawned` is refused.
-    ///
-    /// The caller is the operation's first caller, read from the retained
-    /// action intent, so a replay from a later thread of the same chain
-    /// addresses the thread that owns the edge. A child with no action intent
-    /// was not created through the callback and is not owed an event. The
-    /// spawn reason is the child's effective link relation, which differs
-    /// from the requested one for a follow child. The append is idempotent: a
-    /// child whose lineage event is already written (a repeated drive) yields
-    /// `AlreadyPresent` and writes nothing; an edge derived only from the
-    /// child's `upstream_thread_id` (a same-chain child) is not the event.
-    pub fn record_dispatch_child_lineage(
-        &self,
-        child_thread_id: &str,
-    ) -> Result<DispatchChildLineage> {
-        let Some(intent) = self
-            .state_store
-            .get_runtime_action_intent_by_child(child_thread_id)?
-        else {
-            // A child with an upstream is an edge in its parent's tree, and
-            // every such edge must carry the parent's signed decision. With no
-            // action intent there is no caller to author it, so the child is
-            // refused rather than left as an edge no event proves.
-            if let Some(child) = self.state_store.get_thread(child_thread_id)?
-                && let Some(upstream) = child.upstream_thread_id.as_deref()
-            {
-                bail!(
-                    "{CHILD_LINEAGE_UNRECORDABLE}: child {child_thread_id} has upstream {upstream} \
-                     but no runtime action intent, so no signed parent event can record it"
-                );
-            }
-            return Ok(DispatchChildLineage::NotOwed);
-        };
-        let parent_thread_id = intent.first_caller_thread_id.as_str();
-        let Some(parent) = self.state_store.get_thread(parent_thread_id)? else {
-            return Ok(DispatchChildLineage::Recorded(
-                ChildLineageAppendOutcome::ParentSettled,
-            ));
-        };
-        let child = self
-            .state_store
-            .get_thread(child_thread_id)?
-            .ok_or_else(|| {
-                anyhow!("child thread not found while recording lineage: {child_thread_id}")
-            })?;
-        let relation = self
-            .state_store
-            .child_link_relation(child_thread_id)?
-            .ok_or_else(|| {
-                anyhow!("child thread {child_thread_id} has no recorded link to its parent")
-            })?;
-        let mut payload = json!({
-            "child_thread_id": child_thread_id,
-            "item_id": child.item_ref,
-            "operation_id": intent.operation_id,
-            "spawn_reason": relation,
-        });
-        // A link recorded to cancel its child when the parent ends says so in
-        // the session chain, before the child runs, beside the edge itself.
-        if self
-            .state_store
-            .child_link_cancel_on_parent_end(child_thread_id)?
-            == Some(true)
-        {
-            payload["cancel_on_parent_end"] = json!(true);
-        }
-        let outcome = self.append_child_thread_spawned_once(
-            &parent.chain_root_id,
-            parent_thread_id,
-            child_thread_id,
-            payload,
-        )?;
-        Ok(DispatchChildLineage::Recorded(outcome))
-    }
-
-    /// As [`Self::record_dispatch_child_lineage`] for a site that records the
-    /// link before the child runs: a parent that can no longer author the
-    /// event is an error, so the child never runs without its lineage.
-    pub fn require_dispatch_child_lineage(&self, child_thread_id: &str) -> Result<()> {
-        match self.record_dispatch_child_lineage(child_thread_id)? {
-            DispatchChildLineage::Recorded(ChildLineageAppendOutcome::ParentSettled) => {
-                bail!("parent settled before the lineage of child {child_thread_id} was recorded")
-            }
-            DispatchChildLineage::NotOwed | DispatchChildLineage::Recorded(_) => Ok(()),
-        }
     }
 
     pub fn list_threads(&self, limit: usize) -> Result<Value> {
@@ -7555,6 +8097,7 @@ pub fn resolve_root_execution(
                 requested_by: Some(requested_by),
                 usage_subject,
                 usage_subject_asserted_by,
+                run_owner: None,
                 parameters,
                 ref_bindings,
                 product_selections,
@@ -8173,6 +8716,7 @@ fn admit_verified_root_execution_inner(
         thread_profile,
         usage_subject,
         usage_subject_asserted_by,
+        run_owner: None,
         ref_bindings,
         product_selections,
         captured_history_policy: capture_thread_history_policy(&history)?,
@@ -8898,8 +9442,8 @@ pub fn project_execution_posture(
         .map_err(|error| anyhow!("compile execution posture: {error}"))
 }
 
-/// Wrap an engine error under `label`. The interpreter refusals stay typed in
-/// the error chain so dispatch reports their own codes; every other error
+/// Wrap an engine error under `label`. The interpreter and launch-command
+/// refusals stay typed in the error chain so dispatch reports their own codes; every other error
 /// keeps its rendered message.
 pub(crate) fn engine_error_in_context(
     label: &str,
@@ -8907,8 +9451,13 @@ pub(crate) fn engine_error_in_context(
 ) -> anyhow::Error {
     use ryeos_engine::error::EngineError;
     match error {
+        // A typed launch refusal keeps its type under the label, so a run
+        // that met it while planning answers with its code, not as an
+        // unclassified failure.
         error @ (EngineError::InterpreterNotAdmitted { .. }
-        | EngineError::RuntimeBinaryNotFound { .. }) => {
+        | EngineError::RuntimeBinaryNotFound { .. }
+        | EngineError::CommandNotCaptured { .. }
+        | EngineError::ExecutableNotPinned { .. }) => {
             anyhow::Error::new(error).context(label.to_owned())
         }
         other => anyhow!("{label}: {other}"),
@@ -8985,16 +9534,242 @@ pub fn validate_item(
     })
 }
 
+/// The identity a root admitted for `requested_by` is stamped with, from
+/// `trust`; see [`ThreadLifecycleService::root_owner`].
+fn root_owner_in(
+    trust: &ryeos_engine::trust::TrustStore,
+    requested_by: Option<&str>,
+) -> Result<Option<ryeos_state::principal_id::PrincipalId>> {
+    let Some(key) = requested_by else {
+        return Ok(None);
+    };
+    match trust.owner_for(key) {
+        Ok(owner) => Ok(Some(owner.principal)),
+        Err(
+            refusal @ (ryeos_engine::trust::OwnerRefusal::Unavailable
+            | ryeos_engine::trust::OwnerRefusal::ChainCorrupt { .. }),
+        ) => Err(crate::handler_context::owner_refusal_answer(&refusal).into()),
+        // A principal that is not a key at all (a keyless route's `route:<id>`,
+        // a webhook's `webhook:hmac:<id>`, no id) acts for no identity: the run
+        // is refused typed here and nothing is stored, never saved ownerless.
+        Err(ryeos_engine::trust::OwnerRefusal::NotAFingerprint(_)) => {
+            Err(crate::handler_error::typed_refusal(
+                "route_principal_has_no_identity",
+                403,
+                "the caller acts for no identity on this node, so no run is started for it",
+            )
+            .into())
+        }
+        Err(refusal) => Err(crate::handler_context::owner_refusal_answer(&refusal).into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const KEY: &str = "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57";
+
+    #[test]
+    fn a_root_whose_owner_lookup_cannot_run_is_refused_typed_and_never_stamped_unowned() {
+        // A store with no node registry cannot resolve any owner.
+        let refused = root_owner_in(&ryeos_engine::trust::TrustStore::empty(), Some(KEY))
+            .expect_err("the admission is refused");
+        // The boundary reads the typed answer with `extract_handler_error`,
+        // which walks the error chain, so wrapping context does not hide it.
+        let refused = refused.context("create the root thread");
+        match crate::handler_error::extract_handler_error(&refused).as_ref() {
+            Some(crate::handler_error::HandlerError::Structured { status, code, .. }) => {
+                assert_eq!(*status, 503);
+                assert_eq!(code, "owner_resolution_unavailable");
+            }
+            other => panic!("expected the typed 503, got {other:?}"),
+        }
+        // A store that resolves stamps the key's identity; a node-started root
+        // names no key and stays unstamped.
+        let trust = ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]);
+        assert!(root_owner_in(&trust, Some(KEY)).unwrap().is_some());
+        assert!(root_owner_in(&trust, None).unwrap().is_none());
+    }
+
+    /// The read-back of the typed 503 above: the refusal comes before any
+    /// write, so a node that cannot resolve owners holds no thread for the
+    /// refused root.
+    #[test]
+    fn run_owner_identity_a_root_refused_for_a_failed_owner_lookup_leaves_no_thread_behind() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, state) = crate::state::test_support::build(root.path()).unwrap();
+        // The state's own engine resolves owners; this one has no node
+        // registry, so no owner can be resolved.
+        let engine = Arc::new(
+            ryeos_engine::engine::Engine::new(
+                ryeos_engine::kind_registry::KindRegistry::empty(),
+                ryeos_engine::parsers::ParserDispatcher::new(
+                    ryeos_engine::parsers::ParserRegistry::empty(),
+                    Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
+                ),
+                Vec::new(),
+            )
+            .with_trust_store(ryeos_engine::trust::TrustStore::empty()),
+        );
+        let service = ThreadLifecycleService::new_for_test_with_site_id(
+            state.state_store.clone(),
+            engine,
+            Arc::new(crate::kind_profiles::KindProfileRegistry::build(None)),
+            state.events.clone(),
+            state.event_streams.clone(),
+            "site:test",
+        )
+        .unwrap();
+        let params = ThreadCreateParams {
+            run_owner: None,
+            thread_id: "T-no-owner-lookup".to_owned(),
+            chain_root_id: "T-no-owner-lookup".to_owned(),
+            kind: "system_task".to_owned(),
+            item_ref: "service:example".to_owned(),
+            executor_ref: "native:service".to_owned(),
+            launch_mode: "wait".to_owned(),
+            current_site_id: "site:test".to_owned(),
+            origin_site_id: "site:test".to_owned(),
+            upstream_thread_id: None,
+            requested_by: Some(KEY.to_owned()),
+            project_root: None,
+            project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            base_project_snapshot_hash: None,
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: None,
+        };
+        let refused = service
+            .persist_thread(&params)
+            .expect_err("the root is refused");
+        match crate::handler_error::extract_handler_error(&refused).as_ref() {
+            Some(crate::handler_error::HandlerError::Structured { status, code, .. }) => {
+                assert_eq!(
+                    (*status, code.as_str()),
+                    (503, "owner_resolution_unavailable")
+                );
+            }
+            other => panic!("expected the typed 503, got {other:?}: {refused:#}"),
+        }
+        assert!(
+            state
+                .state_store
+                .get_thread("T-no-owner-lookup")
+                .unwrap()
+                .is_none(),
+            "nothing was saved for the refused root"
+        );
+        assert!(
+            state.state_store.list_threads(10).unwrap().is_empty(),
+            "the store holds no thread at all"
+        );
+        // The service holds the store; it goes before the store does.
+        drop(service);
+        drop(state);
+        drop(store);
+    }
+
+    /// A detached child is its own chain root, created through the root
+    /// admission with its parent's acting key as `requested_by`
+    /// (`spawn_detached_child.rs`). Its owner is therefore the same function
+    /// of the same key as its parent's, and a run that names no key stays
+    /// unowned; bundle events follow the stamp.
+    #[test]
+    fn a_detached_child_root_is_stamped_with_the_owner_of_its_parents_key() {
+        let trust = ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]);
+        let parent = root_owner_in(&trust, Some(KEY)).unwrap();
+        let detached_child = root_owner_in(&trust, Some(KEY)).unwrap();
+        assert!(parent.is_some());
+        assert_eq!(parent, detached_child);
+        assert_ne!(
+            parent,
+            root_owner_in(
+                &trust,
+                Some("fp:cafecafecafecafecafecafecafecafecafecafecafecafecafecafecafecafe")
+            )
+            .unwrap()
+        );
+    }
+
     use ryeos_engine::resolution::{
         KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor,
     };
 
     #[test]
+    fn a_principal_that_is_not_a_key_starts_no_run_and_is_refused_typed() {
+        let trust = ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]);
+        for principal in ["route:ui-launch", "webhook:hmac:r1", ""] {
+            let refused = root_owner_in(&trust, Some(principal)).expect_err("refused");
+            match crate::handler_error::extract_handler_error(&refused).as_ref() {
+                Some(crate::handler_error::HandlerError::Structured { status, code, .. }) => {
+                    assert_eq!(*status, 403);
+                    assert_eq!(code, "route_principal_has_no_identity");
+                }
+                other => panic!("typed 403 for {principal:?}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_stated_title_is_trimmed_bounded_and_free_of_control_characters() {
+        assert_eq!(
+            validate_title("  Plan the move  ").unwrap(),
+            "Plan the move"
+        );
+        assert_eq!(
+            validate_title(&"x".repeat(TITLE_MAX_SCALARS))
+                .unwrap()
+                .chars()
+                .count(),
+            TITLE_MAX_SCALARS
+        );
+        for bad in [
+            String::new(),
+            "   ".to_string(),
+            "x".repeat(TITLE_MAX_SCALARS + 1),
+            "a\nb".to_string(),
+            "a\u{7}b".to_string(),
+        ] {
+            assert!(validate_title(&bad).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn an_item_ref_titles_a_thread_by_its_last_segment_and_never_exceeds_80() {
+        assert_eq!(
+            item_ref_title("directive:team/plans/weekly_review").as_deref(),
+            Some("weekly_review")
+        );
+        assert_eq!(item_ref_title("tool:solo").as_deref(), Some("solo"));
+        assert_eq!(item_ref_title("directive:a/b/").as_deref(), Some("b"));
+        assert_eq!(item_ref_title(""), None);
+        let long = format!("directive:a/{}", "n".repeat(500));
+        let title = item_ref_title(&long).unwrap();
+        assert!(title.chars().count() <= DERIVED_TITLE_MAX_SCALARS + 1);
+        assert!(title.ends_with('…'));
+    }
+
+    #[test]
+    fn a_default_title_never_replaces_a_stated_one() {
+        let none = BTreeMap::new();
+        let defaulted = facets_with_default_title(&none, "directive:a/review");
+        assert_eq!(
+            defaulted.get(TITLE_FACET_KEY).map(String::as_str),
+            Some("review")
+        );
+        let stated = BTreeMap::from([(TITLE_FACET_KEY.to_string(), "Mine".to_string())]);
+        let kept = facets_with_default_title(&stated, "directive:a/review");
+        assert_eq!(kept.get(TITLE_FACET_KEY).map(String::as_str), Some("Mine"));
+        let other = BTreeMap::from([("fleet".to_string(), "r1".to_string())]);
+        let both = facets_with_default_title(&other, "directive:a/review");
+        assert_eq!(both.len(), 2);
+    }
+
+    #[test]
     fn a_recorded_service_thread_record_stamps_the_in_process_handler_driver() {
         let params = ThreadCreateParams {
+            run_owner: None,
             thread_id: "T-service".to_owned(),
             chain_root_id: "T-service".to_owned(),
             kind: "service_run".to_owned(),
@@ -10119,6 +10894,168 @@ mod tests {
         );
     }
 
+    fn worker_profile() -> crate::kind_profiles::ThreadKindProfile {
+        crate::kind_profiles::ThreadKindProfile {
+            root_executable: true,
+            supports_interrupt: false,
+            supports_continuation: true,
+            supports_operator_followup: false,
+            acts_from_item: true,
+            retirement_fence: false,
+            listing: Default::default(),
+        }
+    }
+
+    fn sealed(
+        interrupt: &str,
+        followup: &str,
+        decline: &str,
+    ) -> crate::thread_acts::SealedThreadActs {
+        crate::thread_acts::SealedThreadActs {
+            interrupt: interrupt.to_string(),
+            followup: followup.to_string(),
+            decline: decline.to_string(),
+            decline_max_chars: None,
+        }
+    }
+
+    #[test]
+    fn a_worker_thread_follow_up_is_its_sealed_follow_up_mode() {
+        // The kind's own boolean is never read for a kind that takes its acts
+        // from the item: the sealed follow-up mode alone decides.
+        let mut profile = worker_profile();
+        // Even a stray `true` on the profile is never read.
+        profile.supports_operator_followup = true;
+        for (acts, expected) in [
+            (Some(sealed("mid_turn", "mid_turn", "in_reply")), true),
+            (Some(sealed("none", "between_turns", "next_prompt")), true),
+            (Some(sealed("mid_turn", "none", "none")), false),
+            (Some(sealed("none", "none", "none")), false),
+            (None, false),
+        ] {
+            assert_eq!(
+                followup_fact(true, &profile, acts.as_ref()),
+                expected,
+                "{acts:?}"
+            );
+        }
+        assert!(
+            !followup_fact(false, &profile, Some(&sealed("none", "mid_turn", "none"))),
+            "a kind that cannot continue takes no follow-up"
+        );
+    }
+
+    #[test]
+    fn a_kind_with_its_own_follow_up_fact_ignores_sealed_acts() {
+        let mut profile = worker_profile();
+        profile.acts_from_item = false;
+        profile.supports_operator_followup = true;
+        assert!(followup_fact(true, &profile, None));
+        profile.supports_operator_followup = false;
+        assert!(!followup_fact(
+            true,
+            &profile,
+            Some(&sealed("mid_turn", "mid_turn", "in_reply"))
+        ));
+    }
+
+    #[test]
+    fn a_list_row_carries_the_sealed_modes_only_when_something_is_sealed() {
+        let row = |acts| ThreadListView {
+            item: ThreadListItem {
+                thread_id: "T-w".to_string(),
+                chain_root_id: "T-w".to_string(),
+                kind: "worker_execution".to_string(),
+                status: "running".to_string(),
+                item_ref: "worker_execution:demo".to_string(),
+                launch_mode: "managed_async".to_string(),
+                current_site_id: "site:test".to_string(),
+                origin_site_id: "site:test".to_string(),
+                upstream_thread_id: None,
+                successor_thread_id: None,
+                requested_by: None,
+                project_root: None,
+                project_authority: None,
+                lifecycle_authority: None,
+                admitted_launch_capsule_hash: None,
+                created_at: "t".to_string(),
+                updated_at: "t".to_string(),
+            },
+            execution: ExecutionFacts {
+                supports_continuation: true,
+                supports_operator_followup: true,
+            },
+            acts,
+            follow: None,
+            project: None,
+            pending: 0,
+            facets: Default::default(),
+            title: None,
+            current_node: None,
+            error: None,
+        };
+        let sealed_row =
+            serde_json::to_value(row(Some(sealed("none", "between_turns", "next_prompt"))))
+                .unwrap();
+        assert_eq!(
+            sealed_row["acts"],
+            json!({"interrupt": "none", "followup": "between_turns", "decline": "next_prompt"})
+        );
+        assert!(
+            serde_json::to_value(row(None))
+                .unwrap()
+                .get("acts")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn one_unreadable_row_names_its_failure_and_leaves_the_others() {
+        let malformed = serde_json::json!({"worker_execution": {"thread_acts": {
+            "interrupt": {"mode": "none"}, "followup": {"mode": "none"}
+        }}});
+        let read = |launch: Option<&Value>| -> Result<(ExecutionFacts, Option<crate::thread_acts::SealedThreadActs>)> {
+            let acts = match launch {
+                Some(value) => crate::thread_acts::SealedThreadActs::from_runtime_launch(
+                    &json!({"runtime_data": value}),
+                )?,
+                None => None,
+            };
+            let profile = worker_profile();
+            let facts = ExecutionFacts {
+                supports_continuation: true,
+                supports_operator_followup: followup_fact(true, &profile, acts.as_ref()),
+            };
+            Ok((facts, acts))
+        };
+        let good = json!({"worker_execution": {"thread_acts": {
+            "interrupt": {"mode": "none"}, "followup": {"mode": "between_turns"},
+            "decline": {"reason": "none"}
+        }}});
+        let rows: Vec<_> = [Some(&good), Some(&malformed), None]
+            .into_iter()
+            .map(|launch| list_row_facts(true, "T-row", read(launch)))
+            .collect();
+        assert!(rows[0].0.supports_operator_followup && rows[0].2.is_none() && rows[0].1.is_some());
+        assert!(!rows[1].0.supports_operator_followup && rows[1].1.is_none());
+        assert_eq!(
+            rows[1].2.as_deref(),
+            Some("sealed_acts_unreadable"),
+            "the row names a fixed text, never the cause"
+        );
+        assert_eq!(
+            combine_row_errors(Some("Error: compile graph".into()), rows[1].2.clone()).as_deref(),
+            Some("Error: compile graph; sealed_acts_unreadable"),
+            "a failed thread keeps its terminal summary beside the seal failure"
+        );
+        assert_eq!(
+            combine_row_errors(Some("x".into()), None).as_deref(),
+            Some("x")
+        );
+        assert_eq!(combine_row_errors(None, None), None);
+        assert!(!rows[2].0.supports_operator_followup && rows[2].2.is_none());
+    }
+
     #[test]
     fn thread_view_omits_absent_follow_and_zero_pending() {
         // A non-follow, un-steered thread pays nothing for the new fields.
@@ -10142,6 +11079,7 @@ mod tests {
                 created_at: "t".to_string(),
                 updated_at: "t".to_string(),
             },
+            acts: None,
             execution: ExecutionFacts {
                 supports_continuation: true,
                 supports_operator_followup: true,
@@ -10190,6 +11128,7 @@ mod tests {
                 created_at: "t0".to_string(),
                 updated_at: "t1".to_string(),
             },
+            acts: None,
             execution: ExecutionFacts {
                 supports_continuation: true,
                 supports_operator_followup: false,
@@ -10256,3 +11195,62 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod signer_case_tests {
+    use super::*;
+    use ryeos_engine::resolution::{ResolutionStepName, ResolvedAncestor};
+
+    fn signed_node(signer: &str) -> ResolvedAncestor {
+        ResolvedAncestor {
+            requested_id: "example".to_string(),
+            resolved_ref: "directive:example".to_string(),
+            source_path: PathBuf::from("/project/.ryeos/directives/example.md"),
+            source_space: ItemSpace::Project,
+            source_root: ItemSourceRoot::Project,
+            trust_class: ryeos_engine::resolution::TrustClass::TrustedProject,
+            signer_fingerprint: Some(signer.to_owned()),
+            alias_resolution: None,
+            added_by: ResolutionStepName::PipelineInit,
+            raw_content: "# Example\n".to_string(),
+            source_content_digest: "1".repeat(64),
+            raw_content_digest: "2".repeat(64),
+        }
+    }
+
+    #[test]
+    fn an_uppercase_signer_fingerprint_is_refused_in_an_admitted_resolution() {
+        validate_resolution_signer_authority(&signed_node(&"ab".repeat(32))).unwrap();
+        let error = validate_resolution_signer_authority(&signed_node(&"AB".repeat(32)))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("non-canonical signer fingerprint"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+    }
+}
+
+/// The managed-root birth a child admission performs.
+pub struct ManagedChildBirth<'a> {
+    pub request: &'a ResolvedExecutionRequest,
+    pub project_authority: ryeos_state::objects::ExecutionProjectAuthority,
+    pub initial_events: Vec<NewEventRecord>,
+    pub launch_metadata: Option<&'a crate::launch_metadata::RuntimeLaunchMetadata>,
+}
+
+/// A child admitted with its lineage.
+#[derive(Debug)]
+pub struct AdmittedChild {
+    /// A stop the child inherited when it was linked.
+    pub inherited_stop: Option<crate::state_store::StopIntent>,
+    /// `Appended`, or `AlreadyPresent` on a re-drive.
+    pub lineage: ChildLineageAppendOutcome,
+}
+
+/// The birth refusal a detached reservation records when its parent could no
+/// longer admit the child (gone, not running, stop-requested, or admission
+/// closed). Nothing was written, and the reservation is never born.
+pub const PARENT_CANNOT_ADMIT_CHILD: &str =
+    ryeos_state::caller_refusal::PARENT_CANNOT_ADMIT_CHILD.code;

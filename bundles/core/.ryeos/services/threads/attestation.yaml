@@ -1,12 +1,16 @@
-# ryeos:signed:2026-12-01T23:40:12Z:515319c813672ad48b6a4269b281fdc7212322a662c0726ac034479d128075f3:grKAZhjL7aMoGq1AFCsbfx2pp3XGrPg69tMBEkYilM4DrNLyDsNCARW5brL85R4B6tyNTJJZgs4/0kSsLq0CCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:6546d936983b79014fa13cbe14d26fa42590224dc0d24fa23613b266c94e7a95:ed25519.6WUzSi4pTUe1kQxNkUBs2nb61c0zzXfSMobZtqMo/aSIV6801fmCek8NWFaovmF41EcQKTDfL3TofZ4vn17OCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "attestation"
 kind: service
 endpoint: threads.attestation
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/attestation"]
 schema:
   thread_id: string
 description: "A launched thread's node-signed attestation (who launched it, on which backend, under which policy) with the thread facts it attests, for verification against a pinned node key"

@@ -15,7 +15,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const LAUNCH_ID: &str = "L-0123456789abcdef0123456789abcdef";
@@ -27,12 +27,14 @@ const LAUNCH_ID: &str = "L-0123456789abcdef0123456789abcdef";
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"
@@ -71,7 +73,7 @@ fn register_mock_provider_bundle(
 }
 
 /// Plant `model_routing` mapping `tier: general` to provider `mock`.
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -103,7 +105,7 @@ fn plant_directive(
     rel_path: &str,
     body_text: &str,
     execute_caps: &[&str],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
@@ -151,7 +153,7 @@ fn plant_hanging_streaming_tool(
     root: &Path,
     pid_file: &Path,
     emit_frames: bool,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/tools/cancelprobe");
     std::fs::create_dir_all(&dir)?;
@@ -405,13 +407,18 @@ async fn run_probe(emit_frames: bool) {
         "cancel returned {cancel_status}: {cancel_body}"
     );
 
-    let deadline = Instant::now() + Duration::from_secs(15);
+    // The cancel's own kill: the cancellation grace plus a margin for a
+    // loaded runner. A bound much past this would also pass if something
+    // else removed the processes later.
+    let cancel_bound =
+        Duration::from_secs(ryeos_engine::contracts::DEFAULT_CANCELLATION_GRACE_SECS + 10);
+    let deadline = Instant::now() + cancel_bound;
     while Instant::now() < deadline && (pid_alive(pids[0]) || pid_alive(pids[1])) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(
         !pid_alive(pids[0]) && !pid_alive(pids[1]),
-        "tool pid {} alive={} / child pid {} alive={} 15s after cancel",
+        "tool pid {} alive={} / child pid {} alive={} {cancel_bound:?} after cancel",
         pids[0],
         pid_alive(pids[0]),
         pids[1],

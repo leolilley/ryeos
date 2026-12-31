@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:35:10Z:53f508988fdf402bd390066e676e222d7bfe02ea29f7f749e817209c5f357717:1koWxvnesV2peN0Vs9SRMBA8Sa5oQNNZIKY6p95WNlI0BJ+uFP15Ke6G3ZJU1ja1hU+B/opRxvP7qp1FsqDIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-27T12:21:54Z:6624ec3faad5f8a633a9eab519dd7d89e713aefe8f3e3c4c5e23ef78ee6f641f:ed25519.Nl3llEBP75rKxUlmuE7hprvepIMP8zVNnybIjJyVBrHES4ZdpEUuPHiyGZBKbeGdVs+jSj3INxVNxl86nTE3CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -74,7 +74,7 @@ A principal that has no grant on the remote yet is admitted with a
    band.
 
    ```bash
-   ryeos admission-token --class remote_principal --membership-class guest \
+   ryeos admission-token --class remote_principal --role guest \
      --origin-site-id "site:home" --scopes "ryeos.execute.service.remote/run,ryeos.execute.service.vault/list"
    ```
 
@@ -96,8 +96,8 @@ A principal that has no grant on the remote yet is admitted with a
 
    The caller needs `ryeos.execute.service.remote/admit-principal` on A.
    Scopes must be a subset of the token's. The grant on B is a
-   `remote_principal` grant bound to A's site, with an expiry bounded by B's
-   authorization policy. A remote pinned inbound-only is refused with
+   `remote_principal` grant bound to A's site, with an expiry bounded by the
+   token role's `lifetime_secs` on B. A remote pinned inbound-only is refused with
    `remote_inbound_only`.
 
 3. **Delegate.** With the grant in place, sign the delegation that lets A act
@@ -233,7 +233,7 @@ principal's grant ends all of them, and `not_after` bounds the rest.
    ```bash
    ryeos admission-token \
      --class remote_node \
-     --membership-class guest \
+     --role guest \
      --label "dev-machine" \
      --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
      --ttl-secs 600
@@ -265,10 +265,9 @@ principal's grant ends all of them, and `not_after` bounds the rest.
      --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head"
    ```
 
-   Every grant expires. Without `--lifetime-secs` it lasts the class maximum
-   in the target's signed authorization policy (`remote_node` 90 days,
-   `remote_principal` 30 days, `local_client` 365 days in the shipped
-   profiles). When it lapses the key holder receives HTTP 401
+   Every grant expires. Without `--lifetime-secs` it lasts the longest grant the
+   issuing role allows (`issued_grant_lifetime_secs`; 365 days on the shipped
+   `full` role). When it lapses the key holder receives HTTP 401
    `grant_expired`; the principal that granted it (or the target's operator)
    renews it with `ryeos renew-key --fingerprint <fp>`. The grantee cannot
    renew its own grant. A grant is withdrawn early with `ryeos revoke-key`
@@ -414,7 +413,7 @@ ryeos remote-descriptor \
   --capabilities "remote-execute,bundle-install"
 ```
 
-The exported descriptor (version 2) is signed with the node key it pins. The
+The exported descriptor (version 3) is signed with the node key it pins. The
 signature proves the producer held that key and makes the bound name, URL,
 site ID and vault fingerprint tamper-evident; it does not replace checking the
 fingerprint with the remote operator out of band. Version 1 descriptors are
@@ -429,9 +428,9 @@ authority model does not depend on that distribution channel. The caller
 still verifies the descriptor against the live node identity during
 `remote configure --descriptor`.
 
-A version 2 descriptor always carries the node's site (`site_id`) and vault
+A version 3 descriptor always carries the node's site (`site_id`) and vault
 fingerprint (`vault_fingerprint`), and may carry its signed ingest-ignore rules
-(`ingest_ignore`) and a `url`. All of them are covered by the node signature.
+(`ingest_ignore`) and a `url`, plus when it was issued (`issued_at`), the protocol versions the node speaks (`protocol_versions`) and the keyless lanes it serves (`serves`). All of them are covered by the node signature.
 With them a node can pin the remote without contacting it:
 
 ```bash
@@ -442,7 +441,8 @@ ryeos remote pin origin --descriptor ./origin.remote.yaml
 pin record under `.ryeos/node/remotes/` from the descriptor alone (`pin_source:
 descriptor_without_contact`). The descriptor is the trust anchor, so it must
 reach the pinning node through a channel its operator trusts. A version 1 or
-unsigned descriptor is refused with `remote_descriptor_unsigned`. One without
+unsigned descriptor is refused with `remote_descriptor_unsigned`, and a version 2
+one with `remote_descriptor_malformed`. One without
 ingest rules pins a remote this node never pushes to: push, execute and project
 sync to it refuse with `remote_ingest_rules_missing` until `remote
 configure` (or a pin with the rules) replaces the entry.
@@ -465,7 +465,7 @@ offline operations, which the controller's signed profile delegates
 
 | Operation | Input | Effect |
 |---|---|---|
-| `node.authorize-client` | arguments only | Reconcile one `remote_node` or `remote_principal` grant (public key, exact scopes, label, origin site, `merge_scopes`, optional `lifetime_secs`). Never an offline-operation scope or a wildcard. The grant ends: `lifetime_secs` (default the class maximum of the controller's signed `authorization` policy) above that maximum fails with `grant_lifetime_exceeds_policy`. Its `authorized_by` is the request's signer and the request digest. The configured operator's fingerprint is refused with `grant_is_operator`. |
+| `node.authorize-client` | arguments only | Reconcile one `remote_node` or `remote_principal` grant (public key, exact scopes, label, origin site, `merge_scopes`, optional `lifetime_secs`). Never an offline-operation scope or a wildcard. The grant ends: `lifetime_secs`, which the request must state because a stopped node reads no role (absent is refused `offline_grant_lifetime_required`), and which may not end after the signer's own grant (`offline_grant_lifetime_beyond_signer`). Its `authorized_by` is the request's signer and the request digest. The configured operator's fingerprint is refused with `grant_is_operator`. |
 | `node.remote.pin` | `descriptor` (64 KiB) | Pin a remote from its signed v2 descriptor (a URL-less one pins an inbound-only remote), as `ryeos remote pin`: a node-signed record under `.ryeos/node/remotes/`. |
 | `node.bundle.replace` | `archive` (2 MiB `.tar.gz`) | Install or replace a bundle, verified as `bundle install --replace` is. The archive holds one top-level directory named after the bundle, and only directories and regular files. |
 
@@ -491,8 +491,8 @@ same site whose scopes name the offline-operations routes
 the exact `ryeos.offline.node.*` scopes it may sign. The origin operator's
 key must also be registered on the controller as an Active Operator-role
 signer (`ryeos trust pin --role operator <key>`): a forwarded key is the
-operator there only by being that key itself, and a key linked to the
-controller operator's owner acts only on its own grant. Queueing a request and stopping
+operator there only by being that key itself, and another key of the
+controller operator's principal acts only on its own grant. Queueing a request and stopping
 the node are separate scopes: a delivery that asks for `--stop` is refused
 with `offline_stop_scope_required` (403, before anything is queued) unless the
 caller holds the exact `ryeos.execute.service.offline-operations/stop` scope.
@@ -584,7 +584,7 @@ ryeos remote-descriptor \
 
 ryeos admission-token \
   --class remote_node \
-  --membership-class guest \
+  --role guest \
   --label "dev-machine" \
   --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
   --ttl-secs 600

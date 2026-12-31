@@ -34,7 +34,7 @@ pub struct ExecutionTargetLimits {
 }
 
 /// Meaning-blind resource requirement. Fact vocabulary belongs to the
-/// admitted observation contract; RyeOS implements only bounded equality and
+/// admitted observation contract; ryeos implements only bounded equality and
 /// integer-minimum matching.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

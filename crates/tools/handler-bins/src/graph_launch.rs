@@ -18,6 +18,8 @@ use ryeos_state::external_content::products::admission::{
 use ryeos_state::external_content::products::composition::ProductRelationships;
 
 pub const PRODUCT_RECIPE_BINDING: &str = "product_recipe";
+/// The runtime-data key that carries the walker's own limits.
+pub const WALKER_LIMITS_KEY: &str = "walker_limits";
 const MAX_PRODUCT_RECIPE_FACT_BYTES: u32 = ryeos_engine::runtime_registry::MAX_LAUNCH_FACT_BYTES;
 
 pub fn prepare(request: LaunchPrepareRequest) -> HandlerResponse {
@@ -54,16 +56,36 @@ pub fn wrong_request() -> HandlerResponse {
     }
 }
 
+/// The signed item's `preparation.config`: exactly one section, the walker's
+/// own limits, whose one field is required. No default exists in code.
+fn walker_limits(config: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let object = config
+        .as_object()
+        .filter(|object| object.len() == 1)
+        .ok_or_else(|| "config must hold exactly `walker_limits`".to_owned())?;
+    let limits = object
+        .get(WALKER_LIMITS_KEY)
+        .and_then(serde_json::Value::as_object)
+        .filter(|limits| limits.len() == 1)
+        .ok_or_else(|| "`walker_limits` must hold exactly `step_state_max_bytes`".to_owned())?;
+    let bound = limits
+        .get("step_state_max_bytes")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "`step_state_max_bytes` is required and must be an integer".to_owned())?;
+    ryeos_runtime::validate_step_state_max_bytes(bound)?;
+    Ok(object[WALKER_LIMITS_KEY].clone())
+}
+
 fn prepare_inner(
     request: LaunchPrepareRequest,
 ) -> Result<LaunchPrepareSuccess, LaunchPrepareError> {
-    if request.handler_config != serde_json::json!({}) {
-        return Err(wire_error(
+    let walker_limits = walker_limits(&request.handler_config).map_err(|reason| {
+        wire_error(
             "graph_launch_config_invalid",
-            "graph launch preparer takes no configuration",
+            format!("graph launch preparer configuration is invalid: {reason}"),
             LaunchPrepareErrorClass::Internal,
-        ));
-    }
+        )
+    })?;
     if !request.config_inputs.is_empty() {
         return Err(wire_error(
             "graph_launch_inputs_invalid",
@@ -246,7 +268,7 @@ fn prepare_inner(
     }
 
     Ok(LaunchPrepareSuccess {
-        runtime_data: BTreeMap::new(),
+        runtime_data: BTreeMap::from([(WALKER_LIMITS_KEY.to_owned(), walker_limits)]),
         required_secrets: Vec::new(),
         runtime_facts,
         execution_dependencies: BTreeMap::new(),
@@ -258,9 +280,7 @@ fn prepare_inner(
 }
 
 fn validate_contract(request: &ValidateLaunchPreparerConfigRequest) -> Result<(), String> {
-    if request.handler_config != serde_json::json!({}) {
-        return Err("handler config must be empty".to_owned());
-    }
+    walker_limits(&request.handler_config)?;
     if request.primary_allowed_kinds != ["graph"] {
         return Err("primary kind must be exactly graph".to_owned());
     }
@@ -310,7 +330,7 @@ fn validate_contract(request: &ValidateLaunchPreparerConfigRequest) -> Result<()
     if !request.config_inputs.is_empty()
         || request.secret_policy.max_requirements != 0
         || !request.secret_policy.allowed_names.is_empty()
-        || !request.required_runtime_data.is_empty()
+        || request.required_runtime_data != [WALKER_LIMITS_KEY]
         || request.execution_dependencies.max_dependencies != 0
         || !request.execution_dependencies.allowed_kinds.is_empty()
         || !request.execution_dependencies.allowed_spaces.is_empty()
@@ -456,7 +476,7 @@ mod tests {
             );
         }
         LaunchPrepareRequest {
-            handler_config: json!({}),
+            handler_config: json!({"walker_limits": {"step_state_max_bytes": 16384}}),
             primary: item("graph:test/producer", graph),
             ref_bindings,
             config_inputs: BTreeMap::new(),
@@ -471,6 +491,48 @@ mod tests {
             panic!("graph launch preparation must succeed");
         };
         result
+    }
+
+    #[test]
+    fn the_walker_bound_travels_as_runtime_data() {
+        let result = success(request(false));
+        assert_eq!(
+            result.runtime_data[WALKER_LIMITS_KEY],
+            json!({"step_state_max_bytes": 16384})
+        );
+    }
+
+    #[test]
+    fn a_missing_or_unbounded_walker_bound_is_refused() {
+        let too_big = ryeos_runtime::MAX_RUNTIME_EVENT_PAYLOAD_BYTES;
+        for config in [
+            json!({}),
+            json!({"walker_limits": {}}),
+            json!({"walker_limits": {"step_state_max_bytes": 0}}),
+            json!({"walker_limits": {"step_state_max_bytes": too_big}}),
+            json!({"walker_limits": {"step_state_max_bytes": 1}, "other": 1}),
+            json!({"walker_limits": {"step_state_max_bytes": 1, "other": 1}}),
+        ] {
+            let mut refused = request(false);
+            refused.handler_config = config.clone();
+            let HandlerResponse::LaunchPrepare {
+                response: LaunchPrepareResponse::Error { error },
+            } = prepare(refused)
+            else {
+                panic!("{config} must be refused");
+            };
+            assert_eq!(error.code, "graph_launch_config_invalid", "{config}");
+        }
+        // The bound just under the ceiling is admitted.
+        let mut edge = request(false);
+        edge.handler_config = json!({"walker_limits": {"step_state_max_bytes":
+            too_big - ryeos_runtime::GRAPH_STATE_EVENT_ENVELOPE_BYTES}});
+        assert!(!matches!(
+            prepare(edge),
+            HandlerResponse::LaunchPrepare {
+                response: LaunchPrepareResponse::Error { .. }
+            }
+        ));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-26T23:17:07Z:e2de6015e812d20097ea4a7cba118aee4ed136d0f3167025e523013f23c9828a:Rv5LOJMxsyQvWJkZYlu/jVOskNOxsItpl8DgVg7KPYIK+rGxO0CpTVsTGWAlakVD3zQgpz3GtilAhgX9unqYDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:15Z:e2de6015e812d20097ea4a7cba118aee4ed136d0f3167025e523013f23c9828a:ed25519.bytLx4ZWhQX4tzFQmsyBTVqJNLLDhiC3FHOS6pWZfU2fSRf8FTmnUNd/XkODXpiO0a96k40J/OILsGTcwltsAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Offline assembly of the exact shell/Make support consumed by utilities.py.
 
 Acquisition, import, binding and isolation remain with their existing owners.

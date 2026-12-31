@@ -9,7 +9,7 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 pub const PRODUCER_REF: &str = "graph:fixtures/build_runtime";
 pub const RECIPE_REF: &str = "config:fixtures/build_recipe";
@@ -25,7 +25,7 @@ pub const INPUT_PATH: &str = "products/external-runtime/bin/codex";
 /// missing qualification. This helper never reconstructs a witness.
 pub fn write_retained_runtime_producer(
     project: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     recipe_source: &str,
     runtime_bytes: &[u8],
 ) -> anyhow::Result<()> {
@@ -48,7 +48,7 @@ pub fn write_retained_runtime_producer(
 /// still own the retained generation and original product witness.
 pub fn write_retained_runtime_producer_sources(
     project: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     recipe_source: &str,
 ) -> anyhow::Result<()> {
     use ryeos_state::external_content::products::composition::ProductRelationships;

@@ -125,6 +125,16 @@ pub enum BootIssue {
         parser_ref: String,
         violation: ContractViolation,
     },
+    /// The parser's declared `output_schema` contradicts the kind's
+    /// `source_value_contract`. Same no-contradiction rule as
+    /// [`BootIssue::ParserComposerContractViolation`], applied to the
+    /// source contract: a missing field is not an error here.
+    ParserSourceContractViolation {
+        kind: String,
+        ext: String,
+        parser_ref: String,
+        violation: ContractViolation,
+    },
     /// The protocol builder rejected a descriptor when exercised with
     /// synthetic inputs at boot time. The descriptor declares an env
     /// injection source the daemon doesn't know, duplicate keys, or
@@ -636,8 +646,13 @@ fn launch_preparer_validation_request(
                         crate::runtime_registry::ContinuationRebind::Never => {
                             ryeos_handler_protocol::ContinuationRebindWire::Never
                         }
-                        crate::runtime_registry::ContinuationRebind::Operator => {
-                            ryeos_handler_protocol::ContinuationRebindWire::Operator
+                        crate::runtime_registry::ContinuationRebind::ByCapability => {
+                            ryeos_handler_protocol::ContinuationRebindWire::ByCapability
+                        }
+                        // A loaded runtime never states the old word (it is
+                        // refused at load); sealed is the safe reading.
+                        crate::runtime_registry::ContinuationRebind::SealedOldWord => {
+                            ryeos_handler_protocol::ContinuationRebindWire::Never
                         }
                     },
                 },
@@ -986,6 +1001,18 @@ fn schedule_contract_check(
             violation,
         });
     }
+    if let Some(source_contract) = &schema.source_value_contract {
+        for violation in
+            parser_output_compatible_with_kind_contract(source_contract, &descriptor.output_schema)
+        {
+            issues.push(BootIssue::ParserSourceContractViolation {
+                kind: kind.to_string(),
+                ext: ext.ext.clone(),
+                parser_ref: parser_ref.to_string(),
+                violation,
+            });
+        }
+    }
 }
 
 /// Boot-time parser/kind compatibility check.
@@ -1052,7 +1079,7 @@ mod tests {
     use crate::parsers::descriptor::ParserDescriptor;
     use crate::test_support::load_live_handler_registry;
     use crate::trust::{TrustStore, TrustedSigner, compute_fingerprint};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_handler_protocol::{ComposerFieldRequirement, ComposerFieldSemantics};
     use serde_json::Value;
     use std::fs;
@@ -1110,12 +1137,12 @@ mod tests {
         dir
     }
 
-    fn signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[11u8; 32])
+    fn signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[11u8; 32])
     }
 
-    fn trust_store(sk: &SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+    fn trust_store(sk: &Ed25519SigningKey) -> TrustStore {
+        let vk = sk.public_key();
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: compute_fingerprint(&vk),
             verifying_key: vk,
@@ -1123,7 +1150,7 @@ mod tests {
         }])
     }
 
-    fn write_directive_kind(root: &std::path::Path, parser_ref: &str, sk: &SigningKey) {
+    fn write_directive_kind(root: &std::path::Path, parser_ref: &str, sk: &Ed25519SigningKey) {
         let yaml = format!(
             "\
 location:
@@ -1166,7 +1193,7 @@ composed_value_contract:
         root: &std::path::Path,
         parser_ref: &str,
         contract_yaml_indented: &str,
-        sk: &SigningKey,
+        sk: &Ed25519SigningKey,
     ) {
         let yaml = format!(
             "\
@@ -1483,7 +1510,7 @@ composed_value_contract:
         );
     }
 
-    fn write_parser_kind(root: &std::path::Path, parser_ref: &str, sk: &SigningKey) {
+    fn write_parser_kind(root: &std::path::Path, parser_ref: &str, sk: &Ed25519SigningKey) {
         let yaml = format!(
             "\
 location:
@@ -1858,6 +1885,78 @@ composed_value_contract:
         assert!(
             has_root && !has_missing && has_type_mismatch,
             "expected root + type-mismatch contradictions only (not missing required fields), got: {issues:?}"
+        );
+    }
+
+    #[test]
+    fn a_parser_that_contradicts_the_source_contract_fails_boot_and_a_missing_field_does_not() {
+        crate::skip_without_live_bundles!();
+        let parser_ref = "parser:ryeos/core/markdown/directive";
+        let composed = "  root_type: mapping\n  required: {}\nsource_value_contract:\n  root_type: mapping\n  required:\n    body:\n      type: single\n      prim: string\n    name:\n      type: single\n      prim: string\n";
+        let config = serde_json::json!({
+            "require_header": true,
+            "body_field": "body",
+            "forms": [{ "kind": "frontmatter", "delimiter": "---" }]
+        });
+        let issues_for = |output_schema: ValueShape| {
+            let kinds = kinds_with_directive_contract(parser_ref, composed);
+            let parsers = ParserRegistry::from_entries(vec![(
+                parser_ref.to_string(),
+                parser_descriptor_with_schema(
+                    "handler:ryeos/core/yaml-header-document",
+                    config.clone(),
+                    output_schema,
+                ),
+            )]);
+            let hr = handler_registry();
+            let composers = composers_from(&kinds);
+            validate_boot(&kinds, &parsers, &hr, &composers, &[]).unwrap_err()
+        };
+        let source_violations = |issues: &[BootIssue]| -> Vec<ContractViolation> {
+            issues
+                .iter()
+                .filter_map(|i| match i {
+                    BootIssue::ParserSourceContractViolation { violation, .. } => {
+                        Some(violation.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // A parser that declares `body` as an integer contradicts the source
+        // contract's string.
+        let mut required = BTreeMap::new();
+        required.insert(
+            "body".to_string(),
+            FieldType::Single {
+                prim: PrimType::Integer,
+                enum_values: None,
+                nested_contract: None,
+                element_type: None,
+            },
+        );
+        let contradicting = ValueShape {
+            root_type: ShapeType::Mapping,
+            required,
+            optional: BTreeMap::new(),
+            strict_fields: None,
+            rules: Vec::new(),
+        };
+        let violations = source_violations(&issues_for(contradicting));
+        assert!(
+            violations.iter().any(
+                |v| matches!(v, ContractViolation::FieldTypeMismatch { name, .. } if name == "body")
+            ),
+            "expected a body type contradiction, got: {violations:?}"
+        );
+
+        // A parser that declares nothing about the source's required fields
+        // does not contradict it.
+        let silent = source_violations(&issues_for(ValueShape::any_mapping()));
+        assert!(
+            silent.is_empty(),
+            "a missing field is not a violation: {silent:?}"
         );
     }
 

@@ -13,8 +13,7 @@ use crate::object_closure::{ObjectClosureLimits, collect_object_closure_with_cas
 use crate::objects::{
     Attestation, EXTERNAL_CONTENT_MANIFEST_KIND, EXTERNAL_LARGE_CONTENT_MANIFEST_KIND,
     ExternalContentManifestEntryKind, ExternalContentManifestObject,
-    ExternalLargeContentManifestObject, MAX_EXTERNAL_CONTENT_MANIFEST_BYTES,
-    MAX_LARGE_CONTENT_MANIFEST_BYTES,
+    ExternalLargeContentManifestObject, MAX_LARGE_CONTENT_MANIFEST_BYTES,
 };
 use crate::{CasMutationGuard, PinnedStateAuthority, Signer};
 
@@ -215,7 +214,7 @@ pub fn publish_product_witness(
 pub fn lookup_product_witness(
     authority: &PinnedStateAuthority,
     coordinate: &ProductCaptureCoordinate,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
 ) -> anyhow::Result<ProductWitnessLookup> {
     let guard = authority.acquire_shared_guard()?;
@@ -226,7 +225,7 @@ pub fn lookup_product_witness(
 pub fn lookup_product_witness_guarded(
     authority: &PinnedStateAuthority,
     coordinate: &ProductCaptureCoordinate,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<ProductWitnessLookup> {
@@ -264,7 +263,7 @@ pub fn lookup_product_witness_hash(
     authority: &PinnedStateAuthority,
     coordinate: &ProductCaptureCoordinate,
     attestation_hash: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
 ) -> anyhow::Result<ProductWitnessLookup> {
     let guard = authority.acquire_shared_guard()?;
@@ -282,7 +281,7 @@ pub fn lookup_product_witness_hash_guarded(
     authority: &PinnedStateAuthority,
     coordinate: &ProductCaptureCoordinate,
     attestation_hash: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<ProductWitnessLookup> {
@@ -309,7 +308,7 @@ fn load_and_verify_attestation(
     authority: &PinnedStateAuthority,
     coordinate: &ProductCaptureCoordinate,
     attestation_hash: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     missing_is_absence: bool,
     guard: &CasMutationGuard,
@@ -334,7 +333,7 @@ fn verify_attestation(
     authority: &PinnedStateAuthority,
     coordinate: &ProductCaptureCoordinate,
     attestation: &Attestation,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
 ) -> anyhow::Result<VerifiedProductWitness> {
     let canonical = lillux::canonical_json(&attestation.to_value())?;
@@ -383,7 +382,7 @@ fn verify_product_subject(
             let value = crate::object_closure::load_exact_cas_object_with_cas(
                 &cas,
                 &evidence.manifest_hash,
-                (MAX_EXTERNAL_CONTENT_MANIFEST_BYTES as u64).min(limits.max_object_bytes),
+                (MAX_LARGE_CONTENT_MANIFEST_BYTES as u64).min(limits.max_object_bytes),
             )?;
             let manifest = ExternalContentManifestObject::from_value(&value)?;
             ensure_manifest_metrics(
@@ -456,7 +455,7 @@ pub fn verify_product_manifest_against_bounds(
             let value = crate::object_closure::load_exact_cas_object_with_cas(
                 &cas,
                 &evidence.manifest_hash,
-                (MAX_EXTERNAL_CONTENT_MANIFEST_BYTES as u64).min(limits.max_object_bytes),
+                (MAX_LARGE_CONTENT_MANIFEST_BYTES as u64).min(limits.max_object_bytes),
             )?;
             let manifest = ExternalContentManifestObject::from_value(&value)?;
             ensure_manifest_metrics(

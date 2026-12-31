@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-14T10:03:09Z:d702bdbdb021f6a81d3edf5bfef32f3a19c009d18d19d13f5bd1606f8e3546a8:pSoE8wv+cVKk1ULlJeiL8M/edWZyp+pvc4ZUZANxL32zDXeZytaHmSDqgbxoe2KmFs/+xwtfVFasY4wn8s+/Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:05Z:d702bdbdb021f6a81d3edf5bfef32f3a19c009d18d19d13f5bd1606f8e3546a8:ed25519.Ygd+vvw9C4w+uCqCyn6TEGTR9hPjuHiWgCGK5spuLH1Bmlb+w58Ahpxx30VWgZ4JtebeSf+VeuHDJgFsMhkbDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: ui/api/session/seat/open
 path: /ui/api/session/seat/open
 methods: [POST]

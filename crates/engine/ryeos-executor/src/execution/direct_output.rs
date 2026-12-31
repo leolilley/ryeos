@@ -32,6 +32,11 @@ pub(super) async fn wait(
     // Exactly one blocking job owns process settlement. Lillux scopes its byte
     // observer internally so a saturated pool cannot queue the wait behind a
     // decoder which is itself waiting for that process's deadline/EOF.
+    #[cfg(feature = "test-support")]
+    if let Some(text) = super::fault_injection::take(super::fault_injection::Site::Observe) {
+        drop(process);
+        return Err(anyhow::anyhow!(text));
+    }
     tokio::task::spawn_blocking(move || {
         let _workspace_lifeline = workspace_lifeline;
         if shape != StdoutShape::StreamingChunks {

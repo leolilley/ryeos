@@ -157,8 +157,7 @@ pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:trust/list",
     endpoint: "trust.list",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.trust/list"],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: ListRequest = if params.is_null() {
                 ListRequest::default()
@@ -174,12 +173,8 @@ pub const SHOW_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:trust/show",
     endpoint: "trust.show",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.trust/show"],
-    handler: |params, ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
-            // A signer's record and event chain are the operator's to read,
-            // judged before the request is read.
-            ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
             let req: ShowRequest = crate::handler_error::parse_request(params)?;
             handle_show(req, state).await
         })
@@ -257,9 +252,9 @@ mod tests {
         use ryeos_engine::trust::{
             PrincipalEventKind, PrincipalPinEntry, principal_record_for_tests,
         };
-        let root = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]);
-        let key = lillux::crypto::SigningKey::from_bytes(&[2u8; 32]);
-        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+        let root = lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[2u8; 32]);
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.public_key());
         let v = view();
         let graph_with = |later: &[PrincipalEventKind]| {
             let mut events = vec![(PrincipalEventKind::AddKey, &root, &key)];

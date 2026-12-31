@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 #[cfg(any(test, feature = "test-support"))]
 use ryeos_state::external_execution::transport::ExternalControllerTransportContract;
 use ryeos_state::external_execution::transport::{
@@ -215,6 +215,15 @@ fn validate_content_identity(value: &str) -> Result<()> {
     Ok(())
 }
 
+/// A key fingerprint (exactly 64 lowercase hex), kept apart from the content
+/// identities [`validate_content_identity`] judges.
+fn validate_owner_fingerprint(value: &str) -> Result<()> {
+    if let Err(error) = lillux::crypto::Fingerprint::parse(value) {
+        bail!("placement binding requires canonical content identities: {error}");
+    }
+    Ok(())
+}
+
 fn validate_artifact_bytes(bytes: u64) -> Result<()> {
     ensure!(
         (1..=1024 * 1024 * 1024).contains(&bytes),
@@ -272,7 +281,7 @@ impl ExternalRuntimeQualificationBinding {
             .owner_principal
             .strip_prefix("fp:")
             .context("external runtime qualification owner must be a fingerprint principal")?;
-        validate_content_identity(owner)?;
+        validate_owner_fingerprint(owner)?;
         self.qualification.validate()?;
         ensure!(
             self.qualification.policy_ref.is_some(),
@@ -316,7 +325,7 @@ impl ExternalRuntimeContentQualificationBinding {
         );
         validate_content_identity(&self.coordinate_id)?;
         validate_content_identity(&self.attestation_hash)?;
-        validate_content_identity(
+        validate_owner_fingerprint(
             self.owner_principal
                 .strip_prefix("fp:")
                 .context("runtime content qualification owner must be a fingerprint principal")?,
@@ -707,14 +716,9 @@ impl RetainedExternalExecutionBinding {
             !self.id.is_empty() && self.id.len() <= 128,
             "retained placement binding id is invalid"
         );
-        ensure!(
-            self.signer.len() == 64
-                && self
-                    .signer
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-            "retained placement signer is invalid"
-        );
+        if let Err(error) = lillux::crypto::Fingerprint::parse(&self.signer) {
+            bail!("retained placement signer is invalid: {error}");
+        }
         ensure!(
             !self.signed_source.is_empty()
                 && self.signed_source.len()
@@ -730,10 +734,7 @@ impl RetainedExternalExecutionBinding {
             signer_key.fingerprint().to_hex() == self.signer,
             "retained placement signer key changed"
         );
-        let verifying_key = signer_key
-            .as_ed25519()
-            .copied()
-            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        let verifying_key = signer_key;
         let (body, _) = lillux::signature::strip_canonical_signature_with_envelope(
             &self.signed_source,
             "#",
@@ -956,9 +957,9 @@ impl RetainedExternalExecutionBinding {
             max_guest_package_framed_bytes: 2 * 1024 * 1024,
         };
         let id = "fixture".to_owned();
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
-        let signer_verifying_key = key.verifying_key().to_bytes();
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
+        let signer_verifying_key: [u8; 32] = key.public_key().raw_bytes().try_into().unwrap();
+        let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let body = serde_yaml::to_string(&document).unwrap();
         let signed_source =
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-20T00:00:00Z");
@@ -1111,9 +1112,9 @@ impl RetainedExternalExecutionBinding {
             },
         })?;
         let id = "composed-test".to_owned();
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
-        let signer_verifying_key = key.verifying_key().to_bytes();
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
+        let signer_verifying_key: [u8; 32] = key.public_key().raw_bytes().try_into().unwrap();
+        let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let body = serde_yaml::to_string(&document)?;
         let signed_source =
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-21T00:00:00Z");
@@ -1242,7 +1243,7 @@ pub fn provision_installed_test_placement_credential(
     )?;
     ensure!(
         binding.signer == identity.fingerprint()
-            && binding.signer_verifying_key == identity.verifying_key().to_bytes(),
+            && binding.signer_verifying_key == identity.verifying_key().raw_bytes(),
         "test placement credential binding is not owned by the current node"
     );
     let access = binding.credential_access()?;
@@ -1489,8 +1490,8 @@ impl InstalledExternalExecutionBinding {
         binding.document.max_export_bytes = 0;
         binding.document.timeout_seconds = timeout_seconds;
         binding.document.validate().unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
-        assert_eq!(key.verifying_key().to_bytes(), binding.signer_verifying_key);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
+        assert_eq!(key.public_key().raw_bytes(), binding.signer_verifying_key);
         binding.signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&binding.document).unwrap(),
             &key,
@@ -1698,7 +1699,7 @@ mod workload_binding_tests {
         // document signed without it, so its canonical bytes carry no key.
         let mut before = retained.clone();
         before.document.native_work_steps = None;
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
         let body = serde_yaml::to_string(&before.document).unwrap();
         before.signed_source =
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-20T00:00:00Z");
@@ -2060,7 +2061,7 @@ mod workload_binding_tests {
             binding.document.observation_timeout_seconds = observation;
             binding.document.cleanup_timeout_seconds = cleanup;
             binding.document.validate().unwrap();
-            let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
             binding.signed_source = lillux::signature::sign_content_at(
                 &serde_yaml::to_string(&binding.document).unwrap(),
                 &key,
@@ -2425,7 +2426,7 @@ mod persistent_placement_credential_tests {
         .unwrap();
         let mut binding = InstalledExternalExecutionBinding::test_fixture();
         binding.signer = identity.fingerprint().to_owned();
-        binding.signer_verifying_key = identity.verifying_key().to_bytes();
+        binding.signer_verifying_key = identity.verifying_key().raw_bytes().try_into().unwrap();
         binding.signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&binding.document).unwrap(),
             identity.signing_key(),
@@ -2510,5 +2511,31 @@ mod persistent_placement_credential_tests {
             .unwrap_err();
         assert!(error.to_string().contains("contradicts its signed source"));
         assert!(!default_sealed_store_path(root.path()).exists());
+    }
+}
+
+#[cfg(test)]
+mod key_fingerprint_case_tests {
+    use super::*;
+
+    #[test]
+    fn an_uppercase_key_fingerprint_is_refused_while_digests_keep_their_check() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        validate_owner_fingerprint(&lower).unwrap();
+        let error = validate_owner_fingerprint(&upper).unwrap_err().to_string();
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        // The content-identity half refused uppercase before and still does.
+        validate_content_identity(&lower).unwrap();
+        assert!(validate_content_identity(&upper).is_err());
+
+        let mut binding = RetainedExternalExecutionBinding::test_fixture();
+        binding.signer = upper;
+        let error = binding.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("retained placement signer is invalid"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
     }
 }

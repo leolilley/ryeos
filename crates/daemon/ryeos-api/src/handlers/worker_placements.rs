@@ -82,10 +82,9 @@ fn reach_target_handoff_crash_boundary(
 }
 
 fn authenticated_remote_node_site(ctx: &HandlerContext) -> Result<&str, HandlerError> {
-    if !ctx.verified
-        || ctx.authorized_key_class
-            != Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode)
-    {
+    // The source node itself: a verified request from an origin site that
+    // no node forwarded.
+    if !ctx.verified || ctx.facts.origin_site.is_none() || ctx.facts.forwarded_by.is_some() {
         return Err(HandlerError::Forbidden(
             "authenticated source-node authority required".into(),
         ));
@@ -213,7 +212,7 @@ pub async fn preflight(
             validate_returned_follow_reservation(&state, &reservation, &owner)
                 .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
             (
-                *state.identity.verifying_key(),
+                state.identity.verifying_key().clone(),
                 state.identity.fingerprint().to_owned(),
             )
         } else {
@@ -269,6 +268,7 @@ pub async fn preflight(
                 job_id: Some(job_id.clone()),
             },
             &ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: WORKER_SESSION_HANDOFF_PREFLIGHT_OPERATION.to_owned(),
                 operation: operation.to_value().map_err(internal)?,
@@ -611,6 +611,7 @@ pub async fn prepare(
         target_project_path.display().to_string(),
         req.project_route_digest.clone(),
         req.target_credential_profile_id.clone(),
+        handoff_workload_profile_id(&state, &preflight_capsule)?,
         req.follow_delivery_reservation_attestation_hash.clone(),
     )
     .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
@@ -624,6 +625,7 @@ pub async fn prepare(
                 job_id: Some(job_id.clone()),
             },
             &ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
                 operation: operation.to_value().map_err(internal)?,
@@ -1054,6 +1056,7 @@ pub async fn abort(
         .state_store
         .claim_worker_handoff_target_abort(
             &ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
                 operation: operation.to_value().map_err(internal)?,
@@ -1862,7 +1865,7 @@ async fn adopt_authorized(
         writer_grant_hash: req.writer_grant_hash.clone(),
         target_chain_head_hash: req.target_chain_head_hash.clone(),
         source_node_verifying_key: source_key,
-        target_node_verifying_key: *state.identity.verifying_key(),
+        target_node_verifying_key: state.identity.verifying_key().clone(),
     };
     #[cfg(any(test, feature = "handoff-test-support"))]
     reach_target_handoff_crash_boundary(
@@ -4001,6 +4004,8 @@ async fn prepare_after_staging(
             &req.project_route_digest,
         )?;
 
+    // A launch that cannot be handed off is refused here, before any record.
+    handoff_workload_profile_id(state, &source.launch_capsule)?;
     let credential_contract = source_credential_contract(state, source)?;
     let target_profile = state
         .state_store
@@ -4789,6 +4794,42 @@ fn source_credential_contract(
     )
 }
 
+/// The workload profile id a launch's handoff runs under, read from the
+/// capsules sealed with the launch. A launch that cannot be handed off is
+/// refused typed here, before any record is written.
+pub(crate) fn handoff_workload_profile_id(
+    state: &AppState,
+    launch_capsule: &ryeos_state::objects::AdmittedLaunchCapsule,
+) -> Result<String, HandlerError> {
+    let authority = state
+        .state_store
+        .pinned_state_authority()
+        .map_err(internal)?;
+    let guard = authority.acquire_shared_guard().map_err(internal)?;
+    let cas = authority.cas_store().map_err(internal)?;
+    let mut facts = Vec::new();
+    for capsule_hash in launch_capsule
+        .admitted_persistent_session_capsules()
+        .map_err(internal)?
+        .values()
+    {
+        let value = cas
+            .get_object_bounded(
+                capsule_hash,
+                ryeos_state::objects::MAX_PERSISTENT_SESSION_CAPSULE_BYTES as u64,
+            )
+            .map_err(internal)?
+            .ok_or_else(|| internal("source persistent-session capsule is absent"))?;
+        let capsule =
+            ryeos_state::objects::AdmittedPersistentSessionCapsule::from_current_value(&value)
+                .map_err(internal)?;
+        facts
+            .push(ryeos_app::worker_handoff::workload_profile::CapsuleHandoffFacts::from(&capsule));
+    }
+    drop(guard);
+    ryeos_app::worker_handoff::workload_profile::handoff_workload_profile_id(facts)
+}
+
 fn credential_contract_from_capsule(
     state: &AppState,
     launch_capsule: &ryeos_state::objects::AdmittedLaunchCapsule,
@@ -5081,8 +5122,7 @@ pub const PREPARE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_PREPARE_SERVICE,
     endpoint: "worker-placements.prepare",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/prepare"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: WorkerPlacementPrepareRequest = crate::handler_error::parse_request(params)?;
             prepare(req, ctx, state).await.map_err(Into::into)
@@ -5094,8 +5134,7 @@ pub const PREFLIGHT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_PREFLIGHT_SERVICE,
     endpoint: "worker-placements.preflight",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/preflight"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: WorkerPlacementPreflightRequest = crate::handler_error::parse_request(params)?;
             preflight(req, ctx, state).await.map_err(Into::into)
@@ -5107,8 +5146,7 @@ pub const ADOPT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_ADOPT_SERVICE,
     endpoint: "worker-placements.adopt",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/adopt"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: WorkerPlacementAdoptRequest = crate::handler_error::parse_request(params)?;
             adopt(req, ctx, state).await.map_err(Into::into)
@@ -5120,8 +5158,7 @@ pub const ABORT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_ABORT_SERVICE,
     endpoint: "worker-placements.abort",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/abort"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: WorkerPlacementAbortRequest = crate::handler_error::parse_request(params)?;
             abort(req, ctx, state).await.map_err(Into::into)
@@ -5138,13 +5175,20 @@ mod authority_tests {
         fingerprint: &str,
         site_id: Option<&str>,
     ) -> HandlerContext {
-        HandlerContext::new_with_authority(
+        // The facts the signed verifier records for each class: a remote
+        // principal's request is forwarded by a node, a peer node's is not.
+        let mut context = HandlerContext::new_with_authority(
             fingerprint.to_owned(),
             Vec::new(),
             true,
             Some(class),
             site_id.map(str::to_owned),
-        )
+        );
+        context.facts.origin_site = site_id.map(str::to_owned);
+        if class == ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemotePrincipal {
+            context.facts.forwarded_by = Some("ab".repeat(32));
+        }
+        context
     }
 
     #[test]
@@ -5322,6 +5366,10 @@ mod authority_tests {
             updated_at_ms: 2,
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             slot_value_digests: None,
+            owner_identity:
+                "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
         };
         let expected_session_capsules =
             BTreeMap::from([("worker".to_owned(), capsule_hash.clone())]);

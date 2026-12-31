@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:fb32656226f10ec004a05daa55490e7e8a2f1f4282f6b0423145385000f200a3:gEjDFwaDf3apJsB3yaLm3VUNFeeLtQu1zTtISHmzNCsirWyisCPyofJs2CW5YPZOQYTLZa6YMrlOWiNzVkA2DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:00Z:fb32656226f10ec004a05daa55490e7e8a2f1f4282f6b0423145385000f200a3:ed25519.DK3OTYzV38i6ucl6lJw3BHKom70W2At/AJ/CBT2rnogzEmZk4bX6OEf3gWhDwOYsSs+uMEX8a8gC613jBaAYBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, runtimes, execution, subprocess]

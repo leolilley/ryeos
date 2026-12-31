@@ -15,7 +15,7 @@ fn new_store() -> super::test_native::TestStateStore {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     super::test_native::TestStateStore::open(&root, signer, Arc::new(trust)).expect("state store")
 }
@@ -598,6 +598,7 @@ fn the_two_added_fence_checks_refuse_after_the_stop() {
 /// The list is checked against a scan of the sources, so a new place that
 /// reads or writes the stop fails here until it is named and classified.
 const STOP_SITES: &[(&str, &str, &str)] = &[
+    ("app:cascade.rs", "launch_lineage_stopped", "read"),
     (
         "app:callback_token.rs",
         "refuse_callback_admission_after_stop",
@@ -710,7 +711,7 @@ const STOP_SITES: &[(&str, &str, &str)] = &[
     ),
     (
         "app:state_store/commands_windows.rs",
-        "record_child_link_with_cancel_flag",
+        "record_child_link_locked",
         "stop",
     ),
     (
@@ -730,7 +731,7 @@ const STOP_SITES: &[(&str, &str, &str)] = &[
     ),
     (
         "app:state_store/follow.rs",
-        "append_child_thread_spawned_once",
+        "parent_admits_child_locked",
         "admission",
     ),
     (
@@ -962,7 +963,7 @@ fn scanned_stop_sites() -> BTreeSet<(String, String)> {
                 if *line == "#[cfg(test)]"
                     && lines
                         .get(index + 1)
-                        .is_some_and(|next| next.starts_with("mod "))
+                        .is_some_and(|next| next.starts_with("mod ") && next.ends_with('{'))
                 {
                     break;
                 }

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-15T00:04:42Z:abcfb92e22faffecc1ce58571f000947ebaa48eafdfde5fe2c075120f56aa8a6:sE2Tou2s71mSXLHLRxVYKECyobCgxRcQA/rn3G6ztt1h8X7tYKWFNAeaF5PzObOdE4zYQJ6/S0E8M+2E1I02Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:abcfb92e22faffecc1ce58571f000947ebaa48eafdfde5fe2c075120f56aa8a6:ed25519.VdW1kn9wfNx5lu5KfA7y0/mAx9E0Lb7guS+EH/uW5NXOcVudALFaekrqzWNFDU2C6MjnRWXGWhJeDcCR0k3JDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: "central-auth"
 name: "set-policy"

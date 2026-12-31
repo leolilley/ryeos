@@ -24,6 +24,11 @@ pub enum ProjectSourceError {
     /// embedded inline.
     #[error("no pushed HEAD for project '{project_path}' — push first")]
     PushFirst { project_path: String },
+    /// The person's own bundles could not join the launch. The code is typed:
+    /// `own_bundle_registrations_unreadable` (503) or `own_bundle_shadowed`
+    /// (409).
+    #[error("{code}: {detail}")]
+    OwnBundles { code: &'static str, detail: String },
     /// CAS checkout / snapshot fetch failed for an existing pushed
     /// HEAD. Carries the underlying detail so operators can see what
     /// went wrong (snapshot not in CAS, materialization race, etc.).
@@ -275,7 +280,7 @@ pub fn resolve_project_context(
         }
     };
 
-    let ctx = match source {
+    let mut ctx = match source {
         ProjectSource::LiveFs => {
             if !original_path.is_dir() {
                 return Err(ProjectSourceError::Other(format!(
@@ -368,6 +373,21 @@ pub fn resolve_project_context(
         }
     };
 
+    // The person's own bundles join this launch's engine and no one else's.
+    // A run resumed from its pinned snapshot keeps the engine it started with
+    // and never passes through here.
+    let base_identity = ctx.snapshot_hash.clone().unwrap_or_default();
+    ctx.request_engine = ryeos_app::own_bundle_engine::engine_for_person(
+        state,
+        &ctx.request_engine,
+        &base_identity,
+        principal_id,
+    )
+    .map_err(|error| ProjectSourceError::OwnBundles {
+        code: error.code(),
+        detail: error.to_string(),
+    })?;
+
     tracing::info!(
         source = ?ctx.source,
         effective_path = %ctx.effective_path.display(),
@@ -440,7 +460,7 @@ impl PreparedExternalProductConsumer {
         state: &AppState,
         context: &ryeos_app::handler_context::HandlerContext,
         selectors: &[ryeos_state::external_content::products::composition::ProductSelection],
-        project_context_resolver: Option<Arc<dyn ryeos_app::operator_external_content::product_qualification::QualificationProjectContextResolver>>,
+        project_context_resolver: Option<Arc<dyn ryeos_app::external_content::product_qualification::QualificationProjectContextResolver>>,
     ) -> anyhow::Result<()> {
         let subject = prepared_product_subject(self._project_context.as_ref())?;
         let engine = self
@@ -454,7 +474,7 @@ impl PreparedExternalProductConsumer {
                 .map(|context| context.effective_path.clone()),
             self.logical_project.clone(),
         );
-        ryeos_app::operator_external_content::product_composition::select_products_with_project_context_resolver(
+        ryeos_app::external_content::product_composition::select_products_with_project_context_resolver(
             state,
             context,
             engine,
@@ -474,11 +494,10 @@ impl PreparedExternalProductConsumer {
         &mut self,
         state: Arc<AppState>,
         context: ryeos_app::handler_context::HandlerContext,
-        request: &ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest,
-        project_context_resolver: Option<Arc<dyn ryeos_app::operator_external_content::product_qualification::QualificationProjectContextResolver>>,
-    ) -> anyhow::Result<
-        ryeos_app::operator_external_content::product_composition::PreparedProductImports,
-    > {
+        request: &ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest,
+        project_context_resolver: Option<Arc<dyn ryeos_app::external_content::product_qualification::QualificationProjectContextResolver>>,
+    ) -> anyhow::Result<ryeos_app::external_content::product_composition::PreparedProductImports>
+    {
         if self
             ._project_context
             .as_ref()
@@ -501,7 +520,7 @@ impl PreparedExternalProductConsumer {
                 .map(|context| context.effective_path.clone()),
             self.logical_project.clone(),
         );
-        ryeos_app::operator_external_content::product_composition::select_and_import_products(
+        ryeos_app::external_content::product_composition::select_and_import_products(
             Arc::clone(&state),
             context,
             request,
@@ -587,12 +606,12 @@ pub fn prepare_installed_bundle_external_consumer(
 /// execution; a null context has no project resolution roots.
 pub fn prepare_external_product_consumer(
     state: &AppState,
-    request: &ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest,
+    request: &ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest,
     context: &ryeos_app::handler_context::HandlerContext,
     checkout_id: &str,
 ) -> anyhow::Result<PreparedExternalProductConsumer> {
     request.validate()?;
-    ryeos_app::operator_authority::require_admitted_operator(state, context)?;
+    ryeos_app::external_content::require_every_owner(context)?;
     let project = if let Some(project) = &request.project_context {
         let authority = crate::execution::pinned_state_authority(state)?;
         let guard = authority.acquire_shared_guard()?;
@@ -1210,7 +1229,7 @@ pub fn resolve_read_only_snapshot_context(
 /// construction already live.
 pub fn qualification_project_context_resolver(
     state: &AppState,
-) -> Arc<dyn ryeos_app::operator_external_content::product_qualification::QualificationProjectContextResolver>
+) -> Arc<dyn ryeos_app::external_content::product_qualification::QualificationProjectContextResolver>
 {
     Arc::new(ExecutorQualificationProjectContextResolver {
         state: Arc::new(state.clone()),
@@ -1221,8 +1240,7 @@ struct ExecutorQualificationProjectContextResolver {
     state: Arc<AppState>,
 }
 
-impl
-    ryeos_app::operator_external_content::product_qualification::QualificationProjectContextResolver
+impl ryeos_app::external_content::product_qualification::QualificationProjectContextResolver
     for ExecutorQualificationProjectContextResolver
 {
     fn resolve_read_only_snapshot(
@@ -1231,7 +1249,7 @@ impl
         display_path: &Path,
         operation_id: &str,
     ) -> anyhow::Result<
-        Box<dyn ryeos_app::operator_external_content::product_qualification::QualificationProjectContextLease>,
+        Box<dyn ryeos_app::external_content::product_qualification::QualificationProjectContextLease>,
     >{
         let context = resolve_read_only_snapshot_context(
             &self.state,
@@ -1272,7 +1290,7 @@ struct ExecutorQualificationProjectContextLease {
     context: ResolvedProjectContext,
 }
 
-impl ryeos_app::operator_external_content::product_qualification::QualificationProjectContextLease
+impl ryeos_app::external_content::product_qualification::QualificationProjectContextLease
     for ExecutorQualificationProjectContextLease
 {
     fn snapshot_hash(&self) -> &str {

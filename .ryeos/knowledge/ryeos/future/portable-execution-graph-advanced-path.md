@@ -1,10 +1,10 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:5763f4193028047b268989df3f23d859db1ad48283adf8fcb6b045787fe89759:cAHnBoejyeT/LsSooc7bw7+u8rwQwVmKsl0iFuAqPHvdV18N4B6WFdbdN9gkI6uOI4ek+aFCuUg5NejLu5GLDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:78548c328f4eb3ba6c70f6df5c26f42187b176a7586a32a3b06e20ccbc2a29fb:ed25519.yqsJVqXQuRx2bDA2kMwfCN2num1RB57rNSAQwRmq3zZRfwg7/fmpQgBsjnNbf7csc7G9NXFbYu2h9F0JQ+5mDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, portable-execution, execution-graph, architecture, export]
 version: "0.4.0"
 status: scheduled
 description: >
-  Remaining scope for portable execution: independently complete capsule and
+  Remaining scope for portable execution: independently complete admitted launch capsule and
   evidence export plus attestation. Hosted-worker checkpoint transfer and
   explicit cross-site continuation are already implemented.
 ---
@@ -37,13 +37,13 @@ summarized by `knowledge:ryeos/future/substrate-growth-roadmap`.
 
 ## Remaining scope
 
-A capsule plus its evidence chain is internally hash-checkable under its
+An admitted launch capsule plus its evidence chain is internally hash-checkable under its
 retained signer evidence. It is not yet an independently complete/authentic
 export: that claim requires the content-complete closure and signed export-head
 attestation below. The missing pieces are transport-shaped, not
 identity-shaped:
 
-1. **Export closure format.** One archive: capsule, CAS closure (definition
+1. **Export closure format.** One archive: admitted launch capsule, CAS closure (definition
    contributors, hook-plan sources, manifests, artifacts, dispatch/provider
    effect records, first observations, accounting/publication proofs, and
    execution realizations), plus the chain's event history with signatures —
@@ -52,7 +52,7 @@ identity-shaped:
    vault material, host paths — the sealed request's sanitization boundary is
    the template).
 2. **Verification profile.** What a second party checks and in what order:
-   capsule hash → contributor signatures → effective-digest recomputation →
+   admitted launch capsule hash → contributor signatures → effective-digest recomputation →
    realization/attestation closure → event-chain integrity → effect-coordinate
    and publication-proof conformance. Effectively the recovery path minus the
    authority to continue; specify it as a read-only profile.

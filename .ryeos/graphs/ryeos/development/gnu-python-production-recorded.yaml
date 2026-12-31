@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-30T04:44:55Z:e5be66c6dbe09aee11724a114472809ffd51c1f87c283c28097a4cf4cd53de42:F1N2qIKwAZVMkmX/KZy1zPEoHEkhpCBwsNl/0Nd7Oi9w0V7Yn2+pkZXOCwtIfBVlgsV8FMR3TDKeYCa7gjyKDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:11Z:e5be66c6dbe09aee11724a114472809ffd51c1f87c283c28097a4cf4cd53de42:ed25519.j8d7sCTbNes25ncZkUhKPLznjO57R2gkCGIq+rk5pMcFvMhayLt815oGyBrQhDuTIawdWAPHaZKIYd1zHmEaDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Reuse or run the exact retained GNU CPython distribution producer

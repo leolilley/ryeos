@@ -1,11 +1,13 @@
-# ryeos:signed:2026-12-04T22:32:26Z:8283f26621a6f16657622b1cc27ea8bb9ac0958555b1a69f61ec6281731ab363:X8hs5F5BNsh1jTIUUi3tE0dEtDl08EY6JHHVQbl3hUYn8KnSVsZoZwsAXD4dwFM/T2Mw7WKens3iFsMJmju6Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:961923baabbc313db5b95415a401bdc5dc35f294f9f0aafa45f1e1daae97abd0:ed25519.pYGM5jM5IBG926R766qcXPgcoxz6mv+wbI3/lo78HJFYgQnOMk1E9ETZkPQOSYwpQqHCLtzH5ZH/OPUsxTFRAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: authority-calibrate
 version: "1.1.0"
 description: Execute the fixed, operator-only portable, native, Core seed, and substrate calibration lanes and retain one node-authenticated calibration run; this service cannot finalize, authorize, compose, or publish a release.
 endpoint: bundle-release.authority-calibrate
-class: operator_only
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

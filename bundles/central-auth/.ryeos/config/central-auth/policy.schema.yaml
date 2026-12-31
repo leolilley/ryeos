@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T00:19:46Z:91690f6dcabd52a2289750f9303607f19615b8698737225d084bc9ee29542b8f:8iMixiEi+CT9O4s9Y+e1UT4WhQjmkisOAzRyFJaHUFVdzckQ1AGtTjEk44NtHpPWnO1PauwPbcxkhyEEUzyHCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:91690f6dcabd52a2289750f9303607f19615b8698737225d084bc9ee29542b8f:ed25519.S/WSZGJMjkidkI7mglqbZOVvS+t00lt3RF/BFNlsmM5ntFkfAry+uMijHlBYqhDHeHwO+5ANBuudB9Z+YwC1AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "central-auth"
 version: "0.1.0"
 description: "JSON-schema-style contract for central-auth realm policies."

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-21T23:36:51Z:a989c364904e2348016c389932abd9071d94105ec64e7515c65d20b8e9c7c85b:D8tEsG2AV0Bgpqvlai0MRRtX619PUaUnFp9VCD02ZXsbNcDXkyR325OQHZliVlDJOnK0Dps+HAeXhbGyLmbjBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:10Z:a989c364904e2348016c389932abd9071d94105ec64e7515c65d20b8e9c7c85b:ed25519.xD3zYF5U1/8t67pKHw+oS78yBulfgihvgRstPbg1OAdeG3qiKgoO0S1Ox2m/PXwOLkwgzJpgeNgPIvdfQUdOCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "development/ryeos"
 name: "stage0-platform-x86_64-linux"
 version: "3.0.0"

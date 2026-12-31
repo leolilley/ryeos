@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use crate::remote::config::{LoadedRemote, ProjectSyncScope, ResolvedRemote, TargetSiteError};
 use crate::route_error::{RouteConfigError, RouteDispatchError};
+use crate::routes::caller_check::{check_caller, check_launch_head, launch_target};
 use crate::routes::compile::{
     CompiledResponseMode, CompiledRoute, ResponseMode, RouteDispatchContext,
 };
@@ -36,6 +37,7 @@ use ryeos_app::execution_policy::{
 use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
 use ryeos_executor::execution::project_source::{self, NO_PROJECT_SENTINEL, ProjectSource};
 use ryeos_runtime::authorizer::AuthorizationPolicy;
+use ryeos_runtime::grant_check::{CallerGrant, Owner, Target};
 use ryeos_state::ignore::IgnoreMatcher;
 
 // ── Request shape ─────────────────────────────────────────────────────────
@@ -62,7 +64,7 @@ pub struct ExecuteRequest {
     /// lost, without discovering threads globally or risking a relaunch.
     #[serde(default)]
     pub launch_id: Option<String>,
-    /// Signed assertion made by a forwarding RyeOS node. The target compares
+    /// Signed assertion made by a forwarding ryeos node. The target compares
     /// it to origin from the verified source-node proof and target-signed
     /// grant constraints; it is not an origin claim by itself.
     #[serde(default)]
@@ -294,10 +296,27 @@ pub struct ProviderEnvironmentRecipient<'a> {
     pub principal: &'a str,
 }
 
+/// The capability names the run's live-project authority seals. A live run
+/// is admitted above only when the caller's grant holds the live capability
+/// at this checkout's owner, which a scope-own entry does for its identity's
+/// own checkout though no name of it is held everywhere. The sealed ceiling
+/// carries that capability beside the caller's names, so the run may do in
+/// this checkout what its caller may do here. It is the project ceiling
+/// only: secret delivery judges the caller's own names, because a capability
+/// held at one checkout is no claim on a node secret.
+fn sealed_capability_ceiling(policy: &ExecutionPolicy, caller_scopes: &[String]) -> Vec<String> {
+    let mut ceiling = caller_scopes.to_vec();
+    if let ProjectExecutionPolicy::LiveDirect { access, .. } = &policy.project {
+        ceiling.push(access.required_capability().to_owned());
+    }
+    ceiling
+}
+
 /// Resolve the portable policy and one already-selected project coordinate
 /// into the same persisted project authority used by ordinary execution.
 /// Callers must separately retain any selected CAS generation until that
 /// authority is durably rooted.
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_execution_project_authority(
     policy: &ExecutionPolicy,
     project_path: Option<&Path>,
@@ -306,6 +325,42 @@ pub fn resolve_execution_project_authority(
     project_site_id: &str,
     isolation: &ryeos_engine::isolation::IsolationRuntime,
     capability_ceiling: &[String],
+    provider_environment: ProviderEnvironmentRecipient<'_>,
+) -> anyhow::Result<ryeos_state::objects::ExecutionProjectAuthority> {
+    resolve_execution_project_authority_sealing(
+        policy,
+        project_path,
+        snapshot_hash,
+        current_head_destination,
+        project_site_id,
+        isolation,
+        SealedCeilings {
+            recipient: capability_ceiling,
+            project: capability_ceiling,
+        },
+        provider_environment,
+    )
+}
+
+/// The capability names an execution's authority seals: `recipient` is what
+/// secret delivery judges (the caller's own names), `project` what the
+/// project authority carries for the run.
+pub struct SealedCeilings<'a> {
+    pub recipient: &'a [String],
+    pub project: &'a [String],
+}
+
+/// [`resolve_execution_project_authority`] with the recipient and project
+/// ceilings sealed apart.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_execution_project_authority_sealing(
+    policy: &ExecutionPolicy,
+    project_path: Option<&Path>,
+    snapshot_hash: Option<&str>,
+    current_head_destination: Option<&project_source::ResolvedCurrentHeadDestination>,
+    project_site_id: &str,
+    isolation: &ryeos_engine::isolation::IsolationRuntime,
+    ceilings: SealedCeilings<'_>,
     provider_environment: ProviderEnvironmentRecipient<'_>,
 ) -> anyhow::Result<ryeos_state::objects::ExecutionProjectAuthority> {
     use ryeos_state::objects::{
@@ -321,9 +376,14 @@ pub fn resolve_execution_project_authority(
     // project-authority evidence intentionally requires one canonical
     // representation. Canonicalize at that evidence boundary without
     // changing the caller's effective authorization.
-    let mut capability_ceiling = capability_ceiling.to_vec();
-    capability_ceiling.sort();
-    capability_ceiling.dedup();
+    let canonical = |names: &[String]| {
+        let mut names = names.to_vec();
+        names.sort();
+        names.dedup();
+        names
+    };
+    let capability_ceiling = canonical(ceilings.recipient);
+    let project_ceiling = canonical(ceilings.project);
 
     // The provider source is project-independent, so its recipient check
     // runs once, here, before any project or environment authority is
@@ -476,7 +536,7 @@ pub fn resolve_execution_project_authority(
                     isolation.inspection(),
                 ),
                 resolve_environment(Some((&authored_project_identity, &root)))?,
-                capability_ceiling.clone(),
+                project_ceiling.clone(),
             )
         }
         ProjectExecutionPolicy::Pinned { realization, .. } => {
@@ -541,7 +601,7 @@ pub fn resolve_execution_project_authority(
                     root.as_deref()
                         .map(|root| (stable_project_identity.as_str(), root)),
                 )?,
-                capability_ceiling,
+                project_ceiling,
             )
         }
     }?;
@@ -571,20 +631,24 @@ pub fn resolve_execution_contract(
     policy: &ExecutionPolicy,
     project_source: &ProjectSource,
     project_ctx: &project_source::ResolvedProjectContext,
+    live_admission: Option<&ryeos_app::live_project_path::AdmittedLiveProject>,
     workspace_lifeline: Option<Arc<ryeos_app::temp_dir_guard::TempDirGuard>>,
     state_root: Option<PathBuf>,
     acting_principal: &str,
     caller_scopes: &[String],
+    caller_grant: Option<&CallerGrant>,
     state: &ryeos_app::state::AppState,
 ) -> anyhow::Result<ResolvedExecutionContract> {
     resolve_execution_contract_with_posture(
         policy,
         project_source,
         project_ctx,
+        live_admission,
         workspace_lifeline,
         state_root,
         acting_principal,
         caller_scopes,
+        caller_grant,
         state,
         ryeos_engine::contracts::ExecutionPosture::Confined,
     )
@@ -598,10 +662,12 @@ pub fn resolve_execution_contract_with_posture(
     policy: &ExecutionPolicy,
     project_source: &ProjectSource,
     project_ctx: &project_source::ResolvedProjectContext,
+    live_admission: Option<&ryeos_app::live_project_path::AdmittedLiveProject>,
     workspace_lifeline: Option<Arc<ryeos_app::temp_dir_guard::TempDirGuard>>,
     state_root: Option<PathBuf>,
     acting_principal: &str,
     caller_scopes: &[String],
+    caller_grant: Option<&CallerGrant>,
     state: &ryeos_app::state::AppState,
     posture: ryeos_engine::contracts::ExecutionPosture,
 ) -> anyhow::Result<ResolvedExecutionContract> {
@@ -613,10 +679,19 @@ pub fn resolve_execution_contract_with_posture(
     )?;
     if let ProjectExecutionPolicy::LiveDirect { access, .. } = &policy.project {
         let required_capability = access.required_capability();
+        // Judged at the owner of the checkout's registration, so a scope-own
+        // key runs live only in a project its identity owns.
+        let live_target = ryeos_app::project_registry::live_project_target(
+            state,
+            project_ctx.original_path.as_path(),
+        )?
+        .unwrap_or_else(Target::undeclared);
         ryeos_app::execution_policy::authorize_live_project_access(
             state.authorizer.as_ref(),
+            caller_grant,
             caller_scopes,
             *access,
+            &live_target,
         )
         .map_err(|_| {
             anyhow::anyhow!(
@@ -673,14 +748,18 @@ pub fn resolve_execution_contract_with_posture(
     {
         anyhow::bail!("live project authority requires a project root containing .ryeos");
     }
-    let authority = resolve_execution_project_authority(
+    let sealed_project_ceiling = sealed_capability_ceiling(policy, caller_scopes);
+    let authority = resolve_execution_project_authority_sealing(
         policy,
         (!no_project_requested).then_some(project_ctx.original_path.as_path()),
         project_ctx.snapshot_hash.as_deref(),
         project_ctx.current_head_destination.as_ref(),
         state.threads.site_id(),
         &state.isolation,
-        caller_scopes,
+        SealedCeilings {
+            recipient: caller_scopes,
+            project: &sealed_project_ceiling,
+        },
         ProviderEnvironmentRecipient {
             environment: &state.provider_env,
             principal: acting_principal,
@@ -692,6 +771,7 @@ pub fn resolve_execution_contract_with_posture(
         (!no_project_requested).then_some(project_ctx.original_path.as_path()),
         project_ctx.current_head_destination.as_ref(),
         acting_principal,
+        caller_grant,
         caller_scopes,
     )?)?;
     let authority = if posture.is_host_direct() {
@@ -702,8 +782,8 @@ pub fn resolve_execution_contract_with_posture(
     authorize_terminal_publication(
         policy,
         project_ctx.current_head_destination.as_ref(),
-        acting_principal,
         caller_scopes,
+        caller_grant,
         project_ctx.snapshot_hash.as_deref(),
         state,
     )?;
@@ -723,7 +803,11 @@ pub fn resolve_execution_contract_with_posture(
         match project_source {
             ProjectSource::LiveFs => {
                 ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-                    project_ctx.effective_path.clone(),
+                    live_admission
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("a live project launch holds no admission of its path")
+                        })?
+                        .try_clone()?,
                     project_ctx.request_engine.clone(),
                     authority.clone(),
                 )?
@@ -1068,6 +1152,9 @@ pub(crate) fn map_project_source_error(
             DispatchError::ProjectSourceCheckoutFailed(detail)
         }
         project_source::ProjectSourceError::Other(detail) => DispatchError::ProjectSource(detail),
+        project_source::ProjectSourceError::OwnBundles { code, detail } => {
+            DispatchError::OwnBundles { code, detail }
+        }
         error @ (project_source::ProjectSourceError::AiOnlyBaseNotMutable { .. }
         | project_source::ProjectSourceError::SnapshotNotCurrentHead { .. }) => {
             DispatchError::ProjectSource(error.to_string())
@@ -1094,6 +1181,7 @@ pub fn admission_signer_project(
     live_root: Option<&Path>,
     current_head_destination: Option<&project_source::ResolvedCurrentHeadDestination>,
     acting_principal: &str,
+    caller_grant: Option<&CallerGrant>,
     caller_scopes: &[String],
 ) -> anyhow::Result<ryeos_engine::contracts::LogicalProject> {
     use ryeos_engine::contracts::{LogicalProject, LogicalProjectAbsence};
@@ -1109,6 +1197,7 @@ pub fn admission_signer_project(
             Some(root) => ryeos_app::project_registry::live_logical_project(
                 state,
                 acting_principal,
+                caller_grant,
                 caller_scopes,
                 root,
             ),
@@ -1154,8 +1243,8 @@ pub fn admission_signer_project(
 pub fn authorize_terminal_publication(
     policy: &ExecutionPolicy,
     current_head_destination: Option<&project_source::ResolvedCurrentHeadDestination>,
-    acting_principal: &str,
     caller_scopes: &[String],
+    caller_grant: Option<&CallerGrant>,
     resolved_snapshot_hash: Option<&str>,
     state: &ryeos_app::state::AppState,
 ) -> anyhow::Result<()> {
@@ -1174,14 +1263,12 @@ pub fn authorize_terminal_publication(
         return Ok(());
     };
 
-    // The only head an advance may name is the acting principal's own head
-    // the current-head lookup admitted; nothing is rebuilt from a path.
+    // The only head an advance may name is the one the current-head lookup
+    // admitted; nothing is rebuilt from a path. Whose it may be is the one
+    // check's, at the head's owner, below.
     let destination = current_head_destination.ok_or_else(|| {
         anyhow::anyhow!("advance-head publication requires a current-head project source")
     })?;
-    if !ryeos_app::project_owner::speaks_for(state, acting_principal, destination.head.owner()) {
-        anyhow::bail!("advance-head destination is not the acting principal's own head");
-    }
     let admitted_head_ref = destination.head.ref_path();
     if head_ref != &admitted_head_ref {
         anyhow::bail!(
@@ -1205,28 +1292,54 @@ pub fn authorize_terminal_publication(
             current_head
         );
     }
-    state
-        .authorizer
-        .authorize(
-            caller_scopes,
-            &AuthorizationPolicy::require(
-                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-            ),
+    check_head_write(
+        state.authorizer.as_ref(),
+        caller_grant,
+        caller_scopes,
+        destination.head.owner(),
+    )
+    .map(|_| ())
+    .map_err(|_| {
+        anyhow::anyhow!(
+            "advance-head publication requires fixed capability `{}`",
+            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
         )
-        .map_err(|_| {
-            anyhow::anyhow!(
-                "advance-head publication requires fixed capability `{}`",
-                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
-            )
-        })
+    })
+}
+
+/// The advance writes the destination head's project: the caller's whole
+/// grant judged at that head's owner, so a scope-own key advances only a head
+/// its own identity owns.
+fn check_head_write(
+    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    caller_grant: Option<&CallerGrant>,
+    caller_scopes: &[String],
+    head_owner: &ryeos_state::principal_id::PrincipalId,
+) -> Result<ryeos_runtime::grant_check::Proof, ryeos_runtime::grant_check::Refusal> {
+    check_caller(
+        authorizer,
+        caller_grant,
+        caller_scopes,
+        &AuthorizationPolicy::require(ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY),
+        &Target {
+            owner: Owner::Known(head_owner.clone()),
+            resource: None,
+        },
+    )
 }
 
 pub fn preauthorize_execution_policy(
     policy: &ExecutionPolicy,
     caller_scopes: &[String],
+    caller_grant: Option<&CallerGrant>,
     state: &ryeos_app::state::AppState,
 ) -> anyhow::Result<()> {
-    preauthorize_execution_policy_with(policy, caller_scopes, state.authorizer.as_ref())
+    preauthorize_execution_policy_with(
+        policy,
+        caller_scopes,
+        caller_grant,
+        state.authorizer.as_ref(),
+    )
 }
 
 /// [`preauthorize_execution_policy`] over the authorizer alone, for callers
@@ -1234,6 +1347,7 @@ pub fn preauthorize_execution_policy(
 pub fn preauthorize_execution_policy_with(
     policy: &ExecutionPolicy,
     caller_scopes: &[String],
+    caller_grant: Option<&CallerGrant>,
     authorizer: &ryeos_runtime::authorizer::Authorizer,
 ) -> anyhow::Result<()> {
     policy.validate()?;
@@ -1247,10 +1361,14 @@ pub fn preauthorize_execution_policy_with(
     )?;
     if let ProjectExecutionPolicy::LiveDirect { access, .. } = &policy.project {
         let required_capability = access.required_capability();
+        // Before the checkout is named: the caller's own identity, judged
+        // again at the registration's owner once the project is resolved.
         ryeos_app::execution_policy::authorize_live_project_access(
             authorizer,
+            caller_grant,
             caller_scopes,
             *access,
+            &launch_target(caller_grant),
         )
         .map_err(|_| {
             anyhow::anyhow!(
@@ -1267,19 +1385,24 @@ pub fn preauthorize_execution_policy_with(
             ..
         }
     ) {
-        authorizer
-            .authorize(
-                caller_scopes,
-                &AuthorizationPolicy::require(
-                    ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-                ),
+        // The only head an advance may name is the caller's own, so this early
+        // refusal judges the caller's grant at its own identity; the head's
+        // owner is judged again once the destination is resolved.
+        check_caller(
+            authorizer,
+            caller_grant,
+            caller_scopes,
+            &AuthorizationPolicy::require(
+                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+            ),
+            &launch_target(caller_grant),
+        )
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "advance-head publication requires fixed capability `{}`",
+                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
             )
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "advance-head publication requires fixed capability `{}`",
-                    ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
-                )
-            })?;
+        })?;
     }
     Ok(())
 }
@@ -1298,6 +1421,25 @@ fn missing_required_capability_error(required_cap: &str) -> RouteDispatchError {
         body: json!({
             "error": format!("missing required capability: {required_cap}"),
             "error_code": MISSING_REQUIRED_CAPABILITY,
+            "required_capability": required_cap,
+        }),
+        thread_id: None,
+    }
+}
+
+/// The typed 403 for a caller whose execute capability was passed on through
+/// a chain that broke: the code names how (`issuer_not_holding`,
+/// `issuer_missing`, `issuer_cycle`) and the message names the link.
+fn issuer_broken_error(
+    required_cap: &str,
+    refusal: &ryeos_runtime::grant_check::Refusal,
+) -> RouteDispatchError {
+    RouteDispatchError::Structured {
+        code: refusal.code().to_owned(),
+        status: StatusCode::FORBIDDEN.as_u16(),
+        body: json!({
+            "error": refusal.to_string(),
+            "error_code": refusal.code(),
             "required_capability": required_cap,
         }),
         thread_id: None,
@@ -1543,8 +1685,11 @@ fn live_project_path_response(
 ) -> (StatusCode, Value) {
     use ryeos_app::live_project_path::LiveProjectPathRefusal as Refusal;
     let status = match refusal {
-        Refusal::NotRegisteredToCaller | Refusal::NodeInternal(_) => StatusCode::FORBIDDEN,
+        Refusal::NotRegisteredToCaller
+        | Refusal::NodeInternal(_)
+        | Refusal::OutsideConfinedWorkspace => StatusCode::FORBIDDEN,
         Refusal::BadPath(_) => StatusCode::BAD_REQUEST,
+        Refusal::ConfinedWalkFault(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, json!({ "error": refusal.to_string() }))
 }
@@ -1582,13 +1727,21 @@ async fn admit_execution_with_publication(
         .require_verified()
         .map_err(|_| RouteDispatchError::Unauthorized)?;
     let execution_origin_site_id = principal.execution_origin(state.threads.site_id());
+    // Narrowing to the caller's own scopes changes nothing they hold, so the
+    // grant behind those scopes still stands beside them at the gate.
+    let caller_grant = principal.caller_grant.clone();
+    // Narrowing is for what a run will carry, so it clears the request's own
+    // act. That act is read first and held beside the narrowed context: only
+    // the in-process service step of this request's root item takes it back.
+    let request_act = principal.request_fresh_act();
     let principal = principal
         .narrowed_for_execution(
             principal.scopes.clone(),
             state.threads.site_id(),
             &execution_origin_site_id,
         )
-        .map_err(|e| RouteDispatchError::Forbidden(format!("{e:#}")))?;
+        .map_err(|e| RouteDispatchError::Forbidden(format!("{e:#}")))?
+        .holding_root_fresh_act(request_act);
     let caller_principal_id = principal.fingerprint.clone();
     ryeos_app::project_owner::require_expected_owner(
         &state,
@@ -1717,10 +1870,27 @@ async fn admit_execution_with_publication(
         })?;
         let required_cap = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
         let policy = AuthorizationPolicy::require(&required_cap);
-        state
-            .authorizer
-            .authorize(&caller_scopes, &policy)
-            .map_err(|_| missing_required_capability_error(&required_cap))?;
+        check_launch_head(
+            &state.authorizer,
+            caller_grant.as_ref(),
+            &caller_scopes,
+            kind,
+            &policy,
+        )
+        .map_err(|_| {
+            // A name refused because the chain it was passed on through
+            // broke is refused naming that link. The narrowed context
+            // holds no grant, so the one admission read is used.
+            caller_grant
+                .as_ref()
+                .and_then(|grant| {
+                    grant.issuer_broken(&required_cap, |pattern| {
+                        ryeos_runtime::grant_check::name_covers(pattern, &required_cap)
+                    })
+                })
+                .map(|refusal| issuer_broken_error(&required_cap, &refusal))
+                .unwrap_or_else(|| missing_required_capability_error(&required_cap))
+        })?;
     }
     for (name, bound_ref) in &request.ref_bindings {
         let canonical =
@@ -1733,14 +1903,18 @@ async fn admit_execution_with_publication(
             "execute",
         );
         let policy = AuthorizationPolicy::require(&required_cap);
-        state
-            .authorizer
-            .authorize(&caller_scopes, &policy)
-            .map_err(|_| {
-                RouteDispatchError::Forbidden(format!(
-                    "missing required capability for ref binding '{name}': {required_cap}"
-                ))
-            })?;
+        check_caller(
+            &state.authorizer,
+            caller_grant.as_ref(),
+            &caller_scopes,
+            &policy,
+            &launch_target(caller_grant.as_ref()),
+        )
+        .map_err(|_| {
+            RouteDispatchError::Forbidden(format!(
+                "missing required capability for ref binding '{name}': {required_cap}"
+            ))
+        })?;
     }
 
     let usage_subject = request.usage_subject.clone();
@@ -1750,15 +1924,18 @@ async fn admit_execution_with_publication(
             .map_err(|e| RouteDispatchError::BadRequest(format!("{e:#}")))?;
         let required_cap = format!("ryeos.execute.on_behalf_of.{}", subject.namespace);
         let policy = AuthorizationPolicy::require(&required_cap);
-        state
-            .authorizer
-            .authorize(&caller_scopes, &policy)
-            .map_err(|_| {
-                RouteDispatchError::Forbidden(format!(
-                    "missing required capability: {}",
-                    required_cap
-                ))
-            })?;
+        // Acting on behalf of a usage subject names no record, so only a
+        // scope-any entry reaches it.
+        check_caller(
+            &state.authorizer,
+            caller_grant.as_ref(),
+            &caller_scopes,
+            &policy,
+            &Target::undeclared(),
+        )
+        .map_err(|_| {
+            RouteDispatchError::Forbidden(format!("missing required capability: {}", required_cap))
+        })?;
         Some(caller_principal_id.clone())
     } else {
         None
@@ -1767,9 +1944,12 @@ async fn admit_execution_with_publication(
     // Reject unauthorized policy shapes before reserving a durable launch
     // coordinate. Everything above is bounded parsing/authorization; no
     // filesystem capture or execution-capable work has begun.
-    if let Err(error) =
-        preauthorize_execution_policy(&request.execution_policy, &caller_scopes, &state)
-    {
+    if let Err(error) = preauthorize_execution_policy(
+        &request.execution_policy,
+        &caller_scopes,
+        caller_grant.as_ref(),
+        &state,
+    ) {
         return Err(operator_vault_route_error(&error)
             .unwrap_or_else(|| RouteDispatchError::BadRequest(error.to_string())));
     }
@@ -1864,6 +2044,9 @@ async fn admit_execution_with_publication(
     // re-runs canonical_project_ref defensively, but we still need
     // a PathBuf here to feed it.
     //
+    // The admission of a live project path, kept so the launch is built on
+    // the directory it opened.
+    let mut live_admission: Option<ryeos_app::live_project_path::AdmittedLiveProject> = None;
     let project_path = match &request.project_path {
         Some(p) => {
             let path = std::path::PathBuf::from(p);
@@ -1892,17 +2075,33 @@ async fn admit_execution_with_publication(
                         .into());
                 }
                 if live_source {
-                    let operator = ryeos_app::operator_authority::require_admitted_operator(
-                        &state, &principal,
-                    )
-                    .is_ok();
+                    // A launch reaches every owner's checkouts, and paths no
+                    // registration holds, only when the caller holds the
+                    // item's execute capability at scope any: the one check,
+                    // at no declared owner.
+                    let every_owner = item_ref.split_once(':').is_some_and(|(kind, subject)| {
+                        check_caller(
+                            &state.authorizer,
+                            caller_grant.as_ref(),
+                            &caller_scopes,
+                            &AuthorizationPolicy::require(
+                                &ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute"),
+                            ),
+                            &Target::undeclared(),
+                        )
+                        .is_ok()
+                    });
                     match ryeos_app::live_project_path::admit_live_project_path(
                         &state,
                         &caller_principal_id,
-                        operator,
+                        every_owner,
                         &path,
                     ) {
-                        Ok(admitted) => admitted.canonical,
+                        Ok(admitted) => {
+                            let canonical = admitted.canonical().to_path_buf();
+                            live_admission = Some(admitted);
+                            canonical
+                        }
                         Err(refusal) => return Ok(live_project_path_response(&refusal).into()),
                     }
                 } else {
@@ -2084,10 +2283,12 @@ async fn admit_execution_with_publication(
         &request.execution_policy,
         &project_source,
         &project_ctx,
+        live_admission.as_ref(),
         no_project_lifeline.clone(),
         state_root.clone(),
         &caller_principal_id,
         &caller_scopes,
+        caller_grant.as_ref(),
         &state,
     )
     .map_err(|error| RouteDispatchError::BadRequest(format!("{error:#}")))?;
@@ -2114,10 +2315,12 @@ async fn admit_execution_with_publication(
             &request.execution_policy,
             &project_source,
             &project_ctx,
+            live_admission.as_ref(),
             no_project_lifeline.clone(),
             state_root.clone(),
             &caller_principal_id,
             &caller_scopes,
+            caller_grant.as_ref(),
             &state,
             ryeos_engine::contracts::ExecutionPosture::HostDirect,
         )
@@ -2164,6 +2367,7 @@ async fn admit_execution_with_publication(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: caller_principal_id.clone(),
         caller_scopes: caller_scopes.clone(),
+        caller_grant: caller_grant.clone(),
         // Per-request engine: for PushedHead this is the
         // per-snapshot overlay engine (built against the caller's
         // materialised project + trust overlay). For LiveFs
@@ -2173,6 +2377,7 @@ async fn admit_execution_with_publication(
         plan_ctx,
         requested_call: request.call().cloned(),
         disclosure_class: ryeos_app::operator_authority::disclosure_class_for(&state, &principal),
+        handler_dispatch_refs: Vec::new(),
     };
 
     ryeos_app::command_invocation::normalize_selected_parameters(
@@ -2187,7 +2392,7 @@ async fn admit_execution_with_publication(
         },
         exec_ctx.plan_ctx.subject_resolution_authority.clone(),
     )
-    .map_err(RouteDispatchError::BadRequest)?;
+    .map_err(RouteDispatchError::from_parameter_normalization)?;
 
     // ── Phase 3: target-site forwarding ────────────────────────
     // After preflight validation passes, check whether the caller
@@ -2257,10 +2462,12 @@ async fn admit_execution_with_publication(
         let preflight_exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: exec_ctx.principal_fingerprint.clone(),
             caller_scopes: exec_ctx.caller_scopes.clone(),
+            caller_grant: exec_ctx.caller_grant.clone(),
             engine: exec_ctx.engine.clone(),
             plan_ctx: exec_ctx.plan_ctx.clone(),
             requested_call: exec_ctx.requested_call.clone(),
             disclosure_class: exec_ctx.disclosure_class,
+            handler_dispatch_refs: Vec::new(),
         };
         let preflight_state = state.clone();
         let preflight_timings = launch_timings.clone();
@@ -2318,7 +2525,15 @@ async fn admit_execution_with_publication(
         if !required_caps.is_empty() {
             let cap_refs = required_caps.iter().map(String::as_str).collect::<Vec<_>>();
             let policy = AuthorizationPolicy::require_all(&cap_refs);
-            if state.authorizer.authorize(&caller_scopes, &policy).is_err() {
+            if check_caller(
+                &state.authorizer,
+                caller_grant.as_ref(),
+                &caller_scopes,
+                &policy,
+                &launch_target(caller_grant.as_ref()),
+            )
+            .is_err()
+            {
                 return Ok((
                     StatusCode::FORBIDDEN,
                     json!({
@@ -2745,6 +2960,7 @@ async fn admit_execution_with_publication(
         ref_bindings: request.ref_bindings.clone(),
         product_selections: request.product_selections.clone(),
         acting_principal: caller_principal_id.as_str(),
+        run_owner: None,
         project_path: &project_ctx.effective_path,
         provenance,
         lifecycle_authority,
@@ -3095,6 +3311,57 @@ fn map_forward_error_to_dispatch(
 }
 
 #[cfg(test)]
+mod head_write_tests {
+    use super::*;
+    use ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY;
+    use ryeos_runtime::grant_check::{EntrySource, GrantEntry, Judged, Scope};
+    use ryeos_state::principal_id::PrincipalId;
+
+    fn pid(digit: char) -> PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse()
+            .unwrap()
+    }
+
+    fn own_grant(identity: &PrincipalId) -> CallerGrant {
+        CallerGrant {
+            identity: Some(identity.clone()),
+            entries: vec![GrantEntry {
+                capability: LIVE_PROJECT_WRITE_CAPABILITY.to_owned(),
+                scope: Scope::Own,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        }
+    }
+
+    #[test]
+    fn an_advance_is_judged_at_the_head_owner_on_every_grant_shape() {
+        let authorizer = ryeos_runtime::authorizer::Authorizer::new();
+        let (mine, theirs) = (pid('a'), pid('b'));
+        let own = own_grant(&mine);
+
+        // Scope own: its own head only.
+        assert!(check_head_write(&authorizer, Some(&own), &[], &mine).is_ok());
+        assert!(check_head_write(&authorizer, Some(&own), &[], &theirs).is_err());
+
+        // Scope any (the capability among the caller's scope names): both.
+        let any = [LIVE_PROJECT_WRITE_CAPABILITY.to_owned()];
+        assert!(check_head_write(&authorizer, Some(&own), &any, &mine).is_ok());
+        assert!(check_head_write(&authorizer, Some(&own), &any, &theirs).is_ok());
+
+        // Without the capability: neither.
+        let none = CallerGrant {
+            identity: Some(mine.clone()),
+            entries: Vec::new(),
+        };
+        assert!(check_head_write(&authorizer, Some(&none), &[], &mine).is_err());
+        assert!(check_head_write(&authorizer, None, &[], &mine).is_err());
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use base64::Engine as _;
@@ -3258,7 +3525,7 @@ mod tests {
             (&vault, scopes(&["ryeos.get.vault.*"])),
             (&vault, Vec::new()),
         ] {
-            let error = preauthorize_execution_policy(policy, &narrow, &state).unwrap_err();
+            let error = preauthorize_execution_policy(policy, &narrow, None, &state).unwrap_err();
             assert_eq!(
                 error.downcast_ref::<OperatorVaultCapabilityRequired>(),
                 Some(&OperatorVaultCapabilityRequired),
@@ -3289,37 +3556,44 @@ mod tests {
         let vault = operator_vault_namespace_policy();
         // The configured operator's bootstrap grant.
         for policy in [&live, &pinned, &vault] {
-            preauthorize_execution_policy(policy, &scopes(&["*"]), &state).unwrap();
+            preauthorize_execution_policy(policy, &scopes(&["*"]), None, &state).unwrap();
         }
         preauthorize_execution_policy(
             &live,
             &scopes(&[LIVE_PROJECT_WRITE_CAPABILITY, OPERATOR_VAULT_CAPABILITY]),
+            None,
             &state,
         )
         .unwrap();
-        preauthorize_execution_policy(&pinned, &scopes(&[OPERATOR_VAULT_CAPABILITY]), &state)
+        preauthorize_execution_policy(&pinned, &scopes(&[OPERATOR_VAULT_CAPABILITY]), None, &state)
             .unwrap();
-        preauthorize_execution_policy(&vault, &scopes(&[OPERATOR_VAULT_CAPABILITY]), &state)
+        preauthorize_execution_policy(&vault, &scopes(&[OPERATOR_VAULT_CAPABILITY]), None, &state)
             .unwrap();
 
         // Without operator-vault exposure the capability is not required.
         preauthorize_execution_policy(
             &live.clone().exclude_operator_vault(),
             &scopes(&[LIVE_PROJECT_WRITE_CAPABILITY]),
+            None,
             &state,
         )
         .unwrap();
         preauthorize_execution_policy(
             &ExecutionPolicy::projectless(ExecutionResponse::Wait),
             &[],
+            None,
             &state,
         )
         .unwrap();
 
         // Any other refusal keeps its own route error shape.
-        let live_refusal =
-            preauthorize_execution_policy(&live, &scopes(&[OPERATOR_VAULT_CAPABILITY]), &state)
-                .unwrap_err();
+        let live_refusal = preauthorize_execution_policy(
+            &live,
+            &scopes(&[OPERATOR_VAULT_CAPABILITY]),
+            None,
+            &state,
+        )
+        .unwrap_err();
         assert!(operator_vault_route_error(&live_refusal).is_none());
     }
 
@@ -3900,6 +4174,129 @@ mod tests {
     }
 
     #[test]
+    fn a_live_run_seals_the_live_capability_it_was_admitted_for() {
+        let names = vec!["ryeos.execute.tool.core/snapshot-create".to_owned()];
+        let live = ExecutionPolicy::local_live(ExecutionResponse::Wait);
+        let sealed = sealed_capability_ceiling(&live, &names);
+        assert!(sealed.contains(&names[0]));
+        assert!(
+            sealed.contains(&ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY.to_owned())
+        );
+        let projectless = ExecutionPolicy::projectless(ExecutionResponse::Wait);
+        assert_eq!(sealed_capability_ceiling(&projectless, &names), names);
+    }
+
+    /// The live capability a run is admitted for in its caller's own
+    /// checkout reaches the project authority only: a provider name whose
+    /// recipients list that capability is not delivered to a caller who does
+    /// not hold the name everywhere. The positive control lists a name the
+    /// caller does hold, in the same environment, and the name is delivered.
+    #[test]
+    fn the_sealed_live_capability_is_no_claim_on_a_node_secret() {
+        let project = tempfile::tempdir().unwrap();
+        let environment_listing = |capability: &str| {
+            ryeos_app::vault::ProviderEnvironment::captured(
+                vec![ProviderEnvironmentName {
+                    name: "ANTHROPIC_API_KEY".to_owned(),
+                    recipients: NameRecipients {
+                        principals: Vec::new(),
+                        capabilities: vec![capability.to_owned()],
+                    },
+                }],
+                vec![(
+                    "ANTHROPIC_API_KEY".to_owned(),
+                    zeroize::Zeroizing::new(ANTHROPIC_VALUE.to_owned()),
+                )],
+            )
+            .unwrap()
+        };
+        let mut policy = ExecutionPolicy::local_live(ExecutionResponse::Wait);
+        policy.environment = ExecutionEnvironmentPolicy::ProviderEnvironment {
+            name_policy: exact(&["ANTHROPIC_API_KEY"]),
+        };
+        let names = vec!["ryeos.execute.tool.core/snapshot-create".to_owned()];
+        let project_ceiling = sealed_capability_ceiling(&policy, &names);
+        let admit = |environment: &ryeos_app::vault::ProviderEnvironment| {
+            resolve_execution_project_authority_sealing(
+                &policy,
+                Some(project.path()),
+                None,
+                None,
+                "site:test",
+                &ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring(),
+                SealedCeilings {
+                    recipient: &names,
+                    project: &project_ceiling,
+                },
+                ProviderEnvironmentRecipient {
+                    environment,
+                    principal: "fp:bob",
+                },
+            )
+        };
+
+        let refused = admit(&environment_listing(
+            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+        ))
+        .expect_err("a name the caller may not receive refuses the admission");
+        let refusal = format!("{refused:#}");
+        assert!(
+            refusal.contains(
+                &ryeos_app::vault::RecipientRefusal::NotListed
+                    .message("ANTHROPIC_API_KEY", "fp:bob")
+            ),
+            "the refusal is the recipient rule's: {refusal}"
+        );
+
+        // The positive control: the same environment listing a name the
+        // caller holds delivers the name.
+        let admitted = admit(&environment_listing(&names[0]))
+            .expect("a name listed for a capability the caller holds is admitted");
+        let ryeos_state::objects::EnvironmentAuthority::ProviderEnvironment {
+            declared_names,
+            recipient_principal,
+            ..
+        } = admitted.environment()
+        else {
+            panic!("expected a provider-environment authority");
+        };
+        assert_eq!(declared_names, &["ANTHROPIC_API_KEY".to_owned()]);
+        assert_eq!(recipient_principal, "fp:bob");
+
+        // A vault environment seals the caller's own names as its
+        // recipient, while the project authority carries the live name.
+        let mut vault = policy.clone();
+        vault.environment = operator_vault_namespace_policy().environment;
+        let authority = resolve_execution_project_authority_sealing(
+            &vault,
+            Some(project.path()),
+            None,
+            None,
+            "site:test",
+            &ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring(),
+            SealedCeilings {
+                recipient: &names,
+                project: &project_ceiling,
+            },
+            no_provider_environment(),
+        )
+        .unwrap();
+        assert!(
+            authority
+                .capability_ceiling()
+                .contains(&ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY.to_owned()),
+            "the project authority carries the live capability"
+        );
+        let ryeos_state::objects::EnvironmentAuthority::Vault {
+            recipient_scopes, ..
+        } = authority.environment()
+        else {
+            panic!("expected a vault authority");
+        };
+        assert_eq!(recipient_scopes, &names);
+    }
+
+    #[test]
     fn live_project_authority_seals_admitted_caller_capability_ceiling() {
         let project = tempfile::tempdir().unwrap();
         let policy = ExecutionPolicy::local_live(ExecutionResponse::Wait);
@@ -4206,6 +4603,12 @@ mod tests {
             checkout,
             ryeos_executor::dispatch_error::DispatchError::ProjectSourceCheckoutFailed(_)
         ));
+
+        let own = map_project_source_error(project_source::ProjectSourceError::OwnBundles {
+            code: "own_bundle_shadowed",
+            detail: "x".to_string(),
+        });
+        assert_eq!(own.code(), "own_bundle_shadowed");
     }
 
     fn make_raw(auth: &str, body: RawRequestBody) -> RawRouteSpec {
@@ -4223,12 +4626,13 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest { body },
             source_file: std::path::PathBuf::from("/test/execute.yaml"),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         }
     }
 
@@ -4412,8 +4816,8 @@ mod tests {
     }
 
     fn make_remote(name: &str, site_id: &str) -> crate::remote::config::RemoteConfig {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[name.as_bytes()[0]; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[name.as_bytes()[0]; 32]);
+        let verifying_key = signing_key.public_key();
         crate::remote::config::RemoteConfig {
             name: name.to_string(),
             url: Some(format!("https://{name}.example.com")),
@@ -4421,7 +4825,7 @@ mod tests {
             principal_id: format!("fp:{}", lillux::crypto::fingerprint(&verifying_key)),
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             site_id: site_id.to_string(),
             vault_fingerprint: "sha256:test".into(),

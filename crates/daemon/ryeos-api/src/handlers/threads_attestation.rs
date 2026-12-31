@@ -1,8 +1,9 @@
 //! `threads.attestation` — a launched thread's node-signed attestation, with
 //! the thread facts it attests, for a verifier that holds the node's key.
 //!
-//! The admitted operator reads any thread; any other key reads only a thread
-//! it owns, and a thread that is not the caller's answers as one that does not
+//! The service gate judges the caller's scope at the thread's owner: a
+//! scope-any holder reads any thread, a scope-own holder only its identity's,
+//! and a thread outside the caller's scope answers as one that does not
 //! exist. Every field goes to every permitted reader: the
 //! verifier needs the whole statement, policy generation included, to check
 //! the signature.
@@ -36,11 +37,7 @@ pub async fn handle(
     else {
         return Err(HandlerError::NotFound);
     };
-    // The admitted operator, judged by key, audits any thread on its node;
-    // every other key reads only a thread it owns.
-    if ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).is_err() {
-        ctx.require_owner(view.thread.requested_by.as_deref())?;
-    }
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &view.thread.thread_id)?;
     let record = state
         .state_store
         .job_attestation_record(&req.thread_id)
@@ -69,8 +66,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/attestation",
     endpoint: "threads.attestation",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

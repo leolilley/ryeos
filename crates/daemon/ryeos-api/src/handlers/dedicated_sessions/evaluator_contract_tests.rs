@@ -14,18 +14,18 @@ use serde_json::{Value, json};
 
 /// Fields drop in declaration order: the application, then the owner that
 /// closes its Store, then the directory.
-struct Fixture {
-    state: ryeos_app::state::AppState,
+pub(super) struct Fixture {
+    pub(super) state: ryeos_app::state::AppState,
     _store_owner: ryeos_app::test_support::TestStateStore,
     _root: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new() -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         let root = tempfile::tempdir()?;
         let (store_owner, mut state) = ryeos_app::state::test_support::build(root.path())?;
         let bundle = root.path().join("evaluator-bundle");
-        let key = lillux::crypto::SigningKey::from_bytes(&[71; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[71; 32]);
         let write = |path: &str, body: &str| -> Result<()> {
             let path = bundle.join(path);
             std::fs::create_dir_all(path.parent().unwrap())?;
@@ -66,12 +66,88 @@ config: {command: /bin/true, args: [], timeout_secs: 1}
 config_schema: {type: object, properties: {}, additionalProperties: false}
 "#,
         )?;
+        // A directive a handler route's tool may ask the daemon to run.
+        let directive =
+            |body: &str| lillux::signature::sign_content(body, &key, "<!--", Some("-->"));
+        for name in ["check", "other"] {
+            let path = bundle.join(format!(".ryeos/directives/evaluator-fixture/{name}.md"));
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::write(
+                path,
+                directive(
+                    "---\ndescription: \"Fixture directive a handler tool may run.\"\nversion: \"1.0.0\"\nmodel:\n  tier: cheap\neffects: recorded\nlimits:\n  turns: 1\n  tokens: 64\n  spend_usd: \"0.01\"\ncontinuation: false\n---\n\nReply OK.\n",
+                ),
+            )?;
+        }
+        // A second tool that also states the workspace access a bounded
+        // thread's ceiling judges (`effects: live`, read-only workspace).
+        write(
+            ".ryeos/tools/evaluator-fixture/declared.yaml",
+            r#"version: '1.0.0'
+category: evaluator-fixture
+description: Flat tool declaring effects and workspace access
+executor_id: '@subprocess'
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+workspace_access: immutable_current_generation
+filesystem_authority: node_policy
+network_authority: node_policy
+config: {command: /bin/true, args: [], timeout_secs: 1}
+config_schema: {type: object, properties: {}, additionalProperties: false}
+"#,
+        )?;
+        // A tool that declares a shared writable workspace, and recorded
+        // graphs that each call one tool: the writer, a read-only tool, and
+        // an item that does not exist.
+        write(
+            ".ryeos/tools/evaluator-fixture/writer.yaml",
+            r#"version: '1.0.0'
+category: evaluator-fixture
+description: Flat tool declaring a shared writable workspace
+executor_id: '@subprocess'
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+workspace_access: shared_exclusive
+filesystem_authority: captured_execution
+network_authority: isolated
+config: {command: /bin/true, args: [], timeout_secs: 1}
+config_schema: {type: object, properties: {}, additionalProperties: false}
+"#,
+        )?;
+        for (name, callee) in [
+            ("writer-caller", "writer"),
+            ("declared-caller", "declared"),
+            ("missing-caller", "absent"),
+        ] {
+            write(
+                &format!(".ryeos/graphs/evaluator-fixture/{name}.yaml"),
+                &format!(
+                    r#"version: '1.0.0'
+category: evaluator-fixture
+description: Recorded node calling one tool
+requires: {{capabilities: {{declared: []}}}}
+config:
+  start: call
+  max_steps: 2
+  on_error: fail
+  nodes:
+    call:
+      action: {{item_id: "tool:evaluator-fixture/{callee}"}}
+      effects: recorded
+      next: {{type: unconditional, to: done}}
+    done:
+      node_type: return
+      output: {{accepted: true}}
+"#
+                ),
+            )?;
+        }
         let core = ryeos_engine::test_support::core_bundle_root();
         let workflow = ryeos_engine::test_support::workflow_bundle_roots();
         let mut roots = vec![core.clone()];
         roots.extend(workflow.iter().cloned());
         roots.push(bundle);
-        let trusted_signer = |verifying_key: lillux::crypto::VerifyingKey, label: &str| {
+        let trusted_signer = |verifying_key: lillux::crypto::PublicKey, label: &str| {
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: lillux::signature::compute_fingerprint(&verifying_key),
                 verifying_key,
@@ -87,8 +163,9 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
                 ryeos_engine::test_support::dev_publisher_verifying_key(),
                 "dev publisher",
             ),
-            trusted_signer(key.verifying_key(), "evaluator fixture"),
-        ]);
+            trusted_signer(key.public_key(), "evaluator fixture"),
+        ])
+        .with_succession_chain(&[]);
         let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
         kind_roots.extend(
             workflow
@@ -104,7 +181,8 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
             .iter()
             .map(|root| (root.clone(), TrustClass::TrustedBundle))
             .collect::<Vec<_>>();
-        let protocols = ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged, &trust)?;
+        let protocols =
+            ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged, &trust, &kinds)?;
         let runtimes = ryeos_engine::runtime_registry::RuntimeRegistry::build_from_bundles(
             &tagged, &trust, &kinds,
         )?;
@@ -171,7 +249,7 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
         })
     }
 
-    fn capsule(&self, kind: &str) -> Result<(AdmittedLaunchCapsule, ThreadSnapshot)> {
+    pub(super) fn capsule(&self, kind: &str) -> Result<(AdmittedLaunchCapsule, ThreadSnapshot)> {
         let engine = &self.state.engine;
         let context = PlanContext {
             logical_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -407,6 +485,7 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
                 dev: 1,
                 ino: 1,
             }),
+            confined_workspace: None,
         };
         let mut metadata = RuntimeLaunchMetadata {
             sealed_root_request: Some(sealed),

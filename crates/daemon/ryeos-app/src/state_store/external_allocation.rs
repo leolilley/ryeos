@@ -261,7 +261,7 @@ impl StateStore {
         state: &crate::state::AppState,
         reservation: &runtime_db::external_execution::ExternalAllocationReservation,
         binding: &crate::node_config::sections::external_execution::RetainedExternalExecutionBinding,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::external_execution::ExternalAllocationRecord> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {
@@ -313,7 +313,7 @@ impl StateStore {
         placement: &str,
         request_digest: &str,
         binding: &crate::node_config::sections::external_execution::RetainedExternalExecutionBinding,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::external_execution::ExternalAllocationContactClaim> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {
@@ -477,7 +477,7 @@ impl StateStore {
         inner: &Inner,
         reservation: &runtime_db::external_execution::ExternalAllocationReservation,
         binding: &crate::node_config::sections::external_execution::RetainedExternalExecutionBinding,
-        admission: &crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: &crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<VerifiedExternalQualificationOwner> {
         use runtime_db::external_execution::ExternalAllocationOwner;
         let ExternalAllocationOwner::QualificationCandidate(owner) = &reservation.owner else {
@@ -497,9 +497,10 @@ impl StateStore {
             .strip_prefix("fp:")
             .context("external qualification operator principal is not canonical")?;
         anyhow::ensure!(
-            crate::operator_authority::admitted_operator_authority_digest(
+            crate::owned_operation::owner_grant_digest(
                 state,
                 operator_fingerprint,
+                crate::owned_operation::OwnedOperation::ProductQualification,
             )? == admission.operator_grant_digest(),
             "external qualification operator grant changed before first contact"
         );
@@ -614,7 +615,7 @@ impl StateStore {
         state: &crate::state::AppState,
         inner: &Inner,
         placement: &str,
-        admission: &crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: &crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<VerifiedExternalQualificationOwner> {
         let record = inner
             .runtime_db

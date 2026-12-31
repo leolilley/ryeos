@@ -1871,6 +1871,7 @@ impl SealedRootExecutionRequest {
             thread_profile: self.kind.clone(),
             usage_subject: self.usage_subject.clone(),
             usage_subject_asserted_by: self.usage_subject_asserted_by.clone(),
+            run_owner: None,
             ref_bindings: self.ref_bindings.clone(),
             product_selections: self.product_selections.clone(),
             resolved_history_policy: self.resolved_history_policy.clone(),
@@ -1919,6 +1920,7 @@ impl SealedRootExecutionRequest {
             requested_by: self.requested_by.clone(),
             usage_subject: self.usage_subject.clone(),
             usage_subject_asserted_by: self.usage_subject_asserted_by.clone(),
+            run_owner: None,
             parameters: self.parameters.clone(),
             ref_bindings: self.ref_bindings.clone(),
             product_selections: self.product_selections.clone(),
@@ -2227,9 +2229,10 @@ impl SealedRootExecutionRequest {
             runtime_ref: Some(capsule.runtime_ref.clone()),
             // The adopting node records its own directory: the source's
             // device, inode and boot say nothing about this host.
-            live_root_identity: crate::launch_metadata::ResumeContext::live_root_identity_for(
-                &rebind.target_project_authority,
-            )?,
+            // `validate_target_project_authority` above admits only a pinned
+            // generation target, so there is no live root to record.
+            live_root_identity: None,
+            confined_workspace: None,
         };
         target_resume.authoritative_project_identity()?;
 
@@ -3358,6 +3361,7 @@ mod authority_tests {
             executor_ref: Some("native:storage-fixture".to_string()),
             runtime_ref: Some("runtime:storage-fixture".to_string()),
             live_root_identity,
+            confined_workspace: None,
         }
     }
 
@@ -4021,7 +4025,7 @@ mod authority_tests {
                 scopes: vec!["*".to_string()],
             },
         };
-        let runtime_key = lillux::crypto::SigningKey::from_bytes(&[5; 32]);
+        let runtime_key = lillux::crypto::Ed25519SigningKey::from_seed(&[5; 32]);
         let runtime_descriptor_document =
             lillux::signature::sign_content("runtime fixture\n", &runtime_key, "#", None);
         let runtime_header = lillux::signature::parse_signature_line(
@@ -4030,7 +4034,7 @@ mod authority_tests {
             None,
         )
         .unwrap();
-        let protocol_key = lillux::crypto::SigningKey::from_bytes(&[6; 32]);
+        let protocol_key = lillux::crypto::Ed25519SigningKey::from_seed(&[6; 32]);
         let protocol_descriptor_document =
             lillux::signature::sign_content("protocol fixture\n", &protocol_key, "#", None);
         let protocol_header = lillux::signature::parse_signature_line(

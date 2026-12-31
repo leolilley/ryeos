@@ -74,7 +74,7 @@ pub struct AttachedExternalExecutionStream {
 /// contacts nothing; the first exchange dials.
 pub fn connect_external_execution_stream(
     bootstrap: &ExternalSupervisorBootstrap,
-    supervisor_signing_key: &lillux::crypto::SigningKey,
+    supervisor_signing_key: &lillux::crypto::Ed25519SigningKey,
     binding: &ExecutionChannelBinding,
     network_inputs: &ExternalCapturedNetworkInputs,
     window: &ryeos_state::external_execution::guest_window::GuestChannelWindow,
@@ -82,7 +82,7 @@ pub fn connect_external_execution_stream(
     bootstrap.validate_attached_binding(
         binding,
         &ryeos_state::external_execution::encode_channel_public_key(
-            &supervisor_signing_key.verifying_key(),
+            &supervisor_signing_key.public_key(),
         )?,
     )?;
     let http = bootstrap.controller.http()?;

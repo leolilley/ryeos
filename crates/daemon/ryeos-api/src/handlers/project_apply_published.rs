@@ -49,14 +49,24 @@ pub struct Request {
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     ctx.require_verified().map_err(|e| anyhow!(e))?;
-    // The fixed live-write capability, before anything is read.
+    // The fixed live-write capability, before anything is read: the one
+    // check, at the identity whose checkout the result is applied to (the
+    // calling key's own; a key with no identity reaches no checkout).
+    let checkout_owner = ryeos_app::project_owner::owner_principal(&state, &ctx.fingerprint).ok();
     state
         .authorizer
-        .authorize(
-            &ctx.scopes,
+        .check(
+            &ctx.grant_at_gate(),
             &ryeos_runtime::authorizer::AuthorizationPolicy::require(
                 ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
             ),
+            &ryeos_runtime::grant_check::Target {
+                owner: checkout_owner.map_or(
+                    ryeos_runtime::grant_check::Owner::NoneDeclared,
+                    ryeos_runtime::grant_check::Owner::Known,
+                ),
+                resource: None,
+            },
         )
         .map_err(|_| {
             typed_refusal(
@@ -202,8 +212,7 @@ fn select_checkout<'a>(
 ) -> Result<&'a std::path::PathBuf, ryeos_app::handler_error::HandlerError> {
     match requested {
         Some(requested) => registration
-            .paths
-            .iter()
+            .paths()
             .find(|path| path.as_path() == std::path::Path::new(requested))
             .ok_or_else(|| {
                 typed_refusal(
@@ -212,7 +221,7 @@ fn select_checkout<'a>(
                     "the requested checkout is not one of this project's registered paths",
                 )
             }),
-        None if registration.paths.len() == 1 => Ok(&registration.paths[0]),
+        None if registration.checkouts.len() == 1 => Ok(&registration.checkouts[0].path),
         None => Err(typed_refusal(
             "checkout_required",
             400,
@@ -325,8 +334,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:project/apply-published",
     endpoint: "project.apply-published",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.project/apply-published"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -421,7 +429,13 @@ mod tests {
                 owner.clone(),
                 name(project),
             ),
-            paths: paths.iter().map(std::path::PathBuf::from).collect(),
+            checkouts: paths
+                .iter()
+                .map(|path| ryeos_app::project_registry::RegisteredCheckout {
+                    id: format!("{:032x}", path.len()),
+                    path: std::path::PathBuf::from(path),
+                })
+                .collect(),
             request_digest: "0".repeat(64),
         }
     }
@@ -436,7 +450,7 @@ mod tests {
         ];
         let picked = select_registration(&registrations, &mine, &name("demo")).unwrap();
         assert_eq!(
-            picked.paths,
+            picked.paths().cloned().collect::<Vec<_>>(),
             vec![std::path::PathBuf::from("/home/me/demo")]
         );
         // Another owner's project of the same name, and a project the caller
@@ -445,7 +459,7 @@ mod tests {
         assert!(select_registration(&registrations, &mine, &name("missing")).is_none());
         // Project A's registration is never returned for project B.
         let a = select_registration(&registrations, &mine, &name("other")).unwrap();
-        assert_ne!(a.paths, picked.paths);
+        assert_ne!(a.checkouts, picked.checkouts);
     }
 
     #[test]
@@ -479,6 +493,7 @@ mod tests {
             message: Some(marker.to_owned()),
             created_at: "2026-11-26T00:00:00Z".to_owned(),
             source: "test".to_owned(),
+            restored_from: None,
         };
         cas.store_object(&snapshot.to_value()).unwrap()
     }

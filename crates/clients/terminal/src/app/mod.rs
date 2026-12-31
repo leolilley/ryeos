@@ -103,7 +103,7 @@ pub async fn run(
                 let _ = runtime.relinquish().await;
             } else if let Some(producer) = runtime.producer() {
                 eprintln!(
-                    "RyeOS first frame failed; seat {} remains open because local history or effects are unsettled",
+                    "Ryeos first frame failed; seat {} remains open because local history or effects are unsettled",
                     producer.thread_id
                 );
             }
@@ -283,10 +283,10 @@ fn report_open_seat(error: &RuntimeError) {
     };
     match stage {
         SeatOpenStage::ReplayAcceptance => eprintln!(
-            "RyeOS retained replay failed; seat {thread_id} remains open because replay acceptance is uncertain"
+            "Ryeos retained replay failed; seat {thread_id} remains open because replay acceptance is uncertain"
         ),
         SeatOpenStage::ProducerReadiness => eprintln!(
-            "RyeOS producer readiness refused for seat {thread_id}; claimed owner remains lifecycle-owned"
+            "Ryeos producer readiness refused for seat {thread_id}; claimed owner remains lifecycle-owned"
         ),
     }
 }

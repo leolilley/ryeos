@@ -298,7 +298,16 @@ impl<'a> BundleBootstrapLoader<'a> {
         // key, a publisher's included, is refused.
         let node_fingerprint = crate::identity::node_identity_fingerprint(self.app_root)?;
         for path in files {
-            let verified = verify_and_parse(&path, &node_dir, "bundles", self.trust_store)?;
+            let verified = verify_and_parse(&path, &node_dir, "bundles", self.trust_store)
+                .map_err(|error| {
+                    let text = format!("{error:#}");
+                    match ryeos_engine::trust::old_form_advice("signature_malformed")
+                        .filter(|_| text.contains("signature_malformed"))
+                    {
+                        Some(advice) => anyhow::anyhow!("{text}: {advice}"),
+                        None => error,
+                    }
+                })?;
             ryeos_engine::trust::require_document_signer(
                 verified.path(),
                 verified.signer_fingerprint(),
@@ -464,7 +473,7 @@ mod tests {
     struct Node {
         root: tempfile::TempDir,
         identity: crate::identity::NodeIdentity,
-        publisher: lillux::crypto::SigningKey,
+        publisher: lillux::crypto::Ed25519SigningKey,
         trust: TrustStore,
     }
 
@@ -476,16 +485,16 @@ mod tests {
                 &root.path().join(".ryeos/node/identity/private_key.pem"),
             )
             .unwrap();
-            let publisher = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+            let publisher = lillux::crypto::Ed25519SigningKey::generate();
             let trust = TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
                     fingerprint: identity.fingerprint().to_owned(),
-                    verifying_key: identity.signing_key().verifying_key(),
+                    verifying_key: identity.signing_key().public_key(),
                     label: None,
                 },
                 ryeos_engine::trust::TrustedSigner {
-                    fingerprint: lillux::crypto::fingerprint(&publisher.verifying_key()),
-                    verifying_key: publisher.verifying_key(),
+                    fingerprint: lillux::crypto::fingerprint(&publisher.public_key()),
+                    verifying_key: publisher.public_key(),
                     label: None,
                 },
             ]);
@@ -507,7 +516,12 @@ mod tests {
             dir
         }
 
-        fn register_signed_by(&self, name: &str, bundle: &Path, key: &lillux::crypto::SigningKey) {
+        fn register_signed_by(
+            &self,
+            name: &str,
+            bundle: &Path,
+            key: &lillux::crypto::Ed25519SigningKey,
+        ) {
             std::fs::create_dir_all(self.registrations()).unwrap();
             let body = serde_json::json!({ "kind": "node", "path": bundle });
             let yaml = serde_yaml::to_string(&body).unwrap();
@@ -545,7 +559,7 @@ mod tests {
         }
     }
 
-    fn development_key() -> lillux::crypto::SigningKey {
+    fn development_key() -> lillux::crypto::Ed25519SigningKey {
         lillux::crypto::load_signing_key(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../.dev-keys/PUBLISHER_DEV.pem")
@@ -555,7 +569,7 @@ mod tests {
         .unwrap()
     }
 
-    fn sign_manifest(bundle: &Path, key: &lillux::crypto::SigningKey) {
+    fn sign_manifest(bundle: &Path, key: &lillux::crypto::Ed25519SigningKey) {
         std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         std::fs::write(
             bundle.join(".ryeos/manifest.yaml"),
@@ -564,8 +578,8 @@ mod tests {
         .unwrap();
     }
 
-    fn fingerprint_of(key: &lillux::crypto::SigningKey) -> String {
-        lillux::crypto::fingerprint(&key.verifying_key())
+    fn fingerprint_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
+        lillux::crypto::fingerprint(&key.public_key())
     }
 
     #[test]
@@ -785,6 +799,19 @@ mod tests {
     }
 
     #[test]
+    fn a_registration_signed_in_the_form_used_before_the_envelope_names_the_set_up_again_step() {
+        let node = Node::new();
+        node.register("core");
+        let path = node.registrations().join("core.yaml");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains(":ed25519."), "{raw}");
+        std::fs::write(&path, raw.replacen(":ed25519.", ":", 1)).unwrap();
+        let text = format!("{:#}", node.loader().load_registrations().unwrap_err());
+        assert!(text.contains("signature_malformed"), "{text}");
+        assert!(text.contains("set the node up again"), "{text}");
+    }
+
+    #[test]
     fn a_publisher_signed_registration_is_refused() {
         let node = Node::new();
         let bundle = node.bundle_dir("core");
@@ -903,12 +930,12 @@ mod tests {
     };
 
     fn publisher_fingerprint(node: &Node) -> String {
-        lillux::crypto::fingerprint(&node.publisher.verifying_key())
+        lillux::crypto::fingerprint(&node.publisher.public_key())
     }
 
     fn publisher_record(node: &Node, status: SignerStatus) -> SignerRecord {
         SignerRecord::new(
-            &node.publisher.verifying_key(),
+            &node.publisher.public_key(),
             "demo-publisher",
             SignerRole::Publisher,
             SignerScope::publisher_default(),
@@ -919,7 +946,7 @@ mod tests {
     /// The node key plus a publisher the registry holds with `status`.
     fn registry_store(node: &Node, status: SignerStatus) -> TrustStore {
         TrustStore::from_registry(
-            node.identity.signing_key().verifying_key(),
+            node.identity.signing_key().public_key(),
             vec![publisher_record(node, status)],
         )
         .unwrap()
@@ -928,7 +955,7 @@ mod tests {
     /// An active registry publisher whose key a pinned principal record
     /// revoked, the record vouching for `vouched` (sorted, unique).
     fn record_revoked_store(node: &Node, vouched: &[String]) -> TrustStore {
-        let root = lillux::crypto::SigningKey::from_bytes(&[31; 32]);
+        let root = lillux::crypto::Ed25519SigningKey::from_seed(&[31; 32]);
         let mut events = vec![
             (PrincipalEventKind::AddKey, &root, &node.publisher),
             (PrincipalEventKind::RevokeKey, &root, &node.publisher),

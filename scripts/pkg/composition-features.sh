@@ -74,3 +74,21 @@ ryeos_assert_compiled_features() {
   fi
   echo "$stage: ryeosd compiled features verified: [$(tr '\n' ' ' <<<"$compiled")]"
 }
+
+# `ryeos_record_daemon <target-dir>` writes <target-dir>/binaries.yaml: the
+# signed record of the `ryeosd` in that directory, made with the key mounted
+# as the `publisher-key` secret, which is the key that signed the build's
+# bundles (its fingerprint is read from the bundles' own trust file). The
+# directory's `ryeos` writes it, from a throwaway prefix that holds a copy of
+# the daemon, so the record names exactly the bytes the image copies.
+ryeos_record_daemon() {
+  local dir="$1" fingerprint prefix
+  test -s /run/secrets/publisher-key || return 1
+  fingerprint="$(python3 -c 'import tomllib; print(tomllib.load(open("/build/bundles/.ryeos/PUBLISHER_TRUST.toml", "rb"))["fingerprint"])')" || return 1
+  prefix="$(mktemp -d)" || return 1
+  mkdir -p "$prefix/bin" || return 1
+  install -m 0755 "$dir/ryeosd" "$prefix/bin/ryeosd" || return 1
+  "$dir/ryeos" binaries record --prefix "$prefix" --signing-key /run/secrets/publisher-key --fingerprint "$fingerprint" || return 1
+  install -m 0644 "$prefix/share/ryeos/binaries.yaml" "$dir/binaries.yaml" || return 1
+  rm -rf "$prefix"
+}

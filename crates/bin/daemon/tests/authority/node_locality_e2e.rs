@@ -18,7 +18,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_effect_contract::locality::{
     GroupState, LocalityGrade, LocalityGroup, LocalityGroups, MachineDeclaration, MemberAnswer,
     MemberKind, NodeLocalityFacts, REASON_EMULATED_KERNEL, REASON_UNREACHABLE, RELATION_ACCOUNT,
@@ -33,28 +33,28 @@ const LOCALITY_CAP: &str = "ryeos.execute.service.node/locality";
 const HOSTED_REMOTE: &str = "hosted";
 const GHOST_REMOTE: &str = "ghost";
 
-fn hosted_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[181_u8; 32])
+fn hosted_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[181_u8; 32])
 }
 
-fn hosted_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[182_u8; 32])
+fn hosted_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[182_u8; 32])
 }
 
-fn ghost_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[183_u8; 32])
+fn ghost_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[183_u8; 32])
 }
 
-fn restricted_key() -> SigningKey {
-    SigningKey::from_bytes(&[184_u8; 32])
+fn restricted_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[184_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-fn public_b64(key: &SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+fn public_b64(key: &Ed25519SigningKey) -> String {
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 fn strings(values: &[&str]) -> Vec<String> {
@@ -75,16 +75,17 @@ fn gvisor() -> bool {
 fn authorize_local_client(
     state_path: &Path,
     fixture: &FastFixture,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     scopes: &[&str],
 ) -> Result<()> {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(key),
         &public_b64(key),
-        &strings(scopes),
-        "node-locality-e2e-local",
-        &fixture.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "node-locality-e2e-local",
+            &strings(scopes),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &fixture.node,
@@ -96,16 +97,17 @@ fn authorize_local_client(
 fn authorize_remote_node(
     state_path: &Path,
     fixture: &FastFixture,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     site_id: &str,
 ) -> Result<()> {
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(node),
         &public_b64(node),
-        &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned()],
-        "node-locality-e2e-origin-node",
-        &fixture.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "node-locality-e2e-origin-node",
+            &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned()],
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         site_id,
@@ -116,8 +118,7 @@ fn authorize_remote_node(
 
 fn authorize_remote_principal(
     state_path: &Path,
-    fixture: &FastFixture,
-    principal: &SigningKey,
+    principal: &Ed25519SigningKey,
     site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
@@ -129,11 +130,18 @@ fn authorize_remote_principal(
         &authorized_keys_dir(state_path),
         &fingerprint(principal),
         &public_b64(principal),
-        &strings(scopes),
-        "node-locality-e2e-operator",
-        &fixture.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "node-locality-e2e-operator",
+            &strings(scopes),
+        ),
         &lillux::time::iso8601_now(),
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &identity,
         ryeos_node_runtime::identity::WildcardPolicy::Reject,
         false,
@@ -146,7 +154,7 @@ fn authorize_remote_principal(
 fn remote_config(
     name: &str,
     url: String,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     site_id: &str,
 ) -> ryeos_api::remote::config::RemoteConfig {
     ryeos_api::remote::config::RemoteConfig {
@@ -195,7 +203,7 @@ async fn start_pair(hosted_grant: &[&str]) -> Result<Pair> {
         hosted_operator_key(),
         |state_path, _, fixture| {
             authorize_remote_node(state_path, fixture, &origin_node, &origin_site)?;
-            authorize_remote_principal(state_path, fixture, &operator, &origin_site, hosted_grant)?;
+            authorize_remote_principal(state_path, &operator, &origin_site, hosted_grant)?;
             Ok(())
         },
         |_| {},

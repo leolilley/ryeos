@@ -230,6 +230,10 @@ fn workspace_capture_refuses_pending_and_identity_unknown_worker_start() {
                 activation: crate::runtime_db::CredentialActivation::Ceremony,
                 profile_id: "P-capture",
                 owner_principal: "fp:operator",
+                owner_identity:
+                    &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap(),
                 home_id: "home-capture",
             })
             .unwrap();
@@ -671,7 +675,7 @@ fn handoff_reservation_fences_the_exact_project_head_until_adoption() {
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let store = TestStateStore::open(tmp.path(), signer.clone(), Arc::new(head_trust))
         .expect("state store");
@@ -699,6 +703,10 @@ fn handoff_reservation_fences_the_exact_project_head_until_adoption() {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-project-fence",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-project-fence",
         })
         .expect("credential profile");
@@ -947,6 +955,7 @@ fn rejected_verified_sync_payload_cannot_poison_a_same_process_retry() {
     store
         .with_state_db(|db| {
             db.create_sync_job(&ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.to_owned(),
                 operation_type: "verified_sync_retry".to_owned(),
                 operation: serde_json::json!({
@@ -1154,6 +1163,7 @@ fn target_abort_claim_is_durable_for_existing_prepared_job_and_hash_exact() {
         .with_state_db(|db| {
             db.create_sync_job_with_initial_progress(
                 &ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: crate::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION
                         .to_owned(),
@@ -1170,6 +1180,7 @@ fn target_abort_claim_is_durable_for_existing_prepared_job_and_hash_exact() {
         })
         .unwrap();
     let request = ryeos_state::NewSyncJob {
+        project_identity: None,
         job_id: job_id.clone(),
         operation_type: crate::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
         operation: operation.to_value().unwrap(),
@@ -1280,6 +1291,7 @@ fn active_source_handoff_query_fails_closed_on_duplicate_placement_owner() {
             .with_state_db(|db| {
                 db.create_sync_job_with_initial_progress(
                     &ryeos_state::NewSyncJob {
+                        project_identity: None,
                         job_id: format!("worker-handoff-source:{}", operation.operation_id),
                         operation_type: crate::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION
                             .to_owned(),
@@ -1320,7 +1332,7 @@ fn credential_authority_reconciles_a_runtime_commit_gap_on_reopen() {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let trust = Arc::new(trust);
     let open = || {
@@ -1333,6 +1345,10 @@ fn credential_authority_reconciles_a_runtime_commit_gap_on_reopen() {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "profile-gap",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "credential-gap",
         })
         .unwrap();
@@ -1376,7 +1392,7 @@ fn recreated_credential_profile_persists_its_advanced_generation() {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let trust = Arc::new(trust);
     let open = || {
@@ -1388,6 +1404,9 @@ fn recreated_credential_profile_persists_its_advanced_generation() {
         activation: crate::runtime_db::CredentialActivation::Ceremony,
         profile_id: "profile-recreated",
         owner_principal: "fp:operator",
+        owner_identity: &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+            .parse()
+            .unwrap(),
         home_id: "credential-recreated",
     };
     store.create_credential_profile(profile.clone()).unwrap();
@@ -1434,7 +1453,7 @@ fn terminal_credential_cancellation_folds_stable_authority_and_reopens() {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let trust = Arc::new(trust);
     let open = || {
@@ -1485,6 +1504,10 @@ fn terminal_credential_cancellation_folds_stable_authority_and_reopens() {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-terminal-profile",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "credential-terminal-profile",
         })
         .unwrap();
@@ -1643,7 +1666,7 @@ fn predecessor_released_binding_head_requires_explicit_epoch_reset() {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let trust = Arc::new(trust);
     let state =
@@ -1709,6 +1732,7 @@ fn daemon_bundle_event_append_serializes_concurrent_writers_at_current_head() {
                 store
                     .append_daemon_bundle_event_at_current_head(
                         ryeos_state::BundleEventAppendRequest {
+                            owner: ryeos_state::BundleEventOwner::Daemon,
                             effective_bundle_id: "ryeos-node".to_string(),
                             bundle_id: None,
                             event_kind: "admission".to_string(),
@@ -1735,6 +1759,7 @@ fn daemon_bundle_event_append_serializes_concurrent_writers_at_current_head() {
 
     let page = store
         .read_bundle_event_chain_page(
+            &ryeos_state::BundleEventOwner::Daemon,
             "ryeos-node",
             "admission",
             "project-test",
@@ -2497,6 +2522,10 @@ fn concurrent_slot_fences_on_one_profile_bump_the_generation_once() {
         .create_credential_profile(NewCredentialProfile {
             profile_id: "profile-slot",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "credential-slot",
             activation: CredentialActivation::delivered_secret(["SLOT_KEY"]).unwrap(),
         })

@@ -15,13 +15,15 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::handler_error::{HandlerError, HandlerResult};
+use crate::handler_error::HandlerError;
+use crate::handler_error::HandlerResult;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::handler_context::HandlerContext;
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::item_revision::{
-    ChainItem, ChainView, HeadStatus, RevisionHeads, WalkedRecord, read_chain,
+    ChainItem, ChainView, HeadStatus, WalkedRecord, read_chain,
 };
 
 const DEFAULT_LIST_LIMIT: usize = 50;
@@ -48,18 +50,6 @@ pub struct GetRequest {
     pub include_unverified: bool,
 }
 
-fn holds_unverified_cap(ctx: &HandlerContext, state: &AppState) -> bool {
-    state
-        .authorizer
-        .authorize(
-            &ctx.scopes,
-            &ryeos_runtime::authorizer::AuthorizationPolicy::require(
-                super::records::INCLUDE_UNVERIFIED_CAP,
-            ),
-        )
-        .is_ok()
-}
-
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> HandlerResult<T> + Send + 'static,
 ) -> HandlerResult<T> {
@@ -81,7 +71,8 @@ fn admit_project_root(
         ctx,
         std::path::Path::new(project_path),
     )?
-    .canonical)
+    .into_parts()
+    .0)
 }
 
 /// The chain of `item_ref` in the admitted `project_root`, read and verified.
@@ -99,7 +90,10 @@ fn read_item_chain(
     let item_directory: PathBuf = project_root
         .join(ryeos_engine::AI_DIR)
         .join(&schema.directory);
-    let heads = RevisionHeads::for_reader(&state.config.app_root, *state.identity.verifying_key());
+    let heads = ryeos_app::project_registry::registry_heads_reader(
+        &state.config.app_root,
+        state.identity.verifying_key().clone(),
+    );
     read_chain(
         &project_root,
         &item_directory,
@@ -173,15 +167,19 @@ pub async fn list(
     ctx.require_verified()?;
     let limit = req.limit.unwrap_or(DEFAULT_LIST_LIMIT);
     if limit == 0 || limit > MAX_LIST_LIMIT {
-        return Err(HandlerError::BadRequest(format!(
-            "revisions_limit_out_of_range: limit must be between 1 and {MAX_LIST_LIMIT}"
-        )));
+        return Err(typed_refusal(
+            "revisions_limit_out_of_range",
+            400,
+            format!("revisions_limit_out_of_range: limit must be between 1 and {MAX_LIST_LIMIT}"),
+        ));
     }
     let offset = match req.cursor.as_deref() {
         None => 0,
         Some(cursor) => cursor.parse::<usize>().map_err(|_| {
-            HandlerError::BadRequest(
-                "revisions_cursor_invalid: the cursor is not one this service issued".to_owned(),
+            typed_refusal(
+                "revisions_cursor_invalid",
+                400,
+                "revisions_cursor_invalid: the cursor is not one this service issued",
             )
         })?,
     };
@@ -214,12 +212,16 @@ pub async fn get(
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
-    let may_inspect_unverified = holds_unverified_cap(&ctx, &state);
+    let may_inspect_unverified = super::records::holds_unverified_cap(&ctx, &state);
     if req.include_unverified && !may_inspect_unverified {
-        return Err(HandlerError::Forbidden(format!(
-            "records_unverified_requires_capability: reading an unverified record needs {}",
-            super::records::INCLUDE_UNVERIFIED_CAP
-        )));
+        return Err(typed_refusal(
+            "records_unverified_requires_capability",
+            403,
+            format!(
+                "records_unverified_requires_capability: reading an unverified record needs {}",
+                super::records::INCLUDE_UNVERIFIED_CAP
+            ),
+        ));
     }
     let project_root = admit_project_root(&state, &ctx, &req.project_path)?;
     blocking(move || {
@@ -244,8 +246,7 @@ pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:revisions/list",
     endpoint: "revisions.list",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.revisions/list"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ListRequest = crate::handler_error::parse_request(params)?;
             list(req, ctx, state).await.map_err(Into::into)
@@ -257,8 +258,7 @@ pub const GET_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:revisions/get",
     endpoint: "revisions.get",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.revisions/get"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: GetRequest = crate::handler_error::parse_request(params)?;
             get(req, ctx, state).await.map_err(Into::into)

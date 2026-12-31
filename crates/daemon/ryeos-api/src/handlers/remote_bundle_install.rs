@@ -73,7 +73,7 @@ pub async fn handle(
     state: Arc<AppState>,
 ) -> Result<Value> {
     // Validate bundle name locally before hitting the network.
-    crate::handlers::bundle_install::validate_name(&req.bundle_name)?;
+    ryeos_node::bundle_install::validate_name(&req.bundle_name)?;
 
     if let Some(report) = precheck_install(&req.bundle_name, &state, false)? {
         return Ok(report);
@@ -271,9 +271,16 @@ pub(crate) async fn stage_entries<S: BlobSource>(
     use ryeos_node::bundle_staging as staging;
 
     let node_key = state.identity.signing_key();
-    let verifying = node_key.verifying_key();
+    let verifying = node_key.public_key();
     let caps = stage_caps(&state.node_policy)?;
     let requested_by = actor.strip_prefix("fp:").unwrap_or(actor).to_owned();
+    // The identity the staging key acts for now, sealed into the record: a
+    // stage is owned by it, and a later change to the key does not move it.
+    let requested_by_identity = ryeos_app::handler_context::acting_identity_of_key(
+        &state.engine.trust_store,
+        &format!("fp:{requested_by}"),
+    )?
+    .to_string();
     let declared_bytes = entries
         .iter()
         .fold(0u64, |sum, entry| sum.saturating_add(entry.size));
@@ -284,7 +291,7 @@ pub(crate) async fn stage_entries<S: BlobSource>(
     // refusal path.
     let temp = {
         let area = staging::StagingArea::open(&state.config.app_root).map_err(stage_refusal)?;
-        area.check_admission(&caps, &requested_by, declared_bytes, &verifying)
+        area.check_admission(&caps, &requested_by_identity, declared_bytes, &verifying)
             .map_err(stage_refusal)?;
         area.begin().map_err(stage_refusal)?
     };
@@ -295,8 +302,16 @@ pub(crate) async fn stage_entries<S: BlobSource>(
     // A publication's signers are judged before anything else reads the tree:
     // the manifest and every item, each by its own content hash.
     if origin.source.kind == staging::SOURCE_PUBLICATION {
-        super::bundle_pull::check_tree_standing(&tree, &state.engine.node_trust_store)
-            .map_err(|refusal| anyhow::Error::new(refusal.into_handler_error()))?;
+        super::bundle_pull::check_signer_standing(
+            &state.engine.node_trust_store,
+            None,
+            Some(&tree),
+        )
+        .map_err(|refusal| {
+            anyhow::Error::new(
+                super::bundle_pull::PullRefusal::Standing(refusal).into_handler_error(),
+            )
+        })?;
     }
 
     // The signed manifest inside the verified tree states what the bundle
@@ -345,6 +360,7 @@ pub(crate) async fn stage_entries<S: BlobSource>(
         tree_digest: tree_digest.clone(),
         source: origin.source,
         requested_by,
+        requested_by_identity: Some(requested_by_identity),
         policy_generation: state.node_policy.generation_digest().to_owned(),
         declared: declared.clone(),
         file_count: u64::try_from(files_staged).unwrap_or(u64::MAX),
@@ -609,7 +625,7 @@ fn is_remote_fetch_generation_name(file_name: &str) -> bool {
     let Some((bundle_name, generation)) = rest.rsplit_once(".remote-fetch-") else {
         return false;
     };
-    if crate::handlers::bundle_install::validate_name(bundle_name).is_err() {
+    if ryeos_node::bundle_install::validate_name(bundle_name).is_err() {
         return false;
     }
     let Ok(generation_id) = uuid::Uuid::parse_str(generation) else {
@@ -1065,8 +1081,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/bundle-install",
     endpoint: "remote.bundle-install",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle/install"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -1082,11 +1097,11 @@ mod tests {
         use ryeos_node_runtime::node_policy::sections::bundle_staging::BundleStagingPolicy;
         ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![Arc::new(
             BundleStagingPolicy {
-                schema: 1,
+                schema: 2,
                 max_node_bytes: 1 << 20,
                 max_node_stages,
-                max_key_bytes: 1 << 20,
-                max_key_stages: max_node_stages,
+                max_owner_bytes: 1 << 20,
+                max_owner_stages: max_node_stages,
             },
         )])
     }
@@ -1094,7 +1109,7 @@ mod tests {
     #[test]
     fn the_loaded_policy_sets_the_caps_a_stage_is_refused_by() {
         use ryeos_node::bundle_staging as staging;
-        let node = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
         let dir = tempfile::tempdir().unwrap();
         let area = staging::StagingArea::open(dir.path()).unwrap();
         let caps = stage_caps(&snapshot(1)).unwrap();
@@ -1123,6 +1138,7 @@ mod tests {
                 index_sequence: None,
             },
             requested_by: "aa".to_owned(),
+            requested_by_identity: None,
             policy_generation: "4".repeat(64),
             declared: staging::DeclaredFacets::default(),
             file_count: 1,
@@ -1137,12 +1153,12 @@ mod tests {
         // The one stage the policy allows is held: the next is refused with
         // the typed node count code, before any transfer.
         let refused = area
-            .check_admission(&caps, "bb", 1, &node.verifying_key())
+            .check_admission(&caps, "bb", 1, &node.public_key())
             .unwrap_err();
         assert_eq!(refused.code(), "bundle_stage_node_count_cap");
         // A policy that allows two admits it.
         let wider = stage_caps(&snapshot(2)).unwrap();
-        area.check_admission(&wider, "bb", 1, &node.verifying_key())
+        area.check_admission(&wider, "bb", 1, &node.public_key())
             .unwrap();
         // A snapshot with no section is an error, not a default.
         let empty = ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![]);
@@ -1154,13 +1170,13 @@ mod tests {
         use crate::handler_error::HandlerError;
         use ryeos_node::bundle_staging::StagingRefusal;
         let HandlerError::Structured { code, status, body } =
-            stage_refusal_error(&StagingRefusal::KeyCount { limit: 16 })
+            stage_refusal_error(&StagingRefusal::OwnerCount { limit: 16 })
         else {
             panic!("a structured refusal");
         };
-        assert_eq!(code, "bundle_stage_key_count_cap");
+        assert_eq!(code, "bundle_stage_owner_count_cap");
         assert_eq!(status, 429);
-        assert_eq!(body["code"], "bundle_stage_key_count_cap");
+        assert_eq!(body["code"], "bundle_stage_owner_count_cap");
         assert!(
             body["error"]
                 .as_str()

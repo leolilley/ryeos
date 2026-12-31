@@ -35,6 +35,12 @@ use ryeos_state::objects::{
 mod custody;
 #[cfg(test)]
 mod guest_relay_loopback_tests;
+#[cfg(test)]
+mod member_digest_tests;
+mod program_check;
+#[cfg(test)]
+mod program_check_tests;
+mod program_refusal;
 
 use super::external_structured_session_relay::{
     ExternalStructuredSessionRelayCursor, ExternalStructuredSessionRelayPump,
@@ -230,7 +236,7 @@ pub struct ExclusivePersistentSessionIdentity {
 }
 
 /// Typed evidence for the caller that a start failure crossed process
-/// creation and RyeOS could not prove cleanup. The caller must preserve the
+/// creation and ryeos could not prove cleanup. The caller must preserve the
 /// durable worker/profile fence instead of terminalizing the session.
 #[derive(Debug)]
 pub struct ExclusiveWorkerCleanupUnproved;
@@ -406,6 +412,18 @@ impl AdmittedSessionPublications {
     }
 }
 
+/// Who a launch acts for, as its one check judges it: the acting key, the
+/// live request's context when one reaches the launch, and the launch's
+/// threads (the launched thread, then its parent) whose stamp names the owner.
+pub(crate) struct LaunchAuthority<'a> {
+    pub acting_principal: &'a str,
+    pub handler_context: Option<&'a ryeos_app::handler_context::HandlerContext>,
+    pub threads: &'a [&'a str],
+    /// The capability list the launch's principal carries, which a route
+    /// invoker's extra capabilities are judged against.
+    pub route_capabilities: &'a [String],
+}
+
 /// Resolve invocation-supplied bundle-event attachments into exact retained
 /// launch bindings. Authorization and identity verification happen here,
 /// before any persistent worker can be admitted or spawned. The returned CAS
@@ -414,7 +432,7 @@ impl AdmittedSessionPublications {
 pub(crate) fn prepare_or_verify_evidence_attachments(
     state: &AppState,
     policy: &ryeos_engine::runtime_registry::LaunchEvidenceAttachmentPolicy,
-    principal: &EffectivePrincipal,
+    launch: &LaunchAuthority<'_>,
     parameters: &Value,
     prepared: &mut PreparedRuntimeLaunch,
     recovered: bool,
@@ -432,8 +450,6 @@ pub(crate) fn prepare_or_verify_evidence_attachments(
         .unwrap_or_default();
     validate_evidence_request_shape(policy, &requests, prepared)?;
 
-    let scopes = super::launch_preparation::principal_scopes(principal);
-    let authorizer = ryeos_runtime::authorizer::Authorizer::new();
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
     authority.ensure_guard(&guard)?;
@@ -446,12 +462,15 @@ pub(crate) fn prepare_or_verify_evidence_attachments(
             &request.bundle_id,
             &request.event_kind,
         );
-        authorizer
-            .authorize(
-                &scopes,
-                &ryeos_runtime::authorizer::AuthorizationPolicy::require(&required),
-            )
-            .with_context(|| {
+        ryeos_app::launch_authority::admit_launch_capabilities(
+            state,
+            launch.acting_principal,
+            launch.handler_context,
+            launch.threads,
+            std::slice::from_ref(&required),
+            launch.route_capabilities,
+        )
+        .with_context(|| {
                 format!(
                     "evidence attachment `{}` is not authorized for exact bundle-event scan `{required}`",
                     request.binding_id
@@ -1059,7 +1078,15 @@ pub(crate) fn admit_or_verify_prepared_sessions(
                     "persistent-session dependency admission failed"
                 );
             })
-            .with_context(|| format!("admit persistent-session dependency `{name}`"))?;
+            .with_context(|| format!("admit persistent-session dependency `{name}`"))
+            .map_err(|error| {
+                error.context(program_refusal::AdmittingWorkerItem(
+                    dependency
+                        .captured_verified_subject()
+                        .map(|subject| subject.resolved.canonical_ref.to_string())
+                        .unwrap_or_else(|_| name.clone()),
+                ))
+            })?;
             admitted_sessions.insert(name.clone(), hash);
             publications.extend(admitted_publications);
         }
@@ -1084,6 +1111,8 @@ pub(crate) fn classify_prepared_session_admission_error(
     // typed, so a session admission names the same code a launch does.
     super::external_content::classify_quarantined_large_object(error)
         .or_else(|| classify_executor_identity_refusal(error))
+        .or_else(|| program_refusal::classify_missing_program(error))
+        .or_else(|| program_refusal::classify_unrunnable_program(error))
 }
 
 /// The stable code of a launch refused because a worker executable's bytes or
@@ -1521,7 +1550,7 @@ fn prepare_product_selections(
             anyhow!("product selection requires retained local operator authority")
         })?;
         if recovered {
-            ryeos_app::operator_external_content::product_composition::verify_recovered_selections(
+            ryeos_app::external_content::product_composition::verify_recovered_selections(
                 state,
                 &resolution,
                 subject,
@@ -1545,7 +1574,7 @@ fn prepare_product_selections(
             }
             let qualification_project_context_resolver =
                 super::project_source::qualification_project_context_resolver(state);
-            ryeos_app::operator_external_content::product_composition::select_products_with_project_context_resolver(
+            ryeos_app::external_content::product_composition::select_products_with_project_context_resolver(
                 state,
                 context,
                 engine,
@@ -1867,7 +1896,7 @@ fn validate_environment_contribution(
                         "environment contribution `{name}` names file realization `{realization_id}` and must address the file itself as path kind `file` with relative path `.`"
                     );
                 }
-                validate_realization_path_exists(
+                let member_sha256 = validate_realization_path_exists(
                     state,
                     content_dependency,
                     entry,
@@ -1876,6 +1905,7 @@ fn validate_environment_contribution(
                     "environment",
                 )?;
                 Retained::RealizationPath {
+                    member_sha256,
                     realization_id: realization_id.clone(),
                     relative_path: relative_path.clone(),
                     path_kind: match path_kind {
@@ -1895,6 +1925,75 @@ fn validate_environment_contribution(
     Ok(retained)
 }
 
+/// The kind and content digest a manifest records for `lookup_path`, or the
+/// directory it implies when only deeper entries exist.
+fn observed_manifest_entry(
+    object: &Value,
+    lookup_path: &str,
+    dependency_name: &str,
+    use_kind: &str,
+    realization_id: &str,
+) -> Result<
+    Option<(
+        ryeos_state::objects::ExternalContentManifestEntryKind,
+        Option<String>,
+    )>,
+> {
+    Ok(match object.get("kind").and_then(Value::as_str) {
+        Some(ryeos_state::objects::EXTERNAL_CONTENT_MANIFEST_KIND) => {
+            let manifest = ryeos_state::objects::ExternalContentManifestObject::from_value(object)?;
+            manifest
+                .entries
+                .iter()
+                .find(|entry| entry.path == lookup_path)
+                .map(|entry| (entry.kind, entry.blob_hash.clone()))
+                .or_else(|| {
+                    manifest
+                        .entries
+                        .iter()
+                        .any(|entry| entry.path.starts_with(&format!("{lookup_path}/")))
+                        .then_some((
+                            ryeos_state::objects::ExternalContentManifestEntryKind::Dir,
+                            None,
+                        ))
+                })
+        }
+        Some(ryeos_state::objects::EXTERNAL_LARGE_CONTENT_MANIFEST_KIND) => {
+            let manifest =
+                ryeos_state::objects::ExternalLargeContentManifestObject::from_value(object)?;
+            manifest
+                .entries
+                .iter()
+                .find(|entry| entry.path == lookup_path)
+                .map(|entry| {
+                    (
+                        entry.kind,
+                        entry
+                            .file_sha256
+                            .clone()
+                            .or_else(|| entry.blob_hash.clone()),
+                    )
+                })
+                .or_else(|| {
+                    manifest
+                        .entries
+                        .iter()
+                        .any(|entry| entry.path.starts_with(&format!("{lookup_path}/")))
+                        .then_some((
+                            ryeos_state::objects::ExternalContentManifestEntryKind::Dir,
+                            None,
+                        ))
+                })
+        }
+        Some(other) => bail!(
+            "content dependency `{dependency_name}` {use_kind} realization `{realization_id}` names unsupported manifest kind `{other}`",
+        ),
+        None => bail!(
+            "content dependency `{dependency_name}` {use_kind} realization `{realization_id}` manifest has no kind",
+        ),
+    })
+}
+
 fn validate_realization_path_exists(
     state: &AppState,
     dependency_name: &str,
@@ -1902,7 +2001,8 @@ fn validate_realization_path_exists(
     relative_path: &str,
     expected_kind: ryeos_handler_protocol::LaunchEnvironmentPathKindWire,
     use_kind: &str,
-) -> Result<()> {
+) -> Result<Option<String>> {
+    let mut lookup_path = relative_path;
     if relative_path == "." {
         let expected = match realization.kind {
             ryeos_state::objects::ExternalContentKind::File => {
@@ -1922,7 +2022,10 @@ fn validate_realization_path_exists(
                 }
             );
         }
-        return Ok(());
+        if expected == ryeos_handler_protocol::LaunchEnvironmentPathKindWire::Directory {
+            return Ok(None);
+        }
+        lookup_path = ryeos_state::objects::FILE_REALIZATION_ENTRY_PATH;
     }
     let cas_read = state.acquire_cas_read()?;
     let object = cas_read
@@ -1934,49 +2037,14 @@ fn validate_realization_path_exists(
                 realization.id
             )
         })?;
-    let observed_kind = match object.get("kind").and_then(Value::as_str) {
-        Some(ryeos_state::objects::EXTERNAL_CONTENT_MANIFEST_KIND) => {
-            let manifest =
-                ryeos_state::objects::ExternalContentManifestObject::from_value(&object)?;
-            manifest
-                .entries
-                .iter()
-                .find(|entry| entry.path == relative_path)
-                .map(|entry| entry.kind)
-                .or_else(|| {
-                    manifest
-                        .entries
-                        .iter()
-                        .any(|entry| entry.path.starts_with(&format!("{relative_path}/")))
-                        .then_some(ryeos_state::objects::ExternalContentManifestEntryKind::Dir)
-                })
-        }
-        Some(ryeos_state::objects::EXTERNAL_LARGE_CONTENT_MANIFEST_KIND) => {
-            let manifest =
-                ryeos_state::objects::ExternalLargeContentManifestObject::from_value(&object)?;
-            manifest
-                .entries
-                .iter()
-                .find(|entry| entry.path == relative_path)
-                .map(|entry| entry.kind)
-                .or_else(|| {
-                    manifest
-                        .entries
-                        .iter()
-                        .any(|entry| entry.path.starts_with(&format!("{relative_path}/")))
-                        .then_some(ryeos_state::objects::ExternalContentManifestEntryKind::Dir)
-                })
-        }
-        Some(other) => bail!(
-            "content dependency `{dependency_name}` {use_kind} realization `{}` names unsupported manifest kind `{other}`",
-            realization.id
-        ),
-        None => bail!(
-            "content dependency `{dependency_name}` {use_kind} realization `{}` manifest has no kind",
-            realization.id
-        ),
-    };
-    let Some(observed_kind) = observed_kind else {
+    let observed = observed_manifest_entry(
+        &object,
+        lookup_path,
+        dependency_name,
+        use_kind,
+        &realization.id,
+    )?;
+    let Some((observed_kind, member_digest)) = observed else {
         bail!(
             "content dependency `{dependency_name}` {use_kind} path `{relative_path}` is absent from realization `{}`",
             realization.id
@@ -1998,7 +2066,19 @@ fn validate_realization_path_exists(
             realization.id
         );
     }
-    Ok(())
+    match (observed_kind, member_digest) {
+        (ryeos_state::objects::ExternalContentManifestEntryKind::File, Some(digest)) => {
+            let digest = lillux::Sha256Digest::from_bare_hex(&digest).with_context(|| {
+                format!("content dependency `{dependency_name}` path `{relative_path}` has a malformed digest")
+            })?;
+            Ok(Some(digest.to_string()))
+        }
+        (ryeos_state::objects::ExternalContentManifestEntryKind::File, None) => bail!(
+            "content dependency `{dependency_name}` {use_kind} path `{relative_path}` has no recorded digest in realization `{}`",
+            realization.id
+        ),
+        _ => Ok(None),
+    }
 }
 
 fn manifest_materializes_directory<'a>(
@@ -2180,7 +2260,7 @@ fn admit_session_capsule(
             &dependency.captured_verified_subject()?.resolved.kind,
             &mut resolution,
         )?;
-        ryeos_app::operator_external_content::product_composition::select_products(
+        ryeos_app::external_content::product_composition::select_products(
             state,
             context,
             engine,
@@ -2297,6 +2377,14 @@ fn admit_session_capsule(
             .intersect(outer_network_authority_ceiling),
         outer_resource_authority_ceiling,
     );
+    program_check::refuse_unrunnable_program(
+        plan.verified_program(),
+        session
+            .workspace_authority
+            .filesystem_ceiling()
+            .intersect(outer_filesystem_authority_ceiling),
+        environment,
+    )?;
     engine
         .admit_execution_target(
             plan.target_requirement(),
@@ -2492,6 +2580,10 @@ fn admit_session_capsule(
         process_environment: environment.clone(),
         runtime_ref: session_authority.runtime_ref,
         executor_ref,
+        workload_profile_id: declared_workload_profile(
+            &verified.resolved.kind,
+            &finalized.resolution().composed.composed,
+        )?,
     };
     let canonical_capsule = capsule.to_canonical_bytes()?;
     let expected_hash = lillux::sha256_hex(&canonical_capsule);
@@ -3293,7 +3385,7 @@ fn start_capsule_process(
     })
 }
 
-/// Create a daemon-owned execution view under RyeOS's code-enforced
+/// Create a daemon-owned execution view under ryeos's code-enforced
 /// `.ryeos/cache` snapshot exclusion. Disabled-isolation launches can materialize
 /// immutable runtime inputs here without adding them to the project candidate.
 pub(crate) fn create_node_owned_runtime_view(workspace: &Path) -> Result<lillux::PinnedDirectory> {
@@ -5208,6 +5300,7 @@ fn direct_request(
         requested_by: Some(state.identity.fingerprint().to_owned()),
         usage_subject: None,
         usage_subject_asserted_by: None,
+        run_owner: None,
         parameters: Value::Object(Default::default()),
         ref_bindings: BTreeMap::new(),
         product_selections: Vec::new(),
@@ -5242,6 +5335,18 @@ fn dependency_plan_principal(node_fingerprint: &str, item_ref: &str) -> Result<E
         fingerprint: node_fingerprint.to_owned(),
         scopes: vec![execute_cap],
     }))
+}
+
+/// The workload profile the launched item declares: the string the worker kind
+/// requires on every worker item. An item that is not a worker has none.
+fn declared_workload_profile(kind: &str, composed: &Value) -> Result<Option<String>> {
+    match composed.get("workload_profile") {
+        Some(Value::String(id)) => Ok(Some(id.clone())),
+        None if kind != "worker" => Ok(None),
+        _ => bail!(
+            "persistent_session_workload_profile_missing: the launched {kind} item declares no workload profile"
+        ),
+    }
 }
 
 pub(crate) fn lifecycle_contract(
@@ -5375,6 +5480,8 @@ mod tests {
                 storage,
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
+                effective_blob_file_bytes: 32 * 1024 * 1024,
+                effective_manifest_bytes: 1024 * 1024,
             }],
             products: Vec::new(),
             partition_identity: String::new(),
@@ -5832,6 +5939,41 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_worker_program_is_refused_typed_naming_the_item_and_the_path() {
+        use ryeos_engine::error::EngineError;
+        let missing = anyhow::Error::new(EngineError::BinNotFound {
+            bin: "local-route-worker".to_owned(),
+            searched: "/bundle/bin/x86_64-unknown-linux-gnu/local-route-worker".to_owned(),
+        })
+        .context("admit persistent-session dependency `session_worker`")
+        .context(program_refusal::AdmittingWorkerItem(
+            "worker:fixture/route".to_owned(),
+        ));
+        let dispatch = classify_prepared_session_admission_error(&missing).unwrap();
+        assert_eq!(
+            dispatch.code(),
+            program_refusal::WORKER_PROGRAM_MISSING_CODE
+        );
+        assert_eq!(dispatch.http_status(), axum::http::StatusCode::NOT_FOUND);
+        let text = dispatch.to_string();
+        assert!(text.contains("worker:fixture/route"), "{text}");
+        assert!(
+            text.contains("/bundle/bin/x86_64-unknown-linux-gnu/local-route-worker"),
+            "{text}"
+        );
+        // The item is not recorded on the error: left unclassified, never given
+        // an invented binding.
+        let no_item = anyhow::Error::new(EngineError::BinNotFound {
+            bin: "local-route-worker".to_owned(),
+            searched: "/p".to_owned(),
+        });
+        assert!(classify_prepared_session_admission_error(&no_item).is_none());
+        // Text that only looks like the engine's message is not classified.
+        let text_only = anyhow::anyhow!("binary `x` not found in bundle (searched: /p)");
+        assert!(classify_prepared_session_admission_error(&text_only).is_none());
+    }
+
+    #[test]
     fn executable_search_requires_a_materialized_directory() {
         use ryeos_state::objects::ExternalContentManifestEntryKind::{Dir, File, Symlink};
 
@@ -6174,6 +6316,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_declared_workload_profile_is_read_from_the_launched_item() {
+        let composed = json!({"workload_profile": "worker:claude-code/portable"});
+        assert_eq!(
+            declared_workload_profile("worker", &composed)
+                .unwrap()
+                .as_deref(),
+            Some("worker:claude-code/portable")
+        );
+        // A worker that declares none is refused; any other kind carries none.
+        let error = declared_workload_profile("worker", &json!({})).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("persistent_session_workload_profile_missing")
+        );
+        assert_eq!(declared_workload_profile("tool", &json!({})).unwrap(), None);
+    }
+
+    #[test]
+    fn a_workers_capsule_must_carry_a_bounded_workload_profile_id() {
+        let mut capsule = capsule_fixture(&retained_program_fixture("/fixture/worker.yaml", 'a'));
+        capsule.exact_program = json!({"resolution_output": {"item_kind": "worker"}});
+        capsule.exact_program_hash = canonical_hash(&capsule.exact_program).unwrap();
+        capsule.workload_profile_id = None;
+        let error = format!("{:#}", capsule.validate().unwrap_err());
+        assert!(
+            error.contains("persistent_session_workload_profile_missing"),
+            "{error}"
+        );
+        capsule.workload_profile_id = Some(String::new());
+        let error = format!("{:#}", capsule.validate().unwrap_err());
+        assert!(
+            error.contains("persistent_session_workload_profile_invalid"),
+            "{error}"
+        );
+        capsule.workload_profile_id = Some("x".repeat(257));
+        let error = format!("{:#}", capsule.validate().unwrap_err());
+        assert!(
+            error.contains("persistent_session_workload_profile_invalid"),
+            "{error}"
+        );
+    }
+
     fn capsule_fixture(
         exact_program: &PersistentSessionExactProgram,
     ) -> AdmittedPersistentSessionCapsule {
@@ -6192,6 +6378,7 @@ mod tests {
         )
         .unwrap();
         AdmittedPersistentSessionCapsule {
+            workload_profile_id: None,
             external_candidate: None,
             schema: PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION,
             kind: PERSISTENT_SESSION_CAPSULE_KIND.to_owned(),
@@ -6269,7 +6456,7 @@ mod tests {
     /// A session capsule whose retained protocol document is signed by `key`,
     /// requires `required` and retains `depths` as the executor declarations.
     fn depth_session_capsule(
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         required: &str,
         depths: &[(&str, &str)],
     ) -> AdmittedPersistentSessionCapsule {
@@ -6285,7 +6472,7 @@ channel: inherited_unix_socket\n  channel_env: RYEOS_SESSION_FD\n  framing: u32_
 wire_protocol: fixture.session\n  wire_version: 1\n  max_frame_bytes: 4096\n"
         );
         let document = lillux::signature::sign_content(&body, key, "#", None);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let mut capsule = capsule_fixture(&retained_program_fixture("/fixture/worker.yaml", 'a'));
         let ryeos_state::objects::AdmittedLaunchArtifactIdentity::DirectItemExecutor {
             protocol_ref,
@@ -6342,14 +6529,14 @@ wire_protocol: fixture.session\n  wire_version: 1\n  max_frame_bytes: 4096\n"
     /// before the holding and process-control checks are reached.
     #[test]
     fn a_retained_session_without_the_required_depth_is_refused_with_the_typed_code() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[91u8; 32]);
         let root = tempfile::tempdir().unwrap();
         let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
         state.engine = Arc::new((*state.engine).clone().with_node_trust_store(
             ryeos_engine::trust::TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
-                    fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                    verifying_key: key.verifying_key(),
+                    fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                    verifying_key: key.public_key(),
                     label: None,
                 },
             ]),

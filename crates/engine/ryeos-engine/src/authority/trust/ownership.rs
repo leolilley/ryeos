@@ -32,7 +32,6 @@ use std::collections::BTreeMap;
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
-use super::key_link::KeyLinkEntry;
 use super::principal_pin::PrincipalPinEntry;
 use super::principal_record::PrincipalKeyState;
 use super::registry::{SignerRecord, SignerRole, SignerStatus, TrustEvent, TrustEventKind};
@@ -54,18 +53,13 @@ pub struct SuccessionGraph {
     nodes: BTreeMap<String, SuccessionNode>,
     /// Successor fingerprints per predecessor, in event-chain order.
     successors: BTreeMap<String, Vec<String>>,
-    /// Key links in force, by the added key's bare fingerprint. A second
-    /// owner source read after succession ([`Self::with_links`]).
-    links: BTreeMap<String, Vec<KeyLinkEntry>>,
     /// Principal records the node pinned ([`Self::with_principal_records`]).
     pinned: Vec<PrincipalPinEntry>,
 }
 
-/// How a key's owner was resolved. Callers match on it to decide what the
-/// key may do: for example a key joined only by a key link (`Linked`) may not
-/// vouch for further links, while `Solo`, `Lineage` and `Record` all mean the
-/// key acts for the principal through something the principal itself
-/// established. The payloads are evidence a receipt can carry.
+/// How a key's owner was resolved: exactly three sources, each something the
+/// principal itself established (its own key, a recorded succession, or its
+/// signed principal record). The payloads are evidence a receipt can carry.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OwnerVia {
@@ -73,8 +67,6 @@ pub enum OwnerVia {
     Solo,
     /// The key descends by recorded succession from `root`.
     Lineage { root: String },
-    /// The key was joined to the principal by the node-pinned key link `id`.
-    Linked { id: String },
     /// A pinned principal record names the key as active. `principal_head`
     /// is the digest of the record's last event when it was read.
     Record { principal_head: String },
@@ -101,12 +93,9 @@ pub enum OwnerRefusal {
     /// The succession chain loops through these keys. Valid operations
     /// cannot produce a cycle, so the registry is damaged.
     ChainCorrupt { keys: Vec<String> },
-    /// Two live key links join the key to different principals. A key has
-    /// one owner, so it has none until one link is revoked.
-    LinkConflict { key: String },
     /// A pinned principal record names the key for a principal other than
-    /// the one a second source (another record, a succession lineage or a
-    /// live key link) gives it. A key has one owner, so it has none until the
+    /// the one a second source (another record or a succession lineage)
+    /// gives it. A key has one owner, so it has none until the
     /// disagreement is resolved.
     RecordConflict { key: String },
 }
@@ -118,7 +107,6 @@ impl OwnerRefusal {
             Self::NotAFingerprint(_) => "owner_not_a_key_fingerprint",
             Self::Unavailable => "owner_resolution_unavailable",
             Self::ChainCorrupt { .. } => "owner_chain_corrupt",
-            Self::LinkConflict { .. } => "owner_link_conflict",
             Self::RecordConflict { .. } => "owner_record_conflict",
         }
     }
@@ -138,16 +126,11 @@ impl std::fmt::Display for OwnerRefusal {
             Self::Unavailable => formatter.write_str(
                 "owner_resolution_unavailable: this trust store holds no node registry to resolve a project owner",
             ),
-            Self::LinkConflict { key } => write!(
-                formatter,
-                "owner_link_conflict: key {key} is joined to two different principals by \
-                 live key links; revoke one with `ryeos node key unlink`"
-            ),
             Self::RecordConflict { key } => write!(
                 formatter,
                 "owner_record_conflict: key {key} is named by a pinned principal record and \
-                 also joined to a different principal by another record, a succession lineage \
-                 or a live key link; unpin the record or withdraw the link"
+                 also joined to a different principal by another record or a succession \
+                 lineage; unpin one of the records"
             ),
             Self::ChainCorrupt { keys } => write!(
                 formatter,
@@ -204,25 +187,13 @@ impl SuccessionGraph {
         Self {
             nodes,
             successors,
-            links: BTreeMap::new(),
             pinned: Vec::new(),
         }
     }
 
-    /// This graph with the key links in force. A link joins only a key that
-    /// has no succession lineage; whether it applies is judged when an owner
-    /// is resolved, so expiry needs no rebuild.
-    pub fn with_links(mut self, links: Vec<KeyLinkEntry>) -> Self {
-        self.links.clear();
-        for link in links {
-            self.links.entry(link.key.clone()).or_default().push(link);
-        }
-        self
-    }
-
     /// This graph with the principal records the node pinned. A record names
     /// the keys that speak for its principal and their states; how it combines
-    /// with lineage and links is decided in [`Self::ownership_of_at`].
+    /// with lineage is decided in [`Self::ownership_of`].
     pub fn with_principal_records(mut self, pins: Vec<PrincipalPinEntry>) -> Self {
         self.pinned = pins;
         self
@@ -262,11 +233,6 @@ impl SuccessionGraph {
             .collect()
     }
 
-    /// Every key link recorded in this graph, for doctor.
-    pub fn links(&self) -> impl Iterator<Item = &KeyLinkEntry> {
-        self.links.values().flatten()
-    }
-
     /// The key's node, when the registry holds a record for it.
     pub fn node(&self, fingerprint: &str) -> Option<&SuccessionNode> {
         self.nodes.get(fingerprint)
@@ -304,18 +270,8 @@ impl SuccessionGraph {
     }
 
     /// The ownership policy. `fingerprint` is `fp:<64 lowercase hex>`
-    /// without the prefix (the registry's spelling). Key links are judged at
-    /// the current time.
+    /// without the prefix (the registry's spelling).
     pub fn ownership_of(&self, fingerprint: &str) -> Result<ResolvedOwner, OwnerRefusal> {
-        self.ownership_of_at(fingerprint, lillux::time::unix_secs_now())
-    }
-
-    /// [`Self::ownership_of`] judging key links at `now_secs`.
-    pub fn ownership_of_at(
-        &self,
-        fingerprint: &str,
-        now_secs: u64,
-    ) -> Result<ResolvedOwner, OwnerRefusal> {
         let solo = |key: &str| {
             PrincipalId::solo(&format!("fp:{key}"))
                 .map_err(|error| OwnerRefusal::NotAFingerprint(format!("{error:#}")))
@@ -329,8 +285,6 @@ impl SuccessionGraph {
         }
         if let Some((principal, state, head)) = self.single_record_hold(fingerprint)? {
             match state {
-                // A key link never brings back a key its principal retired
-                // or revoked.
                 PrincipalKeyState::Retired => {
                     return Err(OwnerRefusal::KeyNotActive {
                         status: SignerStatus::Retired,
@@ -343,7 +297,7 @@ impl SuccessionGraph {
                 }
                 PrincipalKeyState::Active => {}
             }
-            self.record_agrees_with_lineage_and_links(fingerprint, &principal, now_secs)?;
+            self.record_agrees_with_lineage(fingerprint, &principal)?;
             return Ok(ResolvedOwner {
                 principal,
                 via: OwnerVia::Record {
@@ -351,25 +305,19 @@ impl SuccessionGraph {
                 },
             });
         }
-        if !self.nodes.contains_key(fingerprint) {
-            return self.linked_or_solo(fingerprint, now_secs);
+        if self.nodes.contains_key(fingerprint) {
+            let root = self.root_of(fingerprint)?;
+            if root != fingerprint {
+                return Ok(ResolvedOwner {
+                    principal: solo(&root)?,
+                    via: OwnerVia::Lineage { root },
+                });
+            }
         }
-        let root = self.root_of(fingerprint)?;
-        if root != fingerprint {
-            // Lineage wins: a key with a predecessor takes no link.
-            return Ok(ResolvedOwner {
-                principal: solo(&root)?,
-                via: OwnerVia::Lineage { root },
-            });
-        }
-        if self.successors.contains_key(fingerprint) {
-            // The root of a lineage is its own principal, and takes no link.
-            return Ok(ResolvedOwner {
-                principal: solo(&root)?,
-                via: OwnerVia::Solo,
-            });
-        }
-        self.linked_or_solo(fingerprint, now_secs)
+        Ok(ResolvedOwner {
+            principal: solo(fingerprint)?,
+            via: OwnerVia::Solo,
+        })
     }
 
     /// The one pinned-record hold on `fingerprint`, or `None` when no record
@@ -392,13 +340,12 @@ impl SuccessionGraph {
     }
 
     /// The one-owner rule for a key a pinned record names: the registry
-    /// lineage root (when the key has a lineage or roots one) and every live
-    /// key link must name the record's principal, or the key is a conflict.
-    fn record_agrees_with_lineage_and_links(
+    /// lineage root (when the key has a lineage or roots one) must name the
+    /// record's principal, or the key is a conflict.
+    fn record_agrees_with_lineage(
         &self,
         fingerprint: &str,
         principal: &PrincipalId,
-        now_secs: u64,
     ) -> Result<(), OwnerRefusal> {
         let conflict = || OwnerRefusal::RecordConflict {
             key: fingerprint.to_owned(),
@@ -413,51 +360,7 @@ impl SuccessionGraph {
                 }
             }
         }
-        if self
-            .live_links(fingerprint, now_secs)
-            .any(|link| link.principal != *principal)
-        {
-            return Err(conflict());
-        }
         Ok(())
-    }
-
-    /// The key links in force for `fingerprint` at `now_secs`.
-    fn live_links(&self, fingerprint: &str, now_secs: u64) -> impl Iterator<Item = &KeyLinkEntry> {
-        self.links
-            .get(fingerprint)
-            .into_iter()
-            .flatten()
-            .filter(move |link| link.not_after_secs > now_secs && link.created_at_secs <= now_secs)
-    }
-
-    /// The principal a live key link joins `fingerprint` to, or its own solo
-    /// principal when it has none. Two live links to different principals
-    /// leave the key with no owner.
-    fn linked_or_solo(
-        &self,
-        fingerprint: &str,
-        now_secs: u64,
-    ) -> Result<ResolvedOwner, OwnerRefusal> {
-        let mut live = self.live_links(fingerprint, now_secs);
-        if let Some(first) = live.next() {
-            if live.any(|other| other.principal != first.principal) {
-                return Err(OwnerRefusal::LinkConflict {
-                    key: fingerprint.to_owned(),
-                });
-            }
-            return Ok(ResolvedOwner {
-                principal: first.principal.clone(),
-                via: OwnerVia::Linked {
-                    id: first.id.clone(),
-                },
-            });
-        }
-        Ok(ResolvedOwner {
-            principal: PrincipalId::solo(&format!("fp:{fingerprint}"))
-                .map_err(|error| OwnerRefusal::NotAFingerprint(format!("{error:#}")))?,
-            via: OwnerVia::Solo,
-        })
     }
 
     /// The principal a signature by `fingerprint` speaks for when it is
@@ -467,8 +370,8 @@ impl SuccessionGraph {
     ///
     /// A key the registry holds revoked speaks for no one; a record's vouch
     /// never revives it. When a pinned principal record names the key it
-    /// decides the principal (after the one-owner rule: a lineage or live
-    /// link naming a different principal is `owner_record_conflict`): an
+    /// decides the principal (after the one-owner rule: a lineage naming a
+    /// different principal is `owner_record_conflict`): an
     /// active or retired key speaks for the record's principal, and a key
     /// the record revoked does only for a statement whose digest the record
     /// vouches (`statement_digest`; `None` vouches for nothing). With no
@@ -486,11 +389,7 @@ impl SuccessionGraph {
             return Ok(None);
         }
         if let Some((principal, state, _)) = self.single_record_hold(fingerprint)? {
-            self.record_agrees_with_lineage_and_links(
-                fingerprint,
-                &principal,
-                lillux::time::unix_secs_now(),
-            )?;
+            self.record_agrees_with_lineage(fingerprint, &principal)?;
             return Ok(match state {
                 PrincipalKeyState::Active | PrincipalKeyState::Retired => Some(principal),
                 PrincipalKeyState::Revoked => {
@@ -542,24 +441,44 @@ impl SuccessionGraph {
                     principal: PrincipalId::solo(&format!("fp:{root}")).ok()?,
                     root_key: root,
                     current_keys,
+                    revoked_keys: Vec::new(),
                 })
             })
             .collect();
         for entry in &self.pinned {
             let bare = |fp: &str| fp.strip_prefix("fp:").unwrap_or(fp).to_owned();
-            let active: Vec<String> = entry
-                .record
-                .keys()
-                .filter(|(_, state)| *state == PrincipalKeyState::Active)
-                .map(|(fp, _)| bare(fp))
+            let keys_in = |wanted: PrincipalKeyState| -> Vec<String> {
+                entry
+                    .record
+                    .keys()
+                    .filter(|(_, state)| *state == wanted)
+                    .map(|(fp, _)| bare(fp))
+                    .collect()
+            };
+            let active = keys_in(PrincipalKeyState::Active);
+            let revoked = keys_in(PrincipalKeyState::Revoked);
+            // The record is the person's own word on their keys: a key it
+            // retired or revoked is not current whatever the registry says.
+            let not_current: Vec<String> = revoked
+                .iter()
+                .cloned()
+                .chain(keys_in(PrincipalKeyState::Retired))
                 .collect();
             if let Some(existing) = summaries
                 .iter_mut()
                 .find(|summary| summary.principal == entry.principal)
             {
+                existing
+                    .current_keys
+                    .retain(|key| !not_current.contains(key));
                 for key in active {
                     if !existing.current_keys.contains(&key) {
                         existing.current_keys.push(key);
+                    }
+                }
+                for key in revoked {
+                    if !existing.revoked_keys.contains(&key) {
+                        existing.revoked_keys.push(key);
                     }
                 }
             } else if let Some((root, _)) = entry.record.keys().next() {
@@ -567,6 +486,7 @@ impl SuccessionGraph {
                     principal: entry.principal.clone(),
                     root_key: bare(root),
                     current_keys: active,
+                    revoked_keys: revoked,
                 });
             }
         }
@@ -580,6 +500,12 @@ pub struct PrincipalSummary {
     pub principal: PrincipalId,
     pub root_key: String,
     pub current_keys: Vec<String>,
+    /// Keys the principal's pinned record revoked, shown as revoked. A
+    /// revoked key is never in `current_keys`, even when the registry holds
+    /// an active entry of its own for it (the inception key of a person who
+    /// pinned it as a signer).
+    #[serde(default)]
+    pub revoked_keys: Vec<String>,
 }
 
 #[cfg(test)]
@@ -592,7 +518,7 @@ mod tests {
     }
 
     fn record(byte: u8, role: SignerRole, status: SignerStatus) -> SignerRecord {
-        let key = lillux::crypto::SigningKey::from_bytes(&[byte; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32]).public_key();
         let mut record = SignerRecord::new(
             &key,
             &format!("k{byte}"),
@@ -769,119 +695,41 @@ mod tests {
         assert_eq!(operator.current_keys, [fp(2)]);
     }
 
-    fn link(id: &str, key: u8, principal: u8, not_after: u64) -> KeyLinkEntry {
-        KeyLinkEntry {
-            id: id.to_owned(),
-            principal: solo(principal),
-            key: fp(key),
-            linked_by: fp(principal),
-            created_at_secs: 1_000,
-            not_after_secs: not_after,
-        }
-    }
-
-    #[test]
-    fn a_linked_key_speaks_for_the_principal_it_was_joined_to_until_the_link_ends() {
-        let records = [record(1, SignerRole::Operator, SignerStatus::Active)];
-        let graph = SuccessionGraph::build(&records, &[]).with_links(vec![link("l1", 7, 1, 5_000)]);
-        let owner = graph.ownership_of_at(&fp(7), 2_000).unwrap();
-        assert_eq!(owner.principal, solo(1));
-        assert_eq!(owner.via, OwnerVia::Linked { id: "l1".into() });
-        // Before it starts and after it ends the key is its own principal.
-        for now in [500, 5_000, 9_000] {
-            let owner = graph.ownership_of_at(&fp(7), now).unwrap();
-            assert_eq!(owner.principal, solo(7), "at {now}");
-            assert_eq!(owner.via, OwnerVia::Solo);
-        }
-        // The operator's own key is unaffected.
-        assert_eq!(
-            graph.ownership_of_at(&fp(1), 2_000).unwrap().principal,
-            solo(1)
-        );
-    }
-
-    #[test]
-    fn a_key_with_a_lineage_takes_no_link() {
-        let records = [
-            record(1, SignerRole::Operator, SignerStatus::Retired),
-            record(2, SignerRole::Operator, SignerStatus::Active),
-            record(3, SignerRole::Operator, SignerStatus::Active),
-        ];
-        let graph = SuccessionGraph::build(&records, &[succeeded(1, 2, 1)])
-            .with_links(vec![link("l1", 2, 3, 5_000), link("l2", 1, 3, 5_000)]);
-        // The successor keeps its lineage's principal; the link is ignored.
-        let owner = graph.ownership_of_at(&fp(2), 2_000).unwrap();
-        assert_eq!(owner.principal, solo(1));
-        assert_eq!(owner.via, OwnerVia::Lineage { root: fp(1) });
-        // The retired root owns nothing, linked or not.
-        assert!(graph.ownership_of_at(&fp(1), 2_000).is_err());
-    }
-
-    #[test]
-    fn a_retired_or_revoked_key_owns_nothing_even_with_a_live_link() {
-        for status in [SignerStatus::Retired, SignerStatus::Revoked] {
-            let records = [record(4, SignerRole::Operator, status)];
-            let graph =
-                SuccessionGraph::build(&records, &[]).with_links(vec![link("l1", 4, 1, 5_000)]);
-            assert_eq!(
-                graph.ownership_of_at(&fp(4), 2_000).unwrap_err().code(),
-                "owner_key_not_active"
-            );
-        }
-    }
-
-    #[test]
-    fn two_live_links_to_different_principals_leave_the_key_with_no_owner() {
-        let graph = SuccessionGraph::build(&[], &[])
-            .with_links(vec![link("l1", 7, 1, 5_000), link("l2", 7, 2, 5_000)]);
-        assert_eq!(
-            graph.ownership_of_at(&fp(7), 2_000).unwrap_err().code(),
-            "owner_link_conflict"
-        );
-        // Two links to the same principal are not a conflict.
-        let graph = SuccessionGraph::build(&[], &[])
-            .with_links(vec![link("l1", 7, 1, 5_000), link("l2", 7, 1, 6_000)]);
-        assert_eq!(
-            graph.ownership_of_at(&fp(7), 2_000).unwrap().principal,
-            solo(1)
-        );
-    }
-
     // ── Pinned principal records ───────────────────────────────────
 
     use super::super::principal_pin::PrincipalPinEntry;
     use super::super::principal_record::PrincipalEventKind;
     use super::super::principal_record::principal_record_vouching_for_tests;
 
-    fn sk(byte: u8) -> lillux::crypto::SigningKey {
-        lillux::crypto::SigningKey::from_bytes(&[byte; 32])
+    fn sk(byte: u8) -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn bare(key: &lillux::crypto::SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn bare(key: &lillux::crypto::Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     /// A pinned record rooted at `root` that adds each of `added`, then
     /// applies `later` as (kind, subject), all signed by the root.
     fn pinned(
-        root: &lillux::crypto::SigningKey,
-        added: &[&lillux::crypto::SigningKey],
-        later: &[(PrincipalEventKind, &lillux::crypto::SigningKey)],
+        root: &lillux::crypto::Ed25519SigningKey,
+        added: &[&lillux::crypto::Ed25519SigningKey],
+        later: &[(PrincipalEventKind, &lillux::crypto::Ed25519SigningKey)],
     ) -> PrincipalPinEntry {
         pinned_vouching(root, added, later, &[])
     }
 
     /// [`pinned`] whose `vouch` events carry `vouched`.
     fn pinned_vouching(
-        root: &lillux::crypto::SigningKey,
-        added: &[&lillux::crypto::SigningKey],
-        later: &[(PrincipalEventKind, &lillux::crypto::SigningKey)],
+        root: &lillux::crypto::Ed25519SigningKey,
+        added: &[&lillux::crypto::Ed25519SigningKey],
+        later: &[(PrincipalEventKind, &lillux::crypto::Ed25519SigningKey)],
         vouched: &[String],
     ) -> PrincipalPinEntry {
         let mut events: Vec<(
             PrincipalEventKind,
-            &lillux::crypto::SigningKey,
-            &lillux::crypto::SigningKey,
+            &lillux::crypto::Ed25519SigningKey,
+            &lillux::crypto::Ed25519SigningKey,
         )> = added
             .iter()
             .map(|key| (PrincipalEventKind::AddKey, root, *key))
@@ -896,13 +744,13 @@ mod tests {
         }
     }
 
-    fn solo_of(key: &lillux::crypto::SigningKey) -> PrincipalId {
+    fn solo_of(key: &lillux::crypto::Ed25519SigningKey) -> PrincipalId {
         PrincipalId::solo(&format!("fp:{}", bare(key))).unwrap()
     }
 
-    fn reg(key: &lillux::crypto::SigningKey, status: SignerStatus) -> SignerRecord {
+    fn reg(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
         SignerRecord::new(
-            &key.verifying_key(),
+            &key.public_key(),
             "k",
             SignerRole::Operator,
             SignerScope::operator_default(),
@@ -911,8 +759,8 @@ mod tests {
     }
 
     fn succ(
-        signer: &lillux::crypto::SigningKey,
-        predecessor: &lillux::crypto::SigningKey,
+        signer: &lillux::crypto::Ed25519SigningKey,
+        predecessor: &lillux::crypto::Ed25519SigningKey,
     ) -> TrustEvent {
         TrustEvent {
             schema: "x".into(),
@@ -927,24 +775,13 @@ mod tests {
         }
     }
 
-    fn live_link(key: &lillux::crypto::SigningKey, principal: &PrincipalId) -> KeyLinkEntry {
-        KeyLinkEntry {
-            id: "l1".into(),
-            principal: principal.clone(),
-            key: bare(key),
-            linked_by: fp(1),
-            created_at_secs: 1_000,
-            not_after_secs: 5_000,
-        }
-    }
-
     #[test]
     fn a_pinned_record_makes_its_added_key_resolve_to_the_principal_via_the_record() {
         let (root, k2) = (sk(1), sk(2));
         let pin = pinned(&root, &[&k2], &[]);
         let head = pin.record.head_digest().to_owned();
         let graph = SuccessionGraph::build(&[], &[]).with_principal_records(vec![pin]);
-        let owner = graph.ownership_of_at(&bare(&k2), 2_000).unwrap();
+        let owner = graph.ownership_of(&bare(&k2)).unwrap();
         assert_eq!(owner.principal, solo_of(&root));
         assert_eq!(
             owner.via,
@@ -954,15 +791,12 @@ mod tests {
         );
         // The root resolves to the same principal.
         assert_eq!(
-            graph
-                .ownership_of_at(&bare(&root), 2_000)
-                .unwrap()
-                .principal,
+            graph.ownership_of(&bare(&root)).unwrap().principal,
             solo_of(&root)
         );
         // A key in no record is unchanged.
         let stranger = sk(7);
-        let owner = graph.ownership_of_at(&bare(&stranger), 2_000).unwrap();
+        let owner = graph.ownership_of(&bare(&stranger)).unwrap();
         assert_eq!(owner.principal, solo_of(&stranger));
         assert_eq!(owner.via, OwnerVia::Solo);
         assert_eq!(
@@ -978,18 +812,52 @@ mod tests {
     }
 
     #[test]
-    fn a_retired_or_revoked_key_in_a_record_owns_nothing_even_with_a_live_link() {
+    fn a_key_its_record_revoked_is_listed_as_revoked_even_with_a_registry_entry_of_its_own() {
+        use crate::authority::trust::principal_record::principal_record_for_tests;
+        // The person's inception key `root` is also a registry signer (pinned
+        // as a project author), so the registry holds an active entry for it
+        // under the same principal id. `k2` revokes it in the record.
+        let (root, k2) = (sk(1), sk(2));
+        let record = principal_record_for_tests(
+            &root,
+            &[
+                (PrincipalEventKind::AddKey, &root, &k2),
+                (PrincipalEventKind::RevokeKey, &k2, &root),
+            ],
+        )
+        .verify()
+        .unwrap();
+        let pin = PrincipalPinEntry {
+            principal: record.principal().clone(),
+            pin_id: "pin".into(),
+            record,
+        };
+        let registry = [reg(&root, SignerStatus::Active)];
+        let before = SuccessionGraph::build(&registry, &[]).principals();
+        assert_eq!(
+            before[0].current_keys,
+            [bare(&root)],
+            "the control: the registry alone lists it"
+        );
+        let graph = SuccessionGraph::build(&registry, &[]).with_principal_records(vec![pin]);
+        let listed = graph.principals();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].principal, solo_of(&root));
+        assert_eq!(listed[0].current_keys, [bare(&k2)]);
+        assert_eq!(listed[0].revoked_keys, [bare(&root)]);
+    }
+
+    #[test]
+    fn a_retired_or_revoked_key_in_a_record_owns_nothing() {
         let (root, k2) = (sk(1), sk(2));
         for (kind, status) in [
             (PrincipalEventKind::RetireKey, SignerStatus::Retired),
             (PrincipalEventKind::RevokeKey, SignerStatus::Revoked),
         ] {
             let pin = pinned(&root, &[&k2], &[(kind, &k2)]);
-            let graph = SuccessionGraph::build(&[], &[])
-                .with_principal_records(vec![pin])
-                .with_links(vec![live_link(&k2, &solo_of(&root))]);
+            let graph = SuccessionGraph::build(&[], &[]).with_principal_records(vec![pin]);
             assert_eq!(
-                graph.ownership_of_at(&bare(&k2), 2_000).unwrap_err(),
+                graph.ownership_of(&bare(&k2)).unwrap_err(),
                 OwnerRefusal::KeyNotActive { status }
             );
         }
@@ -1002,15 +870,15 @@ mod tests {
             pinned(&root_a, &[&shared], &[]),
             pinned(&root_b, &[&shared], &[]),
         ]);
-        let refusal = graph.ownership_of_at(&bare(&shared), 2_000).unwrap_err();
+        let refusal = graph.ownership_of(&bare(&shared)).unwrap_err();
         assert_eq!(refusal.code(), "owner_record_conflict");
         assert!(refusal.to_string().starts_with("owner_record_conflict"));
         // Each root alone still resolves.
-        assert!(graph.ownership_of_at(&bare(&root_a), 2_000).is_ok());
+        assert!(graph.ownership_of(&bare(&root_a)).is_ok());
     }
 
     #[test]
-    fn a_record_against_the_lineage_or_a_live_link_of_another_principal_is_a_conflict() {
+    fn a_record_against_the_lineage_of_another_principal_is_a_conflict() {
         let (root, k2) = (sk(1), sk(2));
         // k2 descends from another root by registry succession.
         let other = sk(5);
@@ -1021,7 +889,7 @@ mod tests {
         let graph = SuccessionGraph::build(&records, &[succ(&k2, &other)])
             .with_principal_records(vec![pinned(&root, &[&k2], &[])]);
         assert_eq!(
-            graph.ownership_of_at(&bare(&k2), 2_000).unwrap_err().code(),
+            graph.ownership_of(&bare(&k2)).unwrap_err().code(),
             "owner_record_conflict"
         );
         // A lineage that leads to the record's own principal agrees.
@@ -1032,30 +900,9 @@ mod tests {
         let graph = SuccessionGraph::build(&records, &[succ(&k2, &root)])
             .with_principal_records(vec![pinned(&root, &[&k2], &[])]);
         assert_eq!(
-            graph.ownership_of_at(&bare(&k2), 2_000).unwrap().principal,
+            graph.ownership_of(&bare(&k2)).unwrap().principal,
             solo_of(&root)
         );
-
-        // A live link to another principal.
-        let graph = SuccessionGraph::build(&[], &[])
-            .with_principal_records(vec![pinned(&root, &[&k2], &[])])
-            .with_links(vec![live_link(&k2, &solo_of(&other))]);
-        assert_eq!(
-            graph.ownership_of_at(&bare(&k2), 2_000).unwrap_err().code(),
-            "owner_record_conflict"
-        );
-        // A link to the record's own principal agrees; an expired one is ignored.
-        let graph = SuccessionGraph::build(&[], &[])
-            .with_principal_records(vec![pinned(&root, &[&k2], &[])])
-            .with_links(vec![live_link(&k2, &solo_of(&root))]);
-        assert!(matches!(
-            graph.ownership_of_at(&bare(&k2), 2_000).unwrap().via,
-            OwnerVia::Record { .. }
-        ));
-        let graph = SuccessionGraph::build(&[], &[])
-            .with_principal_records(vec![pinned(&root, &[&k2], &[])])
-            .with_links(vec![live_link(&k2, &solo_of(&other))]);
-        assert!(graph.ownership_of_at(&bare(&k2), 9_000).is_ok());
     }
 
     #[test]
@@ -1068,7 +915,7 @@ mod tests {
             &[],
         )]);
         assert_eq!(
-            graph.ownership_of_at(&bare(&k2), 2_000).unwrap_err(),
+            graph.ownership_of(&bare(&k2)).unwrap_err(),
             OwnerRefusal::KeyNotActive {
                 status: SignerStatus::Revoked
             }
@@ -1084,7 +931,10 @@ mod tests {
         let (root, k2) = (sk(1), sk(2));
         let stated = digest_of(1);
         let other = digest_of(2);
-        let cases: [(Vec<(PrincipalEventKind, &lillux::crypto::SigningKey)>, bool); 4] = [
+        let cases: [(
+            Vec<(PrincipalEventKind, &lillux::crypto::Ed25519SigningKey)>,
+            bool,
+        ); 4] = [
             (vec![], true),
             (vec![(PrincipalEventKind::RetireKey, &k2)], true),
             (vec![(PrincipalEventKind::RevokeKey, &k2)], false),
@@ -1146,7 +996,7 @@ mod tests {
     }
 
     #[test]
-    fn signing_principal_refuses_a_record_that_conflicts_with_a_lineage_or_link() {
+    fn signing_principal_refuses_a_record_that_conflicts_with_a_lineage() {
         let (root, k2, other) = (sk(1), sk(2), sk(5));
         let records = [
             reg(&other, SignerStatus::Retired),
@@ -1172,20 +1022,64 @@ mod tests {
             graph.signing_principal_of(&bare(&k2), None).unwrap(),
             Some(solo_of(&root))
         );
-        // A live link to another principal conflicts. Links are judged now,
-        // so the fixture link spans all time.
-        let mut forever = live_link(&k2, &solo_of(&other));
-        forever.created_at_secs = 0;
-        forever.not_after_secs = u64::MAX;
-        let graph = SuccessionGraph::build(&[], &[])
-            .with_principal_records(vec![pinned(&root, &[&k2], &[])])
-            .with_links(vec![forever]);
+    }
+
+    /// The owner resolver has exactly three sources. The match names every
+    /// variant with no wildcard, so a fourth source does not compile here
+    /// until this test is changed with it; the text check catches a variant
+    /// added behind a `#[cfg]`.
+    #[test]
+    fn the_owner_resolver_has_exactly_three_sources() {
+        fn source(via: &OwnerVia) -> &'static str {
+            match via {
+                OwnerVia::Solo => "solo",
+                OwnerVia::Lineage { root: _ } => "lineage",
+                OwnerVia::Record { principal_head: _ } => "record",
+            }
+        }
+        let (root, k2, stranger) = (sk(1), sk(2), sk(7));
+        let records = [
+            reg(&root, SignerStatus::Retired),
+            reg(&k2, SignerStatus::Active),
+        ];
+        let lineage = SuccessionGraph::build(&records, &[succ(&k2, &root)]);
+        let record = SuccessionGraph::build(&[], &[]).with_principal_records(vec![pinned(
+            &root,
+            &[&k2],
+            &[],
+        )]);
         assert_eq!(
-            graph
-                .signing_principal_of(&bare(&k2), None)
-                .unwrap_err()
-                .code(),
-            "owner_record_conflict"
+            source(&lineage.ownership_of(&bare(&stranger)).unwrap().via),
+            "solo"
+        );
+        assert_eq!(
+            source(&lineage.ownership_of(&bare(&k2)).unwrap().via),
+            "lineage"
+        );
+        assert_eq!(
+            source(&record.ownership_of(&bare(&k2)).unwrap().via),
+            "record"
+        );
+
+        let text = include_str!("ownership.rs");
+        let start = text
+            .find("pub enum OwnerVia {")
+            .expect("OwnerVia is declared");
+        let body = &text[start..start + text[start..].find("\n}").expect("OwnerVia ends")];
+        let variants: Vec<&str> = body
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("//"))
+            .collect();
+        assert_eq!(
+            variants,
+            [
+                "Solo,",
+                "Lineage { root: String },",
+                "Record { principal_head: String },"
+            ],
+            "OwnerVia holds exactly the three owner sources"
         );
     }
 }

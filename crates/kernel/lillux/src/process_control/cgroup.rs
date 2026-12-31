@@ -260,7 +260,7 @@ pub(crate) fn prepare_oci_controller_root(
     enable_node_resource_controllers(&lifecycle_fd, false)?;
     // C now dominates init, R and every worker; R receives the same or a
     // stricter subordinate ceiling and propagates memory/pids to workers.
-    install_empty_scope_resource_limits(&controller_fd, node_resources)?;
+    install_empty_scope_resource_limits(&controller_fd, node_resources, 0)?;
     require_protected_node_limit_controls(&controller_fd)?;
     enable_node_resource_controllers(&controller_fd, false)?;
     progress!(ControllersEnabled, None, None);
@@ -751,12 +751,31 @@ pub(super) fn unified_cgroup_from_file(
     Ok(value.into())
 }
 
+/// The typed refusal for a delegation whose enclosing cgroup does not exist:
+/// no running service unit backs it, or the host did not delegate it.
+fn delegation_parent_absent(path: &Path) -> String {
+    format!(
+        "host_delegation_absent: the delegated cgroup {} does not exist; no running service unit \
+         backs it, or the host's service manager did not delegate cgroup control to it",
+        path.display()
+    )
+}
+
 /// Root-only selection of the native delegation parent for one installed host
 /// service. The path is deliberately owned by Lillux rather than supplied by
 /// an application or node policy. The returned child is not created/chowned
 /// until the scope controller launches, so provisioning leaves no runnable
 /// user-owned cgroup behind.
-pub(crate) fn provision_host_delegation(service_label: &str) -> Result<std::path::PathBuf, String> {
+///
+/// `unit_backed` says the association is a systemd unit: its cgroup is the
+/// unit's own, and nothing is created here. The caller names it from the
+/// manager the association is recorded under, never from a fresh probe, so a
+/// caller that places jobs with no service manager (a test harness, a direct
+/// placement) keeps Lillux's own namespace on any host.
+pub(crate) fn provision_host_delegation(
+    service_label: &str,
+    unit_backed: bool,
+) -> Result<std::path::PathBuf, String> {
     if unsafe { libc::geteuid() } != 0 {
         return Err("host delegation provisioning requires administrator authority".to_owned());
     }
@@ -773,6 +792,15 @@ pub(crate) fn provision_host_delegation(service_label: &str) -> Result<std::path
         .ok_or("cgroup-v2 root is absent")?;
     let root_fd = root.try_clone_descriptor().map_err(display)?;
     require_cgroup2(&root_fd)?;
+    if unit_backed {
+        // systemd owns the cgroup tree. The service's own unit cgroup is the
+        // administrator-owned enclosure, delegated by its unit and created
+        // only while the unit runs, so nothing is created here; each start
+        // enables the node's controllers in it before placing the controller.
+        return Ok(Path::new("/sys/fs/cgroup/system.slice")
+            .join(format!("{service_label}.service"))
+            .join(service_label));
+    }
     // The actual cgroup root is exempt from the domain no-internal-process
     // rule; enable only the controllers this admitted node envelope needs.
     enable_node_resource_controllers(&root_fd, true)?;
@@ -1038,7 +1066,7 @@ pub(crate) fn provision_controller(
     let name_c = child_name(name)?;
     let enclosing = PinnedDirectory::open(enclosing_path)
         .map_err(display)?
-        .ok_or("host cgroup parent is absent")?;
+        .ok_or_else(|| delegation_parent_absent(enclosing_path))?;
     let enclosing_fd = enclosing.try_clone_descriptor().map_err(display)?;
     require_cgroup2(&enclosing_fd)?;
     let metadata = enclosing_fd.metadata().map_err(display)?;
@@ -1048,6 +1076,10 @@ pub(crate) fn provision_controller(
         );
     }
     require_protected_ancestor_placement(&enclosing_fd)?;
+    // A persistent enclosure had its controllers enabled at host setup; a
+    // service manager's per-run enclosure gets them here, while it holds no
+    // process of its own. Already enabled is a no-op.
+    enable_node_resource_controllers(&enclosing_fd, false)?;
     if unsafe { libc::mkdirat(enclosing_fd.as_raw_fd(), name_c.as_ptr(), 0o700) } != 0
         && io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST)
     {
@@ -1263,7 +1295,7 @@ impl ControllerBootstrap {
             // mutate the predecessor's limits to make launch convenient.
             require_scope_resource_limits(&directory, limits)?;
         } else {
-            install_empty_scope_resource_limits(&directory, limits)?;
+            install_empty_scope_resource_limits(&directory, limits, 0)?;
         }
         enable_node_resource_controllers(&directory, false)?;
         self.parent.ensure_path_binding_fixed().map_err(display)?;
@@ -1368,6 +1400,44 @@ fn display_rlimit(value: u64) -> String {
     } else {
         value.to_string()
     }
+}
+
+/// Why a new execution leaf could not be reserved.
+#[derive(Debug)]
+pub enum CreateError {
+    /// The delegation holds as many leaves as it may: a caller can wait for
+    /// one to end.
+    NoCapacity(String),
+    /// Any other refusal; waiting would not change it.
+    Other(String),
+}
+
+impl From<String> for CreateError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl std::fmt::Display for CreateError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoCapacity(message) | Self::Other(message) => formatter.write_str(message),
+        }
+    }
+}
+
+/// True when `cgroup.stat` shows the live descendants at the limit that
+/// `cgroup.max.descendants` names; `max` is no limit. Dying descendants are
+/// read for the record but the kernel's check counts live ones.
+pub(crate) fn descendant_budget_reached(stat: &str, max_descendants: &str) -> bool {
+    let Ok(limit) = max_descendants.trim().parse::<u64>() else {
+        return false;
+    };
+    stat.lines()
+        .filter_map(|line| line.split_once(' '))
+        .find(|(name, _)| *name == "nr_descendants")
+        .and_then(|(_, value)| value.trim().parse::<u64>().ok())
+        .is_some_and(|live| live >= limit)
 }
 
 /// Administrator-side, before credential drop: raising a hard ceiling needs
@@ -1502,6 +1572,23 @@ impl DelegatedCgroup {
         Ok((read(c"cgroup.max.descendants")?, read(c"pids.max")?))
     }
 
+    /// Whether this delegation's live descendants have reached its
+    /// `cgroup.max.descendants`. An unreadable file or a limit of `max` is
+    /// not a budget, so it answers false.
+    fn descendant_budget_exhausted(&self) -> bool {
+        let Ok(fd) = self.directory.try_clone_descriptor() else {
+            return false;
+        };
+        let read = |name: &CStr| -> Option<String> {
+            let control = open_control(&fd, name, libc::O_RDONLY).ok()?;
+            read_control(&control).ok()
+        };
+        match (read(c"cgroup.stat"), read(c"cgroup.max.descendants")) {
+            (Some(stat), Some(max)) => descendant_budget_reached(&stat, &max),
+            _ => false,
+        }
+    }
+
     /// The delegation's own `memory.max`, where host setup installed the node
     /// envelope: None when it reads `max` (no envelope is in force here).
     pub fn memory_max(&self) -> Result<Option<u64>, String> {
@@ -1512,15 +1599,32 @@ impl DelegatedCgroup {
 
     /// Reserve a new exact execution child. Existing children are never
     /// adopted. The caller supplies its existing execution allocation name.
+    #[cfg(test)]
     pub fn create(&self, name: &str, timeout: Duration) -> Result<Arc<ProcessCgroup>, String> {
+        self.create_classified(name, timeout)
+            .map_err(|error| error.to_string())
+    }
+
+    /// `create`, with the one refusal a caller may wait out told apart: the
+    /// delegation already holds as many leaves as `cgroup.max.descendants`
+    /// allows.
+    pub fn create_classified(
+        &self,
+        name: &str,
+        timeout: Duration,
+    ) -> Result<Arc<ProcessCgroup>, CreateError> {
         let deadline = control_deadline(timeout)?;
         let name_c = child_name(name)?;
         let parent = self.directory.try_clone_descriptor().map_err(display)?;
         if unsafe { libc::mkdirat(parent.as_raw_fd(), name_c.as_ptr(), 0o700) } != 0 {
-            return Err(format!(
-                "reserve execution cgroup: {}",
-                io::Error::last_os_error()
-            ));
+            let error = io::Error::last_os_error();
+            let message = format!("reserve execution cgroup: {error}");
+            // EAGAIN is also what `cgroup.max.depth` returns, and a depth
+            // refusal never ends, so the budget itself is read.
+            if error.raw_os_error() == Some(libc::EAGAIN) && self.descendant_budget_exhausted() {
+                return Err(CreateError::NoCapacity(message));
+            }
+            return Err(CreateError::Other(message));
         }
         // A cgroupfs mkdir is the kernel operation, not a persistent directory
         // transaction; PinnedDirectory::create_child deliberately fsyncs and is
@@ -1552,10 +1656,11 @@ impl DelegatedCgroup {
                 // the kernel refuses removal if an external actor populated
                 // it. Do not kill, adopt, or remove a same-named replacement.
                 match self.remove_exact_child(&identity) {
-                    Ok(()) => Err(error),
+                    Ok(()) => Err(error.into()),
                     Err(cleanup) => Err(format!(
                         "{error}; unlaunched scope retirement failed: {cleanup}; retained allocation: {identity:?}"
-                    )),
+                    )
+                    .into()),
                 }
             }
         }
@@ -1566,28 +1671,66 @@ impl DelegatedCgroup {
         identity: &CgroupIdentity,
         timeout: Duration,
     ) -> Result<Arc<ProcessCgroup>, String> {
+        match self.reopen_or_retired(identity, timeout)? {
+            ReopenOutcome::Present(cgroup) => Ok(cgroup),
+            ReopenOutcome::RetiredAbsent => Err(RETAINED_CGROUP_ABSENT.to_owned()),
+        }
+    }
+
+    /// Like `reopen`, but reports one absence as a typed outcome: the parent
+    /// is the recorded delegation and the kernel answers ENOENT for the leaf.
+    /// Every other failure, including a leaf that exists with another
+    /// identity, stays an error.
+    pub fn reopen_or_retired(
+        &self,
+        identity: &CgroupIdentity,
+        timeout: Duration,
+    ) -> Result<ReopenOutcome, String> {
         let deadline = control_deadline(timeout)?;
-        child_name(&identity.name)?;
+        let name = child_name(&identity.name)?;
         if self.directory.identity().map_err(display)? != identity.parent {
             return Err("execution cgroup names another delegation".to_owned());
         }
-        let directory = self
+        let Some(directory) = self
             .directory
             .open_child_directory(identity.name.as_ref())
             .map_err(display)?
-            .ok_or_else(|| "retained execution cgroup is absent; cleanup is unproved".to_owned())?;
+        else {
+            // `None` also covers a non-directory entry, so absence is proved
+            // only by the kernel answering ENOENT for the name itself.
+            let parent = self.directory.try_clone_descriptor().map_err(display)?;
+            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+            let probe = if unsafe {
+                libc::fstatat(
+                    parent.as_raw_fd(),
+                    name.as_ptr(),
+                    &mut stat,
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            } == 0
+            {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            };
+            classify_absence_probe(probe)?;
+            return Ok(ReopenOutcome::RetiredAbsent);
+        };
         if directory.identity().map_err(display)? != identity.directory {
             return Err("retained execution cgroup directory was replaced".to_owned());
         }
-        Ok(Arc::new(ProcessCgroup::from_directory(
-            directory,
-            identity.clone(),
-            deadline,
-        )?))
+        Ok(ReopenOutcome::Present(Arc::new(
+            ProcessCgroup::from_directory(directory, identity.clone(), deadline)?,
+        )))
     }
 
     /// The higher owner must first settle attachment/workspace authority and
     /// exclude further placement. No Drop automatically destroys replay proof.
+    /// A retired leaf's absence under the identical, identity-checked parent
+    /// is itself the replay proof that it was empty: the kernel refuses to
+    /// remove a populated cgroup and a removed one can never hold a process
+    /// again. Only `wait_empty` and `terminate_and_wait` on the retained
+    /// recovery read absence that way; every other reopen still refuses it.
     pub fn retire_empty(&self, identity: &CgroupIdentity, timeout: Duration) -> Result<(), String> {
         let retained = self.reopen(identity, timeout)?;
         if retained.events()?.populated {
@@ -1730,7 +1873,29 @@ impl DelegatedCgroup {
             }
             return Err(format!("retire exact empty cgroup: {}", error));
         }
+        super::leaf_freed::notify();
         Ok(())
+    }
+}
+
+const RETAINED_CGROUP_ABSENT: &str = "retained execution cgroup is absent; cleanup is unproved";
+
+/// What reopening a retained execution cgroup found.
+#[derive(Debug)]
+pub enum ReopenOutcome {
+    /// The leaf is present with the recorded identity.
+    Present(Arc<ProcessCgroup>),
+    /// The recorded parent is intact and the leaf name is absent (ENOENT).
+    RetiredAbsent,
+}
+
+/// Absence is proved only by ENOENT; any other probe result, including the
+/// name still existing, is an error and the scope stays unproved.
+fn classify_absence_probe(probe: io::Result<()>) -> Result<(), String> {
+    match probe {
+        Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(()),
+        Ok(()) => Err(RETAINED_CGROUP_ABSENT.to_owned()),
+        Err(error) => Err(format!("{RETAINED_CGROUP_ABSENT}: {error}")),
     }
 }
 
@@ -1754,17 +1919,24 @@ impl ProcessCgroup {
     pub(crate) fn install_resource_limits(
         &self,
         limits: super::scope::ProcessScopeResourceLimits,
+        memory_policy: super::scope::ProcessScopeMemoryPolicy,
     ) -> Result<(), String> {
         let directory = self.directory.try_clone_descriptor().map_err(display)?;
-        install_empty_scope_resource_limits(&directory, limits)?;
-        // A job's scope is killed whole when it reaches its own memory.max, so
-        // no half-killed tree outlives the refusal. Only job leaves set this:
-        // the node envelope and the controller leaf never do, because a kill
-        // there would take the daemon with it.
+        install_empty_scope_resource_limits(&directory, limits, memory_policy.swap_bytes)?;
+        // Whether the kernel kills a job's whole scope when it reaches its own
+        // memory.max (1) or only the task that allocated (0) is the caller's
+        // policy. Only job leaves set this: the node envelope and the
+        // controller leaf never do, because a whole-scope kill there would
+        // take the daemon with it.
+        let wanted: &[u8] = if memory_policy.oom_group_kill {
+            b"1"
+        } else {
+            b"0"
+        };
         let group = open_control(&directory, c"memory.oom.group", libc::O_RDWR)?;
-        write_control(&group, b"1")?;
-        if read_control(&group)?.trim() != "1" {
-            return Err("memory.oom.group did not retain the whole-scope kill".to_owned());
+        write_control(&group, wanted)?;
+        if read_control(&group)?.trim().as_bytes() != wanted {
+            return Err("memory.oom.group did not retain the requested kill scope".to_owned());
         }
         Ok(())
     }
@@ -2591,6 +2763,7 @@ fn display(error: impl std::fmt::Display) -> String {
 fn install_empty_scope_resource_limits(
     directory: &File,
     limits: super::scope::ProcessScopeResourceLimits,
+    swap_bytes: u64,
 ) -> Result<(), String> {
     limits.validate()?;
     let events = open_control(directory, c"cgroup.events", libc::O_RDONLY)?;
@@ -2609,8 +2782,9 @@ fn install_empty_scope_resource_limits(
             "memory.max",
             limits.maximum_memory_bytes.to_string(),
         ),
-        // The memory ceiling includes no separately available swap budget.
-        (&swap, "memory.swap.max", "0".to_owned()),
+        // The memory ceiling includes no swap beyond the caller's allowance;
+        // the node envelope and controller leaf are always given none.
+        (&swap, "memory.swap.max", swap_bytes.to_string()),
         (&processes, "pids.max", limits.maximum_processes.to_string()),
     ] {
         write_control(control, value.as_bytes())?;
@@ -2680,19 +2854,12 @@ fn enable_node_resource_controllers(
         return Err("node subtree controller selection must remain administrator-owned".to_owned());
     }
     let available = read_control(&available)?;
-    if !["memory", "pids"].iter().all(|required| {
-        available
-            .split_ascii_whitespace()
-            .any(|name| name == *required)
-    }) {
-        return Err("node enclosing resource controllers are not available".to_owned());
+    let absent = missing_node_controllers(&available);
+    if !absent.is_empty() {
+        return Err(controllers_absent_refusal(&absent, "are not available"));
     }
     let enabled = read_control(&subtree)?;
-    if ["memory", "pids"].iter().all(|required| {
-        enabled
-            .split_ascii_whitespace()
-            .any(|name| name == *required)
-    }) {
+    if missing_node_controllers(&enabled).is_empty() {
         return Ok(());
     }
     if !actual_cgroup_root {
@@ -2703,14 +2870,33 @@ fn enable_node_resource_controllers(
     }
     write_control(&subtree, b"+memory +pids")?;
     let enabled = read_control(&subtree)?;
-    if !["memory", "pids"].iter().all(|required| {
-        enabled
-            .split_ascii_whitespace()
-            .any(|name| name == *required)
-    }) {
-        return Err("node memory/process controllers were not retained".to_owned());
+    let absent = missing_node_controllers(&enabled);
+    if !absent.is_empty() {
+        return Err(controllers_absent_refusal(&absent, "were not retained"));
     }
     Ok(())
+}
+
+/// The node's required controllers a controller list does not name.
+fn missing_node_controllers(listed: &str) -> Vec<&'static str> {
+    ["memory", "pids"]
+        .into_iter()
+        .filter(|required| {
+            !listed
+                .split_ascii_whitespace()
+                .any(|name| name == *required)
+        })
+        .collect()
+}
+
+/// The typed refusal for an enclosure whose cgroup controllers the node needs
+/// are missing, naming each.
+fn controllers_absent_refusal(absent: &[&str], what: &str) -> String {
+    format!(
+        "host_delegation_controllers_absent: the node's enclosing cgroup {what} for the controller(s) {}; \
+         the host's service manager must delegate memory and pids to the service",
+        absent.join(", ")
+    )
 }
 
 /// One `memory.max` value: `max`, or a positive byte count.
@@ -2799,7 +2985,67 @@ fn install_held_oci_node_limits(
 
 #[cfg(test)]
 pub(super) mod tests {
+    #[test]
+    fn the_descendant_budget_is_reached_only_by_live_descendants_at_a_numeric_limit() {
+        let stat = "nr_descendants 3\nnr_dying_descendants 5\n";
+        // At the limit: a leaf more would be refused.
+        assert!(super::descendant_budget_reached(stat, "3\n"));
+        assert!(super::descendant_budget_reached(stat, "2"));
+        // Below it, or no limit: the EAGAIN was not the budget (a depth
+        // refusal never ends, so it must not be classified as waitable).
+        assert!(!super::descendant_budget_reached(stat, "4"));
+        assert!(!super::descendant_budget_reached(stat, "max\n"));
+        assert!(!super::descendant_budget_reached(
+            "nr_dying_descendants 9\n",
+            "1"
+        ));
+        assert!(!super::descendant_budget_reached("", "1"));
+        assert!(!super::descendant_budget_reached("nr_descendants x\n", "1"));
+    }
+
+    #[test]
+    fn missing_memory_or_pids_controllers_are_a_typed_refusal_naming_each() {
+        assert!(super::missing_node_controllers("cpu io memory pids").is_empty());
+        let absent = super::missing_node_controllers("cpu io memory");
+        assert_eq!(absent, ["pids"]);
+        let refusal = super::controllers_absent_refusal(&absent, "are not available");
+        assert!(
+            refusal.starts_with("host_delegation_controllers_absent: "),
+            "{refusal}"
+        );
+        assert!(refusal.contains("controller(s) pids;"), "{refusal}");
+        let both = super::missing_node_controllers("cpu");
+        assert_eq!(both, ["memory", "pids"]);
+        assert!(
+            super::controllers_absent_refusal(&both, "were not retained").contains("memory, pids")
+        );
+    }
+
+    #[test]
+    fn an_absent_delegated_cgroup_is_a_typed_refusal_naming_the_path() {
+        let refusal = super::delegation_parent_absent(Path::new(
+            "/sys/fs/cgroup/system.slice/ryeos-x.service",
+        ));
+        assert!(refusal.starts_with("host_delegation_absent: "), "{refusal}");
+        assert!(refusal.contains("/sys/fs/cgroup/system.slice/ryeos-x.service"));
+    }
+
     use super::*;
+
+    #[test]
+    fn only_enoent_proves_a_retired_leaf_absent() {
+        classify_absence_probe(Err(io::Error::from_raw_os_error(libc::ENOENT))).unwrap();
+        for errno in [libc::EACCES, libc::ENOTDIR, libc::EIO, libc::ELOOP] {
+            let error = classify_absence_probe(Err(io::Error::from_raw_os_error(errno)))
+                .expect_err("only ENOENT proves absence");
+            assert!(error.starts_with(RETAINED_CGROUP_ABSENT), "{error}");
+        }
+        // The name still existing proves nothing.
+        assert_eq!(
+            classify_absence_probe(Ok(())).unwrap_err(),
+            RETAINED_CGROUP_ABSENT
+        );
+    }
 
     #[test]
     fn memory_events_read_the_kill_counters_and_pass_other_fields() {
@@ -3110,7 +3356,15 @@ pub(super) mod tests {
             maximum_memory_bytes: 64 * 1024 * 1024,
             maximum_processes: 4,
         };
-        scope.install_resource_limits(limits).unwrap();
+        scope
+            .install_resource_limits(
+                limits,
+                super::super::scope::ProcessScopeMemoryPolicy {
+                    oom_group_kill: true,
+                    swap_bytes: 0,
+                },
+            )
+            .unwrap();
         let fd = scope.directory.try_clone_descriptor().unwrap();
         for (name, expected) in [
             (c"memory.max", "67108864"),

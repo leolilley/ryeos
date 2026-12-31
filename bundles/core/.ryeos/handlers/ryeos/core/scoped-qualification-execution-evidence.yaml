@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-26T08:50:30Z:71816203f27a5a2c39766eef82a4039c9ba45b7bcf22ab65f54439c821333e7d:IYn1PyElUxug1NiPFKFiINmweULVDkPEroO/ng1liYssFhHPAtcizW0P/kNqqtFVfFjh2lnUe6u+zcVBgZA3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:31Z:71816203f27a5a2c39766eef82a4039c9ba45b7bcf22ab65f54439c821333e7d:ed25519.AAQO4djIDRg5FVCvKBES7LyTGK9mHjslt9rqID0NavNJrdaa+OQ2MguuPpkbAYZ15IPlKekyOfgPBoVu6P8ZDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: handler
 name: scoped-qualification-execution-evidence
 category: ryeos/core

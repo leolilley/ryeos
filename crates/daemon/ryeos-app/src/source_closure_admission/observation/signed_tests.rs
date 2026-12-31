@@ -3,7 +3,7 @@
 //! No workload admission, workload process, credential, or provider contact is minted.
 
 use super::*;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::TrustedSigner;
 use ryeos_state::objects::{
     LogicalSourceRoot, SourceClosureFile, SourceClosureManifest, SourceFileMode,
@@ -19,7 +19,7 @@ struct Fixture {
     state: AppState,
     bundle: PathBuf,
     kind_root: PathBuf,
-    signer: SigningKey,
+    signer: Ed25519SigningKey,
     worker_body: String,
     manifest: SourceClosureManifest,
     _store_owner: crate::state_store::test_native::TestStateStore,
@@ -98,6 +98,7 @@ impl Fixture {
             r#"category: fixture
 version: "1.0.0"
 description: signed generic session source fixture
+workload_profile: "worker:claude-code/portable"
 executor_id: "@subprocess"
 execution_protocol: protocol:ryeos/core/trusted_structured_session
 recording_depths:
@@ -131,7 +132,7 @@ external_content:
             kind_root: root.path().join("fixture-kinds"),
             state,
             bundle,
-            signer: SigningKey::from_bytes(&[19; 32]),
+            signer: Ed25519SigningKey::from_seed(&[19; 32]),
             worker_body,
             manifest,
             _store_owner: store_owner,
@@ -161,7 +162,7 @@ external_content:
         let mut roots = vec![core.clone()];
         roots.extend(workflow.iter().cloned());
         roots.push(self.bundle.clone());
-        let key = self.signer.verifying_key();
+        let key = self.signer.public_key();
         let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
             fingerprint: lillux::signature::compute_fingerprint(&key),
             verifying_key: key,
@@ -189,7 +190,7 @@ external_content:
             .map(|root| (root, ryeos_engine::resolution::TrustClass::TrustedBundle))
             .collect::<Vec<_>>();
         let protocols =
-            ryeos_engine::protocols::ProtocolRegistry::load_base(&protocol_roots, &trust)?;
+            ryeos_engine::protocols::ProtocolRegistry::load_base(&protocol_roots, &trust, &kinds)?;
         let registered = ["core", "knowledge", "directive", "graph", "fixture"]
             .into_iter()
             .zip(roots.iter().cloned())
@@ -288,7 +289,7 @@ fn signed_observer_matches_admission_and_preserves_missing_helpers_without_write
     assert!(!observed.bundle_generation_identity.is_empty());
     assert_eq!(
         observed.publisher_fingerprint,
-        lillux::signature::compute_fingerprint(&fixture.signer.verifying_key())
+        lillux::signature::compute_fingerprint(&fixture.signer.public_key())
     );
     assert_eq!(
         observed.expected_source_content_manifest_hash.as_deref(),

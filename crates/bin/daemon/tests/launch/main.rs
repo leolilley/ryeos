@@ -6,11 +6,14 @@
 
 #![recursion_limit = "256"]
 
+mod caller_error_seam_e2e;
+mod caller_error_text_e2e;
 mod cancel_five_facts_e2e;
 mod cancel_follow_e2e;
 mod cancel_running_tool_e2e;
 mod capability_provider_e2e;
 mod codex_session_e2e;
+mod disabled_isolation_profiles_e2e;
 mod durable_effect_unproven_ceiling_e2e;
 mod endorsement_launch_e2e;
 mod host_access_e2e;

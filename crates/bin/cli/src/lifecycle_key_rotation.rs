@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Parser;
-use ryeos_node::key_rotation::{RotatedKey, prepare_rotation};
+use ryeos_node::key_rotation::{RotatedKey, prepare_rotation_stating};
 use serde_json::json;
 
 use crate::lifecycle_commands::parse_or_render_help;
@@ -21,11 +21,17 @@ use crate::lifecycle_commands::parse_or_render_help;
     name = "ryeos node operator rotate",
     about = "Rotate the operator key on a stopped node",
     long_about = "Generates a new operator key, records the succession from the old key to the new in the signer registry (the old key is retired and still verifies what it signed), re-issues the operator's authorized-key grant under the new key, replaces the operator genesis and reseals the init completion. The old private key is destroyed when the new key is installed.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct OperatorArgs {
+pub(crate) struct OperatorArgs {
     #[arg(long)]
     app_root: Option<PathBuf>,
+    /// Where the new operator key is held (`file`, `hardware_store`,
+    /// `browser_non_extractable`). Needed when the operator's grant states
+    /// where its key is held.
+    #[arg(long)]
+    custody: Option<String>,
     #[arg(long)]
     json: bool,
 }
@@ -35,9 +41,10 @@ struct OperatorArgs {
     name = "ryeos node authoring rotate",
     about = "Rotate the authoring key on a stopped node",
     long_about = "Generates a new authoring key and records the succession from the old key to the new in the signer registry. The new key takes over the old key's scope; the old key is retired and items it signed keep verifying.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct AuthoringArgs {
+pub(crate) struct AuthoringArgs {
     #[arg(long)]
     app_root: Option<PathBuf>,
     #[arg(long)]
@@ -48,30 +55,49 @@ pub fn run_operator(argv: &[String], console: &crate::tty::Console) -> Result<()
     let Some(args) = parse_or_render_help::<OperatorArgs>(argv, console)? else {
         return Ok(());
     };
-    rotate(RotatedKey::Operator, args.app_root, args.json, console)
+    let custody = args
+        .custody
+        .as_deref()
+        .map(ryeos_node::init::genesis::parse_key_custody)
+        .transpose()?;
+    rotate(
+        RotatedKey::Operator,
+        args.app_root,
+        args.json,
+        custody,
+        console,
+    )
 }
 
 pub fn run_authoring(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let Some(args) = parse_or_render_help::<AuthoringArgs>(argv, console)? else {
         return Ok(());
     };
-    rotate(RotatedKey::Authoring, args.app_root, args.json, console)
+    rotate(
+        RotatedKey::Authoring,
+        args.app_root,
+        args.json,
+        None,
+        console,
+    )
 }
 
 fn rotate(
     key: RotatedKey,
     app_root: Option<PathBuf>,
     json: bool,
+    custody: Option<ryeos_engine::trust::KeyCustody>,
     console: &crate::tty::Console,
 ) -> Result<()> {
     let app_root = ryeos_node::NodeConfig::load_local(app_root)?.app_root;
-    rotate_at(key, &app_root, json, console)
+    rotate_at(key, &app_root, json, custody, console)
 }
 
 fn rotate_at(
     key: RotatedKey,
     app_root: &std::path::Path,
     json: bool,
+    custody: Option<ryeos_engine::trust::KeyCustody>,
     console: &crate::tty::Console,
 ) -> Result<()> {
     ryeos_node::trust_registry::refuse_while_running(app_root).map_err(anyhow::Error::new)?;
@@ -85,7 +111,7 @@ fn rotate_at(
         console.text("the operator rotation was already applied; the new key is installed\n")?;
         return Ok(());
     }
-    let prepared = prepare_rotation(app_root, key)?;
+    let prepared = prepare_rotation_stating(app_root, key, custody)?;
     let host = crate::offline_apply::CliHost::new();
     let mut inputs = BTreeMap::from([("succession".to_owned(), prepared.statement)]);
     if let Some(genesis) = prepared.genesis {
@@ -143,7 +169,7 @@ mod tests {
         )
         .unwrap();
         for key in [RotatedKey::Operator, RotatedKey::Authoring] {
-            let error = rotate_at(key, root.path(), false, &console()).unwrap_err();
+            let error = rotate_at(key, root.path(), false, None, &console()).unwrap_err();
             let text = format!("{error:#}");
             assert!(text.contains("node_running_trust_change"), "{text}");
             assert!(text.contains("offline-operation submit --stop"), "{text}");
@@ -153,7 +179,8 @@ mod tests {
     #[test]
     fn rotation_without_a_key_names_init() {
         let root = tempfile::tempdir().unwrap();
-        let error = rotate_at(RotatedKey::Authoring, root.path(), false, &console()).unwrap_err();
+        let error =
+            rotate_at(RotatedKey::Authoring, root.path(), false, None, &console()).unwrap_err();
         let text = format!("{error:#}");
         assert!(text.contains("key_rotation_no_current_key"), "{text}");
         assert!(text.contains("ryeos init"), "{text}");

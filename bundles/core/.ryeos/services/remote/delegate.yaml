@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:43:21Z:fa6da7ab9c26bd5e224fd5f6577b976d70af2425eca1b2627a884b98e95cce6b:C4SibV5duAGG6qbL9Y5XZJ3beqmBa51MQQxiXndSPGSt/irypnomM8xRIwKEItAv0JYfEktyY7RoA5OOSjerCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:29Z:f345e735f199877506abdf3c149659b32b83fb29bdcae56ecdf98b7206cccd54:ed25519.2aOdjtoTrzs6o1WawwwxfV2W6a8M1UoSAVvV44ETNZn36AWcEIGsrhSWn4oBbbD/BiaUn3+M7rMn1ioQ5nz3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.delegate
-class: owner_filtered
+owner:
+  none: true
 issues_authority: true
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.remote/delegate"]
 schema:
   remote: string?
@@ -17,6 +19,7 @@ disclosure:
     - "/template/audience_site"
     - "/template/audience_node"
     - "/max_lifetime_secs"
+    - "/limit_role"
     - "/delegation_digest"
     - "/delegator"
     - "/scopes/*"

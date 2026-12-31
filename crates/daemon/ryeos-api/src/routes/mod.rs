@@ -1,4 +1,5 @@
 pub mod abs_path;
+pub(crate) mod caller_check;
 pub mod compile;
 pub mod dispatcher;
 pub mod interpolation;
@@ -8,10 +9,12 @@ pub mod launch;
 pub mod limits;
 pub mod matcher;
 pub mod parsed_ref;
+pub mod public_address_limits;
 pub mod public_limits;
 pub mod redaction;
 pub mod response_modes;
 pub mod route_authority;
+pub mod route_caps;
 pub mod secret_floor_gate;
 pub mod stream_envelope;
 pub mod webhook_dedupe;
@@ -110,6 +113,7 @@ pub fn route_diagnostic_entries(
             source_file: r.source_file.display().to_string(),
             response_mode: r.raw_response.response.mode.clone(),
             response_source: r.raw_response.response.source.clone(),
+            concurrent_max: r.limits.concurrent_max,
         })
         .collect()
 }
@@ -208,6 +212,21 @@ pub fn build_route_table_with_extensions(
             }
         };
 
+        if raw.response.frame_policy && !mode.carries_frame_policy() {
+            errors.push(RouteConfigError::InvalidResponseSpec {
+                id: raw.id.clone(),
+                mode: raw.response.mode.clone(),
+                reason: "`frame_policy` is only valid on a static or browser_launch response"
+                    .into(),
+            });
+            continue;
+        }
+
+        if let Err(e) = route_caps::validate_route_caps(raw, mode.reaches_no_service()) {
+            errors.push(e);
+            continue;
+        }
+
         let compiled_mode = match mode.compile(raw) {
             Ok(m) => m,
             Err(e) => {
@@ -290,6 +309,7 @@ mod tests {
                 status: Some(200),
                 content_type: Some("text/plain".to_string()),
                 body_b64: Some("aGVsbG8=".to_string()),
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -297,7 +317,11 @@ mod tests {
             },
             source_file: std::path::PathBuf::from(format!("/test/{id}.yaml")),
             authority: None,
-            public: false,
+            required_caps: if mode == "static" {
+                vec![format!("ryeos.serve.route.{id}")]
+            } else {
+                Vec::new()
+            },
         }
     }
 

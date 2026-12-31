@@ -10,15 +10,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Result, bail, ensure};
-use ryeos_node_runtime::identity::{
-    NodeIdentity, OFFLINE_OPERATION_SCOPE_PREFIX, OfflineConstraint,
-};
+use ryeos_node_runtime::identity::{NodeIdentity, OFFLINE_OPERATION_SCOPE_PREFIX};
 use ryeos_node_runtime::state_lock::StateLock;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::bundle_apply;
-use super::contract::{RequestBody, SignedRequest};
+use super::bundle_set_update_op;
+use super::contract::{RequestBody, SignedReceipt, SignedRequest};
 use super::facts::{
     FACT_AUTHORIZED_KEYS, FACT_BUNDLE_REGISTRATIONS, FACT_CAPACITY_ACCOUNT,
     FACT_EXTERNAL_EXECUTION, FACT_POLICY_GENERATION, FACT_PROJECT_REGISTRATIONS, FACT_REGISTRIES,
@@ -74,6 +73,12 @@ pub struct HandlerContext<'a> {
     pub inputs: &'a VerifiedInputs,
     pub host: &'a dyn OfflineHost,
     pub node: &'a NodeIdentity,
+    /// Whether the request arrived on the node's operator socket.
+    pub arrived_local: bool,
+    /// The receipt already written for this request, set only for the effect
+    /// of a receipt-first operation, which can then check that what it is
+    /// about to make is what the receipt names.
+    pub receipt: Option<&'a SignedReceipt>,
 }
 
 impl HandlerContext<'_> {
@@ -93,10 +98,11 @@ impl HandlerContext<'_> {
         let operator =
             ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)?;
         ensure!(
-            self.request.signer_fingerprint == operator.fingerprint()
-                && self.request.signer_grant_digest.is_none(),
-            "operation `{}` writes a document that records the operator's consent, so it must be \
-             signed by this node's own operator {}, not {}",
+            self.request.signer_fingerprint == operator.fingerprint(),
+            "consent_signer_not_operator: operation `{}` writes a document that records the \
+             operator's consent, and that document names this node's operator key {}, so the \
+             request must be signed by that key, not {}; another holder of the node's grants \
+             cannot run it",
             self.request.operation,
             operator.fingerprint(),
             self.request.signer_fingerprint
@@ -108,8 +114,8 @@ impl HandlerContext<'_> {
     /// node key under the request when the node's operator signed it, and
     /// the node key alone when a delegated signer did.
     pub fn sealing_signer(&self) -> crate::apply_authority::DocumentSigner<'_> {
-        let local_operator = self.request.signer_grant_digest.is_none()
-            && ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)
+        let local_operator =
+            ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)
                 .is_ok_and(|operator| operator.fingerprint() == self.request.signer_fingerprint);
         if local_operator {
             crate::apply_authority::DocumentSigner::Request {
@@ -158,7 +164,52 @@ impl VerifiedInputs {
 /// and is appended before the effect runs.
 pub struct Prepared {
     pub discarded_grant_digests: Vec<String>,
+    /// What the receipt records as its result, when the operation has more to
+    /// say than that the effect follows (the digest of what the effect will
+    /// write, for one). `None` records that the effect follows.
+    pub receipt_result: Option<Value>,
+    /// The signer's public key, for an operation whose receipt must let a
+    /// reader verify the request without the signer's grant.
+    pub signer_public_key: Option<String>,
 }
+
+impl Prepared {
+    /// A receipt that lists what the effect will discard and nothing else.
+    pub fn discarding(discarded_grant_digests: Vec<String>) -> Self {
+        Self {
+            discarded_grant_digests,
+            receipt_result: None,
+            signer_public_key: None,
+        }
+    }
+}
+
+/// A refusal a receipt-first handler's `prepare` returns before any receipt
+/// exists. The applier turns it into a refusal of the request: nothing is
+/// recorded in the ledger, and the request is not retried. Anything else a
+/// `prepare` returns is a failure the next start tries again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandlerRefusal {
+    pub code: &'static str,
+    pub detail: String,
+}
+
+impl HandlerRefusal {
+    pub fn error(code: &'static str, detail: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            code,
+            detail: detail.into(),
+        })
+    }
+}
+
+impl std::fmt::Display for HandlerRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
+impl std::error::Error for HandlerRefusal {}
 
 pub type EffectFn = fn(&HandlerContext<'_>) -> Result<Value>;
 pub type PrepareFn = fn(&HandlerContext<'_>) -> Result<Prepared>;
@@ -181,28 +232,10 @@ pub struct OperationSpec {
     /// granting all, so a remote signer may request it only when the node's
     /// signed profile delegates it.
     pub authority_bearing: bool,
-    /// Only the node's local operator may sign it.
-    pub local_signer_only: bool,
-    /// A delegated grant must carry at least one constraint for this
-    /// operation's scope, or the request is refused: an unconstrained grant
-    /// can never apply it.
-    pub requires_grant_constraint: bool,
-    /// The closed set of JSON pointers into the request's arguments that a
-    /// grant constraint on this operation may bind. A constraint on any other
-    /// pointer is refused at issue and at check.
-    pub bindable_arguments: &'static [&'static str],
-    /// The pointer of an argument that must name the request's own signer
-    /// (`fp:` and the signer's fingerprint) when the request is delegated, so
-    /// a grant can never be used to act on a key other than the holder's. At
-    /// least one constraint for the scope must bind exactly this pointer.
-    pub signer_bound_argument: Option<&'static str>,
-    /// Every constraint a grant carries for this operation's scope allows
-    /// exactly one use and names a `not_after`: the grant is consumed by the
-    /// one request it was made for.
-    pub single_use_grant: bool,
-    /// A delegated request may use only a grant issued by an active key of
-    /// the principal that owns the node's operator key.
-    pub operator_issued_grant: bool,
+    /// Its authority entry counts only for a request that arrived on this
+    /// node's own machine: the entries written for it carry the
+    /// `local_socket` condition.
+    pub local_socket_only: bool,
     /// Applied alone in its startup: nothing is applied before it in the same
     /// startup, and nothing after.
     pub alone: bool,
@@ -250,18 +283,12 @@ fn arguments_of<T: DeserializeOwned>(request: &RequestBody) -> Result<()> {
 }
 
 const NO_INPUTS: &[InputSlot] = &[];
-const NO_BINDABLE_ARGUMENTS: &[&str] = &[];
 
 static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.policy-generation",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -284,12 +311,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.policy-apply",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -310,14 +332,34 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.policy.accept-shipped",
+        authority_bearing: true,
+        // The acceptance is the operator's own act on their own policy
+        // sections; a delegated grant cannot make it.
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_POLICY_GENERATION],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: crate::unreapplied_sections::AcceptShippedArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::policy_accept_shipped),
+        recovery: Recovery {
+            record: "the node-signed acceptance record, whose entry for each section carries the request's digest",
+            rerun: Rerun::RecognisesRecordedDigest,
+            why: "an entry is keyed by its section, so writing the same pinned digests again rewrites the same entries from the same request",
+        },
+    },
+    OperationSpec {
         id: "node.external-execution.compose",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -371,12 +413,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.qualification-session-compose",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -410,12 +447,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.snapshot-compose",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -449,12 +481,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.snapshot-qualification-compose",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -489,12 +516,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.recompose",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -517,12 +539,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.retire",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -543,12 +560,7 @@ static OPERATIONS: &[OperationSpec] = &[
         // Local operator only: it releases CAS roots a release run holds, so
         // no delegation can cover it.
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -567,12 +579,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.capacity.reissue",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -596,12 +603,7 @@ static OPERATIONS: &[OperationSpec] = &[
         // writes), but it overwrites the node's capacity record, so only the
         // node's own operator may request it and no delegation can cover it.
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -620,12 +622,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.capacity.reanchor",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -644,12 +641,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.allow-restart",
         authority_bearing: false,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: true,
@@ -666,14 +658,51 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.authority-log.repair",
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: true,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: super::log_repair::validate,
+        handler: Handler::EffectThenReceipt(super::log_repair::repair_authority_log),
+        recovery: Recovery {
+            record: "the repair entry in the authority log, whose act carries the request digest",
+            rerun: Rerun::RecognisesRecordedDigest,
+            why: "a rerun finds the repair entry naming this request and returns its result without truncating again",
+        },
+    },
+    OperationSpec {
+        id: "node.limits.set",
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: ryeos_node_runtime::offline_limits::OfflineLimits =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::set_limits),
+        recovery: Recovery {
+            record: "the node's init completion, which records the limits the request names",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "resealing the completion with limits it already records changes nothing further",
+        },
+    },
+    OperationSpec {
         id: "node.reset.execution-history",
         authority_bearing: false,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -692,12 +721,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.execution-history-scratch",
         authority_bearing: false,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -716,12 +740,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.accounting-ledger",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -744,12 +763,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.replay-indexes",
         authority_bearing: false,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -768,12 +782,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.external-content-bindings",
         authority_bearing: false,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -790,14 +799,52 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.rename",
+        // A name is a label on the node's public identity document: nothing
+        // the node trusts, loads or runs changes with it, so it does not bear
+        // authority, and a request from another machine may ask for it when
+        // the signer holds the scope. The node key re-signs the document, so
+        // the node must be stopped under the state lock like every act here.
+        authority_bearing: false,
+        local_socket_only: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: super::node_rename::validate_rename_request,
+        handler: Handler::EffectThenReceipt(super::node_rename::rename_node),
+        recovery: Recovery {
+            record: "the node's public identity document, which carries the new name under the node key's signature",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a document already carrying the requested name is signed again with the same name, so a second run changes only the signing time",
+        },
+    },
+    OperationSpec {
+        id: "node.reset.bundle-events",
+        authority_bearing: false,
+        local_socket_only: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: arguments_of::<handlers::EmptyArguments>,
+        handler: Handler::EffectThenReceipt(handlers::reset_bundle_events),
+        recovery: Recovery {
+            record: "none: the retired heads are the record, and a rerun finds none left",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "each head is locked, re-read and unlinked once, so a second run retires only what is left; not local-socket-only, like the execution-history and replay-index resets, which also discard every identity's data: the signer must hold the exact scope, and a local-only entry must also bear authority",
+        },
+    },
+    OperationSpec {
         id: "node.large-objects.purge-quarantine",
         authority_bearing: false,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -816,12 +863,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.authorize-client",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -844,12 +886,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.remote.pin",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -876,12 +913,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.registry.pin",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -904,12 +936,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.registry.unpin",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -932,12 +959,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.bundle.replace",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: true,
         clears_start_gate: false,
@@ -967,12 +989,7 @@ static OPERATIONS: &[OperationSpec] = &[
         // Only the node's own operator key may sign it. Without a grant that
         // names the exact stage, any key holding the scope could activate any
         // staged digest, so the delegated form is not offered.
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: true,
         clears_start_gate: false,
@@ -1002,12 +1019,7 @@ static OPERATIONS: &[OperationSpec] = &[
         // Only the node's own operator key may sign it, for the reason
         // `node.bundle.apply-staged` is: without a grant that names the exact
         // stages, any key holding the scope could activate any staged bundle.
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: true,
         clears_start_gate: false,
@@ -1032,14 +1044,40 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.bundle-set.update",
+        authority_bearing: true,
+        // It changes what the node runs, and a delegated grant would not name
+        // the exact set, so only a request that arrived on this machine counts.
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: true,
+        clears_start_gate: false,
+        // The bytes come from the node's own staging, never from the request.
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_BUNDLE_REGISTRATIONS],
+        // The expected bundle set is a signed argument the handler compares
+        // before copying anything, so a refused result never claims a state.
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: bundle_set_update_op::BundleSetUpdateArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::ReceiptThenEffect {
+            prepare: bundle_set_update_op::bundle_set_update_prepare,
+            effect: bundle_set_update_op::bundle_set_update_effect,
+        },
+        recovery: Recovery {
+            record: "the installed bundle set, whose digest is the request's expected set",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun that finds the installed set equal to the expected set applies nothing; one that finds no staged material is refused `bundle_set_update_unstaged` without fetching; an interrupted install is finished or undone through the bundle journal",
+        },
+    },
+    OperationSpec {
         id: "node.bundle-state.export",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1062,12 +1100,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.bundle-state.import",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1094,12 +1127,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.bundle-state.remove",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1125,12 +1153,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.authorization",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: true,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1152,12 +1175,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.authorization.revoke",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1183,12 +1201,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.credentials.backup",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1211,12 +1224,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.trust.pin",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1243,12 +1251,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.trust.scope",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1271,12 +1274,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.trust.retire",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1299,12 +1297,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.trust.revoke",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1327,12 +1320,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.trust.succeed",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1355,12 +1343,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.operator.rotate",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: true,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1392,12 +1375,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.authoring.rotate",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1420,12 +1398,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.project.register",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1448,12 +1421,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.project.unregister",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1474,70 +1442,32 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
-        id: "node.key.link",
+        id: "node.project.move",
         authority_bearing: true,
-        local_signer_only: false,
-        requires_grant_constraint: true,
-        bindable_arguments: &["/link/body/key"],
-        signer_bound_argument: Some("/link/body/key"),
-        single_use_grant: true,
-        operator_issued_grant: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
         inputs: NO_INPUTS,
-        preconditions: &[FACT_TRUST_REGISTRY],
+        preconditions: &[FACT_PROJECT_REGISTRATIONS, FACT_TRUST_REGISTRY],
         expected_result: &[],
         required_expected_result: &[],
         validate_request: |request| {
-            let arguments: handlers::KeyLinkArguments =
+            let arguments: handlers::ProjectRegistrationArguments =
                 serde_json::from_value(request.arguments.clone())?;
             arguments.validate()
         },
-        handler: Handler::EffectThenReceipt(handlers::key_link),
+        handler: Handler::EffectThenReceipt(handlers::project_move),
         recovery: Recovery {
-            record: "the node-signed link document named by its id under the node's trust links directory",
+            record: "the owner's registration record under the project name",
             rerun: Rerun::ConvergesOverEffect,
-            why: "pinning a link that is already pinned rewrites the same document, and the id is the digest of the body both keys signed",
-        },
-    },
-    OperationSpec {
-        id: "node.key.unlink",
-        authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
-        alone: false,
-        daemon_start_only: false,
-        clears_start_gate: false,
-        inputs: NO_INPUTS,
-        preconditions: &[FACT_TRUST_REGISTRY],
-        expected_result: &[],
-        required_expected_result: &[],
-        validate_request: |request| {
-            let arguments: handlers::KeyUnlinkArguments =
-                serde_json::from_value(request.arguments.clone())?;
-            arguments.validate()
-        },
-        handler: Handler::EffectThenReceipt(handlers::key_unlink),
-        recovery: Recovery {
-            record: "the node-signed tombstone named by the link id under the links revoked directory",
-            rerun: Rerun::ConvergesOverEffect,
-            why: "a link that already has a tombstone is reported and not rewritten, so a request that stopped part way finishes the rest",
+            why: "moving a checkout to the path it already has, or one already moved, changes nothing",
         },
     },
     OperationSpec {
         id: "node.principal.pin",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1564,12 +1494,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.principal.unpin",
         authority_bearing: true,
-        local_signer_only: true,
-        requires_grant_constraint: false,
-        bindable_arguments: NO_BINDABLE_ARGUMENTS,
-        signer_bound_argument: None,
-        single_use_grant: false,
-        operator_issued_grant: false,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1600,111 +1525,6 @@ pub fn lookup(id: &str) -> Option<&'static OperationSpec> {
     OPERATIONS.iter().find(|spec| spec.id == id)
 }
 
-/// A grant that names a scope whose operation requires a constraint must
-/// carry one for it: otherwise every use of the grant is refused.
-pub fn validate_scopes_carry_required_constraints(
-    scopes: &[String],
-    constraints: &[OfflineConstraint],
-) -> Result<()> {
-    for spec in operations()
-        .iter()
-        .filter(|spec| spec.requires_grant_constraint)
-    {
-        let scope = spec.scope();
-        if scopes.contains(&scope) {
-            ensure!(
-                constraints
-                    .iter()
-                    .any(|constraint| constraint.scope == scope),
-                "the grant names `{scope}`, which takes only a grant with a constraint for it"
-            );
-        }
-    }
-    Ok(())
-}
-
-/// Check the constraints of a grant about to be issued against this table:
-/// each names a known operation's scope, and binds only a pointer that
-/// operation lets a grant bind. The grant writer checks the constraints'
-/// shape; the table, which only this crate sees, decides what may be bound.
-/// `ceiling` is the latest `not_after` a single-use constraint may carry, read
-/// by the caller from the node's signed `authorization` policy; `None` means
-/// the policy states none, and a single-use grant is then refused.
-pub fn validate_grant_constraints(
-    constraints: &[OfflineConstraint],
-    ceiling: Option<u64>,
-) -> Result<()> {
-    for constraint in constraints {
-        let Some(spec) = operations()
-            .iter()
-            .find(|spec| spec.scope() == constraint.scope)
-        else {
-            bail!(
-                "offline constraint scope `{}` names no operation of this node",
-                constraint.scope
-            );
-        };
-        ensure!(
-            spec.bindable_arguments
-                .contains(&constraint.argument.as_str()),
-            "operation `{}` does not let a grant bind `{}`",
-            spec.id,
-            constraint.argument
-        );
-        ensure!(
-            constraint.max_uses > 0,
-            "offline constraint on `{}` allows no use at all",
-            spec.id
-        );
-        if spec.single_use_grant {
-            ensure!(
-                constraint.max_uses == 1,
-                "operation `{}` takes only a single-use grant, and the constraint on `{}` allows {} uses",
-                spec.id,
-                constraint.argument,
-                constraint.max_uses
-            );
-            let Some(not_after) = constraint.not_after else {
-                bail!(
-                    "operation `{}` takes only a grant whose constraint on `{}` names a `not_after`",
-                    spec.id,
-                    constraint.argument
-                );
-            };
-            match ceiling {
-                None => bail!(
-                    "grant_ceiling_unavailable: operation `{}` takes only a single-use grant that ends within the node's ceiling, and this node carries none yet",
-                    spec.id
-                ),
-                Some(ceiling) => ensure!(
-                    not_after <= ceiling,
-                    "operation `{}` takes only a grant that ends by {ceiling}, and the constraint on `{}` ends at {not_after}",
-                    spec.id,
-                    constraint.argument
-                ),
-            }
-        }
-    }
-    for spec in operations()
-        .iter()
-        .filter(|spec| spec.requires_grant_constraint)
-    {
-        let scope = spec.scope();
-        let mut for_scope = constraints
-            .iter()
-            .filter(|constraint| constraint.scope == scope)
-            .peekable();
-        if let (Some(pointer), true) = (spec.signer_bound_argument, for_scope.peek().is_some()) {
-            ensure!(
-                for_scope.any(|constraint| constraint.argument == pointer),
-                "operation `{}` takes only a grant with a constraint binding `{pointer}`, the argument that names the signer's own key",
-                spec.id
-            );
-        }
-    }
-    Ok(())
-}
-
 /// Checks that hold for the table itself; run by a test and before the first
 /// request is applied, so a malformed table cannot apply anything.
 pub fn validate_table() -> Result<()> {
@@ -1713,19 +1533,6 @@ pub fn validate_table() -> Result<()> {
         ensure!(
             seen.insert(spec.id),
             "operation `{}` is listed twice",
-            spec.id
-        );
-        if let Some(pointer) = spec.signer_bound_argument {
-            ensure!(
-                spec.requires_grant_constraint && spec.bindable_arguments.contains(&pointer),
-                "operation `{}` binds the signer at `{pointer}`, which it must require and list as bindable",
-                spec.id
-            );
-        }
-        ensure!(
-            !(spec.single_use_grant || spec.operator_issued_grant)
-                || spec.requires_grant_constraint,
-            "operation `{}` restricts its grants without requiring a constraint",
             spec.id
         );
         ensure!(
@@ -1756,19 +1563,7 @@ pub fn validate_table() -> Result<()> {
                 spec.id
             );
         }
-        for pointer in spec.bindable_arguments {
-            ensure!(
-                ryeos_node_runtime::identity::is_valid_json_pointer(pointer),
-                "operation `{}` lists bindable argument `{pointer}`, which is not a JSON pointer",
-                spec.id
-            );
-        }
-        ensure!(
-            !spec.requires_grant_constraint || !spec.bindable_arguments.is_empty(),
-            "operation `{}` requires a grant constraint but lets a grant bind nothing",
-            spec.id
-        );
-        if spec.local_signer_only && !spec.authority_bearing {
+        if spec.local_socket_only && !spec.authority_bearing {
             bail!(
                 "operation `{}` is local-signer-only without being authority-bearing",
                 spec.id
@@ -1783,92 +1578,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_table_is_well_formed() {
-        validate_table().unwrap();
-    }
-
-    fn constraint(scope: &str, argument: &str) -> OfflineConstraint {
-        OfflineConstraint {
-            scope: scope.to_owned(),
-            argument: argument.to_owned(),
-            equals: "fp:x".to_owned(),
-            max_uses: 1,
-            not_after: Some(2_000_000_000),
+    fn the_rename_is_a_label_change_and_flags_say_so() {
+        let spec = lookup("node.rename").expect("registered");
+        assert!(
+            !spec.authority_bearing,
+            "a name changes nothing the node trusts"
+        );
+        assert!(!spec.local_socket_only);
+        assert!(!spec.alone && !spec.daemon_start_only && !spec.clears_start_gate);
+        assert_eq!(spec.scope(), "ryeos.offline.node.rename");
+        let body = |arguments: serde_json::Value| RequestBody {
+            schema: String::new(),
+            node_fingerprint: String::new(),
+            signer_fingerprint: String::new(),
+            signer_grant_digest: None,
+            signer_origin_site_id: None,
+            operation: spec.id.to_owned(),
+            arguments,
+            inputs: BTreeMap::new(),
+            expected_result: BTreeMap::new(),
+            precondition: BTreeMap::new(),
+            issued_at: String::new(),
+            not_after: String::new(),
+        };
+        (spec.validate_request)(&body(serde_json::json!({ "node_name": "kitchen" }))).unwrap();
+        for bad in [
+            serde_json::json!({ "node_name": "Kitchen" }),
+            serde_json::json!({ "node_name": "" }),
+            serde_json::json!({ "node_name": null }),
+            serde_json::json!({}),
+            serde_json::json!({ "node_name": "kitchen", "extra": 1 }),
+        ] {
+            assert!(
+                (spec.validate_request)(&body(bad.clone())).is_err(),
+                "{bad}"
+            );
         }
     }
 
     #[test]
-    fn a_key_link_grant_is_single_use_and_expiring() {
-        let link = "ryeos.offline.node.key.link";
-        let mut many = constraint(link, "/link/body/key");
-        many.max_uses = 2;
-        assert!(validate_grant_constraints(&[many], None).is_err());
-        let mut forever = constraint(link, "/link/body/key");
-        forever.not_after = None;
-        assert!(validate_grant_constraints(&[forever], None).is_err());
-        let mut none = constraint(link, "/link/body/key");
-        none.max_uses = 0;
-        assert!(validate_grant_constraints(&[none], None).is_err());
-    }
-
-    #[test]
-    fn a_single_use_grant_is_refused_without_a_ceiling_and_beyond_one() {
-        let link = "ryeos.offline.node.key.link";
-        let one = constraint(link, "/link/body/key");
-        // With no ceiling in the policy the node refuses to issue what no use admits.
-        let refused = validate_grant_constraints(std::slice::from_ref(&one), None).unwrap_err();
-        assert!(refused.to_string().starts_with("grant_ceiling_unavailable"));
-        // With a ceiling, a not_after at or under it passes and one past it fails.
-        validate_grant_constraints(std::slice::from_ref(&one), Some(2_000_000_000)).unwrap();
-        let err = validate_grant_constraints(&[one], Some(1_999_999_999)).unwrap_err();
-        assert!(err.to_string().contains("ends by"));
-    }
-
-    #[test]
-    fn a_grant_naming_a_constrained_scope_must_carry_its_constraint() {
-        let link = "ryeos.offline.node.key.link".to_owned();
-        let scopes = [link.clone()];
-        assert!(validate_scopes_carry_required_constraints(&scopes, &[]).is_err());
-        validate_scopes_carry_required_constraints(&scopes, &[constraint(&link, "/link/body/key")])
-            .unwrap();
-        // A scope that needs no constraint is unaffected.
-        validate_scopes_carry_required_constraints(
-            &["ryeos.offline.node.allow-restart".to_owned()],
-            &[],
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn a_grant_may_bind_only_a_pointer_the_operation_lists() {
-        let link = "ryeos.offline.node.key.link";
-        let within = |constraints: &[OfflineConstraint]| {
-            validate_grant_constraints(constraints, Some(3_000_000_000))
-        };
-        within(&[constraint(link, "/link/body/key")]).unwrap();
-        assert!(within(&[constraint(link, "/link/body/principal")]).is_err());
-        assert!(within(&[constraint(link, "/link")]).is_err());
-        assert!(
-            validate_grant_constraints(
-                &[constraint("ryeos.offline.node.allow-restart", "/anything")],
-                None
-            )
-            .is_err()
-        );
-        assert!(
-            validate_grant_constraints(&[constraint("ryeos.offline.node.nope", "/x")], None)
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn only_key_link_requires_a_grant_constraint() {
-        let required: Vec<_> = operations()
-            .iter()
-            .filter(|spec| spec.requires_grant_constraint)
-            .map(|spec| spec.id)
-            .collect();
-        assert_eq!(required, ["node.key.link"]);
+    fn the_table_is_well_formed() {
+        validate_table().unwrap();
     }
 
     #[test]
@@ -1876,6 +1626,7 @@ mod tests {
         for id in [
             "node.reset.policy-generation",
             "node.policy-apply",
+            "node.policy.accept-shipped",
             "node.external-execution.compose",
             "node.external-execution.qualification-session-compose",
             "node.external-execution.snapshot-compose",
@@ -1886,11 +1637,14 @@ mod tests {
             "node.capacity.repair-account",
             "node.capacity.reanchor",
             "node.allow-restart",
+            "node.limits.set",
             "node.reset.execution-history",
             "node.reset.execution-history-scratch",
             "node.reset.accounting-ledger",
             "node.reset.replay-indexes",
             "node.reset.external-content-bindings",
+            "node.rename",
+            "node.reset.bundle-events",
             "node.large-objects.purge-quarantine",
             "node.authorize-client",
             "node.remote.pin",
@@ -1899,6 +1653,7 @@ mod tests {
             "node.bundle.replace",
             "node.bundle.apply-staged",
             "node.bundle.apply-staged-plan",
+            "node.bundle-set.update",
             "node.bundle-state.export",
             "node.bundle-state.import",
             "node.bundle-state.remove",
@@ -1914,15 +1669,15 @@ mod tests {
             "node.authoring.rotate",
             "node.project.register",
             "node.project.unregister",
-            "node.key.link",
-            "node.key.unlink",
+            "node.project.move",
             "node.principal.pin",
             "node.principal.unpin",
             "node.bundle-release.abandon-record",
+            "node.authority-log.repair",
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 45);
+        assert_eq!(operations().len(), 50);
     }
 
     #[test]
@@ -1953,6 +1708,7 @@ mod tests {
             [
                 "node.reset.policy-generation",
                 "node.policy-apply",
+                "node.policy.accept-shipped",
                 "node.external-execution.compose",
                 "node.external-execution.qualification-session-compose",
                 "node.external-execution.snapshot-compose",
@@ -1963,6 +1719,8 @@ mod tests {
                 "node.capacity.reissue",
                 "node.capacity.repair-account",
                 "node.capacity.reanchor",
+                "node.authority-log.repair",
+                "node.limits.set",
                 "node.reset.accounting-ledger",
                 "node.authorize-client",
                 "node.remote.pin",
@@ -1971,6 +1729,7 @@ mod tests {
                 "node.bundle.replace",
                 "node.bundle.apply-staged",
                 "node.bundle.apply-staged-plan",
+                "node.bundle-set.update",
                 "node.bundle-state.export",
                 "node.bundle-state.import",
                 "node.bundle-state.remove",
@@ -1986,8 +1745,7 @@ mod tests {
                 "node.authoring.rotate",
                 "node.project.register",
                 "node.project.unregister",
-                "node.key.link",
-                "node.key.unlink",
+                "node.project.move",
                 "node.principal.pin",
                 "node.principal.unpin",
             ]
@@ -1995,7 +1753,7 @@ mod tests {
     }
 
     #[test]
-    fn trust_operations_are_local_signer_only_and_authority_bearing() {
+    fn trust_operations_are_local_socket_only_and_authority_bearing() {
         for id in [
             "node.trust.pin",
             "node.trust.scope",
@@ -2004,17 +1762,25 @@ mod tests {
             "node.trust.succeed",
         ] {
             let spec = lookup(id).unwrap();
-            assert!(spec.local_signer_only && spec.authority_bearing, "{id}");
+            assert!(spec.local_socket_only && spec.authority_bearing, "{id}");
             assert!(spec.preconditions.contains(&FACT_TRUST_REGISTRY), "{id}");
         }
     }
 
     #[test]
-    fn principal_pin_operations_are_local_signer_only_and_authority_bearing() {
+    fn accepting_a_shipped_section_is_local_socket_only_and_authority_bearing() {
+        let spec = lookup("node.policy.accept-shipped").unwrap();
+        assert!(spec.local_socket_only && spec.authority_bearing);
+        assert!(!spec.daemon_start_only);
+        assert!(spec.preconditions.contains(&FACT_POLICY_GENERATION));
+        assert!(!spec.id.contains("upgrade"));
+    }
+
+    #[test]
+    fn principal_pin_operations_are_local_socket_only_and_authority_bearing() {
         for id in ["node.principal.pin", "node.principal.unpin"] {
             let spec = lookup(id).unwrap();
-            assert!(spec.local_signer_only && spec.authority_bearing, "{id}");
-            assert!(!spec.requires_grant_constraint, "{id}");
+            assert!(spec.local_socket_only && spec.authority_bearing, "{id}");
             assert!(spec.preconditions.contains(&FACT_TRUST_REGISTRY), "{id}");
         }
         assert!(
@@ -2026,10 +1792,10 @@ mod tests {
     }
 
     #[test]
-    fn key_rotations_are_local_signer_only_and_the_operator_one_is_alone() {
+    fn key_rotations_are_local_socket_only_and_the_operator_one_is_alone() {
         for id in ["node.operator.rotate", "node.authoring.rotate"] {
             let spec = lookup(id).unwrap();
-            assert!(spec.local_signer_only && spec.authority_bearing, "{id}");
+            assert!(spec.local_socket_only && spec.authority_bearing, "{id}");
             assert!(spec.slot("succession").is_some_and(|s| s.required), "{id}");
             assert!(spec.preconditions.contains(&FACT_TRUST_REGISTRY), "{id}");
         }
@@ -2042,29 +1808,12 @@ mod tests {
         );
     }
 
-    /// Unlinking stays with the node's local operator. Linking is delegable
-    /// only through a grant bound to the one key it links, which must be the
-    /// grant holder's own.
+    /// Key links are not an operation: joining a key to an owner is a
+    /// pinned principal record.
     #[test]
-    fn only_key_unlink_is_local_signer_only_and_key_link_binds_the_signer() {
-        let unlink = lookup("node.key.unlink").unwrap();
-        assert!(unlink.local_signer_only && unlink.authority_bearing);
-        assert!(unlink.preconditions.contains(&FACT_TRUST_REGISTRY));
-        let link = lookup("node.key.link").unwrap();
-        assert!(!link.local_signer_only && link.authority_bearing);
-        assert!(link.requires_grant_constraint);
-        assert!(link.single_use_grant && link.operator_issued_grant);
-        assert_eq!(link.signer_bound_argument, Some("/link/body/key"));
-        assert!(link.bindable_arguments.contains(&"/link/body/key"));
-        assert!(link.preconditions.contains(&FACT_TRUST_REGISTRY));
-        for spec in operations().iter().filter(|spec| spec.id != link.id) {
-            assert!(spec.signer_bound_argument.is_none(), "{}", spec.id);
-            assert!(
-                !spec.single_use_grant && !spec.operator_issued_grant,
-                "{}",
-                spec.id
-            );
-        }
+    fn there_is_no_key_link_operation() {
+        assert!(lookup("node.key.link").is_none());
+        assert!(lookup("node.key.unlink").is_none());
     }
 
     #[test]
@@ -2073,7 +1822,7 @@ mod tests {
         for id in ["node.registry.pin", "node.registry.unpin"] {
             let spec = lookup(id).unwrap();
             assert!(spec.authority_bearing, "{id}");
-            assert_eq!(spec.local_signer_only, remote.local_signer_only, "{id}");
+            assert_eq!(spec.local_socket_only, remote.local_socket_only, "{id}");
             assert!(!spec.daemon_start_only && !spec.alone, "{id}");
             assert_eq!(spec.preconditions, [FACT_REGISTRIES], "{id}");
             assert!(spec.inputs.is_empty(), "{id}");
@@ -2083,14 +1832,14 @@ mod tests {
     #[test]
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
-        assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 25);
+        assert!(spec.local_socket_only && spec.alone && spec.authority_bearing);
+        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 30);
     }
 
     #[test]
     fn apply_staged_is_authority_bearing_local_only_with_no_inputs() {
         let spec = lookup("node.bundle.apply-staged").unwrap();
-        assert!(spec.authority_bearing && spec.local_signer_only && !spec.alone);
+        assert!(spec.authority_bearing && spec.local_socket_only && !spec.alone);
         assert!(spec.inputs.is_empty());
         assert_eq!(spec.preconditions, &[FACT_BUNDLE_REGISTRATIONS]);
         assert!(spec.expected_result.is_empty() && spec.required_expected_result.is_empty());

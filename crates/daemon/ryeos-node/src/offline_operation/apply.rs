@@ -21,25 +21,21 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
-use lillux::crypto::SigningKey;
+use anyhow::{Context, Result, anyhow, ensure};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
-use ryeos_node_runtime::grant_use_ledger::{
-    Claim, GrantUseError, claim_use, complete_use, grant_uses_dir,
-};
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 use serde_json::{Value, json};
 
 pub use ledger::{LEDGER_KEEP, LEDGER_ROTATE_AT, Ledger, LedgerState};
+#[cfg(feature = "test-support")]
+pub use ledger::{append_fixture_receipt, append_fixture_receipts};
 
 use super::contract::{
-    DEFAULT_REQUEST_LIFETIME_SECS, REQUEST_SCHEMA, Refusal, RefusalReason, RequestBody,
-    SignedReceipt, SignedRequest, bound_result,
+    REQUEST_SCHEMA, Refusal, RefusalReason, RequestBody, SignedReceipt, SignedRequest, bound_result,
 };
-use super::envelope::{
-    Envelope, WildcardGrant, authorized_keys_dir, smallest_max_uses, wildcard_only_grants,
-};
+use super::envelope::{Envelope, WildcardGrant, wildcard_only_grants};
 use super::facts::{FACT_LEDGER_HEAD, MANDATORY_FACTS, NodeFacts, measure};
 use super::host::OfflineHost;
 use super::store::{Pending, Phase, Read, Store};
@@ -84,6 +80,9 @@ pub enum Skipped {
     LedgerUnreadable(String),
     /// The offline-operation directories could not be established.
     LayoutUnavailable(String),
+    /// What a crash left between an authority act's steps could not be
+    /// settled; no further act is applied until it is.
+    AuthorityActTorn(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,7 +223,7 @@ impl ApplyReport {
 pub fn verify_ledger_with_key(
     app_root: &Path,
     node_fingerprint: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<u64> {
     let store = Store::for_app_root(app_root);
     let tip = crate::signed_chain::Chain::<SignedReceipt>::reader(
@@ -303,6 +302,21 @@ pub fn apply_with_options(
         report.skipped = Some(Skipped::LockHeld(format!("{error:#}")));
         return Ok(report);
     }
+    // Under the lock and before any act: finish or discard what a crash
+    // left between an earlier act's steps.
+    match super::act::recover(app_root, &node, &lock) {
+        Ok(recovered) => {
+            for seq in recovered.finished {
+                report.problems.push(format!(
+                    "authority act {seq}: finished after an interruption"
+                ));
+            }
+        }
+        Err(error) => {
+            report.skipped = Some(Skipped::AuthorityActTorn(format!("{error:#}")));
+            return Ok(report);
+        }
+    }
     let store = Store::for_app_root(app_root);
     if let Err(error) = store.create_layout() {
         report.skipped = Some(Skipped::LayoutUnavailable(format!("{error:#}")));
@@ -345,6 +359,9 @@ struct Applier<'a> {
     store: &'a Store,
     lock: &'a StateLock,
     clock: fn() -> u64,
+    /// The limits the node's init completion records, read when this startup
+    /// began; `None` refuses every request typed.
+    limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
     /// Attempt counts as they stood before this startup began counting, by
     /// canonical request digest: a request is counted once per startup
     /// however many rounds look at it.
@@ -404,6 +421,8 @@ enum Verdict {
 }
 
 struct Candidate {
+    /// Arrived on this node's own machine, as recorded when it was queued.
+    arrived_local: bool,
     name: String,
     bytes: Vec<u8>,
     request: SignedRequest,
@@ -431,40 +450,6 @@ fn stuck_refusal(attempts: u32, phase: Option<Phase>, error: Option<&str>) -> Re
     Refusal::new(RefusalReason::Stuck, detail)
 }
 
-/// Spend one use of the grant `grant_digest` for the request `request_digest`
-/// in the node-signed ledger beside the grant directory, before the effect.
-/// The ledger takes its own lock for the check and the write, so concurrent
-/// appliers cannot spend more than `max_uses` between them. A request that
-/// already holds a record is `Resumed` and spends nothing more. The outer
-/// error is a ledger that cannot be read or written; the inner refusal is a
-/// grant with no uses left.
-pub(super) fn spend_grant_use(
-    app_root: &Path,
-    node: &NodeIdentity,
-    grant_digest: &str,
-    request_digest: &str,
-    scope: &str,
-    max_uses: u32,
-) -> Result<std::result::Result<Claim, Refusal>> {
-    match claim_use(
-        &grant_uses_dir(&authorized_keys_dir(app_root)),
-        grant_digest,
-        request_digest,
-        scope,
-        max_uses,
-        node,
-    ) {
-        Ok(claim) => Ok(Ok(claim)),
-        Err(error) => match error.downcast_ref::<GrantUseError>() {
-            Some(exhausted) => Ok(Err(Refusal::new(
-                RefusalReason::GrantUsesExhausted,
-                exhausted.to_string(),
-            ))),
-            None => Err(error),
-        },
-    }
-}
-
 impl<'a> Applier<'a> {
     fn new(
         app_root: &'a Path,
@@ -481,6 +466,7 @@ impl<'a> Applier<'a> {
             store,
             lock,
             clock,
+            limits: super::limits::read(app_root).ok().flatten(),
             bumped: RefCell::new(BTreeMap::new()),
             notes: RefCell::new(Vec::new()),
         }
@@ -494,12 +480,14 @@ impl<'a> Applier<'a> {
         (self.clock)()
     }
 
-    fn envelope(&self, enforce_clock: bool) -> Envelope<'_> {
+    fn envelope(&self, enforce_clock: bool, arrived_local: bool) -> Envelope<'_> {
         Envelope {
             app_root: self.app_root,
             node: self.node,
             now: self.now(),
             enforce_clock,
+            arrived_local,
+            limits: self.limits,
         }
     }
 
@@ -557,7 +545,10 @@ impl<'a> Applier<'a> {
                 run.report.stopped = Some(StopReason::TimeBudget);
                 break;
             }
-            let inbox = match self.store.list_inbox() {
+            let inbox = match self
+                .store
+                .list_inbox(self.limits.map(|limits| limits.max_inbox_requests as usize))
+            {
                 Ok(inbox) => inbox,
                 Err(error) => {
                     self.note(format!("the inbox cannot be listed: {error:#}"));
@@ -718,6 +709,7 @@ impl<'a> Applier<'a> {
                 }
             };
             let candidate = Candidate {
+                arrived_local: pending.arrived_local,
                 name: pending.inbox_name.clone(),
                 bytes,
                 digest: digest.clone(),
@@ -735,7 +727,10 @@ impl<'a> Applier<'a> {
                 self.refuse_candidate(&candidate, &refusal, run, true);
                 continue;
             };
-            match self.envelope(false).check(&candidate.request) {
+            match self
+                .envelope(false, candidate.arrived_local)
+                .check(&candidate.request)
+            {
                 Ok(()) => {}
                 Err(refusal) if refusal.retryable => {
                     match self.bump_once(&digest) {
@@ -921,6 +916,7 @@ impl<'a> Applier<'a> {
         match SignedRequest::parse(&bytes) {
             Ok(request) => match request.digest() {
                 Ok(digest) => Some(Candidate {
+                    arrived_local: self.store.arrived_local(name),
                     name: name.to_owned(),
                     digest,
                     bytes,
@@ -938,13 +934,7 @@ impl<'a> Applier<'a> {
                 }
             },
             Err(error) => {
-                self.refuse_unparsed(
-                    name,
-                    name,
-                    Some(&bytes),
-                    Refusal::new(RefusalReason::Malformed, format!("{error:#}")),
-                    run,
-                );
+                self.refuse_unparsed(name, name, Some(&bytes), Refusal::unparsed(&error), run);
                 None
             }
         }
@@ -981,7 +971,7 @@ impl<'a> Applier<'a> {
     /// envelope, replay, then the ledger head.
     fn evaluate(&self, state: &LedgerState, candidate: &Candidate) -> Verdict {
         let request = &candidate.request;
-        if let Err(refusal) = self.envelope(true).check(request) {
+        if let Err(refusal) = self.envelope(true, candidate.arrived_local).check(request) {
             return if refusal.retryable {
                 Verdict::Retry(refusal)
             } else {
@@ -1121,6 +1111,24 @@ impl<'a> Applier<'a> {
             }
             Err(error) => self.note(format!("counters could not be listed: {error:#}")),
         }
+        // A set staged for a request that never reached the inbox (a crash
+        // between the two) roots its fetched objects forever. Under the state
+        // lock nothing is submitting, so a record whose request is neither
+        // queued nor being applied is removed.
+        match crate::bundle_set_update_stage::record_digests(self.app_root) {
+            Ok(records) => {
+                for digest in records.iter().filter(|d| !in_use.requests.contains(*d)) {
+                    if let Err(error) =
+                        crate::bundle_set_update_stage::remove(self.app_root, digest)
+                    {
+                        self.note(format!(
+                            "orphan update stage {digest} not removed: {error:#}"
+                        ));
+                    }
+                }
+            }
+            Err(error) => self.note(format!("update stages could not be listed: {error:#}")),
+        }
     }
 
     // ── Applying one request ─────────────────────────────────────────────
@@ -1204,14 +1212,8 @@ impl<'a> Applier<'a> {
                 result: None,
                 discarded_grant_digests: Vec::new(),
                 started_at: lillux::time::iso8601_now(),
+                arrived_local: candidate.arrived_local,
             },
-        };
-        // A delegated request under a constrained grant spends one of the
-        // grant's uses before the effect. A request recovered after stopping
-        // half-way holds its record already and spends nothing more.
-        let claimed = match self.claim_grant_use(spec, candidate) {
-            Ok(claimed) => claimed,
-            Err(outcome) => return Ok(outcome),
         };
         if persists && let Err(error) = self.store.save_pending(&pending) {
             return Ok(Attempt::Failed(error));
@@ -1225,11 +1227,29 @@ impl<'a> Applier<'a> {
             inputs: &inputs,
             host: self.host,
             node: self.node,
+            arrived_local: candidate.arrived_local,
+            receipt: None,
         };
         let outcome = self.run_handler(spec, &context, state, &mut pending, persists);
         let (receipt, _) = match outcome {
             Ok(done) => done,
             Err(error) => {
+                // A receipt-first handler's refusal, made before any receipt:
+                // the request is refused, nothing is recorded as applied.
+                if pending.phase == Phase::Running
+                    && let Some(refusal) = error.downcast_ref::<super::table::HandlerRefusal>()
+                {
+                    if persists && let Err(remove) = self.store.remove_pending(&candidate.digest) {
+                        self.note(format!(
+                            "intent record {} not removed: {remove:#}",
+                            candidate.digest
+                        ));
+                    }
+                    return Ok(Attempt::Refused(Refusal::new(
+                        RefusalReason::HandlerRefused,
+                        refusal.to_string(),
+                    )));
+                }
                 if persists {
                     // Before the effect is made, a failed attempt leaves no
                     // record: the request is evaluated afresh next time, its
@@ -1254,20 +1274,6 @@ impl<'a> Applier<'a> {
                 return Ok(Attempt::Failed(error));
             }
         };
-        if let Some(grant_digest) = claimed
-            && let Err(error) = complete_use(
-                &grant_uses_dir(&authorized_keys_dir(self.app_root)),
-                &grant_digest,
-                &candidate.digest,
-                self.node,
-            )
-        {
-            // The use stays counted as claimed, which is as spent as it gets.
-            self.note(format!(
-                "the use of grant {grant_digest} by {} was not marked completed: {error:#}",
-                candidate.digest
-            ));
-        }
         if persists && let Err(error) = self.release(candidate, true) {
             // The receipt is in the ledger; what is left is cleaned at the
             // next startup.
@@ -1281,48 +1287,6 @@ impl<'a> Applier<'a> {
             operation: spec.id,
             authority_bearing: spec.authority_bearing,
         })
-    }
-
-    /// Spend a use of the grant the request was signed under, when the
-    /// operation requires a constrained grant. The grant digest is returned
-    /// when a use is held, to be marked completed after the effect. The
-    /// error side is the attempt's own outcome: a refusal, or a failure to
-    /// reach the ledger.
-    fn claim_grant_use(
-        &self,
-        spec: &OperationSpec,
-        candidate: &Candidate,
-    ) -> std::result::Result<Option<String>, Attempt> {
-        let Some(grant_digest) = &candidate.request.body.signer_grant_digest else {
-            return Ok(None);
-        };
-        if !spec.requires_grant_constraint {
-            return Ok(None);
-        }
-        let grant = match self.envelope(false).admit_signer(&candidate.request) {
-            Ok(Some(grant)) => grant,
-            Ok(None) => return Ok(None),
-            Err(refusal) => return Err(Attempt::Refused(refusal)),
-        };
-        let scope = spec.scope();
-        let Some(max_uses) = smallest_max_uses(&grant.offline_constraints, &scope) else {
-            return Err(Attempt::Refused(Refusal::new(
-                RefusalReason::GrantConstraintMissing,
-                format!("the grant carries no constraint for the scope `{scope}`"),
-            )));
-        };
-        match spend_grant_use(
-            self.app_root,
-            self.node,
-            grant_digest,
-            &candidate.digest,
-            &scope,
-            max_uses,
-        ) {
-            Ok(Ok(Claim::Claimed | Claim::Resumed)) => Ok(Some(grant_digest.clone())),
-            Ok(Err(refusal)) => Err(Attempt::Refused(refusal)),
-            Err(error) => Err(Attempt::Failed(error)),
-        }
     }
 
     /// Measure every fact the request pins and compare.
@@ -1441,6 +1405,7 @@ impl<'a> Applier<'a> {
                         measured_preconditions: pending.measured_preconditions.clone(),
                         result: result.clone(),
                         discarded_grant_digests: Vec::new(),
+                        signer_public_key: None,
                     },
                 )?;
                 Ok((receipt, result))
@@ -1453,23 +1418,37 @@ impl<'a> Applier<'a> {
                     self.receipt_of(&pending.request_digest)?
                 } else {
                     let prepared = prepare(context)?;
+                    check_prepared_signer_key(request, prepared.signer_public_key.as_deref())?;
                     pending.discarded_grant_digests = prepared.discarded_grant_digests.clone();
                     let (receipt, _) = self.ledger().append(
                         state,
                         ReceiptDraft {
                             request: request.clone(),
                             measured_preconditions: pending.measured_preconditions.clone(),
-                            result: json!({ "effect": "follows this receipt" }),
+                            result: prepared
+                                .receipt_result
+                                .unwrap_or_else(|| json!({ "effect": "follows this receipt" })),
                             discarded_grant_digests: prepared.discarded_grant_digests,
+                            signer_public_key: prepared.signer_public_key,
                         },
                     )?;
                     pending.phase = Phase::Receipted;
                     if persists {
                         self.store.save_pending(pending)?;
                     }
+                    #[cfg(feature = "test-support")]
+                    if super::test_stop::take() {
+                        return Err(anyhow!(
+                            "stopped after the receipt and before the effect, as a kill would"
+                        ));
+                    }
                     receipt
                 };
-                let result = bound_result(effect(context)?);
+                let with_receipt = HandlerContext {
+                    receipt: Some(&receipt),
+                    ..*context
+                };
+                let result = bound_result(effect(&with_receipt)?);
                 Ok((receipt, result))
             }
         }
@@ -1486,6 +1465,26 @@ impl<'a> Applier<'a> {
 
 /// Measure every fact the request pins and compare. The facts are measured
 /// from the volume, so a running node and a stopped one answer alike.
+/// A key a `prepare` hands back for the receipt is the signer's: its
+/// fingerprint is the request's signer and the request verifies under it. A
+/// receipt that recorded any other key would let a later check trust the
+/// wrong one, so the applier, not the handler, vouches for it before any
+/// receipt is written.
+pub(super) fn check_prepared_signer_key(request: &SignedRequest, key: Option<&str>) -> Result<()> {
+    let Some(text) = key else {
+        return Ok(());
+    };
+    let key = lillux::crypto::PublicKey::parse(text)
+        .map_err(|_| anyhow!("the handler returned a signer key that does not parse"))?;
+    ensure!(
+        lillux::crypto::fingerprint(&key) == request.body.signer_fingerprint,
+        "the handler returned a signer key that is not the request signer's"
+    );
+    request
+        .verify_signature(&key)
+        .context("the request does not verify under the key the handler returned")
+}
+
 pub(super) fn check_pins(
     app_root: &Path,
     spec: &OperationSpec,
@@ -1559,7 +1558,7 @@ pub struct LocalApplied {
 pub fn apply_local(
     app_root: &Path,
     host: &dyn OfflineHost,
-    operator: &SigningKey,
+    operator: &Ed25519SigningKey,
     draft: LocalDraft,
 ) -> Result<LocalApplied> {
     apply_local_with_options(app_root, host, operator, draft, &ApplyOptions::default())
@@ -1568,9 +1567,26 @@ pub fn apply_local(
 pub fn apply_local_with_options(
     app_root: &Path,
     host: &dyn OfflineHost,
-    operator: &SigningKey,
+    operator: &Ed25519SigningKey,
     draft: LocalDraft,
     options: &ApplyOptions,
+) -> Result<LocalApplied> {
+    apply_local_judged(app_root, host, operator, draft, options, &mut |_| Ok(()))
+}
+
+/// As `apply_local_with_options`, with a step between the node's judgement and
+/// the application. `after_judged` runs once the node has judged the request
+/// ready and before anything is applied, under the same state lock, which it is handed so it writes under it
+/// rather than taking the lock again: a refused
+/// request never reaches it, and an error from it stops the operation before
+/// it changes the node.
+pub fn apply_local_judged(
+    app_root: &Path,
+    host: &dyn OfflineHost,
+    operator: &Ed25519SigningKey,
+    draft: LocalDraft,
+    options: &ApplyOptions,
+    after_judged: &mut dyn FnMut(&StateLock) -> Result<()>,
 ) -> Result<LocalApplied> {
     validate_table().context("the compiled operation table is invalid")?;
     let spec = lookup(&draft.operation)
@@ -1631,6 +1647,9 @@ pub fn apply_local_with_options(
         );
     }
     let now = (options.clock)();
+    let default_lifetime_secs = super::limits::read(app_root)?
+        .context(super::limits::unconfigured().detail)?
+        .default_request_lifetime_secs;
     let digests: BTreeMap<String, String> = draft
         .inputs
         .iter()
@@ -1641,12 +1660,28 @@ pub fn apply_local_with_options(
         .into_values()
         .map(|bytes| (lillux::sha256_hex(&bytes), bytes))
         .collect();
+    // The request names the grant its signer holds on this node. A key with
+    // no usable grant is refused here, typed, before anything is signed.
+    let signer_fingerprint = lillux::signature::compute_fingerprint(&operator.public_key());
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &signer_fingerprint,
+        &super::envelope::authorized_keys_dir(app_root),
+        &node,
+    );
+    let grant = match grant {
+        Ok(Some(grant)) => grant,
+        Ok(None) => anyhow::bail!("{}", super::sign::signer_ungranted(&signer_fingerprint, "")),
+        Err(error) => anyhow::bail!(
+            "{}",
+            super::sign::signer_ungranted(&signer_fingerprint, &format!(" ({error:#})"))
+        ),
+    };
     let request = SignedRequest::sign(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
-            signer_fingerprint: lillux::signature::compute_fingerprint(&operator.verifying_key()),
-            signer_grant_digest: None,
+            signer_fingerprint,
+            signer_grant_digest: Some(grant.source_file_hash.clone()),
             signer_origin_site_id: None,
             operation: draft.operation,
             arguments: draft.arguments,
@@ -1654,12 +1689,14 @@ pub fn apply_local_with_options(
             expected_result: draft.expected_result,
             precondition,
             issued_at: lillux::time::iso8601_from_unix_secs(now),
-            not_after: lillux::time::iso8601_from_unix_secs(now + DEFAULT_REQUEST_LIFETIME_SECS),
+            not_after: lillux::time::iso8601_from_unix_secs(now + default_lifetime_secs),
         },
         operator,
     )?;
     let digest = request.digest()?;
     let candidate = Candidate {
+        // A request this node's own command built and applies on this machine.
+        arrived_local: true,
         name: digest.clone(),
         bytes: request.to_bytes()?,
         digest,
@@ -1672,6 +1709,7 @@ pub fn apply_local_with_options(
         }
         Verdict::Wait => anyhow::bail!("the ledger head moved while the request was built"),
     }
+    after_judged(&lock)?;
     match applier.attempt(
         &state,
         &candidate,

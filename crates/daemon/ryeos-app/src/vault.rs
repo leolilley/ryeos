@@ -1150,7 +1150,7 @@ impl SealedEnvelopeVault {
             .open_pinned_regular(access.artifact_name(), false)?
             .ok_or_else(|| anyhow!("protected original relay bootstrap artifact is absent"))?;
         #[cfg(unix)]
-        file.require_owner(unsafe { libc::geteuid() })?;
+        file.require_owner(lillux::process_probe::effective_user_id())?;
         let observed = file.observation()?;
         let encoded =
             file.read_stable_bounded(&observed, external_relay_bootstrap::MAX_ARTIFACT_BYTES)?;
@@ -1227,10 +1227,10 @@ impl SealedEnvelopeVault {
         secret_key: &lillux::vault::VaultSecretKey,
     ) -> Result<HashMap<String, String>> {
         ryeos_vault::sealed::read_sealed_secrets(&self.store_path, secret_key).map_err(|error| {
-            anyhow!(
-                "vault: read sealed store {}: {error:#}",
+            error.context(format!(
+                "vault: read sealed store {}",
                 self.store_path.display()
-            )
+            ))
         })
     }
 
@@ -1605,10 +1605,10 @@ impl ReadOnlySealedVault {
             let mut entries =
                 ryeos_vault::sealed::read_sealed_secrets(&self.store_path, &secret_key).map_err(
                     |error| {
-                        anyhow!(
-                            "vault: read sealed store {}: {error:#}",
+                        error.context(format!(
+                            "vault: read sealed store {}",
                             self.store_path.display()
-                        )
+                        ))
                     },
                 )?;
             let mut names: Vec<String> = entries
@@ -1642,10 +1642,10 @@ impl ReadOnlySealedVault {
             let mut entries =
                 ryeos_vault::sealed::read_sealed_secrets(&self.store_path, &secret_key).map_err(
                     |error| {
-                        anyhow!(
-                            "vault: read sealed store {}: {error:#}",
+                        error.context(format!(
+                            "vault: read sealed store {}",
                             self.store_path.display()
-                        )
+                        ))
                     },
                 )?;
             let present = entries.contains_key(access.physical_key());
@@ -1708,6 +1708,8 @@ pub(crate) fn vault_only_sources(vault: &dyn NodeVault) -> SecretSources<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod child_secret_sources;
 
     const OP: SecretRecipient<'static> = SecretRecipient {
         principal: "op",

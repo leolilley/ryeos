@@ -38,7 +38,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::runtime_db::NewCredentialProfile;
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_app::test_support::TestStateStore;
@@ -318,7 +318,10 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
     let identity = daemon_identity(state_path)?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, Arc::new(head_trust))
 }
 
@@ -375,6 +378,7 @@ fn plant_session_worker(
     let worker_body = format!(
         r#"category: "session-secret-fixture"
 version: "1.0.0"
+workload_profile: "worker:claude-code/portable"
 executor_id: "@subprocess"
 description: "Session worker that receives one delivered secret."
 execution_protocol: protocol:ryeos/core/structured_session
@@ -413,6 +417,10 @@ config:
   environment_binding: environment
   required_credential_state: active
   route_set: session
+  route_acts:
+    session.inspect: none
+    session.resume: none
+    session.start: none
   allowed_effect_classes: [pure_read, session_mutation]
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
@@ -424,6 +432,13 @@ config:
     kind: session
   candidate_disposition: owner_decision
   workload_client_delegation_caps: []
+  thread_acts:
+    interrupt:
+      mode: none
+    followup:
+      mode: none
+    decline:
+      reason: none
 limits:
   duration_seconds: 3660
   spend_usd: "1"
@@ -475,6 +490,14 @@ workload_client: null
         activation: ryeos_app::runtime_db::CredentialActivation::delivered_secret([SECRET_NAME])?,
         profile_id: CREDENTIAL_PROFILE_ID,
         owner_principal: &owner_principal,
+        owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
+            .ownership_of(
+                owner_principal
+                    .strip_prefix("fp:")
+                    .unwrap_or(&owner_principal),
+            )
+            .unwrap()
+            .principal,
         home_id: BUNDLE_NAME,
     })?;
     Ok(())
@@ -484,7 +507,7 @@ workload_client: null
 /// are the only principals allowed to receive `SECRET_NAME`.
 fn write_sealed_vault_names(
     state_path: &Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     operator: &str,
     recipients: &[&str],
 ) -> Result<()> {
@@ -501,6 +524,46 @@ fn write_sealed_vault_names(
     std::fs::write(
         state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
         signed,
+    )?;
+    Ok(())
+}
+
+/// Replace the `sealed_vault_names` section of the stopped node the way its
+/// owner does: a signed policy-apply request the node judges and applies,
+/// which logs the section and seals the completion over it. A bare write of
+/// the file is refused at start (`node_space_policy_not_logged`) because the
+/// authority log records the policy files the node last published.
+fn apply_sealed_vault_names(state_path: &Path, operator: &str, recipients: &[&str]) -> Result<()> {
+    let list = |principals: &[&str]| json!({"principals": principals, "capabilities": []});
+    let policy = serde_yaml::to_string(&json!({
+        "schema": 1,
+        "names": [{
+            "name": SECRET_NAME,
+            "recipients": list(recipients),
+            "writers": list(&[operator]),
+        }],
+    }))?
+    .into_bytes();
+    let operator_key = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(state_path.to_path_buf())
+            .operator_signing_key_path(),
+    )
+    .context("load the operator key")?;
+    let pinned = ryeos_node::offline_operation::handlers::prospective_policy_apply_digest(
+        state_path,
+        "sealed_vault_names",
+        &policy,
+    )?;
+    ryeos_node::offline_operation::apply_local(
+        state_path,
+        &ryeos_node::offline_operation::BareHost,
+        &operator_key,
+        ryeos_node::offline_operation::LocalDraft {
+            operation: "node.policy-apply".to_owned(),
+            arguments: json!({ "section": "sealed_vault_names" }),
+            inputs: BTreeMap::from([("policy".to_owned(), policy)]),
+            expected_result: BTreeMap::from([("policy_generation".to_owned(), pinned)]),
+        },
     )?;
     Ok(())
 }
@@ -1078,10 +1141,8 @@ async fn recovery_after_the_recipient_rule_is_withdrawn_is_refused_as_revoked() 
     // The first worker's report must not be rewritten: a respawn would
     // write it again.
     std::fs::remove_file(&report_path).context("clear the first worker's report")?;
-    let node = common::fast_fixture::node_signing_key();
     let other = other_principal();
-    write_sealed_vault_names(&daemon.state_path, &node, &operator, &[other.as_str()])?;
-    common::fast_fixture::seal_initialized_state(&daemon.state_path)?;
+    apply_sealed_vault_names(&daemon.state_path, &operator, &[other.as_str()])?;
     daemon.respawn_with(|_| {}).await?;
 
     // A restarted session is `recovering`; the node accepts no caller command

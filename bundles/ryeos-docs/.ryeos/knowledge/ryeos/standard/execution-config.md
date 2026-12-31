@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:05:56Z:0a791ddfd0da2c086d7be2b7c01674868062fda21f3ed28af7c75464162bf4a3:1jsS4C9GmB1Ul56dnvAdwOr6mUiX/Tl7+ZukBrV5NdkIAep/XFuzDqSYHLTCo9N/trZ5/SkODMvtJAOkocPTDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:20Z:65e15cb291c4ab0d52df561b305e204361601388fb0152cebaaf7cee8237b174:ed25519.gWkTUKAJhwLbzbEreZKervqxlHxA6/ctc00QCGRGbzZlXt1K+xaysHmZti/UB56ij05Czeu2z2su7sRNjSyxDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [reference, execution, retry, timeout, config]
@@ -373,7 +373,7 @@ execution_params:
   max_concurrency: 5
 ```
 
-Resolution: tool params > project config > user config > bundle defaults.
+Resolution: tool params > project config > node config > bundle defaults.
 
 ## The Core Execution Config
 

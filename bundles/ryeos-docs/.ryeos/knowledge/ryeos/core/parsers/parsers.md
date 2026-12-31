@@ -1,5 +1,4 @@
-<!-- ryeos:signed:2026-11-13T21:47:42Z:7b3ae3dedb1ef1794898f97f940235a2de47e937d8e6fd95f98c4a8d118bb2e4:PB6Df1iDycNetskyJwqrovEFnmUs/gprrpFERm0IenfIuGtbvUOKiF8QAfvZ8KGvG8grsAn0tIimgIPu39IlDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
-# ryeos:signed:2026-06-07T05:37:38Z:578da9a3092b96b72a3914815df0bb04b95d3d8e1fd328d777d86d9a67c7a900:4c/7joPzCtkgJiYd+/tNnsWztoe1FPVMIIBl6tjFjHyO5HDZyURr4D1WQj03hJwu8pdiXe1QGp4kvpQyT9IiAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+<!-- ryeos:signed:2026-12-18T17:25:04Z:594365a16ecc4f4cf14686aa249d58beb757a6b5b924c504d319845611504aa3:ed25519.q+jNSZ6ZKmBMhW+IkWKxDE4sNNkBrx73eR6Hl+qQ2OlOJ5ZwYJh7xkImV55vT6/gN46FKddZNhmJjklZz2W0Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, parsers, formats, parsing]

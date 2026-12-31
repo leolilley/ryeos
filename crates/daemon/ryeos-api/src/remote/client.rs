@@ -11,6 +11,7 @@ use base64::Engine;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::request_body;
 use crate::objects_read_scope::ReadRoot;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -21,31 +22,7 @@ const HASH_REQUEST_BODY_BUDGET_BYTES: usize = 900 * 1024;
 const HASH_REQUEST_MAX_ENTRIES: usize = 1024;
 pub const DISTRIBUTED_SUBSTRATE_PROTOCOL_VERSION: u64 = 2;
 
-/// HTTP error from a remote-node call, carrying the status code and the **full
-/// request URL** so callers can react to a specific failure — and so an operator
-/// can see *which host* answered. A bare path hides the most common cause of a
-/// confusing 404: the remote URL in config points at the wrong node, so the
-/// route truly isn't there at that URL even though it exists on the real node.
-#[derive(Debug)]
-pub struct RemoteHttpError {
-    pub method: &'static str,
-    /// Full URL hit (base_url + path), e.g. `https://node.example.com/project/apply-snapshot`.
-    pub url: String,
-    pub status: reqwest::StatusCode,
-    pub body: String,
-}
-
-impl std::fmt::Display for RemoteHttpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} {} returned {}: {}",
-            self.method, self.url, self.status, self.body
-        )
-    }
-}
-
-impl std::error::Error for RemoteHttpError {}
+pub use ryeos_app::remote_http_error::RemoteHttpError;
 
 /// Preserve an authenticated remote node's bounded HTTP failure at the local
 /// service boundary. A remote 4xx is not a local 500, and callers need the
@@ -57,35 +34,9 @@ pub fn map_remote_call_error(
     context: impl Into<String>,
 ) -> crate::handler_error::HandlerError {
     let context = context.into();
-    let Some(http) = error.downcast_ref::<RemoteHttpError>() else {
-        return crate::handler_error::HandlerError::Internal(format!("{context}: {error:#}"));
-    };
-    let status = http.status.as_u16();
-    let remote_body = serde_json::from_str::<Value>(&http.body)
-        .unwrap_or_else(|_| Value::String(http.body.clone()));
-    // The remote's own typed refusal says whether reissuing can succeed; the
-    // wrapper follows it. Only a body that does not say falls back to the
-    // status class.
-    let retryable = remote_body
-        .get("retryable")
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| {
-            http.status.is_server_error() || http.status == reqwest::StatusCode::TOO_MANY_REQUESTS
-        });
-    crate::handler_error::HandlerError::Structured {
-        code: "remote_http_error".to_owned(),
-        status,
-        body: serde_json::json!({
-            "code":"remote_http_error",
-            "error":format!("{context}: remote node returned HTTP {status}"),
-            "remote":{
-                "method":http.method,
-                "url":http.url,
-                "status":status,
-                "body":remote_body,
-            },
-            "retryable":retryable,
-        }),
+    match error.downcast_ref::<RemoteHttpError>() {
+        Some(http) => ryeos_app::remote_http_error::remote_http_handler_error(http, &context),
+        None => crate::handler_error::HandlerError::Internal(format!("{context}: {error:#}")),
     }
 }
 
@@ -354,7 +305,8 @@ const CONNECT_TIMEOUT: lillux::time::Duration = lillux::time::Duration::from_sec
 /// signed GETs). Deliberately not applied to generic `signed_post`: execution
 /// and general CAS APIs may legitimately run longer. Bounded bundle transfers
 /// use their own explicit timeout below.
-const CONTROL_PLANE_TIMEOUT: lillux::time::Duration = lillux::time::Duration::from_secs(30);
+pub(crate) const CONTROL_PLANE_TIMEOUT: lillux::time::Duration =
+    lillux::time::Duration::from_secs(30);
 
 /// Total wall-clock cap for one bundle export or bounded bundle-object batch.
 ///
@@ -362,7 +314,7 @@ const CONTROL_PLANE_TIMEOUT: lillux::time::Duration = lillux::time::Duration::fr
 /// remain uncapped here. Bundle transfer calls have independently bounded
 /// payloads, so they can also carry a finite liveness bound without changing
 /// the execution API's semantics.
-const BUNDLE_TRANSFER_REQUEST_TIMEOUT: lillux::time::Duration =
+pub(crate) const BUNDLE_TRANSFER_REQUEST_TIMEOUT: lillux::time::Duration =
     lillux::time::Duration::from_secs(5 * 60);
 
 /// The fingerprint of the caller a delegated outbound call acts for. Only a
@@ -377,13 +329,12 @@ pub fn delegator_fingerprint(
     context
         .require_verified()
         .map_err(|error| DelegationError::Malformed(error.to_string()))?;
-    let fingerprint = context
-        .fingerprint
-        .strip_prefix("fp:")
-        .filter(|value| lillux::valid_hash(value))
-        .ok_or_else(|| {
-            DelegationError::Malformed("the caller is not a fingerprinted principal".to_owned())
-        })?;
+    let fingerprint = context.fingerprint.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
+        DelegationError::Malformed(format!(
+            "the caller is not a fingerprinted principal: {error}"
+        ))
+    })?;
     Ok(fingerprint.to_owned())
 }
 
@@ -435,7 +386,7 @@ pub struct RemoteClient {
     /// Ordinary node-key clients remain compatible with existing direct grants
     /// and do not add this narrowing assertion.
     required_forwarding_origin_site_id: Option<String>,
-    /// Source RyeOS node identity that co-signs delegated requests. The target
+    /// Source ryeos node identity that co-signs delegated requests. The target
     /// admits this key independently as `remote_node`; its proof is what turns
     /// the source site into transport provenance.
     forwarding_identity: Option<Arc<NodeIdentity>>,
@@ -607,27 +558,13 @@ impl RemoteClient {
             .await
             .with_context(|| format!("failed to connect to {}", url))?;
         let body = read_json_checked("GET", &url, resp).await?;
+        use super::public_key_answer::text_field;
         Ok(PublicKeyResponse {
-            principal_id: body["principal_id"]
-                .as_str()
-                .context("missing principal_id in /public-key response")?
-                .to_string(),
-            fingerprint: body["fingerprint"]
-                .as_str()
-                .context("missing fingerprint in /public-key response")?
-                .to_string(),
-            signing_key: body["signing_key"]
-                .as_str()
-                .context("missing signing_key in /public-key response; re-run remote configure against an updated remote daemon")?
-                .to_string(),
-            vault_fingerprint: body["vault_fingerprint"]
-                .as_str()
-                .context("missing vault_fingerprint in /public-key response")?
-                .to_string(),
-            site_id: body["site_id"]
-                .as_str()
-                .context("missing site_id in /public-key response; re-run remote configure against an updated remote daemon")?
-                .to_string(),
+            principal_id: text_field(&body, "principal_id")?,
+            fingerprint: text_field(&body, "fingerprint")?,
+            signing_key: text_field(&body, "signing_key")?,
+            vault_fingerprint: text_field(&body, "vault_fingerprint")?,
+            site_id: text_field(&body, "site_id")?,
         })
     }
 
@@ -655,17 +592,34 @@ impl RemoteClient {
         Ok(config)
     }
 
-    /// Add the owner a bound project recorded (`expected_owner`) to a request
-    /// body. The remote compares it with its own resolver and refuses
-    /// `remote_owner_changed`; it is never used as the owner.
-    fn with_expected_owner(
-        mut body: Value,
-        expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
-    ) -> Value {
-        if let Some(owner) = expected_owner {
-            body["expected_owner"] = Value::String(owner.to_string());
-        }
-        body
+    /// GET /sync-table (authenticated): the remote's sync table, checked as
+    /// data from another node (schema, entry bound, every root well formed)
+    /// before it is used. `max_entries` is the entry bound the sender's own
+    /// `system/sync-table` item declares. A malformed answer is refused, never
+    /// read as empty.
+    pub async fn get_sync_table(
+        &self,
+        max_entries: usize,
+    ) -> Result<ryeos_state::project_sync::SyncInclude> {
+        let body = self.signed_get("/sync-table").await?;
+        let wire: ryeos_state::project_sync_receiver::SyncTableWire = serde_json::from_value(body)
+            .map_err(|error| {
+                tracing::warn!(error = %error, "remote sync table answer is malformed");
+                ryeos_app::handler_error::typed_refusal(
+                    "remote_sync_table_malformed",
+                    502,
+                    "the remote's sync table answer is not the expected shape",
+                )
+            })?;
+        wire.into_table(max_entries).map_err(|error| {
+            tracing::warn!(error = %format!("{error:#}"), "remote sync table answer is invalid");
+            ryeos_app::handler_error::typed_refusal(
+                "remote_sync_table_malformed",
+                502,
+                "the remote's sync table answer is not a valid table",
+            )
+            .into()
+        })
     }
 
     /// POST /objects/has (authenticated).
@@ -746,7 +700,7 @@ impl RemoteClient {
             .iter()
             .map(|obj| serde_json::json!({ "value": obj }))
             .collect();
-        let body = Self::with_expected_owner(
+        let body = request_body::with_expected_owner(
             serde_json::json!({
                 "staging_id": staging_id,
                 "project": project,
@@ -870,7 +824,7 @@ impl RemoteClient {
         chunk: &BlobChunkUpload,
         expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
     ) -> Result<ObjectsPutResponse> {
-        let body = Self::with_expected_owner(
+        let body = request_body::with_expected_owner(
             serde_json::json!({
                 "staging_id": staging_id,
                 "project": project,
@@ -1358,10 +1312,10 @@ impl RemoteClient {
                 .http
                 .post(&url)
                 .header("content-type", "application/json")
-                .header("x-ryeos-key-id", &headers.key_id)
-                .header("x-ryeos-timestamp", &headers.timestamp)
-                .header("x-ryeos-nonce", &headers.nonce)
-                .header("x-ryeos-signature", &headers.signature)
+                .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+                .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+                .header(crate::auth::NONCE_HEADER, &headers.nonce)
+                .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
                 .body(body_bytes);
             request = headers.apply_forwarding(request);
             let response = request
@@ -1540,7 +1494,7 @@ impl RemoteClient {
         prefix: &str,
         limit: Option<usize>,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<FederationHeadsListResponse> {
         let mut body = serde_json::json!({ "prefix": prefix });
         if let Some(limit) = limit {
@@ -1561,7 +1515,7 @@ impl RemoteClient {
         &self,
         chain_root_id: &str,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<FederationHeadRemoteRecord> {
         let body = serde_json::json!({ "chain_root_id": chain_root_id });
         let resp = self.signed_post("/federation/heads/list", &body).await?;
@@ -1621,27 +1575,24 @@ impl RemoteClient {
             .signed_post("/project/owner", &serde_json::json!({}))
             .await
             .map_err(|error| {
-                anyhow::anyhow!(
-                    "remote_owner_unreported: the remote did not report the project owner it \
-                     resolves for this node ({error:#}). Upgrade the remote to a build with \
-                     /project/owner and grant this principal \
-                     ryeos.execute.service.project/owner"
-                )
+                owner_unreported(format!(
+                    "the remote did not report the project owner it resolves for this node \
+                     ({error:#}). Upgrade the remote to a build with /project/owner and grant \
+                     this principal ryeos.execute.service.project/owner"
+                ))
             })?;
         if response.get("schema").and_then(Value::as_u64) != Some(1) {
-            anyhow::bail!(
-                "remote_owner_unreported: the remote's /project/owner response has no schema 1"
-            );
+            return Err(owner_unreported(
+                "the remote's /project/owner response has no schema 1".to_owned(),
+            ));
         }
         let owner = response
             .get("owner")
             .and_then(Value::as_str)
-            .ok_or_else(|| {
-                anyhow::anyhow!("remote_owner_unreported: the remote reported no owner")
-            })?;
+            .ok_or_else(|| owner_unreported("the remote reported no owner".to_owned()))?;
         owner
             .parse()
-            .map_err(|error| anyhow::anyhow!("remote_owner_unreported: {error:#}"))
+            .map_err(|error| owner_unreported(format!("{error:#}")))
     }
 
     /// POST /push-head (authenticated).
@@ -1653,7 +1604,7 @@ impl RemoteClient {
         expected_previous_hash: Option<&str>,
         expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
     ) -> Result<Value> {
-        let mut body = Self::with_expected_owner(
+        let body = request_body::forwarded(
             serde_json::json!({
                 "project": project,
                 "snapshot_hash": snapshot_hash,
@@ -1661,10 +1612,8 @@ impl RemoteClient {
                 "expected_previous_hash": expected_previous_hash,
             }),
             expected_owner,
+            self.required_forwarding_origin_site_id.as_deref(),
         );
-        if let Some(origin_site_id) = self.required_forwarding_origin_site_id.as_deref() {
-            body["required_origin_site_id"] = Value::String(origin_site_id.to_owned());
-        }
         self.signed_post("/push-head", &body).await
     }
 
@@ -1677,7 +1626,7 @@ impl RemoteClient {
         expected_deployed_hash: Option<&str>,
         expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
     ) -> Result<Value> {
-        let body = Self::with_expected_owner(
+        let body = request_body::with_expected_owner(
             serde_json::json!({
                 "project_path": project_path,
                 "project_name": project_name,
@@ -1728,7 +1677,7 @@ impl RemoteClient {
         ryeos_state::external_content::products::composition::validate_product_selection_inputs(
             product_selections,
         )?;
-        let mut body = Self::with_expected_owner(
+        let mut body = request_body::forwarded(
             serde_json::json!({
                 "item_ref": item_ref,
                 "ref_bindings": ref_bindings,
@@ -1738,10 +1687,8 @@ impl RemoteClient {
                 "execution_policy": execution_policy,
             }),
             expected_owner,
+            self.required_forwarding_origin_site_id.as_deref(),
         );
-        if let Some(origin_site_id) = self.required_forwarding_origin_site_id.as_deref() {
-            body["required_origin_site_id"] = Value::String(origin_site_id.to_owned());
-        }
         match (&execution_policy.response, launch_id) {
             (ryeos_app::execution_policy::ExecutionResponse::Accepted, Some(launch_id)) => {
                 body["launch_id"] = Value::String(launch_id.to_owned());
@@ -1880,7 +1827,7 @@ impl RemoteClient {
         execution_policy: &ryeos_app::execution_policy::ExecutionPolicy,
         expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
     ) -> Result<RemoteExecuteResponse> {
-        let mut body = Self::with_expected_owner(
+        let mut body = request_body::forwarded(
             serde_json::json!({
                 "item_ref": item_ref,
                 "ref_bindings": ref_bindings,
@@ -1892,6 +1839,7 @@ impl RemoteClient {
                 "attest_result": true,
             }),
             expected_owner,
+            self.required_forwarding_origin_site_id.as_deref(),
         );
         // Forward the `call` block only when it carries intent.
         if let Some(call) = call.filter(|c| !c.is_empty()) {
@@ -1969,12 +1917,16 @@ impl RemoteClient {
     }
 
     /// POST /admission/claim (unauthenticated route; claim is self-signed).
+    /// `custody` is where the claiming key is held, as this node finds it;
+    /// it is signed into the claim, and the remote judges it by its own
+    /// custody rule.
     pub async fn admission_claim(
         &self,
         token: &str,
         public_key: &str,
         label: Option<&str>,
         scopes: &[String],
+        custody: Option<ryeos_node_runtime::condition::KeyCustody>,
     ) -> Result<Value> {
         let origin_site_id = self.origin_site_id.as_deref().context(
             "admission claim requires a RemoteClient created from authenticated node state",
@@ -1996,12 +1948,12 @@ impl RemoteClient {
             &scopes,
             signed_at,
             &nonce,
+            custody,
         );
         let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
-        let signature =
-            lillux::crypto::Signer::sign(self.identity.signing_key(), content_hash.as_bytes());
+        let signature = self.identity.signing_key().sign(content_hash.as_bytes());
         let mut body = serde_json::json!({
-            "protocol_version": 3,
+            "protocol_version": 4,
             "principal_class": "remote_node",
             "token": token,
             "public_key": public_key,
@@ -2009,10 +1961,13 @@ impl RemoteClient {
             "scopes": scopes,
             "signed_at": signed_at,
             "nonce": nonce,
-            "signature": base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         });
         if let Some(label) = label {
             body["label"] = Value::String(label.to_string());
+        }
+        if let Some(custody) = custody {
+            body["custody"] = serde_json::to_value(custody)?;
         }
         self.unsigned_post("/admission/claim", &body).await
     }
@@ -2120,10 +2075,10 @@ impl RemoteClient {
             .http
             .get(&url)
             .timeout(CONTROL_PLANE_TIMEOUT)
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature);
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature);
         request = headers.apply_forwarding(request);
         let resp = request
             .send()
@@ -2175,10 +2130,10 @@ impl RemoteClient {
             .http
             .post(&url)
             .header("content-type", "application/json")
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature)
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
             .body(body_bytes);
         request = headers.apply_forwarding(request);
         let resp = request
@@ -2203,10 +2158,10 @@ impl RemoteClient {
             .http
             .post(&url)
             .header("content-type", "application/json")
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature)
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
             .body(body_bytes);
         request = headers.apply_forwarding(request);
         let response = request
@@ -2311,9 +2266,8 @@ impl RemoteClient {
             &nonce,
             &self.audience,
         );
-        let sig =
-            lillux::crypto::Signer::sign(self.identity.signing_key(), content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig = self.identity.signing_key().sign(content_hash.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
         let key_id = self.identity.principal_id();
         let forwarding = match (
@@ -2334,15 +2288,14 @@ impl RemoteClient {
                     &forwarding_key_id,
                     forwarding_site_id,
                 );
-                let signature = lillux::crypto::Signer::sign(
-                    forwarding_identity.signing_key(),
-                    forwarding_content_hash.as_bytes(),
-                );
+                let signature = forwarding_identity
+                    .signing_key()
+                    .sign(forwarding_content_hash.as_bytes());
                 Some(ForwardingHeaders {
                     key_id: forwarding_key_id,
                     site_id: forwarding_site_id.to_string(),
                     signature: base64::engine::general_purpose::STANDARD
-                        .encode(signature.to_bytes()),
+                        .encode(signature.as_bytes()),
                 })
             }
             (None, None) => None,
@@ -2577,29 +2530,31 @@ pub struct PublicKeyResponse {
 }
 
 impl PublicKeyResponse {
-    pub fn validate_identity_binding(&self) -> Result<lillux::crypto::VerifyingKey> {
+    pub fn validate_identity_binding(&self) -> Result<lillux::crypto::PublicKey> {
+        use super::public_key_answer::invalid;
         let key = super::config::decode_signing_key(&self.signing_key)
-            .context("invalid remote signing_key from /public-key")?;
+            .map_err(|error| invalid("signing_key", format!("{error:#}")))?;
         let actual_fingerprint = lillux::crypto::fingerprint(&key);
         if self.fingerprint != actual_fingerprint {
-            anyhow::bail!(
-                "remote /public-key fingerprint mismatch: response fingerprint {}, signing_key fingerprint {}",
-                self.fingerprint,
-                actual_fingerprint,
-            );
+            return Err(invalid(
+                "fingerprint",
+                format!(
+                    "response fingerprint {}, signing_key fingerprint {actual_fingerprint}",
+                    self.fingerprint
+                ),
+            ));
         }
         let expected_principal = format!("fp:{actual_fingerprint}");
         if self.principal_id != expected_principal {
-            anyhow::bail!(
-                "remote /public-key principal_id mismatch: expected {}, got {}",
-                expected_principal,
-                self.principal_id,
-            );
+            return Err(invalid(
+                "principal_id",
+                format!("expected {expected_principal}, got {}", self.principal_id),
+            ));
         }
         ryeos_node_runtime::identity::validate_canonical_site_id(&self.site_id)
-            .context("remote /public-key site_id is not canonical")?;
+            .map_err(|error| invalid("site_id", format!("{error:#}")))?;
         if self.vault_fingerprint.trim().is_empty() {
-            anyhow::bail!("remote /public-key vault_fingerprint must not be empty");
+            return Err(invalid("vault_fingerprint", "must not be empty"));
         }
         Ok(key)
     }
@@ -2610,7 +2565,7 @@ impl PublicKeyResponse {
     pub fn validate_configured_identity(
         &self,
         configured: &super::config::RemoteConfig,
-    ) -> Result<lillux::crypto::VerifyingKey> {
+    ) -> Result<lillux::crypto::PublicKey> {
         let live_key = self.validate_identity_binding()?;
         let pinned_key = configured
             .pinned_signing_key()
@@ -2629,7 +2584,10 @@ impl PublicKeyResponse {
         if self.site_id != configured.site_id {
             mismatches.push("site_id");
         }
-        if self.vault_fingerprint != configured.vault_fingerprint {
+        if !super::descriptor::vault_fingerprints_match(
+            &self.vault_fingerprint,
+            &configured.vault_fingerprint,
+        ) {
             mismatches.push("vault_fingerprint");
         }
         if !mismatches.is_empty() {
@@ -4093,7 +4051,7 @@ impl FederationHeadsListResponse {
     pub fn verify_signed_refs(
         &self,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<()> {
         for head in &self.heads {
             head.signed_ref
@@ -4196,7 +4154,7 @@ impl RemoteSignedRef {
     pub fn verify_with_key(
         &self,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<()> {
         self.validate()?;
         if self.signer != expected_signer {
@@ -4215,20 +4173,16 @@ impl RemoteSignedRef {
             "signer": self.signer,
         });
         let canonical = lillux::canonical_json(&unsigned)?;
-        crate::signature_check::verify_ed25519_base64(
-            verifying_key,
-            canonical.as_bytes(),
-            &self.signature,
-        )
-        .map_err(|refusal| {
-            anyhow::anyhow!(
-                "{}",
-                refusal.text(
-                    "failed to decode signed ref signature",
-                    "signed ref signature verification failed",
+        crate::signature_check::verify_base64(verifying_key, canonical.as_bytes(), &self.signature)
+            .map_err(|refusal| {
+                anyhow::anyhow!(
+                    "{}",
+                    refusal.text(
+                        "failed to decode signed ref signature",
+                        "signed ref signature verification failed",
+                    )
                 )
-            )
-        })
+            })
     }
 }
 
@@ -4697,9 +4651,42 @@ impl RawObjectUpload {
     }
 }
 
+/// A remote that does not report its project owner, as the refusal the caller
+/// is told of; the detail goes to the operator and the log.
+fn owner_unreported(detail: String) -> anyhow::Error {
+    ryeos_engine::caller_refusal::REMOTE_OWNER_UNREPORTED
+        .into_error()
+        .context(format!("remote_owner_unreported: {detail}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uppercase_delegator_fingerprint_is_malformed() {
+        let lower = crate::handler_context::HandlerContext::new(
+            format!("fp:{}", "ab".repeat(32)),
+            vec![],
+            true,
+        );
+        assert_eq!(delegator_fingerprint(&lower).unwrap(), "ab".repeat(32));
+        let upper = crate::handler_context::HandlerContext::new(
+            format!("fp:{}", "AB".repeat(32)),
+            vec![],
+            true,
+        );
+        match delegator_fingerprint(&upper).unwrap_err() {
+            DelegationError::Malformed(message) => {
+                assert!(
+                    message.contains("the caller is not a fingerprinted principal"),
+                    "{message}"
+                );
+                assert!(message.contains("64 lowercase hex"), "{message}");
+            }
+            other => panic!("expected a malformed delegation, got {other:?}"),
+        }
+    }
 
     fn chunk_response(
         kind: &str,
@@ -4963,6 +4950,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_extended_execute_call_carries_the_origin_a_forwarding_client_has() {
+        use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
+
+        async fn echo(axum::Json(body): axum::Json<Value>) -> axum::Json<Value> {
+            axum::Json(body)
+        }
+        let app = axum::Router::new().route("/execute", axum::routing::post(echo));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let identity =
+            Arc::new(NodeIdentity::create(&directory.path().join("operator.pem")).unwrap());
+        let forwarding =
+            Arc::new(NodeIdentity::create(&directory.path().join("node.pem")).unwrap());
+        let policy = ExecutionPolicy::projectless(ExecutionResponse::Wait);
+        let mut sent = Vec::new();
+        for origin in [Some("site:source"), None] {
+            let mut client =
+                RemoteClient::new(&format!("http://{address}"), "fp:peer", identity.clone());
+            if let Some(site) = origin {
+                client.required_forwarding_origin_site_id = Some(site.to_owned());
+                client.forwarding_identity = Some(forwarding.clone());
+            }
+            let answer = client
+                .execute_with_options(
+                    "tool:fixture/verify",
+                    &BTreeMap::new(),
+                    None,
+                    &serde_json::json!({}),
+                    None,
+                    &policy,
+                    None,
+                )
+                .await
+                .unwrap();
+            sent.push(answer.body);
+        }
+        assert_eq!(sent[0]["required_origin_site_id"], "site:source");
+        assert!(sent[1].get("required_origin_site_id").is_none());
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn destination_product_selectors_reach_both_execute_wire_modes() {
         use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
         use ryeos_state::external_content::products::composition::ProductSelectionInputs;
@@ -5149,15 +5182,15 @@ mod tests {
     }
 
     fn public_key_response(seed: u8) -> PublicKeyResponse {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+        let verifying_key = signing_key.public_key();
         let fingerprint = lillux::crypto::fingerprint(&verifying_key);
         PublicKeyResponse {
             principal_id: format!("fp:{fingerprint}"),
             fingerprint,
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             vault_fingerprint: "sha256:vault".into(),
             site_id: "site:test".into(),
@@ -5220,13 +5253,11 @@ mod tests {
         let signature_bytes = base64::engine::general_purpose::STANDARD
             .decode(&proof.signature)
             .unwrap();
-        let signature = lillux::crypto::Signature::from_slice(&signature_bytes).unwrap();
-        lillux::crypto::verify_ed25519(
-            forwarding.verifying_key(),
-            content_hash.as_bytes(),
-            &signature,
-        )
-        .expect("source-node proof must cover the exact primary request authorization");
+        let signature = lillux::crypto::KeySignature::from_bytes(&signature_bytes).unwrap();
+        forwarding
+            .verifying_key()
+            .verify(content_hash.as_bytes(), &signature)
+            .expect("source-node proof must cover the exact primary request authorization");
     }
 
     #[test]
@@ -5911,7 +5942,7 @@ mod tests {
     fn test_object_closure_policy()
     -> ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
         ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
-            schema: 1,
+            schema: 2,
             max_roots: 256,
             max_objects: 32_768,
             max_blobs: 32_768,
@@ -5921,6 +5952,7 @@ mod tests {
             max_total_blob_bytes: 128 * 1024 * 1024,
             max_response_bytes: 256 * 1024 * 1024,
             max_links_per_object: 100_000,
+            restore_history_walk_limit: 10_000,
             local_verification: None,
         }
     }
@@ -6257,12 +6289,12 @@ mod tests {
         ryeos_app::test_support::TestStateStore,
         AppState,
         super::super::config::RemoteConfig,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
         crate::handler_context::HandlerContext,
     ) {
         let (tmp, store_owner, state) = crate::test_support::build_test_state();
-        let user_key = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+        let user_key = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&user_key.public_key());
         let remote = super::super::config::RemoteConfig {
             name: "hosted".into(),
             url: Some("https://hosted.invalid".into()),
@@ -6270,7 +6302,7 @@ mod tests {
             principal_id: format!("fp:{}", "ab".repeat(32)),
             signing_key: "ed25519:unused".into(),
             site_id: "site:hosted".into(),
-            vault_fingerprint: "vault".into(),
+            vault_fingerprint: "sha256:vault".into(),
             ingest_ignore: None,
             project_bindings: std::collections::HashMap::new(),
         };
@@ -6285,11 +6317,11 @@ mod tests {
     fn store_delegation(
         state: &AppState,
         remote: &super::super::config::RemoteConfig,
-        user_key: &lillux::crypto::SigningKey,
+        user_key: &lillux::crypto::Ed25519SigningKey,
         not_after: u64,
     ) -> ryeos_node_runtime::remote_delegation::SignedDelegation {
         use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties};
-        let fingerprint = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&user_key.public_key());
         let body = DelegationBody::new(
             &format!("fp:{fingerprint}"),
             DelegationParties {

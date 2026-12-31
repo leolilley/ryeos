@@ -79,7 +79,7 @@ def plan(repository_root, bundle, source_snapshot_hash, target, build_profile="r
     target = {"kind": "portable"} if target == "portable" else {
         "kind": "triple", "triple": target
     }
-    # Offline preview only: authenticated inspection uses RyeOS's typed source
+    # Offline preview only: authenticated inspection uses ryeos's typed source
     # manifest generator and rechecks its exact result before build dispatch.
     authored_manifest = yaml.safe_load((bundle_root / ".ryeos/manifest.source.yaml").read_text())
     if authored_manifest.get("name") != bundle:

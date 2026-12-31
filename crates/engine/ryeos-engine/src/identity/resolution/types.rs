@@ -760,8 +760,14 @@ pub enum ResolutionError {
         item_ref: String,
         referenced_by: String,
     },
-    /// Item signature invalid or missing.
-    IntegrityFailure { item_ref: String, reason: String },
+    /// Item signature invalid or missing. `refusal` keeps the typed trust
+    /// refusal when the signer's key was revoked by its principal's pinned
+    /// record, so the answer can carry its code and not only its wording.
+    IntegrityFailure {
+        item_ref: String,
+        reason: String,
+        refusal: Option<std::sync::Arc<crate::error::EngineError>>,
+    },
     /// Path-anchoring validator caught a mismatch between metadata
     /// and on-disk location, OR a `required: true` rule found no
     /// value. Distinct from `IntegrityFailure` (signature/hash) and
@@ -793,6 +799,14 @@ pub enum ResolutionError {
     ComposedValueContractViolation {
         kind: String,
         item_ref: String,
+        report: crate::contracts::InstanceValidationReport,
+    },
+    /// The parsed source value breaks the kind's `source_value_contract`,
+    /// before composition. `layer` is the space the item was read from.
+    SourceValueContractViolation {
+        kind: String,
+        item_ref: String,
+        layer: crate::contracts::ItemSpace,
         report: crate::contracts::InstanceValidationReport,
     },
 }
@@ -838,7 +852,9 @@ impl std::fmt::Display for ResolutionError {
                     item_ref, referenced_by
                 )
             }
-            ResolutionError::IntegrityFailure { item_ref, reason } => {
+            ResolutionError::IntegrityFailure {
+                item_ref, reason, ..
+            } => {
                 write!(f, "integrity check failed for {}: {}", item_ref, reason)
             }
             ResolutionError::MetadataAnchoringFailed { item_ref, source } => {
@@ -864,6 +880,21 @@ impl std::fmt::Display for ResolutionError {
                     f,
                     "composed value for {} violates contract ({} errors, {} warnings)",
                     item_ref,
+                    report.errors.len(),
+                    report.warnings.len(),
+                )
+            }
+            ResolutionError::SourceValueContractViolation {
+                kind: _,
+                item_ref,
+                layer,
+                report,
+            } => {
+                write!(
+                    f,
+                    "source value for {} in the {} layer violates its kind's source contract ({} errors, {} warnings)",
+                    item_ref,
+                    layer.as_str(),
                     report.errors.len(),
                     report.warnings.len(),
                 )

@@ -524,6 +524,7 @@ impl CompiledResponseMode for CompiledEventStreamMode {
             state: ctx.state,
             publication: ctx.publication,
             webhook_dedupe: ctx.webhook_dedupe,
+            arrival: crate::auth::RequestArrival::of(&ctx.request_parts.extensions),
         };
 
         let result = crate::routes::invocation::invoke_checked(
@@ -645,6 +646,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -652,7 +654,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from(format!("/test/{id}.yaml")),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         }
     }
 
@@ -674,6 +676,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -681,7 +684,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from(format!("/test/{id}.yaml")),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         }
     }
 
@@ -1052,6 +1055,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -1059,7 +1063,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from(format!("/test/{id}.yaml")),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         }
     }
 

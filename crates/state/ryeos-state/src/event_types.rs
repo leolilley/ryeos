@@ -120,6 +120,8 @@ event_types! {
     COGNITION_REASONING = "cognition_reasoning";
     COGNITION_FRAME = "cognition_frame";
     COGNITION_COMPACTION = "cognition_compaction";
+    /// A harness input the run stopped carrying, with the reason.
+    COGNITION_INPUT_DROPPED = "cognition_input_dropped";
 
     TOOL_CALL_START = "tool_call_start";
     TOOL_CALL_RESULT = "tool_call_result";
@@ -133,6 +135,7 @@ event_types! {
     GRAPH_FOREACH_ITERATION = "graph_foreach_iteration";
     GRAPH_FOLLOW_SUSPENDED = "graph_follow_suspended";
     GRAPH_NODE_RETRY = "graph_node_retry";
+    GRAPH_STATE_RECORDED = "graph_state_recorded";
 
     PROVIDER_RETRY = "provider_retry";
     PROVIDER_ATTEMPT_BUDGET_TRANSITION_V1 = "provider_attempt_budget_transition_v1";
@@ -144,6 +147,27 @@ event_types! {
     /// attention item: the item id, kind and the acknowledging principal. The
     /// item stays hidden until it has activity newer than this event.
     ATTENTION_ACKNOWLEDGED = "attention_acknowledged";
+    /// Daemon-authored when a follow-up, interrupt or decline reason is admitted
+    /// and queued for a running thread: the acting identity, the act, the grant
+    /// it was admitted on (digest and authority-log position) and the owner at
+    /// queue time. Its one outcome is `act_outcome`.
+    ACT_QUEUED = "act_queued";
+    /// Daemon-authored, exactly one per `act_queued`: the queued event, and
+    /// whether the act was delivered or refused with its typed code.
+    /// `delivered` means judged and released to the runtime's poll, at most
+    /// once: a node crash after the outcome is written and before the runtime
+    /// folds the input loses the input, and the record still says delivered.
+    ACT_OUTCOME = "act_outcome";
+    /// Daemon-authored when a running thread's act is refused because its
+    /// owner's grant no longer holds what the step needs and the node's policy
+    /// parks the run before that step: what the step needed, the one check's
+    /// code and the authority-log head the daemon saw. Written before the
+    /// parked-run index row it names.
+    RUN_STOPPED = "run_stopped";
+    /// Daemon-authored on the stopped thread's chain when its parked run
+    /// resumes: the `run_stopped` it ends, the successor launched and the
+    /// authority-log head the daemon saw when it judged the step again.
+    RUN_RESUMED = "run_resumed";
 
     /// Generic domain-event channel: one engine event carrying a namespaced
     /// `kind` plus a free `payload`, emitted by the runtime on behalf of a

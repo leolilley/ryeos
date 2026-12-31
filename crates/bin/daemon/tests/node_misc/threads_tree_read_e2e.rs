@@ -1,8 +1,9 @@
 //! End to end: `service:threads/tree` on the shared read envelope, judged all
-//! or nothing by the caller's thread reader.
+//! or nothing by the caller's thread reader. The file is a module of the
+//! `node_misc` family binary, so a change here runs this module's tests alone.
 //!
-//! The node runs three keys: P1 (the operator), P2 (a second key linked to
-//! P1's owner, so it speaks for the same principal) and Q (a key of another
+//! The node runs three keys: P1 (the operator), P2 (a second key that P1's pinned
+//! principal record adds, so it speaks for the same principal) and Q (a key of another
 //! principal). P1 registers a checkout as a stated project and launches a
 //! graph in it whose first node follows a child graph: the parent suspends
 //! (`continued`), the child runs as a fresh chain root (a `follow` edge from
@@ -27,9 +28,9 @@ use std::time::{Duration, Instant};
 
 use common::DaemonHarness;
 use common::fast_fixture::{
-    FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
+    FastFixture, register_workflow_bundles, write_authorized_key_with_own_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
@@ -84,21 +85,14 @@ config:
       node_type: return
 "#;
 
-/// P2: a second key of the operator's principal, joined to it by a key link.
-fn second_key_of_p() -> SigningKey {
-    SigningKey::from_bytes(&[0x71_u8; 32])
+/// P2: a second key of the operator's principal, added by its pinned record.
+fn second_key_of_p() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x71_u8; 32])
 }
 
 /// Q: a key of another principal.
-fn other_principal() -> SigningKey {
-    SigningKey::from_bytes(&[0x72_u8; 32])
-}
-
-fn principal_of(key: &SigningKey) -> String {
-    format!(
-        "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
-    )
+fn other_principal() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x72_u8; 32])
 }
 
 /// Seal a provider key in the node vault so the graph runtime's preflight
@@ -120,36 +114,27 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn plant_graph(project: &Path, signer: &SigningKey, name: &str, body: &str) {
+fn plant_graph(project: &Path, signer: &Ed25519SigningKey, name: &str, body: &str) {
     let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("graphs dir");
     let signed = lillux::signature::sign_content(body, signer, "#", None);
     std::fs::write(dir.join(format!("{name}.yaml")), signed).expect("write graph");
 }
 
-/// Pin a link that joins `added` to the owner the operator key acts for,
+/// Pin the operator's principal record adding `added`,
 /// before the daemon loads its registry.
-fn link_to_operator_owner(
+fn add_to_operator_record(
     state_path: &Path,
     fixture: &FastFixture,
-    added: &SigningKey,
+    added: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
-    let owner = trust
-        .owner_for(&principal_of(&fixture.user))
-        .map_err(|error| anyhow::anyhow!("operator owner: {error}"))?
-        .principal
-        .to_string();
-    ryeos_engine::trust::pin_link_for_tests(
+    ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
         &fixture.node,
         &fixture.user,
-        added,
-        &owner,
-        3600,
+        &[added],
     )
-    .map_err(|error| anyhow::anyhow!("pin the second key's link: {error}"))?;
+    .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
     Ok(())
 }
 
@@ -157,9 +142,9 @@ fn link_to_operator_owner(
 /// the parent and child graphs.
 struct World {
     h: DaemonHarness,
-    p1: SigningKey,
-    p2: SigningKey,
-    q: SigningKey,
+    p1: Ed25519SigningKey,
+    p2: Ed25519SigningKey,
+    q: Ed25519SigningKey,
     project: tempfile::TempDir,
 }
 
@@ -170,22 +155,22 @@ async fn start() -> World {
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
             register_workflow_bundles(state_path, fixture)?;
             plant_vault_with_zen_key(state_path)?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &p2_plant,
                 &fixture.node,
                 &["ryeos.execute.*"],
             )?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &q_plant,
                 &fixture.node,
                 &["ryeos.execute.*"],
             )?;
-            link_to_operator_owner(state_path, fixture, &p2_plant)
+            add_to_operator_record(state_path, fixture, &p2_plant)
         };
     let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {}).await.expect(
-        "start a daemon with the workflow bundles, a linked second key and another principal",
+        "start a daemon with the workflow bundles, a second key of the operator's record and another principal",
     );
     let p1 = h.user_key.clone().expect("fast fixture operator key");
 
@@ -223,7 +208,11 @@ async fn start() -> World {
 }
 
 /// A signed `/execute` call as `key`.
-async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (StatusCode, Value) {
+async fn execute_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    body: Value,
+) -> (StatusCode, Value) {
     let bytes = serde_json::to_vec(&body).expect("encode the request");
     let node_key = h.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new()
@@ -245,7 +234,7 @@ async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (Status
 }
 
 /// `service:threads/tree` as `key` with `params`.
-async fn tree_as(w: &World, key: &SigningKey, params: Value) -> (StatusCode, Value) {
+async fn tree_as(w: &World, key: &Ed25519SigningKey, params: Value) -> (StatusCode, Value) {
     execute_as(
         &w.h,
         key,
@@ -527,25 +516,57 @@ async fn a_cut_tree_is_partial_and_its_revision_answers_not_modified() {
         "{body:#}"
     );
 
-    // The whole tree's revision sent back: not modified, and no rows.
-    let (status, body) = tree_as(
-        &w,
-        &w.p1,
-        json!({"thread_id": tree.parent, "if_revision": whole}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body:#}");
-    assert_eq!(
-        body.pointer("/result/not_modified"),
-        Some(&json!(true)),
-        "{body:#}"
-    );
-    assert_eq!(
-        body.pointer("/result/revision"),
-        Some(&json!(whole)),
-        "{body:#}"
-    );
-    assert!(body.pointer("/result/rows").is_none(), "{body:#}");
+    // The whole tree's revision sent back: not modified, and no rows. A
+    // member row can still gain a late field after the tree reads as settled
+    // (a thread's finalisation lands a moment after its status), which moves
+    // the revision between the two reads. The read is right to say so, so the
+    // revision is taken again from the answer that moved, and the check is
+    // made on a revision the tree still holds. The rows that moved are named
+    // in the failure if the tree never holds one.
+    let mut whole = whole;
+    let mut moved: Vec<Value> = Vec::new();
+    let held_deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (status, body) = tree_as(
+            &w,
+            &w.p1,
+            json!({"thread_id": tree.parent, "if_revision": whole}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body:#}");
+        if body.pointer("/result/not_modified") == Some(&json!(true)) {
+            assert_eq!(
+                body.pointer("/result/revision"),
+                Some(&json!(whole)),
+                "{body:#}"
+            );
+            assert!(body.pointer("/result/rows").is_none(), "{body:#}");
+            break;
+        }
+        let answered = rows(status, &body);
+        moved.push(json!({
+            "from": whole,
+            "to": revision(&body),
+            "rows": answered
+                .iter()
+                .map(|row| json!({
+                    "thread_id": row["thread_id"],
+                    "status": row["status"],
+                    "updated_at": row["updated_at"],
+                    "current_node": row["current_node"],
+                }))
+                .collect::<Vec<_>>(),
+        }));
+        assert!(
+            Instant::now() < held_deadline,
+            "the tree never held one revision for two reads: {moved:#?}"
+        );
+        whole = revision(&body);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    if !moved.is_empty() {
+        eprintln!("the tree's revision moved after it read as settled: {moved:#?}");
+    }
 
     // The same revision under other bounds is not that answer: rows again.
     let (status, body) = tree_as(

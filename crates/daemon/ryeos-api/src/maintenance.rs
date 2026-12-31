@@ -568,6 +568,15 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     if fire_retention.is_some() && scheduler.is_none() {
         anyhow::bail!("schedule fire retention requires a scheduler in this composition");
     }
+    // Live persistent sessions are parked first, before any gate, so a session
+    // that cannot be parked refuses the pass before anything is held. The guard
+    // releases them on every exit path. A dry run writes nothing and parks
+    // nothing.
+    let parked_sessions = if params.dry_run {
+        None
+    } else {
+        Some(crate::maintenance_park::park_live_sessions(state).await?)
+    };
     let retention_gate = state
         .acquire_retention_gate(ryeos_app::retention_exclusion::ExclusionMode::Exclusive)
         .await?;
@@ -648,12 +657,21 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     // A live publication's frozen manifest, and through it every blob it
     // serves, stays reachable until the publication is retired or expires. A
     // store that cannot be read fails the pass rather than risk collecting one.
-    let publication_manifest_roots = ryeos_engine::trust::PublicationLedger::load(
+    let mut publication_manifest_roots = ryeos_engine::trust::PublicationLedger::load(
         &state.config.app_root,
-        &state.identity.signing_key().verifying_key(),
+        &state.identity.signing_key().public_key(),
     )
     .map_err(|error| anyhow::anyhow!("read the publication store before CAS sweep: {error}"))?
     .pinned_manifest_hashes(lillux::time::unix_secs_now());
+    // A bundle set fetched for a signed update request stays reachable until
+    // its stage record is removed (applied, refused or withdrawn).
+    publication_manifest_roots.extend(
+        ryeos_node::bundle_set_update_stage::object_roots(
+            &state.config.app_root,
+            &state.identity.signing_key().public_key(),
+        )
+        .context("read the bundle-set update stages before CAS sweep")?,
+    );
     let release_records =
         ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
             &state.config.app_root,
@@ -821,6 +839,25 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     gc_result.deleted_thread_runtime_rows = deleted_thread_runtime_rows;
     gc_result.deleted_thread_runtime_files = deleted_thread_runtime_files;
     gc_result.pending_retirements_recovered = pending_retirements_recovered;
+    gc_result.parked_sessions = parked_sessions
+        .as_ref()
+        .map(|parked| parked.ids().to_vec())
+        .unwrap_or_default();
+    if !params.dry_run {
+        // The trim takes the node's authority-act lock, which blocks, so it
+        // runs on a blocking thread.
+        let trim_state = state.clone();
+        gc_result = tokio::task::spawn_blocking(move || -> Result<GcResult> {
+            crate::authority_log_trim::trim_authority_log(
+                &trim_state,
+                lillux::time::unix_secs_now(),
+                &mut gc_result,
+            )?;
+            Ok(gc_result)
+        })
+        .await
+        .context("the authority log trim task panicked")??;
+    }
 
     Ok(gc_result)
 }

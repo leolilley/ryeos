@@ -17,7 +17,7 @@
 //! without an attestation, or with one that does not verify, is refused.
 
 use base64::Engine;
-use lillux::crypto::{Signer, VerifyingKey};
+use lillux::crypto::PublicKey;
 use serde_json::Value;
 
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -80,14 +80,14 @@ pub fn attest(
     let signer = identity.principal_id();
     let result_digest = result_digest(body)?;
     let hash = statement_hash(&signer, request_digest, item_ref, &result_digest)?;
-    let signature = Signer::sign(identity.signing_key(), hash.as_bytes());
+    let signature = identity.signing_key().sign(hash.as_bytes());
     let attestation = serde_json::json!({
         "schema": ATTESTATION_SCHEMA,
         "signer": signer,
         "request_digest": request_digest,
         "item_ref": item_ref,
         "result_digest": result_digest,
-        "signature": base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+        "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
     });
     body.as_object_mut()
         .ok_or_else(|| ResultAttestationError::Invalid("result is not a JSON object".into()))?
@@ -100,7 +100,7 @@ pub fn attest(
 pub fn verify(
     body: &Value,
     expected_signer: &str,
-    pinned_key: &VerifyingKey,
+    pinned_key: &PublicKey,
     request_digest: &str,
     item_ref: &str,
 ) -> Result<(), ResultAttestationError> {
@@ -152,7 +152,7 @@ pub fn verify(
     }
     let signature = field("signature")?;
     let hash = statement_hash(signer, request_digest, item_ref, &actual_result)?;
-    crate::signature_check::verify_ed25519_base64(pinned_key, hash.as_bytes(), signature).map_err(
+    crate::signature_check::verify_base64(pinned_key, hash.as_bytes(), signature).map_err(
         |refusal| {
             ResultAttestationError::Invalid(refusal.text(
                 "signature is not base64",
@@ -165,11 +165,11 @@ pub fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::{EncodePrivateKey, SigningKey};
+    use lillux::crypto::Ed25519SigningKey;
 
     fn identity(seed: u8, dir: &std::path::Path) -> NodeIdentity {
-        let key = SigningKey::from_bytes(&[seed; 32]);
-        let pem = key.to_pkcs8_pem(Default::default()).unwrap();
+        let key = Ed25519SigningKey::from_seed(&[seed; 32]);
+        let pem = key.to_pkcs8_pem().unwrap();
         let path = dir.join(format!("node-{seed}.pem"));
         std::fs::write(&path, pem.as_bytes()).unwrap();
         NodeIdentity::load(&path).unwrap()

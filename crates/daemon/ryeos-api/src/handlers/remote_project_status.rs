@@ -44,12 +44,12 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/project-status",
     endpoint: "remote.project-status",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/project-status"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
-            // The node key acts for this service, so it is the operator's
-            // alone; judged before the request is read.
-            ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+            // The node key signs this service's outbound calls, so a caller
+            // that is not the node's key needs the node-signature capability;
+            // judged before the request is read.
+            crate::handlers::remote_push::require_node_signature(&state, &ctx)?;
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, state).await
         })

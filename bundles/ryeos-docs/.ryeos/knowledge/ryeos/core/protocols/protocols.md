@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-14T12:59:02Z:faf080c09fc4204130c2c6de8438809ae83002436491edb1328dac1d4fd4146f:R334G23e7htnOErRmQGmaDmrJkKMfwtr5uVHtwyIcXy1ewx4hgqsU3xeTNmFi/msZnTAW3UFVKMADau8YRiWDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:00Z:faf080c09fc4204130c2c6de8438809ae83002436491edb1328dac1d4fd4146f:ed25519.1BAV+2hTXtFDzKnmQXkyTWYpvxObdtY7lt2MlTGF1xhExD8nOOGTRwVEwHkh5hpvOppEAcLKENmWif4s5gXaCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, protocols, wire, subprocess]

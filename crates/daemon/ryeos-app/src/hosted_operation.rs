@@ -4,7 +4,7 @@
 //! gates close the in-process interval between the last durable authority
 //! check and process contact, and between a hosted root operation and root
 //! terminalization. The gates are generic: profile and root identifiers are
-//! opaque RyeOS ownership coordinates, never provider or workload kinds.
+//! opaque ryeos ownership coordinates, never provider or workload kinds.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
@@ -730,7 +730,10 @@ mod tests {
             &identity,
         ));
         let mut head_trust = ryeos_state::refs::TrustStore::new();
-        head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        head_trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let store_owner = crate::state_store::test_native::TestStateStore::open(
             dir.path(),
             signer,

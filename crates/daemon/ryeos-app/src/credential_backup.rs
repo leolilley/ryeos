@@ -3,10 +3,10 @@
 //! A backup is a tar holding a node-signed `MANIFEST.json` and the files
 //! themselves under `files/<path below the app root's state dir>`. It carries
 //! the credential set and nothing else: the grant directory and its siblings
-//! (revocation tombstones, delegations and their revocations, the grant-use
-//! ledger), the offline-operation ledger, the trust tree (signer records and events, key links, principal
-//! records, pins and unpin tombstones), the sealed vault store, and the four
-//! key homes.
+//! (revocation tombstones, delegations and their revocations), the
+//! offline-operation ledger, the trust tree (signer records and events,
+//! principal records, pins and unpin tombstones), the sealed vault store, and
+//! the four key homes.
 //!
 //! Private key material never appears in plaintext. Every file in a key home
 //! except the two public documents is sealed to an operator-held recovery
@@ -35,7 +35,7 @@ use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{DecodePrivateKey as _, Signature, Signer as _, VerifyingKey};
+use lillux::crypto::PublicKey;
 use lillux::vault::{SealedEnvelope, VaultPublicKey, VaultSecretKey};
 use ryeos_node_runtime::identity::{NodeIdentity, PublicIdentityDoc};
 use serde::{Deserialize, Serialize};
@@ -64,21 +64,18 @@ const GRANT_TREES: &[&str] = &[
     "node/auth/revoked",
     "node/auth/delegations",
     "node/auth/delegation_revocations",
-    "node/auth/grant-uses",
 ];
 /// What a revocation export carries, in the order it is read: signer records
 /// before the event chain (a record is written after its event, so every
 /// record read names an event the later chain read holds), then every
-/// directory that only ever grows: grant tombstones, delegation revocations,
-/// spent grant uses, principal unpin tombstones and key-link revocations.
+/// directory that only ever grows: grant tombstones, delegation revocations
+/// and principal unpin tombstones.
 const REVOCATION_TREES: &[&str] = &[
     "node/trust/signers",
     "node/trust/events",
     "node/auth/revoked",
     "node/auth/delegation_revocations",
-    "node/auth/grant-uses",
     "node/trust/principals/revoked",
-    "node/trust/links/revoked",
 ];
 /// The offline-operation ledger: its receipts are node-signed and chained, and
 /// requests are signed against its head, so a restore that started it empty
@@ -164,7 +161,7 @@ impl BackupManifest {
         Ok(lillux::canonical_json(&self.unsigned())?.into_bytes())
     }
 
-    fn verify(&self, key: &VerifyingKey) -> Result<()> {
+    fn verify(&self, key: &PublicKey) -> Result<()> {
         ensure!(
             self.schema == BACKUP_SCHEMA
                 && (self.kind == BACKUP_KIND || self.kind == REVOCATION_EXPORT_KIND),
@@ -172,13 +169,12 @@ impl BackupManifest {
             self.kind,
             self.schema
         );
-        let expected = format!("fp:{}", lillux::sha256_hex(key.as_bytes()));
+        let expected = format!("fp:{}", lillux::sha256_hex(key.raw_bytes()));
         ensure!(
             self.source_node == expected,
             "credential_backup_signature: backup names `{}`, but its public identity is `{expected}`",
             self.source_node
         );
-        let key = crate::keys::from_trusted(key)?;
         let signature = crate::keys::signature(
             &base64::engine::general_purpose::STANDARD
                 .decode(&self.signature)
@@ -186,7 +182,7 @@ impl BackupManifest {
             "credential_backup_signature: signature is malformed",
         )?;
         crate::keys::verify(
-            &key,
+            key,
             &self.payload()?,
             &signature,
             "credential_backup_signature: manifest signature does not verify",
@@ -383,8 +379,8 @@ fn sign_and_pack(
     mut manifest: BackupManifest,
     carried: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(Vec<u8>, BackupSummary)> {
-    let signature: Signature = node.signing_key().sign(&manifest.payload()?);
-    manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+    let signature = node.signing_key().sign(&manifest.payload()?);
+    manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
 
     let mut builder = tar::Builder::new(Vec::new());
     append_entry(
@@ -491,7 +487,7 @@ pub struct ParsedBackup {
 
 impl ParsedBackup {
     /// Prove the manifest is signed by `key`, the key of its `source_node`.
-    pub fn verify_signed_by(&self, key: &VerifyingKey) -> Result<()> {
+    pub fn verify_signed_by(&self, key: &PublicKey) -> Result<()> {
         self.manifest.verify(key)
     }
 }
@@ -716,7 +712,7 @@ fn lay_out_plain_records(parsed: &ParsedBackup, staging: &Path) -> Result<std::p
 fn verify_grant_records(
     parsed: &ParsedBackup,
     fingerprint: &str,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<usize> {
     let mut count = 0;
     for file in &parsed.manifest.files {
@@ -747,7 +743,7 @@ fn verify_grant_records(
 
 /// Signer records verify under the node key and each names an event of the
 /// verified chain.
-fn verify_signer_registry(staged_root: &Path, node_key: &VerifyingKey) -> Result<usize> {
+fn verify_signer_registry(staged_root: &Path, node_key: &PublicKey) -> Result<usize> {
     let signers_dir = ryeos_engine::trust::signers_dir(staged_root);
     if !signers_dir.exists() {
         return Ok(0);
@@ -802,10 +798,10 @@ fn open_sealed_files(
         .context("credential_backup_no_identity: backup carries no node signing key")?;
     let node_pem = std::str::from_utf8(node_pem)
         .context("credential_backup_key_mismatch: the node signing key is not UTF-8")?;
-    let node_key = lillux::crypto::SigningKey::from_pkcs8_pem(node_pem)
+    let node_key = lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(node_pem)
         .context("credential_backup_key_mismatch: the node signing key does not decode")?;
     ensure!(
-        lillux::crypto::fingerprint(&node_key.verifying_key()) == fingerprint,
+        lillux::crypto::fingerprint(&node_key.public_key()) == fingerprint,
         "credential_backup_key_mismatch: the sealed node signing key is not node fp:{fingerprint}"
     );
     if let Some(vault_text) = opened.get(PRIVATE_KEYS[1].1) {

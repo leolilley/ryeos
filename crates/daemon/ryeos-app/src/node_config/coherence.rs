@@ -1057,6 +1057,27 @@ impl NodeConfigSnapshot {
             StaleBindingRefusal { section, stale }.into()
         }
     }
+
+    /// [`Self::absent_binding_error`] for a binding the caller named: when
+    /// the binding is simply not held, the caller is told so with a typed
+    /// 404 naming it, never an internal failure.
+    pub fn absent_named_binding_error(
+        &self,
+        section: &'static str,
+        id: &str,
+        absent: &str,
+    ) -> anyhow::Error {
+        let error = self.absent_binding_error(section, Some(id), absent);
+        if error.downcast_ref::<StaleBindingRefusal>().is_some() {
+            return error;
+        }
+        crate::handler_error::typed_refusal(
+            "node_binding_absent",
+            404,
+            format!("{absent}: `{id}` in `{section}`"),
+        )
+        .into()
+    }
 }
 
 /// A binding file whose schema or protocol this node does not admit. The
@@ -1245,6 +1266,7 @@ mod tests {
     ) -> NodeConfigSnapshot {
         NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution,
             runtime_snapshot_production: production,
             guest_runtime_materialization: Vec::new(),
@@ -1812,5 +1834,23 @@ mod tests {
             "absent",
         );
         assert!(refusal.downcast_ref::<StaleBindingRefusal>().is_some());
+    }
+
+    #[test]
+    fn a_named_binding_the_node_does_not_hold_is_a_typed_404() {
+        let snapshot = full_snapshot();
+        let error = snapshot.absent_named_binding_error(
+            runtime_snapshot_production::SECTION_NAME,
+            "nope",
+            "absent",
+        );
+        match crate::handler_error::extract_handler_error(&error).expect("typed") {
+            crate::handler_error::HandlerError::Structured { code, status, body } => {
+                assert_eq!(code, "node_binding_absent");
+                assert_eq!(status, 404);
+                assert!(body["error"].as_str().unwrap().contains("`nope`"));
+            }
+            other => panic!("expected a typed refusal, got {other:?}"),
+        }
     }
 }

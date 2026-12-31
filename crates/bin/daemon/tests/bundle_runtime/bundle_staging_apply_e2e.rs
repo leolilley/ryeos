@@ -25,9 +25,10 @@ use std::path::{Path, PathBuf};
 
 use common::DaemonHarness;
 use common::fast_fixture::{
-    FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
+    FastFixture, register_workflow_bundles, write_authorized_key_with_own_scopes,
+    write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::PublicationRecord;
 use ryeos_node::offline_operation::bundle_apply::{
@@ -47,17 +48,17 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn principal_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x61; 32])
+fn principal_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x61; 32])
 }
 
-fn stranger_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x62; 32])
+fn stranger_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x62; 32])
 }
 
 async fn execute_with(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     item_ref: &str,
     params: Value,
 ) -> (u16, Value) {
@@ -105,8 +106,8 @@ async fn start_publisher() -> (DaemonHarness, FastFixture) {
 /// Core-knowledge profile: it has never seen the published bundle.
 async fn start_puller() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
-        SigningKey::from_bytes(&[0x5b; 32]),
-        SigningKey::from_bytes(&[0x5c; 32]),
+        Ed25519SigningKey::from_seed(&[0x5b; 32]),
+        Ed25519SigningKey::from_seed(&[0x5c; 32]),
     )
     .await
     .expect("start the pulling node")
@@ -151,11 +152,18 @@ async fn publish_for(a: &DaemonHarness, fixture: &FastFixture, window_secs: u64)
         &lillux::time::iso8601_from_unix_secs(now),
         read_bound,
     );
-    let signature = record.sign_operator(&fixture.user).expect("sign");
+    let signature = record.sign_as_owner(&fixture.user).expect("sign");
     let (status, published) = service(
         a,
         "service:publication/publish",
-        json!({ "record": record, "signature": signature }),
+        json!({
+            "record": record,
+            "signature": signature,
+            "signer": format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&fixture.user.public_key())
+            ),
+        }),
     )
     .await;
     assert_eq!(status, 200, "{published:#}");
@@ -245,7 +253,7 @@ fn arguments(b: &DaemonHarness, name: &str, digest: &str) -> BundleApplyStagedAr
 /// Sign `arguments` with `key` against the facts the running node reports.
 async fn sign_apply(
     b: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     arguments: &BundleApplyStagedArguments,
 ) -> Delivery {
     let (status, report) = get_signed(b, "/offline-operations/facts").await;
@@ -276,8 +284,14 @@ async fn sign_apply(
             inputs: Default::default(),
             expected_result: Default::default(),
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)
+                .expect("the node records offline limits"),
             lifetime_minutes: None,
-            remote: None,
+            grant: ryeos_node::offline_operation::sign::signer_authority(
+                &report,
+                report["signer"]["fingerprint"].as_str().expect("signer"),
+            )
+            .expect("the signing key holds a grant on the node"),
         },
         key,
     )
@@ -291,7 +305,7 @@ async fn queue_apply(b: &DaemonHarness, arguments: &BundleApplyStagedArguments) 
     let delivery = sign_apply(b, &key, arguments).await;
     let request_digest = delivery.request.digest().expect("request digest");
     let (status, reply) = b
-        .post_json(
+        .post_json_on_operator_socket(
             "/offline-operations",
             serde_json::to_value(&delivery).expect("delivery json"),
         )
@@ -448,6 +462,68 @@ async fn a_staged_bundle_is_installed_by_the_operators_signed_request_at_the_nex
     b.stop_gracefully().await.expect("stop");
     b.respawn_with(|_| {}).await.expect("boot again");
     assert!(is_installed(&listing(&b).await, BUNDLE));
+}
+
+/// A bundle activated from a stage leaves the registration and the admission
+/// record that `ryeos bundle install` of the same source leaves on a node that
+/// has started once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_staged_apply_leaves_what_bundle_install_leaves() {
+    let (_a, mut b, _fixture, _publication, digest) = puller_with_a_stage().await;
+    let args = arguments(&b, BUNDLE, &digest);
+    queue_apply(&b, &args).await;
+    restart_to_apply(&mut b).await;
+    assert!(is_installed(&listing(&b).await, BUNDLE));
+    b.stop_gracefully().await.expect("stop the applying node");
+
+    let (mut other, _other_fixture) =
+        DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
+            Ed25519SigningKey::from_seed(&[0x5d; 32]),
+            Ed25519SigningKey::from_seed(&[0x5e; 32]),
+        )
+        .await
+        .expect("start the installing node once");
+    other.stop_gracefully().await.expect("stop it");
+    let source = common::workspace_root().join("bundles").join(BUNDLE);
+    let installed = std::process::Command::new(common::ryeos_binary())
+        .args(["bundle", "install", BUNDLE])
+        .arg(&source)
+        .env("RYEOS_APP_ROOT", &other.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", other.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos");
+    assert!(
+        installed.status.success(),
+        "bundle install failed: {}",
+        printed(&installed)
+    );
+
+    let (staged_registration, staged_record) =
+        common::bundle_left_behind::left_behind(app_root(&b), BUNDLE);
+    // A staged bundle's registration also names the publication it came from;
+    // nothing else may differ.
+    assert!(
+        staged_registration.contains("\nlane:\n"),
+        "a staged apply's registration names its publication: {staged_registration}"
+    );
+    let staged_registration = staged_registration
+        .lines()
+        .filter(|line| *line != "lane:" && !line.starts_with("  "))
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    let (install_registration, install_record) =
+        common::bundle_left_behind::left_behind(&other.state_path, BUNDLE);
+    assert_eq!(
+        staged_registration, install_registration,
+        "the registration differs between a staged apply and bundle install"
+    );
+    assert_eq!(
+        staged_record, install_record,
+        "the admission record differs between a staged apply and bundle install"
+    );
 }
 
 /// `ryeos start` applies the offline inbox in its own process before it
@@ -956,7 +1032,7 @@ async fn only_the_nodes_own_operator_key_can_sign_an_apply() {
     // that names the exact scope), are each refused at delivery: nothing is
     // queued and the stage is untouched.
     for key in [stranger_key(), principal] {
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let delivery = sign_apply(&b, &key, &args).await;
         let (status, reply) = b
             .post_json(
@@ -966,7 +1042,7 @@ async fn only_the_nodes_own_operator_key_can_sign_an_apply() {
             .await
             .expect("post the request");
         assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{reply}");
-        if signer == lillux::signature::compute_fingerprint(&stranger_key().verifying_key()) {
+        if signer == lillux::signature::compute_fingerprint(&stranger_key().public_key()) {
             assert_eq!(reply["reason"], "unknown_signer", "{reply}");
         }
         let (_, report) = get_signed(&b, "/offline-operations").await;
@@ -979,19 +1055,14 @@ async fn only_the_nodes_own_operator_key_can_sign_an_apply() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_operator_clears_stages_by_digest_by_refusal_or_all_and_nobody_else_can() {
+async fn a_holder_of_the_clear_capability_clears_the_stages_its_scope_reaches() {
     let (_a, mut b, fixture, publication, digest) = puller_with_a_stage().await;
     let principal = principal_key();
-    write_authorized_key_with_scopes(
-        &b.state_path,
-        &principal,
-        &fixture.node,
-        &[LIST_CAP, CLEAR_CAP],
-    )
-    .expect("authorize the principal");
+    write_authorized_key_with_scopes(&b.state_path, &principal, &fixture.node, &[LIST_CAP])
+        .expect("authorize the principal");
 
-    // A key that holds the capability but is not the operator cannot clear,
-    // not even to free its own share.
+    // A key that holds the listing capability but not the clearing one cannot
+    // clear, not even to free its own share.
     let (status, refused) = execute_with(
         &b,
         &principal,
@@ -999,10 +1070,33 @@ async fn the_operator_clears_stages_by_digest_by_refusal_or_all_and_nobody_else_
         json!({ "digests": [digest] }),
     )
     .await;
-    assert_ne!(status, 200, "{refused:#}");
+    assert_eq!(status, 403, "{refused:#}");
     assert!(
         stage_dir(&b, &digest).is_dir(),
-        "a non-operator cleared a stage"
+        "a key without the capability cleared a stage"
+    );
+
+    // Another identity holding the capability only at scope own does not find
+    // this stage, and it stays.
+    let other = stranger_key();
+    write_authorized_key_with_own_scopes(
+        &b.state_path,
+        &other,
+        &fixture.node,
+        &[LIST_CAP, CLEAR_CAP],
+    )
+    .expect("authorize the other identity at scope own");
+    let (status, refused) = execute_with(
+        &b,
+        &other,
+        "service:bundle/stage-clear",
+        json!({ "digests": [digest] }),
+    )
+    .await;
+    assert_eq!(status, 404, "{refused:#}");
+    assert!(
+        stage_dir(&b, &digest).is_dir(),
+        "a scope-own holder cleared another identity's stage"
     );
 
     // Exactly one selector, and a stage the node does not hold is typed.
@@ -1149,21 +1243,21 @@ async fn start_puller_with_tiny_staging_caps() -> (DaemonHarness, FastFixture) {
     start_puller_with_staging_caps([1, 1, 1, 1]).await
 }
 
-/// The same, with the four caps stated: node bytes, node stages, key bytes,
-/// key stages.
+/// The same, with the four caps stated: node bytes, node stages, owner bytes,
+/// owner stages.
 async fn start_puller_with_staging_caps(caps: [u64; 4]) -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
-        SigningKey::from_bytes(&[0x5d; 32]),
-        SigningKey::from_bytes(&[0x5e; 32]),
+        Ed25519SigningKey::from_seed(&[0x5d; 32]),
+        Ed25519SigningKey::from_seed(&[0x5e; 32]),
         |state_path, _, fixture| {
             let path = state_path.join(".ryeos/node/policies/bundle_staging.yaml");
             assert!(path.is_file(), "the profile wrote no bundle_staging member");
             let body = serde_yaml::to_string(&json!({
-                "schema": 1,
+                "schema": 2,
                 "max_node_bytes": caps[0],
                 "max_node_stages": caps[1],
-                "max_key_bytes": caps[2],
-                "max_key_stages": caps[3],
+                "max_owner_bytes": caps[2],
+                "max_owner_stages": caps[3],
             }))?;
             std::fs::write(
                 &path,
@@ -1222,7 +1316,7 @@ async fn the_caps_a_node_stages_under_are_the_ones_its_signed_policy_states() {
     let (status, refused) = service(&key_capped, "service:bundle/pull", pull_request.clone()).await;
     assert_eq!(status, 429, "{refused:#}");
     assert!(
-        refused.to_string().contains("bundle_stage_key_bytes_cap"),
+        refused.to_string().contains("bundle_stage_owner_bytes_cap"),
         "{refused:#}"
     );
     // The same stage passes under the shipped caps (2 GiB / 64, 512 MiB / 16).

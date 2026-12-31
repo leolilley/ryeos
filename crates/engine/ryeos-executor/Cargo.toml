@@ -5,7 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [features]
-test-support = []
+test-support = ["ryeos-app/test-support"]
 # Feature-only exact process-kill boundary of the detached spawn. Absent from
 # production builds.
 crash-qualification-test-support = ["ryeos-app/crash-qualification-test-support"]
@@ -46,6 +46,7 @@ libc = { workspace = true }
 
 [dev-dependencies]
 lillux = { workspace = true, features = ["test-support"] }
+ryeos-engine = { workspace = true, features = ["test-support"] }
 ryeos-node-runtime = { workspace = true, features = ["test-support"] }
 ryeos-app = { workspace = true, features = ["test-support"] }
 ryeos-provider-contract = { workspace = true }

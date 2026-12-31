@@ -46,7 +46,7 @@ fn ensure_recipe_matches_authorized_digest(
     Err(anyhow::Error::new(refusal))
 }
 
-/// An immutable release source tree backed by RyeOS's verified ProjectSnapshot
+/// An immutable release source tree backed by ryeos's verified ProjectSnapshot
 /// materialization authority. No VCS serialization or mutable pathname is an
 /// identity boundary.
 #[derive(Debug)]
@@ -66,7 +66,7 @@ impl ReleaseSourceGeneration {
         materialization.ensure_path_binding()?;
         anyhow::ensure!(
             materialization.snapshot_hash() == expected_snapshot_hash,
-            "release source materialization names another RyeOS ProjectSnapshot"
+            "release source materialization names another ryeos ProjectSnapshot"
         );
         anyhow::ensure!(
             materialization.owns_path(effective_root)?,
@@ -94,7 +94,7 @@ impl ReleaseSourceGeneration {
         &self.project_identity
     }
 
-    /// The RyeOS ProjectSnapshot this source generation materializes.
+    /// The ryeos ProjectSnapshot this source generation materializes.
     pub(crate) fn source_snapshot_hash(&self) -> &str {
         self.materialization.snapshot_hash()
     }
@@ -369,10 +369,10 @@ async fn compose_pinned_release_consumer(
     selections: Vec<ryeos_state::external_content::products::composition::ProductSelection>,
     maximum_bytes: u64,
 ) -> anyhow::Result<()> {
-    let composition = ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest {
+    let composition = ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest {
         consumer_ref,
         project_context: Some(
-            ryeos_app::operator_external_content::product_composition::ProductCompositionProjectContext {
+            ryeos_app::external_content::product_composition::ProductCompositionProjectContext {
                 snapshot_hash,
             },
         ),
@@ -402,7 +402,7 @@ async fn compose_pinned_release_consumer(
     })
     .await
     .context("pinned release product composition worker stopped")??;
-    ryeos_app::operator_external_content::product_composition::compose_selected_products(
+    ryeos_app::external_content::product_composition::compose_selected_products(
         state,
         context,
         composition,
@@ -512,10 +512,13 @@ pub(crate) async fn execute_pinned_graph(
         &policy,
         &project_source,
         &project_ctx,
+        // A captured source tree, run as a pinned generation: no live root.
+        None,
         None,
         None,
         &context.fingerprint,
         &context.scopes,
+        context.caller_grant.as_ref(),
         &state,
     )?;
     let effective_path = project_ctx.effective_path.clone();
@@ -616,10 +619,12 @@ pub(crate) async fn execute_pinned_graph(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: context.fingerprint.clone(),
         caller_scopes: context.scopes.clone(),
+        caller_grant: None,
         engine: Arc::clone(&project_ctx.request_engine),
         plan_ctx,
         requested_call: None,
         disclosure_class: ryeos_app::operator_authority::disclosure_class_for(&state, &context),
+        handler_dispatch_refs: Vec::new(),
     };
     let acting_principal = context.fingerprint.clone();
     // The run record names the pre-minted root thread before the launch's
@@ -643,6 +648,7 @@ pub(crate) async fn execute_pinned_graph(
         ref_bindings: Default::default(),
         product_selections,
         acting_principal: &acting_principal,
+        run_owner: None,
         project_path: &effective_path,
         provenance: resolved.provenance,
         lifecycle_authority: resolved.lifecycle_authority,
@@ -933,7 +939,7 @@ pub(crate) async fn execute_protected_qualification(
             witness_source: ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
             relationship_name,
             consumer_invocation: None,
-            project_context: Some(ryeos_app::operator_external_content::product_qualification::launch::ProductQualificationProjectContext { snapshot_hash, project_path: None }),
+            project_context: Some(ryeos_app::external_content::product_qualification::launch::ProductQualificationProjectContext { snapshot_hash, project_path: None }),
             auxiliary_product_selections,
         },
         context,
@@ -1198,10 +1204,10 @@ pub(crate) fn accept_dispatch_products(
         .state_store
         .admitted_launch_capsule(thread_id)?
         .context("release producer has no admitted launch capsule")?;
-    let accepted = ryeos_app::operator_external_content::product_build::accept_terminal(
+    let accepted = ryeos_app::external_content::product_build::accept_terminal(
         state, &capsule, thread_id, &guard,
     )?;
-    ryeos_app::operator_external_content::product_build::verify_current(
+    ryeos_app::external_content::product_build::verify_current(
         state,
         &guard,
         &accepted.to_value()?,
@@ -1218,14 +1224,13 @@ pub(crate) async fn publish_qualification(
     relationship_name: String,
     verifier_chain_root_id: String,
     verifier_thread_id: String,
-) -> anyhow::Result<
-    ryeos_app::operator_external_content::product_qualification::ProductQualificationResponse,
-> {
+) -> anyhow::Result<ryeos_app::external_content::product_qualification::ProductQualificationResponse>
+{
     let project_context_resolver = super::qualification_project_context::resolver(state.as_ref());
-    ryeos_app::operator_external_content::product_qualification::qualify_with_project_context_resolver(
+    ryeos_app::external_content::product_qualification::qualify_with_project_context_resolver(
         state,
         context,
-        ryeos_app::operator_external_content::product_qualification::ProductQualificationRequest {
+        ryeos_app::external_content::product_qualification::ProductQualificationRequest {
             witness_hash,
             witness_source: ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
             relationship_name,
@@ -1302,10 +1307,11 @@ mod tests {
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &state.config.authorized_keys_dir,
             operator.fingerprint(),
-            &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
-            &scopes,
-            "release qualification test operator",
-            state.identity.fingerprint(),
+            &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "release qualification test operator",
+                &scopes,
+            ),
             "2026-09-07T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &state.identity,
@@ -1366,7 +1372,7 @@ mod tests {
             witness_source: ProductWitnessSource::LocalCapture {},
             relationship_name: "missing_qualification_relationship".to_owned(),
             consumer_invocation: None,
-            project_context: Some(ryeos_app::operator_external_content::product_qualification::launch::ProductQualificationProjectContext { snapshot_hash: snapshot_hash.clone(), project_path: None }),
+            project_context: Some(ryeos_app::external_content::product_qualification::launch::ProductQualificationProjectContext { snapshot_hash: snapshot_hash.clone(), project_path: None }),
             auxiliary_product_selections: Vec::new(),
         };
         let (continue_tx, continue_rx) = tokio::sync::oneshot::channel();
@@ -1454,6 +1460,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-09-29T00:00:00Z".to_owned(),
             source: "explicit-execution-policy-capture".to_owned(),
+            restored_from: None,
         };
         let mut recaptured = first.clone();
         recaptured.created_at = "2026-09-29T00:00:01Z".to_owned();

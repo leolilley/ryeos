@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T00:19:46Z:36ca1cc91b170fb176dff5e08a4c1a21e8f673b1c8be3173c7c3c95218d4877f:eP7Tvc2EFswm15l5+RArVR08nVMaiOvWBIOR6dJBX4kzysHAmDxqbdUrVu4VczGkwKp7C1TG3eCPb33RbzS2Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:36ca1cc91b170fb176dff5e08a4c1a21e8f673b1c8be3173c7c3c95218d4877f:ed25519.ucmVS6RrSSMC+0pIqSmZh4FPlQVOH9LB4G0G2heHZtnrnn6aw85POzLmEggaDHN4eyCl0yMVlnGyevjprCFJBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: "central-auth"
 name: "set-principal-disabled"

@@ -20,13 +20,12 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::Signer as _;
+
 use ryeos_external_execution_contract::provider_inventory::{
     ProviderInventoryAdapterResponse, ProviderResourceKind,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::runtime_db::provider_inventory::NodeProviderRecord;
 use crate::state::AppState;
@@ -185,7 +184,7 @@ fn sign_receipt(
         kind: RECEIPT_KIND.into(),
         body,
         signer: identity.fingerprint().to_owned(),
-        signature: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+        signature: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
     })?)
 }
 
@@ -212,7 +211,7 @@ pub fn verify_receipt(
         .context("receipt signature is not base64")?;
     let signature = crate::keys::signature(&signature, "receipt signature is malformed")?;
     crate::keys::verify(
-        &crate::keys::from_trusted(identity.verifying_key())?,
+        identity.verifying_key(),
         lillux::canonical_json(&serde_json::to_value(&signed.body)?)?.as_bytes(),
         &signature,
         "provider inventory receipt signature does not verify",
@@ -224,11 +223,9 @@ pub fn verify_receipt(
 /// join it with the node's journals and store a node-signed receipt.
 pub fn run_provider_inventory(
     state: &AppState,
-    context: &HandlerContext,
     section: &str,
     id: &str,
 ) -> Result<InventoryReport> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     let config = &state.node_config;
     let (binding, backend, account, adapter, settings, settings_digest, network, access, timeout) =
         match section {

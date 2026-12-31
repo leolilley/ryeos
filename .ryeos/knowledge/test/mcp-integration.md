@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-05-25T04:23:46Z:d6c6498edcda9dfa72a9aa85a04c73096d9eb5ae81ff7a7a9738a9a2895afaef:eTOOnms75fdRvgRGqgS5YL1DiUBLuvW7Ks/0CrYuLeKGeu9HKuidrEBvcuckU2YeQalHCdCCGktaddpFz1aUAw==:f168bc6752bd022d89a6778a8d2239b302f453d7e862770ed7ed1093c96363d1 -->
+<!-- ryeos:signed:2026-12-18T18:30:10Z:d6c6498edcda9dfa72a9aa85a04c73096d9eb5ae81ff7a7a9738a9a2895afaef:ed25519.riz6WkVzMEJhdfKU4EquxJ0zfZlezFIQUT87c/gp1iZOPRpiSq+dLFVWt1XYc9FkH0IMx1380tckt9FeAxLtCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 kind: knowledge
 id: test/mcp-integration

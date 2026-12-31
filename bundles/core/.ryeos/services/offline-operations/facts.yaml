@@ -1,14 +1,17 @@
-# ryeos:signed:2026-12-01T23:40:11Z:ad0b2e552f7855eec47fa51f8440e2b08252fa99cb64955c0db136e69bf6c667:1xcZzCQq+wUwUHgHrBxo4wOMbHOJQgaFcl13b54g4sDDff1vTXzTD239BafzMhapF7k7cahdp/A9PVGxXix8CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:2516ae719ecffff280c372060866cb79e4124279ae262941e7f6f970d7dbb69d:ed25519.Ku5Z0bYT68i6PLzfrG7LoEDA0vAHp0OcWM/YbjjMLZl7np61DKT32gxsRiDm+zbRSY3dVI3EPAGUx4ZembTGDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: offline-operations.facts
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.offline-operations/facts"]
 description: "The node's offline-operation precondition facts and ledger head, which a request is signed against, and under `signer` the authority the caller holds on the node: the local operator, or its grant's current digest and origin site, which `sign` names in the request"
 disclosure:
   principal:
     - "/node_fingerprint"
     - "/facts/*"
+    - "/offline_limits/*"
     - "/ledger_head"
     - "/ledger_sequence"
     - "/signer/fingerprint"

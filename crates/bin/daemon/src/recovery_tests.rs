@@ -35,6 +35,10 @@ async fn unattached_scope_recovery_settles_only_an_ended_host_lifetime() {
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id: &profile,
             owner_principal: "fp:test",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{suffix}"),
         })
         .unwrap();
@@ -177,6 +181,10 @@ async fn unattached_trusted_holding_recovery_settles_only_an_ended_host_lifetime
         db.create_credential_profile(NewCredentialProfile {
             profile_id: &profile,
             owner_principal: "fp:test",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{suffix}"),
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         })
@@ -352,6 +360,10 @@ async fn periodic_pass_settles_a_predecessor_trusted_holding_session_once() {
         db.create_credential_profile(NewCredentialProfile {
             profile_id: &profile,
             owner_principal: "fp:test",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{suffix}"),
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         })
@@ -981,7 +993,7 @@ fn resource_owner_startup_reconciliation_retries_settlement_after_cleanup() {
 /// The Store owner sits between the directory and the application so
 /// destructuring drops the application before the Store closes. It stays on
 /// the building thread.
-fn build_test_state() -> (
+pub(super) fn build_test_state() -> (
     tempfile::TempDir,
     ryeos_app::test_support::TestStateStore,
     AppState,
@@ -1005,7 +1017,7 @@ fn build_test_state() -> (
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
     let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -1028,6 +1040,7 @@ fn build_test_state() -> (
     let events = Arc::new(ryeos_app::event_store_service::EventStoreService::new(
         state_store.clone(),
     ));
+    events.set_shared_replay_budget(6_291_456).unwrap();
     let event_streams = Arc::new(ryeos_app::event_stream::ThreadEventHub::new(16));
     let threads = Arc::new(
         ryeos_app::thread_lifecycle::ThreadLifecycleService::new_for_test_with_site_id(
@@ -1047,6 +1060,7 @@ fn build_test_state() -> (
     ));
     let node_config = ryeos_app::node_config::NodeConfigSnapshot {
         stale_bindings: Vec::new(),
+        unadmitted_commands: Vec::new(),
         external_execution: Vec::new(),
         runtime_snapshot_production: Vec::new(),
         runtime_snapshot_qualification: Vec::new(),
@@ -1135,7 +1149,7 @@ fn build_test_state() -> (
     (tmpdir, store_owner, state)
 }
 
-fn thread_record(
+pub(super) fn thread_record(
     thread_id: &str,
     project_root: Option<std::path::PathBuf>,
     project_authority: ryeos_state::objects::ExecutionProjectAuthority,
@@ -1169,7 +1183,7 @@ fn thread_record(
                 ),
             },
         }),
-        owner: None,
+        owner: Some(ryeos_app::state_store::fixture_owner()),
     }
 }
 
@@ -1209,6 +1223,7 @@ fn projectless_resume() -> ResumeContext {
         executor_ref: Some("executor:test/runtime".to_string()),
         runtime_ref: Some("runtime:test/graph".to_string()),
         live_root_identity: None,
+        confined_workspace: None,
     }
 }
 
@@ -1227,7 +1242,7 @@ fn live_resume(project: &std::path::Path) -> ResumeContext {
         project_context: ProjectContext::LocalPath {
             path: project.clone(),
         },
-        live_root_identity: ResumeContext::live_root_identity_for(&authority).unwrap(),
+        live_root_identity: ResumeContext::live_root_identity_for_test(&authority).unwrap(),
         project_authority: authority,
         stable_project_identity: Some(
             ryeos_app::launch_metadata::StableProjectIdentity::from_path(&project, "site:test")
@@ -1569,6 +1584,9 @@ async fn startup_recovery_does_not_resume_the_root_of_a_terminal_dedicated_sessi
         activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         profile_id: "profile-ended-session",
         owner_principal: "fp:test",
+        owner_identity: &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+            .parse()
+            .unwrap(),
         home_id: "home-ended-session",
     })
     .unwrap();
@@ -1778,7 +1796,7 @@ fn seed_waiting_follow_child(state: &AppState, follow_key: &str, parent: &str, c
         usage_subject: None,
         usage_subject_asserted_by: None,
         captured_history_policy: Some(sealed.captured_history_policy().clone()),
-        owner: None,
+        owner: Some(ryeos_app::state_store::fixture_owner()),
         backend_kind: None,
     })
     .unwrap();
@@ -2067,7 +2085,7 @@ fn a_claimed_member_of_a_halted_window_is_finalized_budget_exhausted_by_its_laun
 fn pending_follow_child_metadata(parent: &str) -> RuntimeLaunchMetadata {
     let sealed = ryeos_app::thread_lifecycle::SealedRootExecutionRequest::storage_test_fixture();
     let signed_descriptor = |body: &str, seed: u8| {
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         let document = lillux::signature::sign_content(body, &key, "#", None);
         let header =
             lillux::signature::parse_signature_line(document.lines().next().unwrap(), "#", None)
@@ -2093,6 +2111,7 @@ fn pending_follow_child_metadata(parent: &str) -> RuntimeLaunchMetadata {
                 ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_RESTARTABLE,
             stable_project_identity: None,
             live_root_identity: None,
+            confined_workspace: None,
             local_overlay_root: None,
             original_snapshot_hash: None,
             original_pushed_head_ref: None,
@@ -2171,6 +2190,9 @@ fn seed_dedicated_session_root(state: &AppState, thread_id: &str, project: &std:
         activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         profile_id: &profile,
         owner_principal: "fp:test",
+        owner_identity: &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+            .parse()
+            .unwrap(),
         home_id: &home,
     })
     .unwrap();
@@ -3119,6 +3141,7 @@ fn store_structured_session_capsule(state: &AppState) -> (String, String, serde_
     let exact_program_hash = ryeos_state::objects::canonical_value_digest(&exact_program).unwrap();
     let executable_blob_hash = "9".repeat(64);
     let capsule = AdmittedPersistentSessionCapsule {
+        workload_profile_id: None,
         external_candidate: None,
         schema: PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION,
         kind: PERSISTENT_SESSION_CAPSULE_KIND.to_owned(),
@@ -3315,6 +3338,10 @@ async fn hosted_startup_replays_root_outboxes_before_detaching_the_old_worker_ep
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id,
             owner_principal: "fp:test",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-hosted-root-replay",
         })
         .unwrap();

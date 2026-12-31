@@ -5,6 +5,15 @@ const CODEC: CursorCodec = CursorCodec::new("node_journal");
 
 fn bad_request(error: HandlerError) -> String {
     match error {
+        HandlerError::Structured {
+            code,
+            status: 400,
+            body,
+        } => {
+            let message = body["error"].as_str().unwrap_or_default().to_owned();
+            assert!(message.starts_with(&code), "{message}");
+            message
+        }
         HandlerError::BadRequest(message) => message,
         other => panic!("not a bad request: {other:?}"),
     }
@@ -128,6 +137,23 @@ fn limits_default_and_are_bounded() {
     for bad in [0, MAX_LIMIT + 1] {
         assert!(bad_request(page_limit(Some(bad)).unwrap_err()).contains("limit must be"));
     }
+}
+
+#[test]
+fn an_uppercase_fingerprint_is_refused_and_the_lowercased_form_is_named() {
+    let upper = "AB".repeat(32);
+    let lower = upper.to_ascii_lowercase();
+    assert!(key_id(&upper).is_err());
+    assert!(key_id(&format!("fp:{upper}")).is_err());
+    let reason = typed_fingerprint_refusal(&upper, "fp:").unwrap();
+    assert!(reason.contains("64 lowercase hex"), "{reason}");
+    assert!(
+        reason.contains(&format!("did you mean `fp:{lower}`?")),
+        "{reason}"
+    );
+    assert_eq!(typed_fingerprint_refusal(&lower, "fp:"), None);
+    let junk = typed_fingerprint_refusal("zz", "").unwrap();
+    assert!(!junk.contains("did you mean"), "{junk}");
 }
 
 #[test]

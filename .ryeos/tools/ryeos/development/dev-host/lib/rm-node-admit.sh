@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T23:32:39Z:5b0d0aec2e0128be11ac3c21a454e342f182c46a0843f1fd4ac479cf8ce1ef04:KO05Bh8wApHIU0x0Wj2Q6I8i0zGNE5qA5g0iem1pBsZFoMOR2kncqgTGLszg9mZK17mHufgJ6u11vnhetqlcCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:17Z:04f89c9ce7c4f6d12c0678e4c02e71bffe4776c0d32559257654750391138b5d:ed25519.8AIcq8sbCEySjqDz5sxz2bY/IGCkR/gNmV8hY9yNrXchqDTQEt/uulTQfPApKgEypi21XcqZGF9C7UtUS6PUCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority: the node's operator mints the token and the node
 # decides the claim.
 #
 # rm-node-admit.sh <track> <role> --node-root DIR --node-table PATH --keys-dir DIR
-#                  --registry PATH --membership-class ID --scopes S[,S...]
+#                  --registry PATH --grant-role ID --scopes S[,S...]
 #
 #   Admit a standing test key to a running roadmap node. <role> is test-person
 #   or test-stranger; the roadmap operator key is linked at init, never admitted
@@ -23,27 +23,29 @@
 #   calling shell exported. These are refused before a key is created or a token
 #   is minted.
 #
-#   There is no classless or operator-key fallback: a node that cannot mint a
-#   token with a membership class refuses, and its refusal is shown as it is.
+#   The token names --grant-role, a role installed on the node, which the
+#   admitted key's grant then gives. There is no roleless or operator-key
+#   fallback: a node that cannot mint a token for that role refuses, and its
+#   refusal is shown as it is.
 #   RM_NODE_RYEOS names another ryeos than /opt/ryeos-rm-<track>/bin/ryeos; it
 #   must be an absolute path to a file you own that group and others cannot
 #   write.
 set -euo pipefail
 
-usage() { sed -n '/^# rm-node-admit.sh <track>/,/^#                  --membership-class/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '/^# rm-node-admit.sh <track>/,/^#                  --registry PATH --grant-role/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 fail() { echo "rm-node-admit: $2" >&2; exit "$1"; }
 
 [[ $# -ge 2 ]] || usage
 track=$1 role=$2; shift 2
 started_app_root="${RYEOS_APP_ROOT:-}"
-node_root= node_table= keys_dir= registry= class= scopes=
+node_root= node_table= keys_dir= registry= grant_role= scopes=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --node-root) node_root=${2:?}; shift 2 ;;
         --node-table) node_table=${2:?}; shift 2 ;;
         --keys-dir) keys_dir=${2:?}; shift 2 ;;
         --registry) registry=${2:?}; shift 2 ;;
-        --membership-class) class=${2:?}; shift 2 ;;
+        --grant-role) grant_role=${2:?}; shift 2 ;;
         --scopes) scopes=${2:?}; shift 2 ;;
         *) usage ;;
     esac
@@ -54,7 +56,7 @@ case $role in
     roadmap-operator) fail 2 "the roadmap operator key is linked into the node at init, not admitted by token" ;;
     *) fail 2 "unknown role: $role" ;;
 esac
-[[ -n $node_root && -n $node_table && -n $keys_dir && -n $registry && -n $class && -n $scopes ]] || usage
+[[ -n $node_root && -n $node_table && -n $keys_dir && -n $registry && -n $grant_role && -n $scopes ]] || usage
 [[ $node_root == /* && $node_root != / && -d $node_root && -O $node_root ]] || fail 2 "--node-root must be an existing absolute directory owned by you: $node_root"
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -118,9 +120,9 @@ fi
 
 token="$(mktemp "${keys_dir%/}/.token.XXXXXX")"
 trap 'rm -f -- "$token"' EXIT
-"$ryeos" admission-token --class local_client --membership-class "$class" --scopes "$scopes" --label "rm-$role" >"$token" \
-    || fail 5 "the node did not mint a token for membership class $class"
-RYEOS_CLIENT_KEY="${keys_dir%/}/$role.pem" "$ryeos" admission claim --token-file "$token" >/dev/null \
+"$ryeos" admission-token --class local_client --role "$grant_role" --scopes "$scopes" --label "rm-$role" >"$token" \
+    || fail 5 "the node did not mint a token for role $grant_role"
+RYEOS_CLIENT_KEY="${keys_dir%/}/$role.pem" "$ryeos" admission claim --token-file "$token" --custody file >/dev/null \
     || fail 6 "the node did not admit the $role key"
 granted || fail 6 "the claim returned but the node holds no grant for $fingerprint"
 record

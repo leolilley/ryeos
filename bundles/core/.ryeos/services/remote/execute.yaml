@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:12Z:ed296160480d7bec9839a7e6530a25c1939dbf0de8bc7a34498d84e9bf804d5f:NfgQyPOTl/WEibvnGSZ8EvQoUSlt41VYz4y1lkZHNI7B3m6tu1p8y7uyv7MJMR2kV4tiLw7arpC26LzbXDo+AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T06:02:22Z:8bc2d8a62be9b32e82d4c397728abf1b471d4ce844391d845cf7d20f4c8beba9:ed25519.tGEbj/M6PRDURTcQNUfBCt3NtBGp7b3szTZanIZFjT5Pn6s4uD5I10KRfXw1qUfMKn5ObBXe8PfmaGHcdg2mAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.execute
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/admin"]
 schema:
   remote: string?
@@ -21,6 +23,8 @@ disclosure:
     - "/push/tree_entries"
     - "/push/blobs_uploaded"
     - "/push/blobs_skipped"
+    - "/push/objects_uploaded"
+    - "/push/objects_skipped"
     - "/remote/snapshot_hash"
     - "/pull/snapshot_hash"
     - "/pull/cas_objects_fetched"

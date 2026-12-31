@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T08:18:29Z:66759b8a9b8a42c5f5bd85d1768e1156934fa066a5df648f9375c2dfbfbdaba0:fZoClRJ74k5V4ocLVLzIjp66rXZVMvTgyyrnNGHNVctC+jJcF5EGFNyjAHnlxvo+mt3uflJ64PH3vJnh9WQLCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:10Z:66759b8a9b8a42c5f5bd85d1768e1156934fa066a5df648f9375c2dfbfbdaba0:ed25519.9u02wSUm/bWkspkEeuRalZQ6ddTmllk2o5uE0VUpURymqbDVlDbOqNc0GgPwWSVnXqAFSMG4mAOv25QmCHclCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Root authoring and child operations are separate admitted programs. This
 # environment requests only the finite project operations below. Their ordinary
 # installed execution has been qualified; worker-to-child acceptance is a

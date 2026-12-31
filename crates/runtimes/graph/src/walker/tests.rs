@@ -6,6 +6,10 @@ use ryeos_runtime::graph_result::GraphRunStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(test)]
+#[path = "follow_member_code_tests.rs"]
+mod follow_member_code;
+
 fn live_dispatch_response(result: Value) -> Value {
     json!({
         "thread": {},
@@ -77,6 +81,16 @@ impl ryeos_runtime::callback::RuntimeCallbackAPI for MockClient {
                 Err(CallbackError::Transport(anyhow::anyhow!(
                     "simulated transport loss after send"
                 )))
+            } else if result
+                .get("__waiting_on_capability_dispatch_error")
+                .is_some()
+            {
+                Err(CallbackError::ActionFailed {
+                    code: ryeos_runtime::callback::RUN_WAITING_ON_CAPABILITY_CODE.to_string(),
+                    message: "capability_missing: the launch needs `ryeos.execute.tool.test/two`"
+                        .to_string(),
+                    retryable: false,
+                })
             } else {
                 Ok(live_dispatch_response(result))
             }
@@ -1856,6 +1870,50 @@ config:
     assert_eq!(result.steps, 1, "one step ran before the segment cut");
 }
 
+#[tokio::test]
+async fn run_narrowing_a_parked_step_is_left_uncommitted_and_the_run_continues() {
+    // Step 1 runs; the daemon parks the run before step 2 because the owner's
+    // grant no longer holds step 2's capability. The walker commits nothing
+    // for step 2 and settles `continued`, so the successor's first step is
+    // step 2 (the checkpoint step 1's commit wrote points there).
+    let yaml = r#"
+version: "1.0.0"
+category: test
+config:
+  start: one
+  max_steps: 10
+  nodes:
+    one:
+      action: {item_id: "tool:test/one", ref_bindings: {}}
+      next: {type: unconditional, to: two}
+    two:
+      action: {item_id: "tool:test/two", ref_bindings: {}}
+      next: {type: unconditional, to: three}
+    three:
+      action: {item_id: "tool:test/three", ref_bindings: {}}
+      next: {type: unconditional, to: done}
+    done:
+      node_type: return
+      output: {ok: true}
+"#;
+    let graph = make_graph(yaml);
+    let w = make_walker(
+        graph,
+        vec![
+            json!({}),
+            json!({"__waiting_on_capability_dispatch_error": true}),
+        ],
+    );
+    let result = w.execute(json!({}), None).await;
+    assert_eq!(result.status, GraphRunStatus::Continued, "got: {result:?}");
+    assert!(!result.success);
+    assert_eq!(result.steps, 1, "only step 1 committed before the park");
+    assert!(
+        result.error.is_none(),
+        "a park is not a failure: {result:?}"
+    );
+}
+
 #[test]
 fn validation_rejects_missing_start() {
     let yaml = r#"
@@ -2730,13 +2788,14 @@ fn step_outcome_terminal_captures_status() {
 /// A mock callback client that records every `append_event` call
 /// so tests can assert the exact event sequence produced by
 /// `commit_step`.
-struct RecordingMockClient {
+pub(super) struct RecordingMockClient {
     dispatch_results: Mutex<Vec<Value>>,
     dispatch_requests: Mutex<Vec<DispatchActionRequest>>,
     events: Mutex<Vec<(String, String, Value)>>,
     event_batch_calls: Mutex<usize>,
     /// (thread_id, status) pairs from finalize_thread calls.
     finalizations: Mutex<Vec<(String, ryeos_runtime::ThreadTerminalStatus)>>,
+    finalized_errors: Mutex<Vec<Option<Value>>>,
     /// `TerminalCompletion.cost` (raw JSON) from finalize_thread calls.
     finalize_costs: Mutex<Vec<Option<Value>>>,
     /// Collected artifacts from publish_artifact calls.
@@ -2765,6 +2824,7 @@ impl RecordingMockClient {
             events: Mutex::new(Vec::new()),
             event_batch_calls: Mutex::new(0),
             finalizations: Mutex::new(Vec::new()),
+            finalized_errors: Mutex::new(Vec::new()),
             finalize_costs: Mutex::new(Vec::new()),
             artifacts: Mutex::new(Vec::new()),
             project_observations: Mutex::new(Vec::new()),
@@ -2782,7 +2842,7 @@ impl RecordingMockClient {
         client
     }
 
-    fn recorded_events(&self) -> Vec<(String, String, Value)> {
+    pub(super) fn recorded_events(&self) -> Vec<(String, String, Value)> {
         self.events.lock().unwrap().clone()
     }
 
@@ -2790,7 +2850,7 @@ impl RecordingMockClient {
         *self.event_batch_calls.lock().unwrap()
     }
 
-    fn dispatch_count(&self) -> usize {
+    pub(super) fn dispatch_count(&self) -> usize {
         *self.dispatch_count.lock().unwrap()
     }
 
@@ -2798,7 +2858,9 @@ impl RecordingMockClient {
         self.dispatch_requests.lock().unwrap().clone()
     }
 
-    fn recorded_follow_requests(&self) -> Vec<ryeos_runtime::callback::SpawnFollowChildRequest> {
+    pub(super) fn recorded_follow_requests(
+        &self,
+    ) -> Vec<ryeos_runtime::callback::SpawnFollowChildRequest> {
         self.follow_requests.lock().unwrap().clone()
     }
 
@@ -2806,7 +2868,13 @@ impl RecordingMockClient {
         self.project_observations.lock().unwrap().clone()
     }
 
-    fn recorded_finalizations(&self) -> Vec<(String, ryeos_runtime::ThreadTerminalStatus)> {
+    pub(super) fn recorded_finalized_errors(&self) -> Vec<Option<Value>> {
+        self.finalized_errors.lock().unwrap().clone()
+    }
+
+    pub(super) fn recorded_finalizations(
+        &self,
+    ) -> Vec<(String, ryeos_runtime::ThreadTerminalStatus)> {
         self.finalizations.lock().unwrap().clone()
     }
 }
@@ -2891,6 +2959,10 @@ impl ryeos_runtime::callback::RuntimeCallbackAPI for RecordingMockClient {
             .lock()
             .unwrap()
             .push(completion.cost.clone());
+        self.finalized_errors
+            .lock()
+            .unwrap()
+            .push(completion.error.clone());
         self.finalizations
             .lock()
             .unwrap()
@@ -3008,7 +3080,9 @@ impl ryeos_runtime::callback::RuntimeCallbackAPI for RecordingMockClient {
     }
 }
 
-fn make_recording_callback(results: Vec<Value>) -> (CallbackClient, Arc<RecordingMockClient>) {
+pub(super) fn make_recording_callback(
+    results: Vec<Value>,
+) -> (CallbackClient, Arc<RecordingMockClient>) {
     let inner: Arc<RecordingMockClient> = Arc::new(RecordingMockClient::new(results));
     let client = CallbackClient::from_inner(
         inner.clone(),
@@ -3323,7 +3397,7 @@ fn live_tool_failure_retry_requires_idempotent() {
     )
     .unwrap_err();
     assert!(
-        format!("{err:#}").contains("declare retry.idempotent: true if it is safe"),
+        format!("{err:#}").contains("declare retry.idempotent: true if a retry is idempotent"),
         "{err:#}"
     );
 }
@@ -4384,6 +4458,12 @@ async fn follow_failed_handoff_terminates_error() {
         "expected follow-handoff error, got: {:?}",
         result.error
     );
+    // The refusal is a typed platform failure carrying the daemon's own code,
+    // never an author's.
+    let failure = result.failure.as_ref().expect("a typed failure");
+    assert_eq!(failure.code, "test");
+    assert_eq!(failure.origin, ryeos_runtime::FailureOrigin::Platform);
+    assert!(!failure.retryable);
     // The thread is finalized, not left dangling `continued`.
     assert!(!inner.recorded_finalizations().is_empty());
 }
@@ -6365,4 +6445,20 @@ fn warning_buffer_bounds_oversized_diagnostics_and_resets_after_take() {
     assert_eq!(warnings.take(), vec![GRAPH_WARNINGS_TRUNCATED.to_string()]);
     warnings.push("next run".to_string());
     assert_eq!(warnings.take(), vec!["next run".to_string()]);
+}
+
+#[test]
+fn an_author_failure_keeps_origin_author_and_a_handoff_refusal_is_platform() {
+    let author =
+        ryeos_runtime::graph_result::GraphFailure::author("c".to_string(), "m".to_string());
+    assert_eq!(author.origin, ryeos_runtime::FailureOrigin::Author);
+    let refused = anyhow::Error::from(CallbackError::ActionFailed {
+        code: "Not Fit: x".to_string(),
+        message: "refused".to_string(),
+        retryable: true,
+    });
+    let failure = super::commit::follow::handoff_failure(&refused);
+    assert_eq!(failure.code, "follow_handoff_refused");
+    assert_eq!(failure.origin, ryeos_runtime::FailureOrigin::Platform);
+    assert!(failure.retryable);
 }

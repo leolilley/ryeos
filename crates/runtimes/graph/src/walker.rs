@@ -89,6 +89,10 @@ pub(crate) mod follow_keys {
 /// is exhausted. For logs only — the substrate keys off the thread lineage, not
 /// this string.
 const SEGMENT_CONTINUATION_REASON: &str = "graph segment step budget exhausted";
+/// Breadcrumb for a continuation cut because the daemon parked the run
+/// before a node (its owner's grant no longer holds what the node needs).
+/// For logs only: the daemon decides the park from its own record.
+const AUTHORITY_WAIT_CONTINUATION_REASON: &str = "graph run waits on its owner's capability";
 
 // ── F3 advanced path: StepOutcome + commit_step ─────────────────
 //
@@ -168,6 +172,9 @@ pub struct Walker {
     thread_id: String,
     client: CallbackClient,
     checkpoint: Option<CheckpointWriter>,
+    /// The signed runtime item's bound on a state recorded beside a
+    /// checkpoint. A walker built without one (unit tests) records none.
+    step_state_max_bytes: Option<u64>,
     /// Deterministic unit-test seam for persistence-authority coverage. `None`
     /// in normal tests; absent from production builds entirely.
     #[cfg(test)]
@@ -227,6 +234,7 @@ impl Walker {
             thread_id,
             client,
             checkpoint,
+            step_state_max_bytes: None,
             #[cfg(test)]
             checkpoint_writes_before_failure: Mutex::new(None),
             #[cfg(test)]
@@ -237,6 +245,12 @@ impl Walker {
             follow_resume: Mutex::new(None),
             cancel_flag: None,
         }
+    }
+
+    /// Set the bound on a state recorded beside each checkpoint.
+    pub fn with_step_state_bound(mut self, bytes: u64) -> Self {
+        self.step_state_max_bytes = Some(bytes);
+        self
     }
 
     /// Arm a signal-driven cooperative cancel flag (set by the process `SIGTERM`
@@ -782,6 +796,7 @@ impl Walker {
         // ⇒ run until a terminal node or `max_steps`.
         let segment_limit = cfg.segment_steps.unwrap_or(u32::MAX);
         let mut steps_this_segment: u32 = 0;
+        let mut continuation_reason = SEGMENT_CONTINUATION_REASON;
         while step < cfg.max_steps && steps_this_segment < segment_limit {
             // Cooperative control: between every node, drain any operator commands
             // (cancel/kill/…) queued for this thread and settle each, then fall
@@ -867,6 +882,14 @@ impl Walker {
                     retry_attempt,
                 })
                 .await;
+
+            // Parked by the daemon before this node: leave it uncommitted, so
+            // the checkpoint still points here, and cut a continuation below.
+            if let StepOutcome::AuthorityWait { error } = &outcome {
+                tracing::info!(%error, node = %current, "graph run waits on its owner's capability");
+                continuation_reason = AUTHORITY_WAIT_CONTINUATION_REASON;
+                break;
+            }
 
             if let StepOutcome::RecoveryRequired { error } = &outcome {
                 tracing::warn!(%error, "graph requires same-thread native recovery");
@@ -1015,7 +1038,7 @@ impl Walker {
         );
         if let Err(e) = self
             .client
-            .request_continuation(Some(SEGMENT_CONTINUATION_REASON), completion)
+            .request_continuation(Some(continuation_reason), completion)
             .await
         {
             let outcome = StepOutcome::Terminal(TerminalOutcome {
@@ -1246,10 +1269,10 @@ impl Walker {
                         error: Some(message.clone()),
                         origin: TerminalOrigin::Node,
                         output: None,
-                        failure: Some(ryeos_runtime::graph_result::GraphFailure {
-                            code: fail.code.clone(),
+                        failure: Some(ryeos_runtime::graph_result::GraphFailure::author(
+                            fail.code.clone(),
                             message,
-                        }),
+                        )),
                     });
                 }
                 let output = match &compiled.output {

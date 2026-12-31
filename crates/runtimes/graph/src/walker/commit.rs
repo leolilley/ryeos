@@ -15,7 +15,7 @@ use super::{Walker, hash_json_value, merge_into};
 mod action;
 mod errors;
 mod flow;
-mod follow;
+pub(in crate::walker) mod follow;
 mod foreach_done;
 mod foreach_failed;
 mod retry;
@@ -59,8 +59,10 @@ impl Walker {
         };
 
         match outcome {
-            StepOutcome::RecoveryRequired { .. } => {
-                unreachable!("recovery-required outcomes are intercepted before commit")
+            StepOutcome::RecoveryRequired { .. } | StepOutcome::AuthorityWait { .. } => {
+                unreachable!(
+                    "recovery-required and authority-wait outcomes are intercepted before commit"
+                )
             }
             StepOutcome::FollowSuspend(outcome) => {
                 self.commit_follow_suspend(context, outcome).await

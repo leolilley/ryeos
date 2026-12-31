@@ -56,6 +56,12 @@ pub async fn handle(
                 ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
         })
         .map_err(|error| HandlerError::Internal(error.to_string()))?;
+    ryeos_directive_definition::require_reviewed_field(
+        &req.provider_id,
+        &effective.source.path.display().to_string(),
+        &effective.composed_value,
+    )
+    .map_err(HandlerError::Internal)?;
     let provider: ryeos_directive_definition::ProviderConfig =
         serde_json::from_value(effective.composed_value)
             .map_err(|error| HandlerError::Internal(error.to_string()))?;
@@ -293,8 +299,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:model-providers/validate",
     endpoint: "model-providers.validate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.model-providers/validate"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

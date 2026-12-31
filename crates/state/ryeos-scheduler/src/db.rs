@@ -1010,7 +1010,11 @@ impl SchedulerNativeFinalizationOwner {
 #[derive(Debug)]
 pub enum SchedulerDbCloseError {
     NativeCustody(NativeRetentionReason),
+    /// A thread panicked while it held the owner.
     Poisoned,
+    /// Another holder has the owner at the moment of the close: a fault of the
+    /// shutdown order, never retried and never closed around.
+    Busy,
     RetirementPending,
     OriginalProcess,
     Native(String),
@@ -2009,11 +2013,10 @@ impl SchedulerDb {
     pub fn close(&self) -> std::result::Result<(), SchedulerDbCloseError> {
         self.require_process()
             .map_err(|_| SchedulerDbCloseError::OriginalProcess)?;
-        let mut guard = self
-            .held
-            .inner
-            .try_lock()
-            .map_err(|_| SchedulerDbCloseError::Poisoned)?;
+        let mut guard = self.held.inner.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::Poisoned(_) => SchedulerDbCloseError::Poisoned,
+            std::sync::TryLockError::WouldBlock => SchedulerDbCloseError::Busy,
+        })?;
         let previous = std::mem::replace(&mut *guard, DbOwner::CheckedOut);
         let result = match previous {
             DbOwner::Live(owner) | DbOwner::Stale(owner) => owner.close(),
@@ -2853,6 +2856,7 @@ impl SchedulerDb {
                        SELECT candidate.fire_id
                        FROM schedule_fires AS candidate
                        WHERE candidate.schedule_id = schedule_fires.schedule_id
+                         AND candidate.trigger_reason <> 'manual'
                        ORDER BY candidate.scheduled_at DESC, candidate.fire_id DESC
                        LIMIT 1
                    )",
@@ -2881,7 +2885,7 @@ impl SchedulerDb {
                         signer_fingerprint, schedule_spec_hash, project_authority,
                         admitted_capsule_hash
                  FROM schedule_fires
-                 WHERE schedule_id = ?1
+                 WHERE schedule_id = ?1 AND trigger_reason <> 'manual'
                  ORDER BY scheduled_at DESC, fire_id DESC LIMIT 1",
             )?;
             stmt.query_row(params![schedule_id], row_to_fire)
@@ -3013,6 +3017,22 @@ impl SchedulerDb {
                 )? as usize,
             };
             Ok(total)
+        })
+    }
+
+    /// Fires an owner started by hand (`trigger_reason` `manual`). They are
+    /// real fires, counted in [`Self::count_fires`], and are the only rows the
+    /// planner, the cursor and fire retention's watermark never read.
+    pub fn count_manual_fires(&self, schedule_id: &str) -> Result<usize> {
+        self.with_sql(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM schedule_fires
+                 WHERE schedule_id = ?1 AND trigger_reason = 'manual'",
+                params![schedule_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|total| total as usize)
+            .map_err(Into::into)
         })
     }
 
@@ -3362,7 +3382,7 @@ fn validate_fire_retention_targets_conn(
         let watermark: Option<String> = conn
             .query_row(
                 "SELECT fire_id FROM schedule_fires
-                 WHERE schedule_id = ?1
+                 WHERE schedule_id = ?1 AND trigger_reason <> 'manual'
                  ORDER BY scheduled_at DESC, fire_id DESC
                  LIMIT 1",
                 params![target.schedule_id],
@@ -3509,7 +3529,7 @@ fn get_last_fire_conn(conn: &Connection, schedule_id: &str) -> Result<Option<Fir
                 signer_fingerprint, schedule_spec_hash, project_authority,
                 admitted_capsule_hash
          FROM schedule_fires
-         WHERE schedule_id = ?1
+         WHERE schedule_id = ?1 AND trigger_reason <> 'manual'
          ORDER BY scheduled_at DESC, fire_id DESC LIMIT 1",
     )?;
     stmt.query_row(params![schedule_id], row_to_fire)
@@ -3573,6 +3593,22 @@ mod tests {
     fn create_closed_test_path(host: &TestSchedulerHost, path: &Path) {
         let db = open_test_path(host, path).unwrap();
         host.settle(db);
+    }
+
+    /// A close that meets the owner held by another user is `Busy`, never
+    /// `Poisoned`: poison means a thread panicked while it held the owner.
+    #[test]
+    fn a_close_while_the_owner_is_held_is_busy_not_poisoned() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scheduler.sqlite3");
+        let host = TestSchedulerHost::acquire();
+        let db = Arc::new(open_test_path(&host, &path).unwrap());
+        {
+            let _held = db.held.inner.lock().unwrap();
+            assert!(matches!(db.close(), Err(SchedulerDbCloseError::Busy)));
+        }
+        db.close().unwrap();
+        host.settle_shared(db);
     }
 
     fn inspect_test_path(path: &Path) -> Result<SchedulerFireHistoryAccounting> {
@@ -4558,6 +4594,9 @@ mod tests {
             spec_hash: "22".repeat(32),
             registered_at: 1000,
             execution: ryeos_scheduler_contract::ScheduleExecution {
+                owner: "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
                 authority: ryeos_scheduler_contract::ScheduleExecutionAuthority::Node {
                     principal_id: format!("fp:{}", "33".repeat(32)),
                     effective_origin_site_id: "site:test".to_string(),
@@ -4951,6 +4990,27 @@ mod tests {
 
         let inflight = db.get_inflight_fires().unwrap();
         assert_eq!(inflight.len(), 2);
+    }
+
+    #[test]
+    fn a_manual_fire_is_never_the_last_fire_the_planner_reads() {
+        let db = test_db();
+        db.upsert_fire(&make_fire("sched", 1000, "completed"))
+            .unwrap();
+        let mut manual = make_fire("sched", 9000, "completed");
+        manual.trigger_reason = "manual".to_owned();
+        manual.fire_id = crate::types::manual_fire_id("sched", 9000);
+        manual.thread_id = Some(crate::types::thread_id_from_fire(&manual.fire_id));
+        db.upsert_fire(&manual).unwrap();
+
+        assert_eq!(
+            db.get_last_fire("sched").unwrap().unwrap().scheduled_at,
+            1000
+        );
+        let batch = db.get_last_fires_batch(&["sched".to_owned()]).unwrap();
+        assert_eq!(batch["sched"].scheduled_at, 1000);
+        assert_eq!(db.count_fires("sched", None).unwrap(), 2);
+        assert_eq!(db.count_manual_fires("sched").unwrap(), 1);
     }
 
     #[test]

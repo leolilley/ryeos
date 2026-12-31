@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-22T00:20:41Z:87bbc2aa7db47a540e5d7cd94c8f5e0173b9e2760953cff7a618fdf4aca9e82a:xMmEzad77Ceg7SkKBEYP3ljY83+kOZfz8fqC9KEx+zGqf3AXsZr091B6GAe8d7dVeRQJ821nm1DapBjieQQuBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:04Z:87bbc2aa7db47a540e5d7cd94c8f5e0173b9e2760953cff7a618fdf4aca9e82a:ed25519.oUoKSvHqMR99VWQ2uQu2mKg9jTxyltbPKkG1BUTtTBOOk5MV5Kq70Au6/C/FA3nZs/hNV+/D0ONOztJYRVSdCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: ui/api/session/attachments/revise
 path: /ui/api/session/attachments/revise
 methods: [POST]

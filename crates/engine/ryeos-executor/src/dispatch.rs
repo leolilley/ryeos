@@ -116,6 +116,11 @@ pub struct ParentExecutionContext {
     /// params or fields. Absent only on a context rebuilt from a persisted
     /// follow parent, whose child already carries the sealed value.
     pub evaluator_origin_chain: Option<String>,
+    /// The child is a hook's own dispatch: it is linked to its parent and
+    /// no lineage event is authored for it. Set only where a callback names a
+    /// hook dispatch; every other child of a parent holds a retained action
+    /// intent and is refused without one.
+    pub hook_owned: bool,
 }
 
 impl ParentExecutionContext {
@@ -131,7 +136,14 @@ impl ParentExecutionContext {
             accounting_scope: cap.accounting_scope.clone(),
             thread_ceiling: cap.thread_ceiling,
             evaluator_origin_chain: Some(cap.launch_origin_chain()),
+            hook_owned: false,
         }
+    }
+
+    /// This context for a child the callback declares a hook's own dispatch.
+    pub fn with_hook_owned(mut self, hook_owned: bool) -> Self {
+        self.hook_owned = hook_owned;
+        self
     }
 
     /// The origin chain a launch records when no sealed identity already
@@ -399,6 +411,10 @@ pub struct DispatchRequest<'a> {
     pub product_selections:
         ryeos_state::external_content::products::composition::ProductSelectionInputs,
     pub acting_principal: &'a str,
+    /// The identity that owns the root this request starts when the acting
+    /// principal is not a key (a handler route's fixed principal): the
+    /// route's verified caller, set only by the route invoker.
+    pub run_owner: Option<ryeos_state::principal_id::PrincipalId>,
     /// Effective project root used for resolution (matches
     /// `ResolvedProjectContext.effective_path`).
     pub project_path: &'a Path,
@@ -2176,6 +2192,7 @@ pub(crate) async fn dispatch_method(
             None,
             admitted_request_snapshot,
         )
+        .map(|admission| admission.with_run_owner(request.run_owner.clone()))
         .map_err(|error| {
             map_dispatch_root_resolution_validation_error(
                 error,
@@ -2281,15 +2298,17 @@ pub(crate) async fn dispatch_method(
     //    that subscription and the stream would observe no events.
     //    Launch mode and usage attribution are carried from the request,
     //    not hardcoded.
-    // A member's method thread passes the same membership launch gate as
-    // every other launch, before its row exists. Method threads hold no caps,
+    // A method thread passes the same launch gate as every other launch,
+    // before its row exists. Method threads hold no caps,
     // so the gate judges the method target's own execute capability.
-    crate::execution::launch::admit_member_launch_gate(
+    crate::execution::launch::admit_launch_gate(
         state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            state,
             request.acting_principal,
             handler_context.as_ref(),
             Some(canonical_ref),
+            &[],
             &[],
         ),
         &canonical_ref.to_string(),
@@ -2329,29 +2348,44 @@ pub(crate) async fn dispatch_method(
             .clone()
             .for_child()
             .map_err(DispatchError::Internal)?;
+        let child = ryeos_app::thread_lifecycle::ThreadCreateParams {
+            run_owner: None,
+            thread_id: thread_id.clone(),
+            chain_root_id: durable_parent.chain_root_id,
+            kind: thread_profile_str.to_string(),
+            item_ref: method_subject.item_ref.clone(),
+            executor_ref: executor_ref.clone(),
+            launch_mode: request.launch_mode.to_string(),
+            current_site_id: ctx.plan_ctx.current_site_id.clone(),
+            origin_site_id: ctx.plan_ctx.origin_site_id.clone(),
+            upstream_thread_id: Some(durable_parent.thread_id.clone()),
+            requested_by: Some(request.acting_principal.to_string()),
+            project_root: project_authority
+                .project_root_projection()
+                .map(std::path::Path::to_path_buf),
+            base_project_snapshot_hash: project_authority
+                .operational_snapshot_projection()
+                .map(str::to_owned),
+            project_authority,
+            usage_subject: request.usage_subject.clone(),
+            usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
+            captured_history_policy: None,
+        };
+        // The child's row, its link and the parent's lineage event are one
+        // step: a parent that cannot admit a child leaves nothing behind.
         state
             .threads
-            .create_thread(&ryeos_app::thread_lifecycle::ThreadCreateParams {
-                thread_id: thread_id.clone(),
-                chain_root_id: durable_parent.chain_root_id,
-                kind: thread_profile_str.to_string(),
-                item_ref: method_subject.item_ref.clone(),
-                executor_ref: executor_ref.clone(),
-                launch_mode: request.launch_mode.to_string(),
-                current_site_id: ctx.plan_ctx.current_site_id.clone(),
-                origin_site_id: ctx.plan_ctx.origin_site_id.clone(),
-                upstream_thread_id: Some(durable_parent.thread_id.clone()),
-                requested_by: Some(request.acting_principal.to_string()),
-                project_root: project_authority
-                    .project_root_projection()
-                    .map(std::path::Path::to_path_buf),
-                base_project_snapshot_hash: project_authority
-                    .operational_snapshot_projection()
-                    .map(str::to_owned),
-                project_authority,
-                usage_subject: request.usage_subject.clone(),
-                usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
-                captured_history_policy: None,
+            .admit_dispatch_chain_child(&child, false)
+            .inspect_err(|error| settle_child_after_failed_admission(state, &thread_id, error))
+            .and_then(|admitted| {
+                admitted
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "parent {} could not admit a child before method launch",
+                            parent.parent_thread_id
+                        )
+                    })
+                    .map(|admitted| admitted.inherited_stop)
             })
     } else {
         let resolved_method = root_admission
@@ -2363,72 +2397,37 @@ pub(crate) async fn dispatch_method(
                 request.params.clone(),
             )
             .map_err(DispatchError::Internal)?;
-        state.threads.create_root_thread_with_id(
-            &thread_id,
-            &resolved_method,
-            request.provenance.project_authority().clone(),
-        )
+        state
+            .threads
+            .create_root_thread_with_id(
+                &thread_id,
+                &resolved_method,
+                request.provenance.project_authority().clone(),
+            )
+            .map(|_| None)
     };
-    created.map_err(map_root_thread_creation_error)?;
+    let inherited_stop = created.map_err(map_root_thread_creation_error)?;
     let mut lifecycle_owner =
         crate::execution::process_attachment::LifecycleOwnerGuard::new(state, &thread_id);
 
-    if let Some(parent) = request.parent_execution_context.as_ref() {
-        let inherited_stop = match state.state_store.record_child_link(
-            &parent.parent_thread_id,
-            &thread_id,
-            "dispatch",
-        ) {
-            Ok(inherited_stop) => inherited_stop,
-            Err(error) => {
-                let cleanup = finalize_method_thread_if_needed(
-                    state,
-                    &thread_id,
-                    &launch_owner,
-                    "failed",
-                    Some(json!({
-                        "code": "child_link_failed",
-                        "reason": error.to_string(),
-                    })),
-                )
-                .map_err(|cleanup_error| {
-                    DispatchError::Internal(anyhow::anyhow!(
-                        "record method child lineage for {} failed: {error}; conditional cleanup also failed: {cleanup_error:#}",
-                        parent.parent_thread_id
-                    ))
-                })?;
-                if cleanup.is_settled() {
-                    lifecycle_owner.disarm();
-                } else {
-                    tracing::warn!(
-                        thread_id,
-                        parent_thread_id = %parent.parent_thread_id,
-                        "child-link cleanup preserved for daemon shutdown recovery"
-                    );
-                }
-                return Err(DispatchError::Internal(anyhow::anyhow!(
-                    "record method child lineage for {}: {error}",
-                    parent.parent_thread_id
-                )));
-            }
-        };
-        if inherited_stop.is_some() {
-            let settled = crate::execution::process_attachment::finalize_requested_stop_if_present(
-                state, &thread_id,
-            )
-            .map_err(DispatchError::Internal)?;
-            if !settled {
-                return Err(DispatchError::Internal(anyhow::anyhow!(
-                    "parent {} propagated a stop to method child {thread_id}, but the child had no durable stop",
-                    parent.parent_thread_id
-                )));
-            }
-            lifecycle_owner.disarm();
+    if let Some(parent) = request.parent_execution_context.as_ref()
+        && inherited_stop.is_some()
+    {
+        let settled = crate::execution::process_attachment::finalize_requested_stop_if_present(
+            state, &thread_id,
+        )
+        .map_err(DispatchError::Internal)?;
+        if !settled {
             return Err(DispatchError::Internal(anyhow::anyhow!(
-                "parent {} was stop-requested before method launch",
+                "parent {} propagated a stop to method child {thread_id}, but the child had no durable stop",
                 parent.parent_thread_id
             )));
         }
+        lifecycle_owner.disarm();
+        return Err(DispatchError::Internal(anyhow::anyhow!(
+            "parent {} was stop-requested before method launch",
+            parent.parent_thread_id
+        )));
     }
 
     if !request.provenance.is_borrowed_child()
@@ -2916,22 +2915,28 @@ pub(crate) async fn dispatch_method(
             {
                 return Err(map_method_error(kind, method_name, error));
             }
-            return Err(DispatchError::MethodFailed {
-                kind: kind.to_string(),
-                method: method_name.to_string(),
-                reason: format!(
+            return Err(method_run_failed(
+                state,
+                &thread_id,
+                kind,
+                method_name,
+                &format!(
                     "exit_code={}, stderr={}",
                     result.exit_code,
                     result.stderr.trim()
                 ),
-            });
+            ));
         }
 
         let batch_result = decode_method_runtime_result(runtime_protocol, &result.stdout)
-            .map_err(|e| DispatchError::MethodFailed {
-                kind: kind.to_string(),
-                method: method_name.to_string(),
-                reason: format!("failed to parse MethodCallResult: {e}"),
+            .map_err(|e| {
+                method_run_failed(
+                    state,
+                    &thread_id,
+                    kind,
+                    method_name,
+                    &format!("failed to parse MethodCallResult: {e}"),
+                )
             })?;
 
         // The runtime must echo back the dispatched kind/method. A mismatch
@@ -3083,12 +3088,6 @@ pub(crate) enum MethodFinalizeOutcome {
     PreservedForShutdown,
 }
 
-impl MethodFinalizeOutcome {
-    pub(crate) fn is_settled(self) -> bool {
-        self != Self::PreservedForShutdown
-    }
-}
-
 pub(crate) fn finalize_method_thread_if_needed(
     state: &AppState,
     thread_id: &str,
@@ -3160,13 +3159,48 @@ pub(crate) fn finalize_method_thread_with_params(
 pub(crate) fn finalize_child_link_failure_if_current(
     state: &AppState,
     thread_id: &str,
-    error: Value,
+    code: &str,
+    reason: &str,
 ) -> anyhow::Result<ryeos_app::thread_lifecycle::FinalizeCreatedUnattachedOutcome> {
+    // The stored error names a code and a step only; the redacted reason goes
+    // to the thread's diagnostics record.
+    crate::execution::runner::record_reason_text(state, thread_id, "link", reason);
+    let error = crate::execution::runner::typed_failure(code, "link");
     let mut params = finalize_params(thread_id, "failed", Some(error));
     params.outcome_code = Some("child_link_failed".to_string());
     state
         .threads
         .finalize_created_unattached_if_current(&params)
+}
+
+/// An admission that failed after its birth committed leaves a created,
+/// never-launched child; settle it failed, and only while it is still exactly
+/// that. A refusal before the birth leaves no row, so there is nothing to do.
+pub(crate) fn settle_child_after_failed_admission(
+    state: &AppState,
+    thread_id: &str,
+    error: &anyhow::Error,
+) {
+    match state.threads.get_thread(thread_id) {
+        Ok(Some(_)) => {}
+        Ok(None) => return,
+        Err(read_error) => {
+            tracing::error!(thread_id, error = %read_error, "could not read a child after its admission failed");
+            return;
+        }
+    }
+    if let Err(cleanup_error) = finalize_child_link_failure_if_current(
+        state,
+        thread_id,
+        "child_link_failed",
+        &format!("{error:#}"),
+    ) {
+        tracing::error!(
+            thread_id,
+            error = %cleanup_error,
+            "failed to settle a child after its admission failed"
+        );
+    }
 }
 
 /// Map a `MethodCallError` from the runtime to a `DispatchError`.
@@ -3200,6 +3234,27 @@ fn map_method_error(
             method: method.to_string(),
             reason,
         },
+    }
+}
+
+/// The fixed `reason` of a method run that failed in the process (an exit
+/// status, unreadable output). The detail goes to the thread's diagnostics
+/// record, not to the caller.
+const METHOD_RUN_FAILED_REASON: &str =
+    "the method run failed at step `run`; the reason is in the thread's diagnostics";
+
+fn method_run_failed(
+    state: &ryeos_app::state::AppState,
+    thread_id: &str,
+    kind: &str,
+    method: &str,
+    detail: &str,
+) -> DispatchError {
+    crate::execution::runner::record_reason_text(state, thread_id, "run", detail);
+    DispatchError::MethodFailed {
+        kind: kind.to_string(),
+        method: method.to_string(),
+        reason: METHOD_RUN_FAILED_REASON.to_owned(),
     }
 }
 
@@ -3498,8 +3553,10 @@ struct MethodDispatchTarget {
 fn resolve_method_dispatch_target(
     wrapper: &ResolvedItem,
     params: &Value,
+    state: &AppState,
+    acting_principal: &str,
+    handler_context: Option<&ryeos_app::handler_context::HandlerContext>,
     caller_scopes: &[String],
-    authorizer: &ryeos_runtime::authorizer::Authorizer,
 ) -> Result<MethodDispatchTarget, DispatchError> {
     let wrapper_ref = wrapper.canonical_ref.to_string();
 
@@ -3544,7 +3601,14 @@ fn resolve_method_dispatch_target(
         "ryeos.execute.{}.{}",
         target_canonical.kind, target_canonical.bare_id
     );
-    enforce_runtime_caps(authorizer, &target_ref, &[required], caller_scopes)?;
+    enforce_runtime_caps(
+        state,
+        acting_principal,
+        handler_context,
+        caller_scopes,
+        &target_ref,
+        &[required],
+    )?;
 
     let mut args = params.clone();
     if let Some(obj) = args.as_object_mut() {
@@ -3608,8 +3672,10 @@ async fn dispatch_via_method_executor(
     } = resolve_method_dispatch_target(
         &resolved.resolved_item,
         &request.params,
+        state,
+        request.acting_principal,
+        handler_context.as_ref(),
         &ctx.caller_scopes,
-        &state.authorizer,
     )?;
 
     // Fresh context carrying the synthesized method call — the single source of
@@ -3617,6 +3683,7 @@ async fn dispatch_via_method_executor(
     let exec_ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
+        caller_grant: ctx.caller_grant.clone(),
         engine: ctx.engine.clone(),
         plan_ctx: ctx.plan_ctx.clone(),
         requested_call: Some(ryeos_engine::method_call::MethodCall {
@@ -3624,6 +3691,7 @@ async fn dispatch_via_method_executor(
             args: Some(args.clone()),
         }),
         disclosure_class: ctx.disclosure_class,
+        handler_dispatch_refs: Vec::new(),
     };
 
     let dispatch_req = DispatchRequest {
@@ -3634,6 +3702,7 @@ async fn dispatch_via_method_executor(
         ref_bindings: request.ref_bindings.clone(),
         product_selections: request.product_selections.clone(),
         acting_principal: request.acting_principal,
+        run_owner: None,
         project_path: request.project_path,
         provenance: request.provenance.clone(),
         lifecycle_authority: request.lifecycle_authority,
@@ -3802,8 +3871,24 @@ fn admit_tool_node_requirements(
             )
         })?;
     ryeos_app::node_requirement_admission::admit_item_requirements(node, item_ref, &requires)
-        .map_err(|error| DispatchError::CapabilityRejected {
-            reason: format!("{error:#}"),
+        .map_err(|error| {
+            match error
+                .downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
+            {
+                Some(refused) => DispatchError::NodeRequirementRefused(refused.clone()),
+                None => {
+                    // The cause stays in the node log; the caller is told the
+                    // admission step that refused.
+                    tracing::warn!(
+                        item_ref = %item_ref,
+                        error = %format!("{error:#}"),
+                        "node requirement admission failed"
+                    );
+                    DispatchError::CapabilityRejected {
+                        reason: "node requirement admission failed".to_owned(),
+                    }
+                }
+            }
         })
 }
 
@@ -3831,6 +3916,11 @@ fn admit_tool_launch(
         launch_params,
         project_mint,
     )?);
+    caps.extend(
+        ctx.handler_dispatch_refs
+            .iter()
+            .map(|item_ref| ryeos_app::route_handler_principal::declared_dispatch_cap(item_ref)),
+    );
     admit_tool_node_requirements(node, resolved_item, item_ref)?;
     Ok(caps)
 }
@@ -4063,6 +4153,7 @@ fn dispatch_daemon_owned_inner(
     let ref_bindings = request.ref_bindings.clone();
     let product_selections = request.product_selections.clone();
     let acting_principal = request.acting_principal.to_owned();
+    let run_owner = request.run_owner.clone();
     let project_path = request.project_path.to_path_buf();
     let provenance = request.provenance.clone();
     let lifecycle_authority = request.lifecycle_authority;
@@ -4081,10 +4172,12 @@ fn dispatch_daemon_owned_inner(
     let ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
+        caller_grant: ctx.caller_grant.clone(),
         engine: ctx.engine.clone(),
         plan_ctx: ctx.plan_ctx.clone(),
         requested_call: ctx.requested_call.clone(),
         disclosure_class: ctx.disclosure_class,
+        handler_dispatch_refs: ctx.handler_dispatch_refs.clone(),
     };
     let state = state.clone();
 
@@ -4102,6 +4195,7 @@ fn dispatch_daemon_owned_inner(
             ref_bindings,
             product_selections,
             acting_principal: &acting_principal,
+            run_owner,
             project_path: &project_path,
             provenance,
             lifecycle_authority,
@@ -4333,6 +4427,14 @@ async fn dispatch_inner(
     invocation_root: InvocationRootCarrier,
 ) -> Result<Value, DispatchError> {
     const MAX_HOPS: usize = 8;
+    // The request's own act is taken out of the context here (held beside it,
+    // or still set on it by an ingress that does not narrow), so every path
+    // below (a subprocess, a method, a hop, a callback child) holds a context
+    // without it. Only the root item's in-process service step is given it.
+    let mut local_handler_context = local_handler_context;
+    let root_fresh_act = local_handler_context
+        .as_mut()
+        .and_then(|context| context.take_request_act());
     let mut visited: HashSet<CanonicalRef> = HashSet::new();
     let mut hops: usize = 0;
     let mut current_ref: CanonicalRef = CanonicalRef::parse(item_ref)
@@ -4384,9 +4486,13 @@ async fn dispatch_inner(
         );
         state
             .authorizer
-            .authorize(
-                &ctx.caller_scopes,
+            .check(
+                &ryeos_runtime::grant_check::CallerGrant::at_gate(
+                    ctx.caller_grant.as_ref(),
+                    &ctx.caller_scopes,
+                ),
                 &ryeos_runtime::authorizer::AuthorizationPolicy::require(&required),
+                &ryeos_runtime::grant_check::Target::caller_owned(ctx.caller_grant.as_ref()),
             )
             .map_err(|_| DispatchError::LaunchPolicyForbidden {
                 code: "ref_binding_unauthorized".to_owned(),
@@ -4552,6 +4658,22 @@ async fn dispatch_inner(
 
         match next {
             HopAction::Terminate(terminator, _hop_profile) => {
+                let own_root_service = hops == 1
+                    && request.parent_execution_context.is_none()
+                    && request.pre_minted_thread_id.is_none()
+                    && matches!(
+                        terminator,
+                        TerminatorDecl::InProcess {
+                            registry: InProcessRegistryKind::Services,
+                            ..
+                        }
+                    );
+                let local_handler_context = match (own_root_service, root_fresh_act) {
+                    (true, Some(act)) => {
+                        local_handler_context.map(|c| c.with_root_service_act(act))
+                    }
+                    _ => local_handler_context,
+                };
                 return Box::pin(dispatch_by(
                     DispatchByParams {
                         terminator,
@@ -5899,6 +6021,17 @@ fn map_engine_root_resolution_error(
             warning_count: report.warnings.len(),
             details: crate::dispatch_error::ContractViolationDetails::from_report(report),
         }),
+        EngineError::SourceValueContractViolation {
+            canonical_ref,
+            layer,
+            report,
+        } => Some(DispatchError::SourceValueContractViolation {
+            canonical_ref: canonical_ref.clone(),
+            layer: layer.clone(),
+            error_count: report.errors.len(),
+            warning_count: report.warnings.len(),
+            details: crate::dispatch_error::ContractViolationDetails::from_report(report),
+        }),
         EngineError::UnsupportedKind { kind } => Some(DispatchError::SchemaMisconfigured {
             kind: kind.clone(),
             detail: error.to_string(),
@@ -6617,8 +6750,10 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                         } = resolve_method_dispatch_target(
                                             &v.resolved,
                                             params,
+                                            state,
+                                            &ctx.principal_fingerprint,
+                                            None,
                                             &ctx.caller_scopes,
-                                            &state.authorizer,
                                         )?;
                                         let inner_params = args.clone();
                                         let inner_ctx = ExecutionContext {
@@ -6626,6 +6761,7 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                                 .principal_fingerprint
                                                 .clone(),
                                             caller_scopes: ctx.caller_scopes.clone(),
+                                            caller_grant: ctx.caller_grant.clone(),
                                             engine: ctx.engine.clone(),
                                             plan_ctx: ctx.plan_ctx.clone(),
                                             requested_call: Some(
@@ -6635,6 +6771,7 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                                 },
                                             ),
                                             disclosure_class: ctx.disclosure_class,
+                                            handler_dispatch_refs: Vec::new(),
                                         };
                                         let mut target = preflight_root_dispatch_with_remote_consumer(
                                             &target_ref,
@@ -6711,10 +6848,12 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                 && let SubprocessRole::RuntimeTarget { verified_runtime } = &role
                             {
                                 enforce_runtime_caps(
-                                    &state.authorizer,
+                                    state,
+                                    &ctx.principal_fingerprint,
+                                    None,
+                                    &ctx.caller_scopes,
                                     &hop_ref.to_string(),
                                     &verified_runtime.yaml.required_caps,
-                                    &ctx.caller_scopes,
                                 )?;
                             }
                             let (subject, profile) = root_subject.clone().ok_or_else(|| {
@@ -6917,12 +7056,14 @@ pub fn preflight_root_dispatch_for_provenance_with_remote_consumer(
     let resolution_ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
+        caller_grant: ctx.caller_grant.clone(),
         engine: scope.request_engine().clone(),
         plan_ctx: scope
             .resolution_plan_context_for(&ctx.plan_ctx)
             .map_err(DispatchError::Internal)?,
         requested_call: ctx.requested_call.clone(),
         disclosure_class: ctx.disclosure_class,
+        handler_dispatch_refs: ctx.handler_dispatch_refs.clone(),
     };
     let mut admitted = preflight_root_dispatch_with_remote_consumer(
         item_ref,
@@ -7247,7 +7388,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::contracts::ItemSpace;
     use ryeos_engine::engine::Engine;
     use ryeos_engine::kind_registry::KindRegistry;
@@ -7473,12 +7614,12 @@ mod tests {
         }
     }
 
-    fn signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[71u8; 32])
+    fn signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[71u8; 32])
     }
 
-    fn trust_store_for_key(sk: &SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+    fn trust_store_for_key(sk: &Ed25519SigningKey) -> TrustStore {
+        let vk = sk.public_key();
         let fp = compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,
@@ -7653,6 +7794,7 @@ metadata:
         ExecutionContext {
             principal_fingerprint: "fp:test".into(),
             caller_scopes: vec!["*".into()],
+            caller_grant: None,
             engine: std::sync::Arc::new(build_test_engine_with_trust(
                 vec![bundle_root.clone()],
                 node_trust_store.clone(),
@@ -7660,6 +7802,7 @@ metadata:
             )),
             plan_ctx: test_plan_context(bundle_root),
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+            handler_dispatch_refs: Vec::new(),
             requested_call: None,
         }
     }
@@ -7686,6 +7829,7 @@ metadata:
         ExecutionContext {
             principal_fingerprint: "fp:test".into(),
             caller_scopes: vec!["*".into()],
+            caller_grant: None,
             engine: std::sync::Arc::new(engine),
             plan_ctx: ryeos_engine::contracts::PlanContext {
                 logical_project: ryeos_engine::contracts::unestablished_project(&authority),
@@ -7706,6 +7850,7 @@ metadata:
                 validate_only: false,
             },
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+            handler_dispatch_refs: Vec::new(),
             requested_call: None,
         }
     }
@@ -8370,7 +8515,7 @@ metadata:
     fn write_signed_manifest_with_key(
         ai_dir: &std::path::Path,
         body: &str,
-        signing_key: &SigningKey,
+        signing_key: &Ed25519SigningKey,
     ) {
         fs::create_dir_all(ai_dir).unwrap();
         let signed = lillux::signature::sign_content(body, signing_key, "#", None);
@@ -8385,7 +8530,7 @@ metadata:
         source_root: &std::path::Path,
         item_ref: &str,
         source_space: ryeos_engine::contracts::ItemSpace,
-        item_signing_key: &SigningKey,
+        item_signing_key: &Ed25519SigningKey,
     ) -> ResolvedExecutionRequest {
         let ai_dir = source_root.join(ryeos_engine::AI_DIR);
         let source_path = ai_dir.join("tools/example-bundle/send.yaml");
@@ -8452,6 +8597,7 @@ metadata:
             requested_by: Some("fp:test".into()),
             usage_subject: None,
             usage_subject_asserted_by: None,
+            run_owner: None,
             parameters: serde_json::Value::Null,
             root_raw_content_digest: resolved_item.raw_content_digest.clone(),
             ref_bindings: std::collections::BTreeMap::new(),
@@ -9706,6 +9852,37 @@ requires:
     }
 
     #[test]
+    fn a_tool_launch_carries_only_the_directives_its_handler_route_declared() {
+        let bundle = tempdir().join("example-bundle");
+        write_signed_manifest(&bundle.join(ryeos_engine::AI_DIR), SELF_BUNDLE_MANIFEST);
+        let mut ctx = test_execution_context(bundle.clone());
+        let plain = resolved_tool(&bundle, "tool:example-bundle/plain");
+        let launch = |ctx: &ExecutionContext| {
+            admit_tool_launch(
+                &ryeos_app::extension_state::ExtensionState::new(),
+                &plain.resolved_item,
+                fixture_trust(&plain.resolved_item),
+                &plain.item_ref,
+                ctx,
+                &json!({}),
+                ryeos_app::runtime_capability_admission::ProjectMint::OperatorKey,
+            )
+            .unwrap()
+        };
+        assert!(
+            launch(&ctx).is_empty(),
+            "a launch no route declared for holds none"
+        );
+        ctx.handler_dispatch_refs = vec!["directive:mail/triage".to_string()];
+        assert_eq!(
+            launch(&ctx),
+            vec![ryeos_app::route_handler_principal::declared_dispatch_cap(
+                "directive:mail/triage"
+            )]
+        );
+    }
+
+    #[test]
     fn a_tool_launch_is_refused_with_the_reports_reason_for_an_unproved_guarantee() {
         let bundle = tempdir().join("example-bundle");
         write_signed_manifest(&bundle.join(ryeos_engine::AI_DIR), SELF_BUNDLE_MANIFEST);
@@ -9734,7 +9911,8 @@ requires:
         )
         .unwrap_err();
         assert!(
-            matches!(error, DispatchError::CapabilityRejected { .. }),
+            matches!(&error, DispatchError::NodeRequirementRefused(refused)
+                if refused.code.as_str() == "node_requirement_unmet"),
             "{error}"
         );
         let message = error.to_string();
@@ -9955,116 +10133,6 @@ runtime_authority:
         assert!(msg.contains("unexpected shape"), "got: {msg}");
     }
 
-    fn test_authorizer() -> ryeos_runtime::authorizer::Authorizer {
-        ryeos_runtime::authorizer::Authorizer::new()
-    }
-
-    /// **B1 unit test**: `enforce_runtime_caps` itself is unconditional
-    /// (it always checks). The CALLER (`dispatch_native_runtime`) is
-    /// what gates the call on `original_root_kind == "runtime"`. This
-    /// test pins the caller-side gate by simulating the indirect-alias
-    /// posture: an empty `required_caps` cannot accidentally deny, and
-    /// a non-empty list with no caller scopes WOULD deny if invoked —
-    /// proving the gate is the only thing protecting indirect chains
-    /// from retroactive cap broadening. Combined with the e2e test
-    /// `e2e_directive_via_registry_does_not_require_runtime_execute`
-    /// in `runtime_e2e.rs` (which exercises the actual gate end-to-end),
-    /// this fully covers B1.
-    #[test]
-    fn enforce_runtime_caps_skipped_for_indirect_alias_chain() {
-        let auth = test_authorizer();
-        // If `dispatch_native_runtime` skips the call entirely (B1
-        // gate), then a missing cap does NOT translate to an error.
-        // We model this by simply never calling `enforce_runtime_caps`
-        // and asserting the synthetic outcome is `Ok`.
-        let required = vec!["runtime.execute".to_string()];
-        let caller_scopes: Vec<String> = vec![]; // would normally fail
-
-        // SIMULATED indirect path — gate skips the call.
-        let original_root_kind = "directive";
-        let outcome: Result<(), DispatchError> = if original_root_kind == "runtime" {
-            enforce_runtime_caps(
-                &auth,
-                "runtime:directive-runtime",
-                &required,
-                &caller_scopes,
-            )
-        } else {
-            Ok(())
-        };
-        assert!(
-            outcome.is_ok(),
-            "indirect alias chain (original_root_kind='directive') must skip runtime.execute \
-             gate, got: {outcome:?}"
-        );
-
-        // SIMULATED direct path — gate fires.
-        let original_root_kind = "runtime";
-        let outcome: Result<(), DispatchError> = if original_root_kind == "runtime" {
-            enforce_runtime_caps(
-                &auth,
-                "runtime:directive-runtime",
-                &required,
-                &caller_scopes,
-            )
-        } else {
-            Ok(())
-        };
-        assert!(
-            matches!(outcome, Err(DispatchError::InsufficientCaps { .. })),
-            "direct runtime invocation (original_root_kind='runtime') with missing cap must \
-             produce InsufficientCaps, got: {outcome:?}"
-        );
-    }
-
-    #[test]
-    fn enforce_runtime_caps_allows_when_caller_has_required_cap() {
-        let auth = test_authorizer();
-        let req = vec!["runtime.execute".to_string()];
-        let caller = vec!["runtime.execute".to_string(), "execute".to_string()];
-        assert!(enforce_runtime_caps(&auth, "runtime:directive-runtime", &req, &caller).is_ok());
-    }
-
-    #[test]
-    fn enforce_runtime_caps_allows_wildcard_scope() {
-        let auth = test_authorizer();
-        let req = vec!["runtime.execute".to_string()];
-        let caller = vec!["*".to_string()];
-        assert!(enforce_runtime_caps(&auth, "runtime:directive-runtime", &req, &caller).is_ok());
-    }
-
-    #[test]
-    fn enforce_runtime_caps_denies_when_caller_lacks_required_cap() {
-        let auth = test_authorizer();
-        let req = vec!["runtime.execute".to_string()];
-        let caller = vec!["execute".to_string()];
-        let err = enforce_runtime_caps(&auth, "runtime:directive-runtime", &req, &caller)
-            .expect_err("missing cap must error");
-        // DispatchError::InsufficientCaps maps to 403 via http_status();
-        // its Display also contains "insufficient capabilities".
-        let msg = err.to_string();
-        assert!(
-            msg.contains("insufficient capabilities"),
-            "wording must trigger 403 mapping, got: {msg}"
-        );
-        assert!(
-            msg.contains("runtime:directive-runtime"),
-            "error must name the ref, got: {msg}"
-        );
-        assert!(
-            matches!(err, DispatchError::InsufficientCaps { .. }),
-            "must be the InsufficientCaps variant for HTTP 403 mapping"
-        );
-    }
-
-    #[test]
-    fn enforce_runtime_caps_no_op_when_runtime_yaml_declares_no_required_caps() {
-        let auth = test_authorizer();
-        let req: Vec<String> = vec![];
-        let caller = vec!["execute".to_string()];
-        assert!(enforce_runtime_caps(&auth, "runtime:test", &req, &caller).is_ok());
-    }
-
     // ── B2 unit test ────────────────────────────────────────────────────
 
     /// **B2**: when the kind schema has `execution:` but neither a
@@ -10129,9 +10197,11 @@ runtime_authority:
         let ctx = ExecutionContext {
             principal_fingerprint: "fp:test".into(),
             caller_scopes: vec!["*".into()],
+            caller_grant: None,
             engine: std::sync::Arc::new(engine),
             plan_ctx,
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
+            handler_dispatch_refs: Vec::new(),
             requested_call: None,
         };
         // `unknown` kind has no schema; only `runtime` was loaded.

@@ -423,7 +423,7 @@ impl SyncInclude {
         Self::new(entries)
     }
 
-    /// The 18 rows the core bundle's manifest composes to, for tests that need
+    /// The 17 rows the core bundle's manifest composes to, for tests that need
     /// a populated table without composing one from bundles.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests() -> Self {
@@ -443,7 +443,6 @@ impl SyncInclude {
                 ".ryeos/revisions",
                 ".ryeos/node/engine/kinds",
                 ".ryeos/node/commands",
-                ".ryeos/config/agent",
                 ".ryeos/config/execution",
                 ".ryeos/config/directive-runtime",
                 ".ryeos/config/ryeos-runtime",
@@ -466,6 +465,19 @@ impl SyncInclude {
         self.entries
             .iter()
             .find(|entry| entry.matches_path(rel_path))
+    }
+
+    /// True when `rel_dir` is a proper path-segment ancestor of some entry's
+    /// root, such as `.ryeos` or `.ryeos/config` above `.ryeos/config/execution`.
+    /// A directory walk must descend through such a directory to reach the
+    /// roots below it.
+    pub fn is_ancestor_of_a_root(&self, rel_dir: &str) -> bool {
+        self.entries.iter().any(|entry| {
+            entry
+                .root
+                .strip_prefix(rel_dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
     }
 
     /// Entries atomically materialized to the live project during apply.
@@ -596,7 +608,7 @@ pub fn validate_sync_include_decls(decls: &[SyncIncludeDecl]) -> Result<()> {
     Ok(())
 }
 
-/// RyeOS-owned credential roots that must never leave the machine.
+/// Ryeos-owned credential roots that must never leave the machine.
 /// **Code-enforced structural floor**: this is independent from configurable
 /// ignore policy and applies to every sync scope.
 pub const NEVER_DEPLOY_SECRETS: &[&str] = &[
@@ -942,7 +954,7 @@ fn validate_project_manifest_path_inner(
     }
     if is_project_snapshot_floor_excluded(rel_path) {
         anyhow::bail!(
-            "manifest path '{}' is a RyeOS transaction artifact and cannot be deployed",
+            "manifest path '{}' is a ryeos transaction artifact and cannot be deployed",
             rel_path
         );
     }
@@ -993,10 +1005,10 @@ fn validate_project_manifest_path_inner(
                 }
             }
             ProjectAiPathClass::UnknownAiPath => {
-                anyhow::bail!(
-                    "AI-only project manifest path '{}' is under .ryeos but outside sync_include",
-                    rel_path
-                );
+                return Err(ProjectPathOutsideSyncTable {
+                    path: rel_path.to_owned(),
+                }
+                .into());
             }
             ProjectAiPathClass::NonAiPath => {
                 anyhow::bail!(
@@ -1009,6 +1021,29 @@ fn validate_project_manifest_path_inner(
 
     Ok(())
 }
+
+/// A path under `.ryeos` that no root of the node's sync table covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPathOutsideSyncTable {
+    pub path: String,
+}
+
+impl ProjectPathOutsideSyncTable {
+    pub const CODE: &'static str = "project_root_not_in_sync_table";
+}
+
+impl std::fmt::Display for ProjectPathOutsideSyncTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: AI-only project manifest path '{}' is under .ryeos but outside this node's sync table",
+            Self::CODE,
+            self.path
+        )
+    }
+}
+
+impl std::error::Error for ProjectPathOutsideSyncTable {}
 
 /// Classify a relative path for AI-only project sync diagnostics.
 ///
@@ -1179,7 +1214,10 @@ mod tests {
                 "never-deploy secret prefix",
             ),
             (".ryeos/node/routes/apply.yaml", "node-owned runtime prefix"),
-            (".ryeos/services/project/apply.yaml", "outside sync_include"),
+            (
+                ".ryeos/services/project/apply.yaml",
+                "project_root_not_in_sync_table",
+            ),
         ] {
             let err = validate_project_manifest_paths(
                 &manifest(&[path]),
@@ -1420,7 +1458,6 @@ mod tests {
             (".ryeos/revisions", SyncIncludeShape::Directory),
             (".ryeos/node/engine/kinds", SyncIncludeShape::Directory),
             (".ryeos/node/commands", SyncIncludeShape::Directory),
-            (".ryeos/config/agent", SyncIncludeShape::Directory),
             (".ryeos/config/execution", SyncIncludeShape::Directory),
             (
                 ".ryeos/config/directive-runtime",
@@ -1439,7 +1476,7 @@ mod tests {
             .collect();
         assert_eq!(actual, expected, "the table is ordered by root");
         assert!(table.entries().iter().all(|e| e.materialize_to_project));
-        assert_eq!(table.materialized().count(), 18);
+        assert_eq!(table.materialized().count(), 17);
     }
 
     fn refusal(entries: Vec<SyncIncludeEntry>) -> String {
@@ -1594,7 +1631,7 @@ mod tests {
             &[(
                 "core".to_owned(),
                 decls(
-                    "- kind: tool\n- root: .ryeos/manifest.yaml\n  shape: file\n- root: .ryeos/config/agent\n  shape: directory\n  materialize_to_project: false\n",
+                    "- kind: tool\n- root: .ryeos/manifest.yaml\n  shape: file\n- root: .ryeos/config/execution\n  shape: directory\n  materialize_to_project: false\n",
                 ),
             )],
             &kinds,
@@ -1608,7 +1645,11 @@ mod tests {
         assert_eq!(
             roots,
             vec![
-                (".ryeos/config/agent", SyncIncludeShape::Directory, false),
+                (
+                    ".ryeos/config/execution",
+                    SyncIncludeShape::Directory,
+                    false
+                ),
                 (".ryeos/manifest.yaml", SyncIncludeShape::File, true),
                 (".ryeos/tools", SyncIncludeShape::Directory, true),
             ]
@@ -1733,3 +1774,7 @@ mod tests {
         .unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "project_sync_shrink_tests.rs"]
+mod shrink_tests;

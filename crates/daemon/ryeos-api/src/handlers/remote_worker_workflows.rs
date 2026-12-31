@@ -485,8 +485,11 @@ pub async fn start(
         .context("remote-worker workflow start requires a recorded service root")?
         .to_owned();
     ryeos_executor::executor::validate_service_invocation_id(&invocation_root)?;
+    // The item declares no owner, so the gate admitted the caller at scope
+    // any. The workflow belongs to the requesting key, which drives it.
+    ctx.require_verified()?;
     let operator_fingerprint =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+        super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
     validate_recorded_invocation(
         &state,
         &invocation_root,
@@ -563,7 +566,8 @@ pub async fn resume(
     let invocation_root = ctx
         .recorded_service_root_id()
         .context("remote-worker workflow resume requires a recorded service root")?;
-    let operator = ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
+    let operator = super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
     validate_recorded_invocation(
         &state,
         invocation_root,
@@ -576,9 +580,6 @@ pub async fn resume(
         .with_state_db(|db| db.get_sync_job(&job_id(&req.source_work_id)))?
         .context("remote-worker workflow recovery projection is absent")?;
     let operation: Operation = serde_json::from_value(retained.operation)?;
-    if operation.operator_fingerprint != operator {
-        bail!("remote-worker workflow not found");
-    }
     drive_operation(state, operation, false, invocation_root).await
 }
 
@@ -601,6 +602,7 @@ async fn drive_operation(
         None if create_if_absent => state.state_store.with_state_db(|db| {
             db.create_sync_job_with_initial_progress(
                 &NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: OPERATION_TYPE.to_owned(),
                     operation: serde_json::to_value(&operation)?,
@@ -935,24 +937,40 @@ async fn drive_operation(
         }
         Err(error) => {
             attempt.fail(&error)?;
-            Err(error)
+            Err(typed_remote_http_refusal(error))
         }
     }
+}
+
+/// A target node's HTTP refusal (no grant, a missing scope, a rejected
+/// launch) reaches the delegator's caller as the structured
+/// `remote_http_error` with the target's status and its own body under
+/// `remote.body`, never only as message text. Failures that carry no remote
+/// HTTP decision are returned unchanged. The outermost context names the
+/// contact that failed. The retained attempt is settled from the untyped
+/// error before this runs, so recovery classification is unaffected.
+fn typed_remote_http_refusal(error: anyhow::Error) -> anyhow::Error {
+    if error
+        .downcast_ref::<crate::remote::client::RemoteHttpError>()
+        .is_none()
+    {
+        return error;
+    }
+    let context = error.to_string();
+    anyhow::Error::new(crate::remote::client::map_remote_call_error(error, context))
 }
 
 pub async fn query(req: QueryRequest, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     ryeos_runtime::validate_runtime_thread_id(&req.source_work_id)
         .map_err(|e| typed_refusal("source_work_id_invalid", 400, e.to_string()))?;
-    let operator = ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
+    super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
     let job = state
         .state_store
         .with_state_db(|db| db.get_sync_job(&job_id(&req.source_work_id)))?
         .context("remote-worker workflow not found")?;
     let operation: Operation = serde_json::from_value(job.operation.clone())?;
     validate_operation(&operation)?;
-    if operation.operator_fingerprint != operator {
-        bail!("remote-worker workflow not found");
-    }
     validate_recorded_owner(&state, &operation)?;
     let retained = job
         .result
@@ -1426,6 +1444,83 @@ fn environment_matches_ignoring_recipient(
     }
 }
 
+/// The eight yes/no results of the check that a bound target launch is the
+/// one the workflow asked for. The child policy is part of `project`.
+#[derive(Clone, Copy)]
+struct TargetLaunchChecks {
+    item: bool,
+    definition: bool,
+    parameters: bool,
+    snapshot: bool,
+    bindings: bool,
+    selections: bool,
+    lifecycle: bool,
+    project: bool,
+}
+
+/// The refusal for a bound target launch that differs from the retained
+/// request: one code, the eight results as typed fields.
+fn target_launch_differs(
+    checks: TargetLaunchChecks,
+    detail: String,
+) -> ryeos_app::handler_error::HandlerError {
+    ryeos_app::handler_error::HandlerError::Structured {
+        code: "remote_worker_target_launch_differs".to_owned(),
+        status: 409,
+        body: serde_json::json!({
+            "code": "remote_worker_target_launch_differs",
+            "error": format!(
+                "the bound target launch differs from the retained workflow request ({detail})"
+            ),
+            "retryable": false,
+            "item": checks.item,
+            "definition": checks.definition,
+            "parameters": checks.parameters,
+            "snapshot": checks.snapshot,
+            "bindings": checks.bindings,
+            "selections": checks.selections,
+            "lifecycle": checks.lifecycle,
+            "project": checks.project,
+        }),
+    }
+}
+
+/// Whether a target launch's sealed project authority is the workflow's:
+/// the pinned generation of the target project at the operation's snapshot,
+/// its result retained, and its children pinned at spawn with theirs kept.
+fn project_semantics_match(
+    authority: &ryeos_state::objects::ExecutionProjectAuthority,
+    expected_project_identity: &str,
+    target_project_path: &Path,
+    source_snapshot_hash: &str,
+    expected_environment: &ryeos_state::objects::EnvironmentAuthority,
+) -> bool {
+    matches!(
+        authority,
+        ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
+            stable_project_identity,
+            display_path: Some(display_path),
+            base_snapshot_hash,
+            snapshot_hash,
+            realization: ryeos_state::objects::PinnedProjectRealization::Cow {
+                terminal_publication: ryeos_state::objects::PinnedTerminalPublication::RetainResult,
+            },
+            workspace_outputs: None,
+            environment,
+            capability_ceiling: _,
+            child_policy:
+                ryeos_state::objects::ChildProjectAuthorityPolicy::PinAtSpawn {
+                    realization: ryeos_state::objects::PinnedChildProjectRealization::CowRetainResult,
+                },
+            signer_project: _,
+        } if stable_project_identity == expected_project_identity
+            && display_path == target_project_path
+            && base_snapshot_hash == source_snapshot_hash
+            && snapshot_hash == source_snapshot_hash
+            && environment_matches_ignoring_recipient(environment, expected_environment)
+    )
+}
+
 async fn verify_target_launch(
     client: &RemoteClient,
     operation: &Operation,
@@ -1518,26 +1613,12 @@ async fn verify_target_launch(
         recipient_scopes: Vec::new(),
         name_authority: ryeos_state::objects::EnvironmentNameAuthority::DeclaredRequired,
     };
-    let project_semantics_match = matches!(
+    let project_semantics_match = project_semantics_match(
         sealed.project_authority(),
-        ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
-            stable_project_identity,
-            display_path: Some(display_path),
-            base_snapshot_hash,
-            snapshot_hash,
-            realization: ryeos_state::objects::PinnedProjectRealization::Cow {
-                terminal_publication: ryeos_state::objects::PinnedTerminalPublication::RetainResult,
-            },
-            workspace_outputs: None,
-            environment,
-            capability_ceiling: _,
-            child_policy: ryeos_state::objects::ChildProjectAuthorityPolicy::Inherit,
-            signer_project: _,
-        } if stable_project_identity == &expected_project_identity
-            && display_path == Path::new(&operation.target_project_path)
-            && base_snapshot_hash == &operation.source_snapshot_hash
-            && snapshot_hash == &operation.source_snapshot_hash
-            && environment_matches_ignoring_recipient(environment, &expected_environment)
+        &expected_project_identity,
+        Path::new(&operation.target_project_path),
+        &operation.source_snapshot_hash,
+        &expected_environment,
     );
     let item_matches = sealed.item_ref() == compiled.driver;
     // Target admission finalizes receiver-local derived execution state (most
@@ -1570,17 +1651,25 @@ async fn verify_target_launch(
         && lifecycle_matches
         && project_semantics_match)
     {
-        bail!(
-            "bound target launch capsule differs from retained workflow request \
-             (item={item_matches}, definition={definition_matches}, \
-             parameters={parameters_match}, snapshot={snapshot_matches}, \
-             bindings={bindings_match}, selections={selections_match}, \
-             lifecycle={lifecycle_matches}, project={project_semantics_match}; \
-             admitted_definition={}, projected_definition={}, expected_definition={})",
-            sealed.effective_definition_digest().as_str(),
-            projected_definition_digest,
-            compiled.effective_definition_digest,
-        );
+        return Err(target_launch_differs(
+            TargetLaunchChecks {
+                item: item_matches,
+                definition: definition_matches,
+                parameters: parameters_match,
+                snapshot: snapshot_matches,
+                bindings: bindings_match,
+                selections: selections_match,
+                lifecycle: lifecycle_matches,
+                project: project_semantics_match,
+            },
+            format!(
+                "admitted_definition={}, projected_definition={}, expected_definition={}",
+                sealed.effective_definition_digest().as_str(),
+                projected_definition_digest,
+                compiled.effective_definition_digest,
+            ),
+        )
+        .into());
     }
     Ok(TargetAdmissionEvidence {
         admitted_capsule_hash: capsule_hash.to_owned(),
@@ -1597,7 +1686,7 @@ async fn observe_target_completion(
     target_admission: &TargetAdmissionEvidence,
     target_readiness: &TargetReadinessEvidence,
     launch_acceptance_drive_root_id: &str,
-    target_signing_key: &lillux::crypto::VerifyingKey,
+    target_signing_key: &lillux::crypto::PublicKey,
     settlement_drive_root_id: &str,
 ) -> Result<Option<Receipt>> {
     let Some((terminal_thread_id, graph_result, graph_result_digest)) =
@@ -1946,8 +2035,10 @@ fn validate_operation(operation: &Operation) -> Result<()> {
     {
         bail!("remote-worker workflow target product selections differ from retained authority");
     }
-    if !lillux::valid_hash(&operation.operator_fingerprint)
-        || !lillux::valid_hash(&operation.delegation_digest)
+    if let Err(error) = lillux::crypto::Fingerprint::parse(&operation.operator_fingerprint) {
+        bail!("remote-worker workflow operator authority is invalid: {error}");
+    }
+    if !lillux::valid_hash(&operation.delegation_digest)
         || !lillux::valid_hash(&operation.admitted_start_request_digest)
         || !lillux::valid_hash(&operation.admitted_source_snapshot_hash)
         || !lillux::valid_hash(&operation.source_snapshot_hash)
@@ -1964,8 +2055,8 @@ fn validate_operation(operation: &Operation) -> Result<()> {
         .target_principal_id
         .strip_prefix("fp:")
         .context("remote-worker target principal is not canonical")?;
-    if !lillux::valid_hash(target_fingerprint) {
-        bail!("remote-worker target principal fingerprint is invalid");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(target_fingerprint) {
+        bail!("remote-worker target principal fingerprint is invalid: {error}");
     }
     let target_key = config::decode_signing_key(&operation.target_signing_key)?;
     if lillux::crypto::fingerprint(&target_key) != target_fingerprint {
@@ -2996,8 +3087,46 @@ fn exact_snapshot_execution_policy(
     *source = ryeos_app::execution_policy::PinnedSource::Snapshot {
         hash: snapshot_hash.to_owned(),
     };
+    // The workflow's graph runs a worker as a followed child. A child that
+    // inherits the graph's generation gets its terminal publication
+    // discarded, which a worker refuses to start under, so the children are
+    // pinned at spawn with their results retained.
+    let policy = policy.retain_child_results()?;
     policy.validate()?;
     Ok(policy)
+}
+
+/// The owner of the workflow `source_work_id` names, for the service gate:
+/// the identity the key that started it acts for now. A workflow that does
+/// not exist, or whose id is malformed, is absent; one whose starting key no
+/// longer resolves to an identity is unowned, so only a call that reaches
+/// every owner reads or resumes it.
+pub(crate) fn record_owner(
+    state: &AppState,
+    source_work_id: &str,
+) -> std::result::Result<ryeos_app::owner_resolvers::RecordOwner, String> {
+    use ryeos_app::owner_resolvers::RecordOwner;
+    if ryeos_runtime::validate_runtime_thread_id(source_work_id).is_err() {
+        return Ok(RecordOwner::Absent);
+    }
+    let Some(job) = state
+        .state_store
+        .with_state_db(|db| db.get_sync_job(&job_id(source_work_id)))
+        .map_err(|error| format!("{error:#}"))?
+    else {
+        return Ok(RecordOwner::Absent);
+    };
+    let operation: Operation =
+        serde_json::from_value(job.operation).map_err(|error| format!("{error:#}"))?;
+    Ok(
+        match ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            &operation.operator_fingerprint,
+        ) {
+            Ok(identity) => RecordOwner::Owned(identity),
+            Err(_) => RecordOwner::Unowned,
+        },
+    )
 }
 
 fn job_id(source_work_id: &str) -> String {
@@ -3073,8 +3202,7 @@ pub const START_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote-worker-workflows/start",
     endpoint: "remote-worker-workflows.start",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/admin"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: StartRequest = crate::handler_error::parse_request(params.clone())?;
             start(req, params, ctx, state).await
@@ -3086,8 +3214,7 @@ pub const QUERY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote-worker-workflows/query",
     endpoint: "remote-worker-workflows.query",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/admin"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: QueryRequest = crate::handler_error::parse_request(params)?;
             query(req, ctx, state).await
@@ -3099,8 +3226,7 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote-worker-workflows/resume",
     endpoint: "remote-worker-workflows.resume",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/admin"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ResumeRequest = crate::handler_error::parse_request(params)?;
             resume(req, ctx, state).await
@@ -3108,8 +3234,144 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     },
 };
 
+#[cfg(any(test, feature = "test-support"))]
+#[path = "remote_worker_workflows_plant.rs"]
+pub mod plant;
+
 #[cfg(test)]
 mod tests {
+    fn sealed_project_authority(
+        child_policy: ryeos_state::objects::ChildProjectAuthorityPolicy,
+        environment: &ryeos_state::objects::EnvironmentAuthority,
+    ) -> ryeos_state::objects::ExecutionProjectAuthority {
+        ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
+            stable_project_identity: "identity".to_owned(),
+            display_path: Some(std::path::PathBuf::from("/target/project")),
+            base_snapshot_hash: "a".repeat(64),
+            snapshot_hash: "a".repeat(64),
+            realization: ryeos_state::objects::PinnedProjectRealization::Cow {
+                terminal_publication: ryeos_state::objects::PinnedTerminalPublication::RetainResult,
+            },
+            workspace_outputs: None,
+            environment: environment.clone(),
+            capability_ceiling: Vec::new(),
+            child_policy,
+            signer_project: ryeos_state::project_identity::LogicalProject::Absent(
+                ryeos_state::project_identity::LogicalProjectAbsence::NotRegistered,
+            ),
+        }
+    }
+
+    #[test]
+    fn an_inherit_target_launch_is_refused_typed_with_project_false() {
+        let environment = ryeos_state::objects::EnvironmentAuthority::ProjectOverlay {
+            project_authority_id: "id".to_owned(),
+            source_identity: "dotenv:/target/project/.env".to_owned(),
+            include_operator_vault: true,
+            recipient_principal: String::new(),
+            recipient_scopes: Vec::new(),
+            name_authority: ryeos_state::objects::EnvironmentNameAuthority::DeclaredRequired,
+        };
+        let check = |child_policy| {
+            project_semantics_match(
+                &sealed_project_authority(child_policy, &environment),
+                "identity",
+                std::path::Path::new("/target/project"),
+                &"a".repeat(64),
+                &environment,
+            )
+        };
+        assert!(check(
+            ryeos_state::objects::ChildProjectAuthorityPolicy::PinAtSpawn {
+                realization: ryeos_state::objects::PinnedChildProjectRealization::CowRetainResult,
+            }
+        ));
+        let inherit = check(ryeos_state::objects::ChildProjectAuthorityPolicy::Inherit);
+        assert!(
+            !inherit,
+            "an inherited child policy discards a worker's result"
+        );
+        let refusal = target_launch_differs(
+            TargetLaunchChecks {
+                item: true,
+                definition: true,
+                parameters: true,
+                snapshot: true,
+                bindings: true,
+                selections: true,
+                lifecycle: true,
+                project: inherit,
+            },
+            "detail".to_owned(),
+        );
+        let ryeos_app::handler_error::HandlerError::Structured { code, status, body } = refusal
+        else {
+            panic!("the refusal is structured");
+        };
+        assert_eq!(code, "remote_worker_target_launch_differs");
+        assert_eq!(status, 409);
+        assert_eq!(body["project"], false);
+        assert_eq!(body["item"], true);
+    }
+
+    #[test]
+    fn the_workflows_target_launch_pins_its_children_with_their_result_kept() {
+        let policy = exact_snapshot_execution_policy(&"a".repeat(64)).unwrap();
+        let ryeos_app::execution_policy::ProjectExecutionPolicy::Pinned { child_policy, .. } =
+            &policy.project
+        else {
+            panic!("the workflow's target launch is pinned");
+        };
+        assert!(
+            matches!(
+                child_policy,
+                ryeos_app::execution_policy::ChildProjectPolicy::PinAtSpawn {
+                    realization:
+                        ryeos_app::execution_policy::PinnedChildRealization::CowRetainResult,
+                }
+            ),
+            "a worker child refuses to start under a discarded result: {child_policy:?}"
+        );
+    }
+
+    #[test]
+    fn target_http_refusal_becomes_structured_with_status_and_remote_code() {
+        let error = anyhow::Error::new(crate::remote::client::RemoteHttpError {
+            method: "POST",
+            url: "https://target.invalid/execute".to_owned(),
+            status: reqwest::StatusCode::FORBIDDEN,
+            body: serde_json::json!({
+                "code":"insufficient_scope",
+                "error":"missing ryeos.execute.service.node/status",
+            })
+            .to_string(),
+        })
+        .context("inspect target runtime readiness");
+        let typed = typed_remote_http_refusal(error);
+        match crate::handler_error::extract_handler_error(&typed) {
+            Some(crate::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, "remote_http_error");
+                assert_eq!(status, 403);
+                assert_eq!(body["remote"]["status"], 403);
+                assert_eq!(body["remote"]["body"]["code"], "insufficient_scope");
+                assert!(
+                    body["error"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("inspect target runtime readiness")
+                );
+            }
+            other => panic!("unexpected extraction: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn non_http_failure_is_left_untyped_by_the_remote_refusal_mapping() {
+        let error = anyhow::anyhow!("target launch omitted thread_id");
+        let unchanged = typed_remote_http_refusal(error);
+        assert!(crate::handler_error::extract_handler_error(&unchanged).is_none());
+        assert_eq!(unchanged.to_string(), "target launch omitted thread_id");
+    }
 
     #[test]
     fn recorded_invocation_admits_roots_and_proven_inline_children_only() {
@@ -3151,8 +3413,8 @@ mod tests {
             &RecordedThreadPlacement::Root
         ));
     }
+    use super::plant::{operation_fixture, plant_workflow};
     use super::*;
-    use base64::Engine as _;
     use ryeos_state::signer::Signer;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -3165,7 +3427,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         ryeos_app::test_support::TestStateStore::open(root, signer, Arc::new(trust)).unwrap()
     }
 
@@ -4227,6 +4492,40 @@ mod tests {
     }
 
     #[test]
+    fn an_uppercase_key_fingerprint_is_refused_while_digests_keep_their_check() {
+        let mut operation = operation_fixture();
+        operation.operator_fingerprint = "A".repeat(64);
+        let error = validate_operation(&operation).unwrap_err().to_string();
+        assert!(error.contains("operator authority is invalid"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+
+        let mut operation = operation_fixture();
+        let target = operation
+            .target_principal_id
+            .strip_prefix("fp:")
+            .unwrap()
+            .to_ascii_uppercase();
+        operation.target_principal_id = format!("fp:{target}");
+        let error = validate_operation(&operation).unwrap_err().to_string();
+        assert!(
+            error.contains("principal fingerprint is invalid"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+
+        // The digest half keeps its own check, which does not judge letter
+        // case: an uppercase digest is accepted as before, a short one is not.
+        let mut operation = operation_fixture();
+        operation.delegation_digest = "A".repeat(64);
+        validate_operation(&operation).unwrap();
+        let mut operation = operation_fixture();
+        operation.delegation_digest = "a".repeat(63);
+        let error = validate_operation(&operation).unwrap_err().to_string();
+        assert!(error.contains("operator authority is invalid"), "{error}");
+        assert!(!error.contains("lowercase hex"), "{error}");
+    }
+
+    #[test]
     fn retained_errors_are_bounded_without_losing_short_causes() {
         assert_eq!(bounded_error("network unavailable"), "network unavailable");
         let large = "x".repeat(8 * 1024);
@@ -4244,6 +4543,7 @@ mod tests {
             .with_state_db(|db| {
                 db.create_sync_job_with_initial_progress(
                     &NewSyncJob {
+                        project_identity: None,
                         job_id: job_id.into(),
                         operation_type: OPERATION_TYPE.into(),
                         operation: serde_json::json!({
@@ -4268,55 +4568,6 @@ mod tests {
             .unwrap();
         assert_eq!(attempts.len(), 1);
         assert_eq!(attempts[0].state, ryeos_state::SyncJobAttemptState::Running);
-    }
-
-    fn operation_fixture() -> Operation {
-        let target_key = lillux::crypto::SigningKey::from_bytes(&[29_u8; 32]).verifying_key();
-        let request = serde_json::json!({
-            "workflow_ref": "config:development/remote-worker",
-            "credential_profile_id": "personal",
-            "task": {"objective": "edit"},
-            "target_product_selections": [],
-        });
-        let source_invocation_id = "svc-1789074790258-1427d4e2".to_owned();
-        let source_work_id = derive_source_work_id(&source_invocation_id).unwrap();
-        Operation {
-            operation_type: OPERATION_TYPE.into(),
-            schema: OPERATION_SCHEMA.into(),
-            source_work_id: source_work_id.clone(),
-            source_invocation_id,
-            source_site_id: "site:source".into(),
-            admitted_start_request_digest: ryeos_state::objects::canonical_value_digest(&request)
-                .unwrap(),
-            admitted_start_request: request,
-            operator_fingerprint: "a".repeat(64),
-            delegation_digest: "b".repeat(64),
-            remote: "default".into(),
-            remote_url: "https://example.invalid".into(),
-            target_site_id: "site:target".into(),
-            target_principal_id: format!("fp:{}", lillux::crypto::fingerprint(&target_key)),
-            target_signing_key: format!(
-                "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(target_key.as_bytes())
-            ),
-            local_project_path: "/source".into(),
-            target_project_path: "/target".into(),
-            project_name: ryeos_state::project_identity::ProjectName::new("demo").unwrap(),
-            remote_owner: format!("pid:v1:{}", "c".repeat(64)).parse().unwrap(),
-            admitted_source_snapshot_hash: "d".repeat(64),
-            source_snapshot_hash: "d".repeat(64),
-            workflow_ref: "config:development/remote-worker".into(),
-            credential_profile_id: "personal".into(),
-            task_digest: ryeos_state::objects::canonical_value_digest(
-                &serde_json::json!({"objective":"edit"}),
-            )
-            .unwrap(),
-            task: serde_json::json!({"objective":"edit"}),
-            target_product_selections: Vec::new(),
-            target_product_selections_digest: target_product_selections_digest(&Vec::new())
-                .unwrap(),
-            target_launch_id: derive_target_launch_id(&source_work_id).unwrap(),
-        }
     }
 
     fn receipt_fixture(operation: &Operation) -> Receipt {
@@ -4364,24 +4615,23 @@ mod tests {
 
     fn candidate_result_fixture(operation: &Operation) -> HostedCandidateResultResponse {
         struct TestSigner {
-            key: lillux::crypto::SigningKey,
+            key: lillux::crypto::Ed25519SigningKey,
             fingerprint: String,
         }
         impl Signer for TestSigner {
             fn sign(&self, data: &[u8]) -> Vec<u8> {
-                use lillux::crypto::Signer as _;
-                self.key.sign(data).to_bytes().to_vec()
+                self.key.sign(data).as_bytes().to_vec()
             }
             fn fingerprint(&self) -> &str {
                 &self.fingerprint
             }
-            fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-                self.key.verifying_key()
+            fn verifying_key(&self) -> lillux::crypto::PublicKey {
+                self.key.public_key()
             }
         }
-        let key = lillux::crypto::SigningKey::from_bytes(&[29_u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[29_u8; 32]);
         let signer = TestSigner {
-            fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
+            fingerprint: lillux::crypto::fingerprint(&key.public_key()),
             key,
         };
         let candidate = "6".repeat(64);
@@ -4443,5 +4693,54 @@ mod tests {
             disposition: ryeos_app::hosted_candidate_result::HostedCandidateDisposition::Retained,
         };
         HostedCandidateResultResponse::new(evidence, &signer).unwrap()
+    }
+
+    /// The gate reads a workflow's owner as the identity its starting key
+    /// acts for now; an unknown or malformed id is absent.
+    #[test]
+    fn a_workflow_is_owned_by_the_identity_of_the_key_that_started_it() {
+        use ryeos_app::owner_resolvers::RecordOwner;
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let identity = ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            operator.fingerprint(),
+        )
+        .unwrap();
+        let started = plant_workflow(&state, operator.fingerprint());
+        assert_eq!(
+            record_owner(&state, &started),
+            Ok(RecordOwner::Owned(identity))
+        );
+        assert_eq!(record_owner(&state, "T-absent"), Ok(RecordOwner::Absent));
+        assert_eq!(
+            record_owner(&state, "not a work id!"),
+            Ok(RecordOwner::Absent)
+        );
+    }
+
+    /// A key the node holds no record for is its own identity, so another
+    /// key's workflow is not the operator's.
+    #[test]
+    fn another_keys_workflow_is_not_the_operators() {
+        use ryeos_app::owner_resolvers::RecordOwner;
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let operator = ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            operator.fingerprint(),
+        )
+        .unwrap();
+        let started = plant_workflow(&state, &"c".repeat(64));
+        let Ok(RecordOwner::Owned(owner)) = record_owner(&state, &started) else {
+            panic!("another key's workflow is owned by that key's identity");
+        };
+        assert_ne!(owner, operator);
     }
 }

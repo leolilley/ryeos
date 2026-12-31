@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:34:55Z:0febe09286c2beb80ef854888f0c7c1a1d31ad1df576e21c1ff3a4bed54d4a03:SVZ+IRJOFxEUIBm9mYJtSCUjC4nXZXwmACA2c9uxGUoh0EhDEsAKVnfe5Xtr8mZLgW9IRaLDa5ECHzb+NW/ZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T22:31:17Z:ef41020bfd8a62e4d5cb25d3ebb3df281acf0e54d0537d6736d9459ed0037656:ed25519.shXji1J/Y2u9eCpAoogK1XTqA7McZeNSFzAgHrK+l1GA7PVx/fRXG/+XS0vJFTAG564WJG3EFaYGz//sjFafCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -17,7 +17,8 @@ Any doubt yields `full`: an unknown path, a missing merge base, an empty diff,
 a git failure, an unexpected exception. The script never exits non-zero for
 those, so a classification fault cannot fail the run or skip the full gate.
 
-It also prints `test_packages=<json>`: the cargo packages whose tests the
+It also prints `test_legs=<json>` (the same packages cut into the jobs
+that run them side by side) and `test_packages=<json>`: the cargo packages whose tests the
 merge gate must run for this branch (see `touched_packages`), plus the
 workspace source guards whenever any Rust file under crates/ changed (see
 `add_source_guards`). A fault yields
@@ -74,11 +75,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kind_packages  # noqa: E402  (sibling module of this signed tool)
 
 # Prefixes (directories end in "/") whose changes cannot affect anything the
 # skipped jobs check: the client crates, the UI daemon crate, the UI bundle and
@@ -104,15 +110,41 @@ SHARED_BUILD_INPUTS = ("Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolc
 SHARED_BUILD_PREFIXES = (".cargo/",)
 DEPENDENCY_TABLES = ("dependencies", "build-dependencies")
 
-# Test binaries that read other crates' source files (workspace-wide guards).
-# Any changed Rust file under crates/ can break them, whichever package owns
-# it, so they run whenever one changes, not only when their own package does.
-# Each entry is (package, test binary); the package must be a root-workspace
-# member and the binary its tests/<binary>.rs.
-SOURCE_GUARD_TESTS = (
-    ("ryeos-state", "principal_owner_guard"),
-    ("ryeos-state", "project_head_key_guard"),
-)
+# Workspace source guards are found from their source, not listed. A test file
+# under a package's tests/ whose name ends in `guard` or `guards`, or that sits
+# in a directory so named, is a guard. Its reach is read from the file:
+#   - it reads no file at all: a behaviour test, nothing to place;
+#   - it steps outside its package (`workspace_root(`, `ancestors(`, any `..`
+#     path step, or a `.parent()` call), apart from the relative path
+#     of an include_str!/include_bytes! whose path stays inside its own package: it can break on any
+#     Rust change under crates/, so its test binary runs whenever one changes;
+#   - it reads only through CARGO_MANIFEST_DIR or include_str!/include_bytes!
+#     with no such step: its own package's tests already cover it;
+#   - it reads files and shows neither: the classifier fails, naming the file.
+# A reader of shipped data that builds its path at run time (format!, a
+# constant joined elsewhere) shows no literal path and is not found; a path has
+# to be written out in the test, as a literal or a join("bundles") chain.
+GUARD_STEM = re.compile(r"(?:^|_)guards?$")
+FILE_READS = re.compile(r"read_to_string|read_dir|fs::read|std::fs|File::open|include_str!|include_bytes!|rust_source_text")
+INCLUDE_OWN = re.compile(r"include_(?:str|bytes)!\s*\(\s*\"([^\"]*)\"\s*\)")
+WORKSPACE_REACH = re.compile(r"workspace_root\s*\(|\.ancestors\s*\(|[\"/]\.\.[\"/]|\.parent\s*\(")
+OWN_REACH = re.compile(r"CARGO_MANIFEST_DIR|include_(?:str|bytes)!")
+
+
+def without_own_includes(text: str, test_file: Path, package_dir: Path) -> str:
+    """`text` with the include_str!/include_bytes! calls whose literal path, resolved
+    from the test file, stays under the package directory taken out."""
+    package = Path(os.path.normpath(package_dir))
+
+    def inside(match: re.Match) -> str:
+        target = Path(os.path.normpath(test_file.parent / match.group(1)))
+        return "" if target == package or package in target.parents else match.group(0)
+
+    return INCLUDE_OWN.sub(inside, text)
+
+
+class GuardReachError(RuntimeError):
+    """A guard reads files but its source does not show where from."""
 
 
 def git(root: str, *args: str) -> bytes:
@@ -387,26 +419,60 @@ def touched_packages(root: str, base: str, paths: list[str], rule: str) -> list[
             entry["args"] = [a for t in sorted(e2e_targets.get(name, ())) for a in ("--test", t)] + LIB_AND_BIN_ARGS
     return [found[name] for name in sorted(found)]
 
+def discover_guards(root: Path) -> list[tuple[str, str, str, str]]:
+    """Every guard test file as (package, test binary, repo path, reach).
+
+    Reach is "workspace" or "own". A file that reads files and shows neither
+    raises GuardReachError naming it, so no guard is skipped unseen.
+    """
+    found = []
+    for package, directory in sorted(workspace_packages(root).items()):
+        tests = root / directory / "tests"
+        if not tests.is_dir():
+            continue
+        for rs in sorted(tests.rglob("*.rs")):
+            parts = rs.relative_to(tests).parts
+            if parts[-1] == "main.rs" or "target" in parts:
+                continue
+            if not (GUARD_STEM.search(rs.stem) or any(GUARD_STEM.search(d) for d in parts[:-1])):
+                continue
+            rel = rs.relative_to(root).as_posix()
+            text = rs.read_text(errors="replace")
+            if not FILE_READS.search(text):
+                continue
+            if WORKSPACE_REACH.search(without_own_includes(text, rs, root / directory)):
+                reach = "workspace"
+            elif OWN_REACH.search(text):
+                reach = "own"
+            else:
+                raise GuardReachError(f"guard test {rel} reads files but its source shows no root it reads from")
+            if len(parts) == 1:
+                binary = rs.stem
+            else:
+                binary = parts[0]
+                if not (tests / binary / "main.rs").is_file():
+                    raise GuardReachError(f"guard test {rel} sits in {binary}/ which has no main.rs, so it is no test binary")
+            found.append((package, binary, rel, reach))
+    return found
+
+
 def add_source_guards(root: str, paths: list[str], packages: list[dict]) -> list[dict]:
     """Add the workspace source guards when any Rust file under crates/ changed.
 
     A package already selected whole (no narrowing args) runs its guards
-    anyway. A listed guard whose test file is missing raises, so a renamed
-    guard is a classifier error, never a silently skipped check.
+    anyway. A guard whose reach cannot be read raises, so it is a classifier
+    error, never a silently skipped check.
     """
     if not any(p.startswith("crates/") and p.endswith(".rs") for p in paths):
         return packages
-    top = Path(root).resolve()
-    members = workspace_packages(top)
     by_name = {p["package"]: p for p in packages}
-    for package, binary in SOURCE_GUARD_TESTS:
-        if package not in members or not (top / members[package] / "tests" / f"{binary}.rs").is_file():
-            raise RuntimeError(f"source guard {package}/tests/{binary}.rs not found")
+    for package, binary, _, reach in discover_guards(Path(root).resolve()):
+        if reach != "workspace":
+            continue
         entry = by_name.get(package)
         if entry is None:
-            entry = by_name[package] = {"package": package, "manifest": None, "args": []}
+            entry = by_name[package] = {"package": package, "manifest": None, "args": ["--test", binary]}
             packages.append(entry)
-            entry["args"] = ["--test", binary]
         elif entry["args"] and binary not in entry["args"]:
             entry["args"] = entry["args"] + ["--test", binary]
     return sorted(packages, key=lambda p: p["package"])
@@ -431,67 +497,94 @@ def add_authority_packages(root: str, base: str, paths: list[str], packages: lis
     return sorted(packages, key=lambda p: p["package"])
 
 
-# `[readers]` in the coverage map: changes whose readers live in other crates.
-#   fixture_globs: shared test fixtures (a crate's test_support). A change to
-#                  one selects every workspace package that depends on the
-#                  package owning it (normal, dev or build dependency).
-#   [[readers.data]]: shipped data read from other crates. When a changed path
-#                  matches `paths`, every package with a Rust file (source or
-#                  test) containing one of `markers` is selected. The readers
-#                  are found by search on each run, so none can be left off.
+# Readers of a changed file that live in other crates are found, not listed.
+#   `[readers] fixture_globs` in the coverage map: shared test fixtures (a
+#                  crate's test_support). A change to one selects every
+#                  workspace package that depends on the package owning it
+#                  (normal, dev or build dependency).
+#   Shipped data: a Rust file with a test in it (a tests/ file, or one holding
+#                  a #[test] or #[cfg(test)]) that names a repo path under
+#                  bundles/ or .ryeos/ in a string literal, or in a chain of
+#                  join("...") calls from "bundles", reads it. When a changed
+#                  path is that path, inside it, or (for a path that starts
+#                  with .ryeos/, which a bundle holds) the same path inside a
+#                  bundle, the file's package is selected.
 READER_DEPENDENCY_KINDS = ("dependencies", "dev-dependencies", "build-dependencies")
+DATA_LITERAL = re.compile(r'"(?:\.\./)*((?:bundles|\.ryeos)/[^"\s{}*]*)"')
+DATA_JOIN_CHAIN = re.compile(r'join\("bundles"\)((?:\s*\.join\("[^"{}]*"\))*)')
+DATA_JOIN_SEGMENT = re.compile(r'\.join\("([^"{}]*)"\)')
+HAS_TEST = re.compile(r"#\[(?:\w+::)?test\]|#\[cfg\(test\)\]")
 
 
 def load_readers(root: Path) -> dict:
     doc = tomllib.loads((root / E2E_COVERAGE).read_text())
     table = doc.get("readers")
     if table is None:
-        return {"fixture_globs": [], "data": []}
-    if not isinstance(table, dict) or not set(table) <= {"fixture_globs", "data"}:
-        raise ValueError("[readers] may hold only fixture_globs and data")
+        return {"fixture_globs": []}
+    if not isinstance(table, dict) or not set(table) <= {"fixture_globs"}:
+        raise ValueError("[readers] may hold only fixture_globs: shipped-data readers are found from their source")
     globs = table.get("fixture_globs", [])
     if not isinstance(globs, list) or not all(isinstance(g, str) and g for g in globs):
         raise ValueError("[readers].fixture_globs must be a list of non-empty strings")
-    data = table.get("data", [])
-    if not isinstance(data, list):
-        raise ValueError("[[readers.data]] must be an array of tables")
-    for entry in data:
-        if not isinstance(entry, dict) or set(entry) != {"paths", "markers"}:
-            raise ValueError("each [[readers.data]] needs exactly `paths` and `markers`")
-        for key in ("paths", "markers"):
-            if not isinstance(entry[key], list) or not entry[key] or not all(isinstance(v, str) and v for v in entry[key]):
-                raise ValueError(f"[[readers.data]].{key} must be a non-empty list of non-empty strings")
-    return {"fixture_globs": globs, "data": data}
+    return {"fixture_globs": globs}
 
 
-def marker_readers(root: Path, markers: list[str], members: dict[str, str]) -> set[str]:
-    """Workspace packages with a Rust file under their directory that names a marker."""
-    found = set()
+def data_paths_named(text: str) -> set[str]:
+    """The repo paths under bundles/ or .ryeos/ that a Rust file names."""
+    named = {m.group(1).strip("/") for m in DATA_LITERAL.finditer(text)}
+    for chain in DATA_JOIN_CHAIN.finditer(text):
+        named.add("/".join(["bundles", *(seg.strip("/") for seg in DATA_JOIN_SEGMENT.findall(chain.group(1)))]).strip("/"))
+    return {n for n in named if "/" in n}
+
+
+def reads_changed_path(named: str, changed: str) -> bool:
+    """Whether a file naming `named` reads the repo file `changed`."""
+    if changed == named or changed.startswith(named + "/") or named.startswith(changed + "/"):
+        return True
+    return named.startswith(".ryeos/") and changed.startswith("bundles/") and f"/{named}/" in f"/{changed}/"
+
+
+def data_reader_paths(root: Path, members: dict[str, str], changed: list[str]) -> dict[str, str]:
+    """Workspace packages with a test file that names a path one of `changed` is or sits in, each with the first such changed path."""
+    wanted = [c for c in changed if c.startswith(("bundles/", ".ryeos/"))]
+    found: dict[str, str] = {}
+    if not wanted:
+        return found
     for name, directory in members.items():
         for rs in (root / directory).rglob("*.rs"):
-            if "target" in rs.relative_to(root / directory).parts:
+            relative = rs.relative_to(root / directory).parts
+            if "target" in relative:
                 continue
             try:
                 text = rs.read_text(errors="replace")
             except OSError:
                 continue
-            if any(m in text for m in markers):
-                found.add(name)
+            if relative[0] != "tests" and not HAS_TEST.search(text):
+                continue
+            named = data_paths_named(text)
+            hit = next((c for c in wanted if any(reads_changed_path(n, c) for n in named)), None)
+            if hit is not None:
+                found[name] = hit
                 break
     return found
+
+
+def data_readers(root: Path, members: dict[str, str], changed: list[str]) -> set[str]:
+    """Workspace packages with a test file that names a path one of `changed` is or sits in."""
+    return set(data_reader_paths(root, members, changed))
 
 
 def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> list[dict]:
     """Add the packages that read a changed shared fixture or shipped data.
 
-    A package already selected keeps its entry. The heavy daemon package is
-    added with its lib and bin tests only (its e2e binaries are the coverage
-    map's to select).
+    A package already selected only for its source guards (`--test ...`
+    arguments) would skip the library tests that read the changed data, so a
+    reader of a changed shipped path runs whole: its arguments are cleared. The
+    heavy daemon package runs its lib and bin tests only (its e2e binaries are
+    the coverage map's to select).
     """
     top = Path(root).resolve()
     readers = load_readers(top)
-    if not readers["fixture_globs"] and not readers["data"]:
-        return packages
     members = workspace_packages(top)
     wanted: set[str] = set()
     fixture_res = [glob_regex(g) for g in readers["fixture_globs"]]
@@ -504,10 +597,11 @@ def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> li
     if owners:
         edges = workspace_edges(top, READER_DEPENDENCY_KINDS)
         wanted |= {name for name, deps in edges.items() if deps & owners}
-    for entry in readers["data"]:
-        data_res = [glob_regex(g) for g in entry["paths"]]
-        if any(r.match(p) for p in paths for r in data_res):
-            wanted |= marker_readers(top, entry["markers"], members)
+    shipped_readers = data_readers(top, members, paths)
+    wanted |= shipped_readers
+    for entry in packages:
+        if entry["package"] in shipped_readers:
+            entry["args"] = list(LIB_AND_BIN_ARGS) if entry["package"] in HEAVY_E2E_PACKAGES else []
     have = {p["package"] for p in packages}
     for name in sorted(wanted - have):
         args = list(LIB_AND_BIN_ARGS) if name in HEAVY_E2E_PACKAGES else []
@@ -516,9 +610,9 @@ def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> li
 
 
 # The coverage map of the daemon's end-to-end test binaries. Each
-# `[tests.<binary>]` table names the packages (`covers`) whose changes select
-# that binary, and optionally path globs (`paths`) for finer grain inside
-# crates most binaries depend on.
+# `[tests.<binary>]` table names a test and may carry path globs (`paths`) for
+# files no package closure reaches. A package in the daemon's whole closure
+# (`whole_closure`) selects every binary; there is no per-test package list.
 E2E_PACKAGE = "ryeosd"
 # Where a test that needs more than the ordinary e2e shards runs (its coverage
 # entry's `isolation`): "process_scope" is the process-scope e2e job.
@@ -622,7 +716,7 @@ def e2e_binaries_and_filter(layout: dict[str, str | None], selected: list[str]) 
 
 
 def load_e2e_coverage(root: Path) -> dict[str, dict]:
-    """Read the coverage map as {binary: {"covers": [...], "paths": [...], "authority": bool}}.
+    """Read the coverage map as {binary: {"paths": [...], "authority": bool}}.
 
     Raises ValueError on any shape fault, so a broken map is an error, never
     an empty selection. The `[authority]` table is read by `load_authority`.
@@ -633,10 +727,10 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
         raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority], [readers] and [merge_gate] tables")
     out: dict[str, dict] = {}
     for name, entry in tests.items():
-        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority", "bundle_set", "isolation"} or "covers" not in entry:
-            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths`, `authority`, `bundle_set` and `isolation`, nothing else")
+        if not isinstance(entry, dict) or not set(entry) <= {"paths", "authority", "bundle_set", "isolation", "synthetic_bins", "cli_bin"}:
+            raise ValueError(f"[tests.{name}] may have `paths`, `authority`, `bundle_set`, `isolation`, `synthetic_bins` and `cli_bin`, nothing else (`covers` is gone: every test is selected by the daemon's whole closure)")
         lists = {}
-        for key in ("covers", "paths"):
+        for key in ("paths",):
             value = entry.get(key, [])
             if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
                 raise ValueError(f"[tests.{name}].{key} must be a list of non-empty strings")
@@ -650,13 +744,19 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
         isolation = entry.get("isolation")
         if isolation is not None and isolation not in E2E_ISOLATIONS:
             raise ValueError(f"[tests.{name}].isolation must be one of {sorted(E2E_ISOLATIONS)}")
+        if "synthetic_bins" in entry and entry["synthetic_bins"] is not True:
+            raise ValueError(f"[tests.{name}].synthetic_bins must be true when present")
+        if "cli_bin" in entry and entry["cli_bin"] is not True:
+            raise ValueError(f"[tests.{name}].cli_bin must be true when present")
         lists["bundle_set"] = bundle_set
         lists["isolation"] = isolation
+        lists["synthetic_bins"] = entry.get("synthetic_bins") is True
+        lists["cli_bin"] = entry.get("cli_bin") is True
         out[name] = lists
     return out
 
 
-FULL_CI_SUITES = ("process_scope", "crash")
+FULL_CI_SUITES = ("process_scope", "crash", "init")
 
 
 def known_bundle_sets(root: Path) -> set[str]:
@@ -676,7 +776,9 @@ def routed_groups(coverage: dict[str, dict], names: list[str]) -> list[dict]:
     A test whose coverage entry names a bundle_set or an isolation does not run
     in the ordinary e2e shards: it runs in a job that populates that bundle set
     (development when unnamed) and, for isolation "process_scope", in the
-    process-scope e2e job, which provides the per-scope contract.
+    process-scope e2e job, which provides the per-scope contract. A group holding
+    a test whose entry says `synthetic_bins = true` or `cli_bin = true` carries that
+    flag.
     """
     groups: dict[tuple[str, str], list[str]] = {}
     for name in sorted(names):
@@ -685,7 +787,17 @@ def routed_groups(coverage: dict[str, dict], names: list[str]) -> list[dict]:
             continue
         key = (entry.get("bundle_set") or "development", entry.get("isolation") or "none")
         groups.setdefault(key, []).append(name)
-    return [{"bundle_set": b, "isolation": i, "tests": t} for (b, i), t in sorted(groups.items())]
+    out = []
+    for (b, i), t in sorted(groups.items()):
+        group = {"bundle_set": b, "isolation": i, "tests": t}
+        if any(coverage[n].get("synthetic_bins") for n in t):
+            # The routed job builds the synthetic fixture executables first.
+            group["synthetic_bins"] = True
+        if any(coverage[n].get("cli_bin") for n in t):
+            # The routed job builds the ryeos CLI the tests run as an operator.
+            group["cli_bin"] = True
+        out.append(group)
+    return out
 
 
 def routed_names(coverage: dict[str, dict]) -> set[str]:
@@ -705,15 +817,31 @@ def load_full_ci(root: Path) -> dict[str, dict]:
         raise ValueError(f"{E2E_COVERAGE} needs exactly [full_ci.{'], [full_ci.'.join(FULL_CI_SUITES)}]")
     out: dict[str, dict] = {}
     for name, entry in table.items():
-        if not isinstance(entry, dict) or set(entry) != {"reason", "paths"}:
-            raise ValueError(f"[full_ci.{name}] needs `reason` and `paths`, nothing else")
+        if not isinstance(entry, dict) or not {"reason", "paths"} <= set(entry) or not set(entry) <= {"reason", "paths", "tokens", "closure_of"}:
+            raise ValueError(f"[full_ci.{name}] needs `reason` and `paths`, and may hold `tokens` and `closure_of`, nothing else")
         if not isinstance(entry["reason"], str) or not entry["reason"]:
             raise ValueError(f"[full_ci.{name}].reason must be a non-empty string")
         paths = entry["paths"]
         if not isinstance(paths, list) or not paths or not all(isinstance(v, str) and v for v in paths):
             raise ValueError(f"[full_ci.{name}].paths must be a non-empty list of strings")
-        out[name] = {"reason": entry["reason"], "paths": paths}
+        tokens = entry.get("tokens", [])
+        if not isinstance(tokens, list) or not all(isinstance(v, str) and v for v in tokens):
+            raise ValueError(f"[full_ci.{name}].tokens must be a list of non-empty strings")
+        closure_of = entry.get("closure_of")
+        if closure_of is not None and (not isinstance(closure_of, str) or not closure_of):
+            raise ValueError(f"[full_ci.{name}].closure_of must be a package name")
+        out[name] = {"reason": entry["reason"], "paths": paths, "tokens": tokens, "closure_of": closure_of}
     return out
+
+
+def names_token(root: str, path: str, token: str) -> bool:
+    """Whether the changed Rust file at `path` names `token` anywhere in its text."""
+    if not path.endswith(".rs"):
+        return False
+    try:
+        return token in (Path(root) / path).read_text(errors="replace")
+    except OSError:
+        return False
 
 
 def select_full_ci_suites(root: str, paths: list[str]) -> dict[str, tuple[bool, str]]:
@@ -721,8 +849,24 @@ def select_full_ci_suites(root: str, paths: list[str]) -> dict[str, tuple[bool, 
 
     A suite is selected when a changed path matches one of its globs. No
     changed path at all is doubt and selects both; a fault in the map raises.
+    A suite also selects when a changed Rust file's text names one of its
+    `tokens` (the constructors a test fixture builds a policy through), so a
+    new fixture needs no hand entry in `paths`. A suite that names `closure_of`
+    (the package its job builds) also selects when a changed file belongs to a
+    workspace package in that package's dependency closure, so the files the
+    built binary is made of need no entry either. A `closure_of` that is not a
+    workspace package raises.
     """
-    coverage = load_full_ci(Path(root).resolve())
+    top = Path(root).resolve()
+    coverage = load_full_ci(top)
+    closures: dict[str, set[str]] = {}
+    for name in FULL_CI_SUITES:
+        package = coverage[name]["closure_of"]
+        if package is not None:
+            edges = workspace_edges(top)
+            if package not in edges:
+                raise ValueError(f"[full_ci.{name}].closure_of {package!r} is not a root-workspace package")
+            closures[name] = package_closure(edges, package)
     out: dict[str, tuple[bool, str]] = {}
     for name in FULL_CI_SUITES:
         patterns = [(g, glob_regex(g)) for g in coverage[name]["paths"]]
@@ -730,7 +874,15 @@ def select_full_ci_suites(root: str, paths: list[str]) -> dict[str, tuple[bool, 
             out[name] = (True, "no changed paths")
             continue
         hit = next(((p, g) for p in paths for g, r in patterns if r.match(p)), None)
-        out[name] = (True, f"{hit[0]} matches {hit[1]}") if hit else (False, "no changed path matches its declared paths")
+        if hit:
+            out[name] = (True, f"{hit[0]} matches {hit[1]}")
+            continue
+        named = next(((p, t) for p in paths for t in coverage[name]["tokens"] if names_token(root, p, t)), None)
+        if named:
+            out[name] = (True, f"{named[0]} names {named[1]}")
+            continue
+        built = next(((p, o[0]) for p in paths if p.startswith("crates/") and (o := owning_package(top, p)) and o[2] is None and o[0] in closures.get(name, ())), None)
+        out[name] = (True, f"{built[0]} is in {built[1]}, which the job builds from {coverage[name]['closure_of']}") if built else (False, "no changed path matches its declared paths")
     return out
 
 
@@ -903,6 +1055,54 @@ def bundle_bin_closure(root: Path) -> dict[str, str]:
     return feeds
 
 
+ALWAYS_JOB_ROOTS = {
+    "browser_policy": ("ryeos-client-runtime", "ryeos-client-base"),
+    "ui_assets": ("ryeos-ui",),
+    "dockerfile_apt": (),
+    "socket_authority": ("ryeos-app", "ryeos-codex-runtime-verifier", "ryeos-external-candidate-connector"),
+}
+ALWAYS_JOB_DEPENDENCY_TABLES = ("dependencies", "build-dependencies", "dev-dependencies")
+
+
+def select_always_jobs(root: str, paths: list[str]) -> dict[str, tuple[bool, str]]:
+    """Return {job: (runs, reason)} for the four jobs a Rust-only change cannot break.
+
+    The browser renderer job, the browser asset registry job, the Dockerfile
+    apt-retry job and the ignored socket-authority tests run on a merge gate only when they can fail. A job is left out
+    only when every changed path is a file of a root-workspace package that is
+    not the job's own package and not one it is built from (normal, build and
+    dev dependencies). Anything else turns all four on: no changed path, a
+    path under .github/, the gate's own wiring (this classifier, the helpers,
+    Dockerfiles), Cargo.lock and the other shared build inputs, a path outside
+    crates/, a package of another workspace (the browser renderer), and any path
+    no package owns. A fault raises, and the caller reads that as on.
+    """
+    names = tuple(ALWAYS_JOB_ROOTS)
+    if not paths:
+        return {n: (True, "no changed paths") for n in names}
+    top = Path(root).resolve()
+    owners: set[str] = set()
+    for path in paths:
+        if path.startswith(".github/") or is_gate_wiring(path) or path in SHARED_BUILD_INPUTS or path.startswith(SHARED_BUILD_PREFIXES):
+            return {n: (True, f"{path} is gate wiring or a shared build input") for n in names}
+        owner = owning_package(top, path) if path.startswith("crates/") else None
+        if owner is None or owner[2] is not None:
+            return {n: (True, f"{path} is not a file of a root-workspace package") for n in names}
+        owners.add(owner[0])
+    edges = workspace_edges(top, ALWAYS_JOB_DEPENDENCY_TABLES)
+    out: dict[str, tuple[bool, str]] = {}
+    for name in names:
+        built_from: set[str] = set()
+        for package in ALWAYS_JOB_ROOTS[name]:
+            if package in edges:
+                built_from |= package_closure(edges, package)
+        if name == "browser_policy":
+            built_from |= {p for p in edges if (workspace_packages(top).get(p) or "").startswith("crates/clients/")}
+        hit = sorted(owners & built_from)
+        out[name] = (True, f"changes {hit[0]}, which it is built from") if hit else (False, "only crates it is not built from change")
+    return out
+
+
 def bundle_bin_change(root: str, paths: list[str]) -> str | None:
     """Why the branch's changes reach a bundle bin, or None when they cannot.
 
@@ -934,6 +1134,149 @@ def e2e_shard_count(selected: int) -> int:
     return E2E_MAX_SHARDS
 
 
+FN_START = re.compile(r"^[ \t]*(?:pub(?:\([a-z]+\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
+
+
+def function_bodies(text: str) -> dict[str, str]:
+    """Every `fn name` in `text` with the source up to the next `fn` at any depth (an over-read, never an under-read)."""
+    starts = list(FN_START.finditer(text))
+    return {m.group(1): text[m.start() : starts[i + 1].start() if i + 1 < len(starts) else len(text)] for i, m in enumerate(starts)}
+
+
+PATH_ATTRIBUTE = re.compile(r"#\[path\s*=\s*\"([^\"]+)\"\s*\]")
+
+
+def support_files(root: Path, declaring: Path, text: str) -> list[Path]:
+    """The files `#[path = "..."]` attributes in `text` load, relative to the declaring file."""
+    return [f for f in ((declaring.parent / rel).resolve() for rel in PATH_ATTRIBUTE.findall(text)) if f.is_file()]
+
+
+CLI_BINARY_TOKENS = ("ryeos_binary(", "RYEOS_TEST_CLI_BINARY")
+
+
+def names_prepared_cli(root: Path, path: Path) -> bool:
+    """Whether a test file, or a file a `#[path]` attribute loads from it (transitively), runs the
+    prepared ryeos CLI."""
+    seen: set[Path] = set()
+    queue = [path]
+    while queue:
+        f = queue.pop()
+        if f in seen or not f.is_file():
+            continue
+        seen.add(f)
+        text = f.read_text()
+        if any(token in text for token in CLI_BINARY_TOKENS):
+            return True
+        queue += support_files(root, f, text)
+    return False
+
+
+def test_sources(root: Path) -> dict[str, str]:
+    """Each daemon test's source: its own file, plus the body of every function it calls
+    (transitively) that is defined in the same file, the family's other modules, a file a
+    `#[path]` attribute loads, or the shared helpers under tests/common/. A planting function is
+    one that signs; what a daemon starts with is planted by functions that do not, so the
+    harness's start is not read as a plant."""
+    tests = (root / E2E_COVERAGE).parent
+    layout = e2e_layout(root)
+
+    def bodies(files: list[Path]) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for f in files:
+            for fn, body in function_bodies(f.read_text()).items():
+                out[fn] = out.get(fn, "") + "\n" + body
+        return out
+
+    common = bodies(sorted((tests / "common").glob("*.rs")))
+    sources = {}
+    for name, family in layout.items():
+        path = tests / (f"{name}.rs" if family is None else f"{family}/{name}.rs")
+        text = path.read_text() if path.is_file() else ""
+        files = [] if family is None else sorted((tests / family).glob("*.rs"))
+        reach = [path, *files]
+        support: list[Path] = []
+        for f in reach:
+            if f.is_file():
+                support += support_files(root, f, f.read_text())
+        defined = {**common, **bodies(support), **bodies([f for f in files if f != path])}
+        own = function_bodies(text)
+        seen: set[str] = set()
+        queue, gathered = [text], [text]
+        while queue:
+            for called in set(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", queue.pop())):
+                if called in defined and called not in own and called not in seen:
+                    seen.add(called)
+                    gathered.append(defined[called])
+                    queue.append(defined[called])
+        sources[name] = "\n".join(gathered)
+    return sources
+
+
+def derived_reach(root: Path) -> tuple[dict[str, set[str]], dict[str, list[str]]]:
+    """Per daemon test: the packages its planted item kinds run through, and the kinds it plants.
+
+    Returns ({test: packages}, {test: sorted kinds}). Raises `kind_packages.KindError` when a
+    planted kind or the binaries it runs through cannot be resolved.
+    """
+    directories = kind_packages.kind_directories(root)
+    members = workspace_packages(root)
+    edges = workspace_edges(root)
+    per_kind: dict[str, set[str]] = {}
+    reach: dict[str, set[str]] = {}
+    planted: dict[str, list[str]] = {}
+    for name, text in sorted(test_sources(root).items()):
+        kinds = sorted(directories[d] for d in kind_packages.planted_directories(text, set(directories)))
+        packages: set[str] = set()
+        for kind in kinds:
+            if kind not in per_kind:
+                per_kind[kind] = kind_packages.kind_packages(root, kind, PAYLOAD_OWNERSHIP, members, edges, package_closure)
+            packages |= per_kind[kind]
+        reach[name] = packages
+        planted[name] = kinds
+    return reach, planted
+
+
+SUPPORT_TEXT_GLOBS = ("crates/bin/daemon/src/**/*.rs", "crates/bin/daemon/tests/**/*.rs", ".ryeos/config/development/**/*.yaml")
+
+
+def support_binary_packages(root: Path) -> set[str]:
+    """Workspace packages whose binary the daemon's own sources, its tests or the signed product
+    configs name: a test runs them (the installed CLI, a host hook) without the daemon linking them."""
+    members = workspace_packages(root)
+    names: dict[str, set[str]] = {}
+    for package, directory in members.items():
+        doc = tomllib.loads((root / directory / "Cargo.toml").read_text())
+        found = {b["name"] for b in doc.get("bin", []) if isinstance(b, dict) and b.get("name")}
+        if (root / directory / "src" / "main.rs").is_file():
+            found.add(package)
+        for name in found:
+            names.setdefault(name, set()).add(package)
+    text = "\n".join(f.read_text(errors="replace") for g in SUPPORT_TEXT_GLOBS for f in sorted(root.glob(g)) if f.is_file())
+    out: set[str] = set()
+    for name, packages in names.items():
+        if re.search(rf"CARGO_BIN_EXE_{re.escape(name)}\b|\"{re.escape(name)}\"|executable:\s*{re.escape(name)}\b", text):
+            out |= packages
+    return out - {E2E_PACKAGE}
+
+
+def inert_path(root: Path, path: str, whole: set[str]) -> bool:
+    """Whether a changed file selects every daemon test through the whole closure already."""
+    owner = owning_package(root, path)
+    return owner is not None and owner[2] is None and owner[0] in whole
+
+
+def whole_closure(root: Path) -> set[str]:
+    """Every package a daemon test can exercise: the daemon's closure (normal, build and dev
+    dependencies), the closure of each package the signed payload ownership builds a bundle bin
+    from, and the closure of each support binary the tests name. A change to any of them selects
+    every daemon test: the map keeps no hand list of which package a test drives."""
+    edges = workspace_edges(root, ("dependencies", "build-dependencies", "dev-dependencies"))
+    reach: set[str] = set()
+    for package in [E2E_PACKAGE, *bundle_bin_packages(root), *sorted(support_binary_packages(root))]:
+        reach |= package_closure(edges, package)
+    return reach
+
+
 def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str], str]:
     """Return (selected binaries, uncovered packages, reason).
 
@@ -941,8 +1284,9 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
       tests/<name>.rs (shared helpers, fixtures) selects every binary.
     - A changed tests/<name>.rs selects that binary, if it still exists.
     - Any other non-documentation change in a root-workspace package selects
-      the binaries whose `covers` names the package or whose `paths` glob
-      matches the path. A package with such a change that selects nothing is
+      every binary when the package is in the daemon's whole closure
+      (`whole_closure`), plus the binaries whose derived kind reach or `paths`
+      glob matches. A package with such a change that selects nothing is
       reported as uncovered.
     """
     top = Path(root).resolve()
@@ -950,13 +1294,20 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
     names = sorted(layout)
     coverage = load_e2e_coverage(top)
     patterns = {name: [glob_regex(g) for g in entry["paths"]] for name, entry in coverage.items()}
+    derived = derived_reach(top)[0]
+    whole = whole_closure(top)
     selected: set[str] = set()
     uncovered: set[str] = set()
     for path in paths:
         if path.startswith("vendor/") or path.endswith(DOC_SUFFIXES):
             continue
         owner = owning_package(top, path)
-        if owner is None or owner[2] is not None:
+        if owner is None:
+            # Outside every package (a `#[path]` module of a daemon test, say): only a
+            # `paths` glob of the map can say which binaries it feeds.
+            selected |= {name for name, entry in patterns.items() if any(p.match(path) for p in entry)}
+            continue
+        if owner[2] is not None:
             continue  # not a root-workspace package: no daemon binary links it
         package, package_dir, _ = owner
         rel = path[len(package_dir) + 1 :] if package_dir != "." else path
@@ -986,7 +1337,7 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
         hits = {
             name
             for name, entry in coverage.items()
-            if package in entry["covers"] or any(p.match(path) for p in patterns[name])
+            if package in whole or package in derived.get(name, ()) or any(p.match(path) for p in patterns[name])
         }
         if hits:
             selected |= hits
@@ -1005,10 +1356,26 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         coverage = load_e2e_coverage(top)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
         return [f"{E2E_COVERAGE}: {error}"], []
+    # The gate's shard settings are read at classification and a fault there falls back to the
+    # whole-workspace form, so a missing or bad key would cost every gate silently: fail it here.
+    try:
+        sharded_budget(top)
+        shard_policy(top)
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+        faults.append(f"{E2E_COVERAGE}: {error}")
     layout = e2e_layout(top)
     names = set(layout)
     packages = workspace_packages(top)
     tests_dir = (top / E2E_COVERAGE).parent
+    # A test's reach is derived from the kinds it plants; a kind that does not resolve, or an item
+    # planted through a path the scan cannot read, fails here instead of selecting nothing.
+    try:
+        derived_reach(top)
+        for name, text in sorted(test_sources(top).items()):
+            for line in kind_packages.hidden_plants(text, set(kind_packages.kind_directories(top))):
+                faults.append(f"[tests.{name}] plants an item through a path built at run time ({line!r}); name the item directory in the test so the coverage map can see which kind it plants")
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+        faults.append(f"{E2E_COVERAGE}: planted kinds: {error}")
 
     def file_of(name: str) -> str:
         family = layout.get(name)
@@ -1050,21 +1417,25 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
                 faults.append(f"[tests.{name}] names bundle_set or isolation but is a module of family {layout[name]}: a routed test must be its own binary")
             if sets is not None and entry["bundle_set"] is not None and entry["bundle_set"] not in sets:
                 faults.append(f"[tests.{name}].bundle_set {entry['bundle_set']!r} is not a set {BUNDLE_SETS} defines")
+            if not entry["cli_bin"] and names_prepared_cli(top, tests_dir / f"{name}.rs"):
+                faults.append(f"[tests.{name}] runs the prepared ryeos CLI but its entry lacks `cli_bin = true`, so the routed job would not build it")
     for name in sorted(set(coverage) - names):
         faults.append(f"[tests.{name}] names no test file (expected tests/{name}.rs or a family module {name})")
     files = [f for f in git(root, "ls-files", "-z").decode().split("\0") if f]
     by_path: set[str] = set()
+    try:
+        whole = whole_closure(top)
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+        faults.append(f"the daemon's whole closure cannot be read: {error}")
+        whole = set()
     for name, entry in sorted(coverage.items()):
-        for package in entry["covers"]:
-            if package == E2E_PACKAGE:
-                faults.append(f"[tests.{name}] covers {E2E_PACKAGE}, whose changes already select every binary")
-            elif package not in packages:
-                faults.append(f"[tests.{name}] covers unknown package {package!r}")
         for pattern in entry["paths"]:
             regex = glob_regex(pattern)
             matched = [f for f in files if regex.match(f)]
             if not matched:
                 faults.append(f"[tests.{name}] path glob {pattern!r} matches no tracked file")
+            if matched and all(inert_path(top, f, whole) for f in matched):
+                faults.append(f"[tests.{name}] path glob {pattern!r} matches only files of packages in the daemon's whole closure, which already select every test: delete it")
             by_path |= {p for p, d in packages.items() if any(f.startswith(d + "/") for f in matched)}
     try:
         for suite, entry in sorted(load_full_ci(top).items()):
@@ -1100,18 +1471,11 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         readers = load_readers(top)
     except (ValueError, tomllib.TOMLDecodeError) as error:
         faults.append(f"{E2E_COVERAGE}: {error}")
-        readers = {"fixture_globs": [], "data": []}
+        readers = {"fixture_globs": []}
     for pattern in readers["fixture_globs"]:
         if not any(glob_regex(pattern).match(f) for f in files):
             faults.append(f"[readers] fixture glob {pattern!r} matches no tracked file")
-    for entry in readers["data"]:
-        for pattern in entry["paths"]:
-            if not any(glob_regex(pattern).match(f) for f in files):
-                faults.append(f"[[readers.data]] path glob {pattern!r} matches no tracked file")
-        for marker in entry["markers"]:
-            if not marker_readers(top, [marker], packages):
-                faults.append(f"[[readers.data]] marker {marker!r} names no reader in any workspace package")
-    covered = {p for entry in coverage.values() for p in entry["covers"]} | by_path
+    covered = whole | by_path
     gaps = sorted(set(packages) - covered - {E2E_PACKAGE})
     return faults, gaps
 
@@ -1169,24 +1533,75 @@ def selected_keys(entry: dict, keys: list[str]) -> list[str] | None:
 
 def sharded_budget(root: Path) -> float:
     """[merge_gate] sharded_budget_seconds: the changed-crates job's selection above which a merge gate shards."""
-    table = tomllib.loads((root / E2E_COVERAGE).read_text()).get("merge_gate")
-    if not isinstance(table, dict) or set(table) != {"sharded_budget_seconds"}:
-        raise ValueError(f"{E2E_COVERAGE} needs a [merge_gate] table with only sharded_budget_seconds")
+    table = merge_gate_table(root)
     budget = table["sharded_budget_seconds"]
     if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
         raise ValueError("[merge_gate] sharded_budget_seconds must be a positive number")
     return float(budget)
 
 
-def test_sharding(root: Path, entries: list[dict]) -> tuple[bool, str]:
-    """Whether the merge gate runs the workspace archive and shards instead of the
-    changed-crates job: the measured seconds of the test binaries the entries select
-    above the budget. An entry with no args (or an argument this does not narrow by)
-    counts its whole package; a selected binary, or a package, with no measurement
-    counts as the mean measured package. Returns the decision and its reason."""
+MERGE_GATE_KEYS = {"sharded_budget_seconds", "shard_target_seconds", "shard_count_min", "shard_count_max"}
+# The whole-workspace form's shard count, used only when the shard policy cannot be read (a fault runs the form
+# that runs everything, as before).
+FALLBACK_TEST_SHARDS = 8
+
+
+def merge_gate_table(root: Path) -> dict:
+    table = tomllib.loads((root / E2E_COVERAGE).read_text()).get("merge_gate")
+    if not isinstance(table, dict) or "sharded_budget_seconds" not in table or not set(table) <= MERGE_GATE_KEYS:
+        raise ValueError(f"{E2E_COVERAGE} needs a [merge_gate] table of sharded_budget_seconds, shard_target_seconds, shard_count_min and shard_count_max")
+    return table
+
+
+def shard_policy(root: Path) -> tuple[float, int, int]:
+    """[merge_gate] (shard_target_seconds, shard_count_min, shard_count_max): the measured test seconds one shard of a
+    sharded selection should hold, and the fewest and most shards. Each is required; a missing or bad one names its key."""
+    table = merge_gate_table(root)
+    for key in ("shard_target_seconds", "shard_count_min", "shard_count_max"):
+        if key not in table:
+            raise ValueError(f"[merge_gate] needs {key}")
+    target, low, high = table["shard_target_seconds"], table["shard_count_min"], table["shard_count_max"]
+    if isinstance(target, bool) or not isinstance(target, (int, float)) or target <= 0:
+        raise ValueError("[merge_gate] shard_target_seconds must be a positive number")
+    for key, value in (("shard_count_min", low), ("shard_count_max", high)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"[merge_gate] {key} must be a whole number of at least 1")
+    if low > high:
+        raise ValueError("[merge_gate] shard_count_min is above shard_count_max")
+    return float(target), low, high
+
+
+def whole_repository(paths: list[str]) -> str | None:
+    """Why a change is whole-repository (every test binary can be affected), or None.
+
+    A change to a build input every package shares (the lock file, the root
+    manifest, the toolchain files, cargo configuration) counts as a change to
+    all of them (SHARED_BUILD_INPUTS). The size of the selection never names it.
+    """
+    for path in paths:
+        if path in SHARED_BUILD_INPUTS or path.startswith(SHARED_BUILD_PREFIXES):
+            return f"{path} is a build input every package shares"
+    return None
+
+
+def test_shard_count(selected_seconds: float, policy: tuple[float, int, int]) -> int:
+    """How many shard jobs a sharded selection needs: its seconds over the per-shard target, within the policy's range.
+
+    With nothing measured the most shards (the safe, whole-sized form)."""
+    target, low, high = policy
+    if selected_seconds <= 0:
+        return high
+    return max(low, min(high, math.ceil(selected_seconds / target)))
+
+
+def selected_test_seconds(root: Path, entries: list[dict]) -> tuple[float, float]:
+    """(selected, total): the measured seconds of the test binaries the entries select, and of the workspace.
+
+    An entry with no args (or an argument this does not narrow by) counts its
+    whole package; a selected binary, or a package, with no measurement counts
+    as the mean measured package, and the total grows by the same."""
     seconds = binary_test_seconds(root)
     keys = list(seconds)
-    budget = sharded_budget(root)
     packages: dict[str, float] = {}
     for key, value in seconds.items():
         name = key.split("::", 1)[0]
@@ -1208,11 +1623,19 @@ def test_sharding(root: Path, entries: list[dict]) -> tuple[bool, str]:
             else:
                 selected += mean
                 unmeasured += 1
-    total = sum(packages.values()) + mean * unmeasured
+    return selected, sum(packages.values()) + mean * unmeasured
+
+
+def test_sharding(root: Path, entries: list[dict]) -> tuple[bool, str]:
+    """Whether the merge gate runs the sharded jobs instead of the changed-crates job:
+    the measured seconds of the test binaries the entries select above the budget.
+    Returns the decision and its reason."""
+    budget = sharded_budget(root)
+    selected, total = selected_test_seconds(root, entries)
     sharded = selected > budget
     reason = (f"{selected:.0f} s of measured tests selected, budget {budget:.0f} s, "
               f"{100 * selected / total:.0f}% of the workspace's {total:.0f} s: "
-              f"{'the workspace archive and shards' if sharded else 'the changed-crates job'}")
+              f"{'the sharded jobs' if sharded else 'the changed-crates job'}")
     return sharded, reason
 
 
@@ -1236,7 +1659,33 @@ def classify(root: str, base_ref: str) -> tuple[str, list[str], str, bool, str]:
     outside = [p for p in paths if not p.startswith(UI_PREFIXES)]
     if outside:
         return "full", paths, f"paths outside the UI set, first: {outside[0]}", bundles_changed, why
+    try:
+        top = Path(root).resolve()
+        readers = data_reader_paths(top, workspace_packages(top), paths)
+    except BaseException as error:  # a fault in finding readers is doubt: full
+        return "full", paths, f"readers of the changed data not found ({error})", bundles_changed, why
+    unrun = {name: path for name, path in readers.items() if name not in UI_GATE_PACKAGES}
+    if unrun:
+        name = sorted(unrun)[0]
+        return "full", paths, f"{name} reads {unrun[name]}, and the UI-only gate does not run {name}", bundles_changed, why
     return "ui-only", paths, "every changed path is in the UI set", bundles_changed, why
+
+
+def test_legs(packages: list[dict] | None) -> str:
+    """The changed-crates job's legs, as JSON: each leg is a job that runs its entries.
+
+    The packages with no narrowing arguments, and any other workspace's
+    packages, share one leg; each package that carries its own arguments (the
+    daemon's tests, the guard binaries added for a Rust change) is a leg of its
+    own, so the guards run beside the rest, not after it. An unreadable
+    selection is one leg that says ERROR, which fails the job.
+    """
+    if packages is None:
+        return json.dumps([{"name": "ERROR", "packages": "ERROR"}], separators=(",", ":"))
+    shared = [p for p in packages if p["manifest"] is not None or not p["args"]]
+    legs = [{"name": "crates", "packages": shared}] if shared else []
+    legs += [{"name": p["package"], "packages": [p]} for p in packages if p["manifest"] is None and p["args"]]
+    return json.dumps(legs or [{"name": "none", "packages": []}], separators=(",", ":"))
 
 
 def selection(
@@ -1276,6 +1725,28 @@ def selection(
         test_sharded = "true" if on else "false"
     except BaseException as error:  # a fault shards, never the single job that runs past its limit
         test_sharded, sharding_reason = "true", f"sharding decision failed ({error}): the workspace archive and shards"
+    # Whole-repository: a shared build input changed; any fault reads as whole,
+    # the form that runs everything. Otherwise a sharded selection gets as many
+    # shards as its measured seconds need.
+    try:
+        why_whole = whole_repository(paths)
+        test_whole = "true" if why_whole else "false"
+        policy = shard_policy(Path(root).resolve())
+        if why_whole:
+            test_shard_total, whole_reason = policy[2], why_whole
+        else:
+            if test_packages == "ERROR":
+                raise RuntimeError("no package list")
+            picked, _ = selected_test_seconds(Path(root).resolve(), json.loads(test_packages))
+            test_shard_total = test_shard_count(picked, policy)
+            whole_reason = f"{picked:.0f} s selected over {test_shard_total} shards"
+    except BaseException as error:
+        test_whole, test_shard_total, whole_reason = "true", FALLBACK_TEST_SHARDS, f"whole-repository decision failed ({error})"
+    if test_whole == "true":
+        # Whatever made the run whole (a shared build input has no owning package, so the selection is empty; or a
+        # fault above): it runs the whole workspace in the sharded jobs, never the changed-crates job over a
+        # selection that cannot be trusted.
+        test_sharded = "true"
     try:
         if not paths and reason != "no changed paths":
             raise RuntimeError(reason)
@@ -1322,13 +1793,26 @@ def selection(
         suites = None
         suite_values = {n: "ERROR" for n in FULL_CI_SUITES}
         suite_reasons = {n: f"selection failed: {error}" for n in FULL_CI_SUITES}
+    try:
+        always = select_always_jobs(root, paths)
+        always_values = {n: ("true" if on else "false") for n, (on, _) in always.items()}
+        always_reasons = {n: why for n, (_, why) in always.items()}
+    except BaseException as error:  # a fault must not read as "the job cannot fail"
+        always_values = {n: "ERROR" for n in ALWAYS_JOB_ROOTS}
+        always_reasons = {n: f"selection failed: {error}" for n in ALWAYS_JOB_ROOTS}
     return {
+        "always_values": always_values,
+        "always_reasons": always_reasons,
         "reason": reason,
         "packages": packages,
         "guard_only": guard_only,
         "test_packages": test_packages,
+        "test_legs": test_legs(packages),
         "test_sharded": test_sharded,
         "sharding_reason": sharding_reason,
+        "test_whole": test_whole,
+        "test_shard_total": test_shard_total,
+        "whole_reason": whole_reason,
         "e2e_names": e2e_names,
         "e2e_tests": e2e_tests,
         "e2e_shards": e2e_shards,
@@ -1517,8 +2001,13 @@ def named_by_ci(path: str, named: list[str]) -> bool:
 
 def guard_files(root: str, paths: list[str]) -> list[str]:
     """The paths the workspace source guards are made of or read besides crates/ Rust."""
-    members = workspace_packages(Path(root).resolve())
-    directories = [f"{members[package]}/tests/" for package, _ in SOURCE_GUARD_TESTS if package in members]
+    top = Path(root).resolve()
+    members = workspace_packages(top)
+    directories = set()
+    for package, binary, rel, reach in discover_guards(top):
+        if reach == "workspace":
+            tests = f"{members[package]}/tests/"
+            directories.add(f"{tests}{binary}/" if rel != f"{tests}{binary}.rs" else rel)
     return sorted(p for p in paths if p.startswith(tuple(directories)) or p in GUARD_INPUT_FILES)
 
 
@@ -1709,7 +2198,10 @@ def main() -> None:
     e2e_reason, process_scope_suites = sel["e2e_reason"], sel["process_scope_suites"]
     suite_values, suite_reasons = sel["suite_values"], sel["suite_reasons"]
     print(f"test_packages={test_packages}")
+    print(f"test_legs={sel['test_legs']}")
     print(f"test_sharded={test_sharded}")
+    print(f"test_whole_repository={sel['test_whole']}")
+    print(f"test_shard_count={sel['test_shard_total']}")
     print(f"e2e_tests={e2e_tests}")
     print(f"e2e_binaries={e2e_binaries}")
     print(f"e2e_filter={e2e_filter}")
@@ -1721,14 +2213,19 @@ def main() -> None:
     for name in FULL_CI_SUITES:
         print(f"{name}={suite_values[name]}")
     print(f"process_scope_suites={process_scope_suites}")
+    for name in ALWAYS_JOB_ROOTS:
+        print(f"{name}={sel['always_values'][name]}")
     print(f"mode={mode}")
     print(f"bundles_changed={'true' if bundles_changed else 'false'}")
     print(f"# classification: {mode} ({reason})")
     print(f"# bundles: {'refresh from the branch' if bundles_changed else 'restore next'} ({bundles_why})")
     print(f"# changed crates' tests: {sharding_reason}")
+    print(f"# whole-repository: {sel['test_whole']} ({sel['whole_reason']})")
     print(f"# daemon e2e: {e2e_reason}")
     for name in FULL_CI_SUITES:
         print(f"# full-CI suite {name}: {suite_values[name]} ({suite_reasons[name]})")
+    for name in ALWAYS_JOB_ROOTS:
+        print(f"# always-job {name}: {sel['always_values'][name]} ({sel['always_reasons'][name]})")
     for package in json.loads(e2e_uncovered):
         print(f"# daemon e2e: no coverage-map entry covers changed package {package}")
     print(f"# changed paths ({len(paths)}):")

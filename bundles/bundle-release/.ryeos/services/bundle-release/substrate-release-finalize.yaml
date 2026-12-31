@@ -1,11 +1,13 @@
-# ryeos:signed:2026-12-01T23:40:10Z:afc1291ebf1290e92557975f9361ccbbb9edcdeeab58bdea0441996a9fe4c650:S227N06GMGiMld1OYL1vw1+kcHULMtRTCC+gtIuwtIk1FXkWEXO6z1cJNDovacN25jaOdv35WkGSqV9nWZeBBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:e81ee5ef366bd51deb83882c653a11af0273b0ec87f1c86ed096fe3f08d5260b:ed25519.nRJ+5iPqr5fqpfdPUaC8gSG1RMudmEILgestlUBeX5KGI1vioLVEhikULGwnN44yAb5rOsudfieEtjyL+aDUCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: substrate-release-finalize
 version: "1.0.0"
 description: Verify and retain one exact qualified substrate-release descriptor without signing it.
 endpoint: bundle-release.substrate-release-finalize
-class: operator_only
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

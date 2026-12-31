@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:34:10Z:af0122761cca084ae21c5c2dd1ecc44c4d9f967808c2c646397e4655ddea0378:yVof6jDzQkAuR/ubd8Wyc1sipJ5k1EeF4DugNpR0uh3JZqvUXCsGizDdBwElZNTRgB4lrXhJl9wji0VwNkMNAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:21Z:9c8caf674a3e16ac3a7df3fbf1c0514d473d67442aea207e20b9c58a287730c4:ed25519.y8ojfF/ILsucfE1sWBd31MRiLqK3rRcFfUvLCpXTJHT1WdpC6Ogs+2IUljQ8Mc3yBNlG+kryx3vOuTVAnln+Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -22,10 +22,15 @@ never from a trust file, variable or secret. The check refuses when:
 - the signer is not the official fingerprint, or the Ed25519 signature over the
   claimed hash's ASCII does not verify under the official key.
 
-The document is required when node init reads it, detected as the string
-`publisher-claims` in a .rs file under crates/daemon/ryeos-node/src/; then its
+The document is required when the tree carries an item signed by an official
+publisher key: a file whose head holds a signature envelope line (`#`, `//`,
+`<!--` or another comment opener, then `ryeos:signed:`) naming as its signer a
+fingerprint in OFFICIAL_PUBLISHER_FINGERPRINTS, current or retired, read from
+`<root>/crates/engine/ryeos-engine/src/authority/trust/known_public.rs`. A
+fingerprint named in prose is not an envelope and never counts. Then its
 absence is refused. When it is not required and absent the check passes; when
-it is not required but present it is verified all the same.
+it is not required but present it is verified all the same, so a document
+signed by any other key (the development key included) always refuses.
 
 Exit 0 pass, 1 refusal (messages start `REFUSE:`), 2 usage.
 """
@@ -45,14 +50,22 @@ from pathlib import Path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-HEADER = re.compile(r"# ryeos:signed:.+:([0-9a-f]{64}):([^:]+):([0-9a-f]{64})")
+HEADER = re.compile(r"# ryeos:signed:(.+):([0-9a-f]{64}):([^:]+):([0-9a-f]{64})")
 FP_CONST = re.compile(r'OFFICIAL_PUBLISHER_FP\s*:\s*&str\s*=\s*"([0-9a-f]{64})"\s*;')
 KEY_CONST = re.compile(r"OFFICIAL_PUBLISHER_PUBKEY\s*:\s*\[\s*u8\s*;\s*32\s*\]\s*=\s*\[([^\]]*)\]\s*;")
 INIT_RS = "crates/daemon/ryeos-node/src/init.rs"
-NODE_SRC = "crates/daemon/ryeos-node/src"
+KNOWN_PUBLIC_RS = "crates/engine/ryeos-engine/src/authority/trust/known_public.rs"
 CLAIMS_DIR = ".ryeos/node/init/publisher-claims"
-MARKER = "publisher-claims"
 ENVELOPE_PREFIX = b"# ryeos:signed:"
+OFFICIAL_LIST = re.compile(r"OFFICIAL_PUBLISHER_FINGERPRINTS\s*:\s*&\[&str\]\s*=\s*&\[([^\]]*)\]\s*;")
+# A signature envelope line in any comment form: the opener, `ryeos:signed:`,
+# then `<timestamp>:<content hash>:<signature>:<signer>`. The timestamp holds
+# colons, so the signer is the last 64-hex field.
+ANY_ENVELOPE = re.compile(
+    rb"^[ \t]*(?:#|//|<!--|/\*|--|;)[ \t]*ryeos:signed:.+:[0-9a-f]{64}:[^:\s]+:([0-9a-f]{64})"
+)
+# An envelope sits at the head of a file (after a shebang at most).
+ENVELOPE_HEAD_LINES = 3
 
 
 class Refusal(Exception):
@@ -79,17 +92,60 @@ def official_key(root: Path):
     return fp.group(1), public
 
 
-def required(root: Path) -> bool:
-    base = root / NODE_SRC
-    for dirpath, _dirs, files in os.walk(base, followlinks=False):
-        for name in files:
-            if name.endswith(".rs"):
-                try:
-                    if MARKER in (Path(dirpath) / name).read_text(encoding="utf-8", errors="replace"):
-                        return True
-                except OSError:
+def official_fingerprints(root: Path) -> set[str]:
+    path = root / KNOWN_PUBLIC_RS
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as err:
+        raise Refusal(f"{path}: cannot read the official publisher fingerprints ({err})")
+    found = OFFICIAL_LIST.search(text)
+    if not found:
+        raise Refusal(f"{path}: OFFICIAL_PUBLISHER_FINGERPRINTS constant is missing")
+    fingerprints = set(re.findall(r'"([0-9a-f]{64})"', found.group(1)))
+    if not fingerprints:
+        raise Refusal(f"{path}: OFFICIAL_PUBLISHER_FINGERPRINTS names no fingerprint")
+    return fingerprints
+
+
+def official_signed_item(tree: Path, official: set[str]) -> Path | None:
+    """The first file under `tree` whose head carries an official envelope.
+
+    As a positive control, a tree that holds regular files but in which no
+    head envelope of any signer is recognised is refused: the envelope format
+    may have changed, and this check must then be updated, not pass blind.
+    """
+    claims = tree / CLAIMS_DIR
+    saw_file = False
+    saw_envelope = False
+    for dirpath, dirs, files in os.walk(tree, followlinks=False):
+        dirs.sort()
+        here = Path(dirpath)
+        if here == claims:
+            continue
+        for name in sorted(files):
+            path = here / name
+            try:
+                if not stat.S_ISREG(os.lstat(path).st_mode):
                     continue
-    return False
+                with open(path, "rb") as handle:
+                    head = [handle.readline(4096) for _ in range(ENVELOPE_HEAD_LINES)]
+            except FileNotFoundError:
+                continue
+            except OSError as err:
+                # A file that cannot be read might carry an official envelope.
+                raise Refusal(f"{path}: cannot read to look for an official signature ({err})")
+            saw_file = True
+            for line in head:
+                match = ANY_ENVELOPE.match(line)
+                if match:
+                    saw_envelope = True
+                    if match.group(1).decode("ascii") in official:
+                        return path
+    if saw_file and not saw_envelope:
+        raise Refusal(
+            f"{tree}: no signature envelope recognised in any file; the envelope format may have changed"
+        )
+    return None
 
 
 def verify(path: Path, fingerprint: str, public: bytes) -> None:
@@ -107,20 +163,28 @@ def verify(path: Path, fingerprint: str, public: bytes) -> None:
     match = HEADER.fullmatch(header)
     if not match:
         raise Refusal(f"{path}: signature envelope line is malformed")
-    claimed_hash, encoded_signature, signer = match.groups()
+    signed_at, claimed_hash, signature_field, signer = match.groups()
     if hashlib.sha256(b"".join(lines[1:])).hexdigest() != claimed_hash:
         raise Refusal(f"{path}: body hash does not match its signature envelope")
     if signer != fingerprint:
         raise Refusal(f"{path}: signer {signer} is not the official publisher {fingerprint}")
     try:
+        tag, _, encoded_signature = signature_field.partition(".")
+        if tag != "ed25519":
+            raise Refusal(f"{path}: signature algorithm {tag!r} is not verified here")
         signature = base64.b64decode(encoded_signature, validate=True)
-        Ed25519PublicKey.from_public_bytes(public).verify(signature, claimed_hash.encode("ascii"))
+        # The signature covers the digest of a domain-framed payload.
+        payload = f"ryeos-item-line-v1\n{signed_at}\n{claimed_hash}\n{signer}\ned25519\n"
+        message = hashlib.sha256(payload.encode()).hexdigest()
+        Ed25519PublicKey.from_public_bytes(public).verify(signature, message.encode("ascii"))
     except (binascii.Error, ValueError, InvalidSignature):
         raise Refusal(f"{path}: signature does not verify under the official publisher key")
 
 
 def check(root: Path, tree: Path) -> str:
     fingerprint, public = official_key(root)
+    if not tree.is_dir() or tree.is_symlink():
+        raise Refusal(f"{tree}: the tree to check is not a directory")
     directory = tree / CLAIMS_DIR
     try:
         entries = sorted(os.listdir(directory))
@@ -129,8 +193,11 @@ def check(root: Path, tree: Path) -> str:
     except OSError as err:
         raise Refusal(f"{directory}: cannot list ({err})")
     if entries is None or not entries:
-        if required(root):
-            raise Refusal(f"{directory}/official.yaml: absent, but node init reads the official publisher claims")
+        item = official_signed_item(tree, official_fingerprints(root) | {fingerprint})
+        if item is not None:
+            raise Refusal(
+                f"{directory}/official.yaml: absent, but {item} is signed by an official publisher key"
+            )
         return "official publisher claims: not required by this tree"
     if entries != ["official.yaml"]:
         raise Refusal(f"{directory}: must hold only official.yaml, found {entries!r}")

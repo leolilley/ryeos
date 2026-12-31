@@ -1,12 +1,16 @@
-# ryeos:signed:2026-12-01T23:40:12Z:7608e6c75c01752d3040cd9e27058c71f9d56548bb158a07703bf0a9fea09c11:hEziVP5WjCmjzN6KOUylF/50H0UlolCI1mbKHn+oSQWUhEV/vSU3Cv34gmlO1MBrFrwIuuKIXPEGj/HeSr81Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:26aa1a56ee3e994ea829f44164d5ab9f22dfc8100f0bdc10c28f5a9389996d2b:ed25519.d1EwiZipc9+IVW5xy1l21O+tjxeV7G+Wx1xQUYJGHTpoPszEjQkUPDj1d74Q/amLBqsii5jMkQX6QtcJc7OtDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "children"
 kind: service
 endpoint: threads.children
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/children"]
 schema:
   thread_id: string
 description: "List child threads of a parent thread"
@@ -30,6 +34,9 @@ disclosure:
     - "/children/*/pending"
     - "/children/*/execution/supports_continuation"
     - "/children/*/execution/supports_operator_followup"
+    - "/children/*/acts/interrupt"
+    - "/children/*/acts/followup"
+    - "/children/*/acts/decline"
     - "/children/*/follow/role"
     - "/children/*/follow/display_state"
     - "/children/*/follow/phase"

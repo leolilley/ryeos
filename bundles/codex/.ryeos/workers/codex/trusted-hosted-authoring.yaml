@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-04T02:09:38Z:d80996f07bf2a0ad8f03f8f7bd72ddbf34acc22ac008b1501da6109a07ac018f:GtzS7319hvzIrLJIYBL8MIaZFpE8wtXT337ynw1sCeiBYulgWvjax1EdBCDLP23s/5cObqeHphLj2EXr7ajWCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-28T06:04:51Z:8082a9649693bfc2da7c2b6be9a264c3fe0e86c5728dd157d81572daef5bc8fd:ed25519.Ttc7GcW3Rwn1U44gmMo6tZEkD1Xi0/Y5B751Z9yCb/uuOJML6Ra0vMc9h7prBjwHMMEsHyTWAhLJs+u+yP2cAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.0"
+workload_profile: "worker:codex/portable"
 executor_id: "@subprocess"
 description: "Trusted disposable Codex authoring profile for explicitly opted-in hosted nodes."
 execution_protocol: protocol:ryeos/core/trusted_structured_session
@@ -16,7 +17,7 @@ session_resources:
 source:
   root: "lib/hosted"
   entry: "authoring.profile.json"
-  digest: "ebd3a123e9bb1053437ea5fd1fbc2faabf81c643bcfe427f2881a3f1c1f5d5bc"
+  digest: "6aced04b80be046cb5209bfe6d98d2f39688b255fa57c8653c0815f874482be2"
 external_content:
   - id: codex
     kind: file

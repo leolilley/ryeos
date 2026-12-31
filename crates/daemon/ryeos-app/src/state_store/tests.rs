@@ -9,6 +9,10 @@ mod birth_tests;
 mod core_tests;
 mod launch_tests;
 mod lineage_tests;
+mod owner_inherit_tests;
+mod owner_refusal_tests;
+mod run_owner_identity;
+mod service_owner_tests;
 mod turn_metrics_tests;
 mod workspace_handoff_tests;
 mod workspace_input_roots_tests;
@@ -66,7 +70,7 @@ pub(super) fn append_indexed(
 }
 
 pub(super) fn rooted_bundle_proof_fixture(
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     fingerprint: &str,
 ) -> ryeos_state::objects::AdmittedLaunchCapsule {
     use ryeos_state::objects::{
@@ -197,13 +201,13 @@ pub(super) fn rooted_bundle_proof_fixture(
 }
 
 pub(super) fn bundle_admission_trust_for(
-    keys: &[&lillux::crypto::SigningKey],
+    keys: &[&lillux::crypto::Ed25519SigningKey],
 ) -> BundleAdmissionTrust {
     BundleAdmissionTrust::bound(ryeos_engine::trust::TrustStore::from_signers(
         keys.iter()
             .map(|key| ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::crypto::fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: None,
             })
             .collect(),
@@ -259,7 +263,7 @@ pub(super) fn test_store() -> TestStateStore {
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     TestStateStore::open(&tmp, signer, Arc::new(head_trust)).expect("state store")
 }
@@ -522,7 +526,7 @@ pub(super) fn direct_owner_test_reservation(
         capacity_owner: binding.capacity_owner().into(),
         channel_authority_generation: "3".repeat(64),
         channel_owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[19; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]).public_key(),
         )
         .unwrap(),
         channel_bootstrap_capability_hash: "4".repeat(64),
@@ -741,6 +745,7 @@ pub(super) fn handoff_test_operation(
         "/target/project".to_owned(),
         hash(&format!("{operation_label}:route")),
         "credential:target".to_owned(),
+        "worker:handoff-fixture/portable".to_owned(),
         None,
     )
     .unwrap()
@@ -808,6 +813,7 @@ pub(super) fn seed_projected_target_adoption_job(
         .with_state_db(|db| {
             db.create_sync_job_with_initial_progress(
                 &ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: crate::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION
                         .to_owned(),
@@ -890,7 +896,7 @@ pub(super) fn follow_waiter_for_admission() -> runtime_db::FollowWaiter {
     }
 }
 
-pub(super) fn thread_record(thread_id: &str, chain_root_id: &str) -> NewThreadRecord {
+pub(crate) fn thread_record(thread_id: &str, chain_root_id: &str) -> NewThreadRecord {
     let captured_history_policy = (thread_id == chain_root_id).then(|| {
         let hash = "a".repeat(64);
         ryeos_state::objects::CapturedThreadHistoryPolicy {
@@ -1183,6 +1189,7 @@ pub(super) fn continuation_resume_context(
         executor_ref: Some("native:test".to_string()),
         runtime_ref: None,
         live_root_identity: None,
+        confined_workspace: None,
     }
 }
 
@@ -1246,6 +1253,7 @@ pub(super) fn birth_unspawned_in_process_child(
             in_process_child_birth_events(),
             &in_process_launch_metadata(),
             &owner,
+            json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
         )
         .expect("publish in-process child");
     (owner, unspawned)

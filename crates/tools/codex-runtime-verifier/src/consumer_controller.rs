@@ -667,7 +667,7 @@ pub(crate) mod tests {
         QualificationRemoteVerifierSource,
         ProductQualificationPolicySource,
     ) {
-        let key = lillux::crypto::SigningKey::from_bytes(&[17u8; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]).public_key();
         let publisher = lillux::crypto::fingerprint(&key);
         let mut policy = launch_purpose().policy_source;
         policy.publisher_fingerprint = publisher.clone();
@@ -740,7 +740,7 @@ pub(crate) mod tests {
                 signer_fingerprint: publisher.clone(),
                 verifying_key: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
                 ),
             }],
             executor: RetainedBundleExecutorSource {
@@ -974,6 +974,11 @@ pub(crate) mod tests {
         record
     }
 
+    /// How long the fake peer and the controller beat may take. These tests judge what
+    /// the controller sends and in what order, never how fast it runs, so the bound only
+    /// stops a hung test. A run on a loaded runner took 6 s where this took 0.3 s.
+    const FAKE_PEER_PATIENCE_SECS: u64 = 120;
+
     /// A protocol-shaped fake callback peer, not a daemon admission fixture.
     /// Every request uses the production UDS client and framing; no provider is called.
     async fn controller_with_fake_inputs(
@@ -1045,15 +1050,18 @@ pub(crate) mod tests {
             "remote_codex",
             product_contract,
             invocation,
-            MonotonicDeadline::after(lillux::time::Duration::from_secs(5)),
+            MonotonicDeadline::after(lillux::time::Duration::from_secs(FAKE_PEER_PATIENCE_SECS)),
             &mut checker_owner,
         )
         .await;
         stop.send(()).unwrap();
-        let methods = tokio::time::timeout(std::time::Duration::from_secs(5), peer)
-            .await
-            .unwrap()
-            .unwrap();
+        let methods = tokio::time::timeout(
+            std::time::Duration::from_secs(FAKE_PEER_PATIENCE_SECS),
+            peer,
+        )
+        .await
+        .unwrap()
+        .unwrap();
         (outcome, methods)
     }
 

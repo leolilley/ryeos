@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:a38cef5c4c2a5572c1aab412a2f4aa830068bee68e51dab06686670950e58ddf:kifzN/5ePxqau+sT2gctxArVTJjO6aU65j83JbW4K54yx5PJQ7fwCvPqs0sn6YFy0BLzS70vfyKDKRKBQUSgDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:3217753b7b5cc535db9ba7282adaf00cb0592877e80829b54c8089c7604a51c7:ed25519.ynwNp3vO4E3YJ6CixKTB3WBGzg3Kkn349nNVRuhFvtebb9sbWle8hOUtA3yDz62nfN4rlrAueSVBG4Qq7a0oDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "remote-development-and-qualification"
@@ -117,7 +117,7 @@ The lifecycle is explicit and finite:
    failure. RyeOS does not poll in the background.
 3. A completed target Graph must return the exact followed worker terminal as
    `candidate_terminal_thread_id`. The source checks the Graph's effective
-   definition digest against the admitted capsule and asks the existing
+   definition digest against the admitted launch capsule and asks the existing
    `worker-executions/candidate-result` authority for that exact coordinate.
 4. Completion records the target-signed candidate testimony and returns
    `allowed_next_action: pull_result`. Pull remains a separate explicit
@@ -378,7 +378,7 @@ project does not carry `target/`, and a default RyeOS execution sandbox does
 not gain access to `/var/tmp` merely because the variable names it. If a build
 is itself run as an admitted persistent-session item, use its signed
 worker-environment contract: the preparer emits a generic target-bound
-environment contribution, the capsule retains only bounded path-free values,
+environment contribution, the admitted launch capsule retains only bounded path-free values,
 and placement resolves a `runtime_view_directory` below the daemon-owned
 `.ryeos/cache/ryeos-runtime` view. Content-backed values must explicitly name the
 pinned content dependency that grants them. The protocol runtime-environment
@@ -397,8 +397,8 @@ rustc --version --verbose
 cargo --version --verbose
 cargo build --release -p ryeos-cli -p ryeosd
 cargo nextest run -p ryeos-state project_sync
-cargo nextest run -p ryeos-api --test remote_descriptor_admission_e2e
-cargo nextest run -p ryeos-api --test remote_import_e2e
+cargo nextest run -p ryeos-api --test remote remote_descriptor_admission_e2e::
+cargo nextest run -p ryeos-api --test remote remote_import_e2e::
 ```
 
 Use `./scripts/gate.sh` for the final source gate. Use

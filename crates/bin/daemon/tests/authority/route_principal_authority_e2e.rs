@@ -149,7 +149,10 @@ async fn start() -> (DaemonHarness, tempfile::TempDir) {
         |state: &Path, _user: &Path, fixture: &FastFixture| {
             register_workflow_bundles(state, fixture)?;
             plant_declaring_graph(&project_path, fixture)?;
-            plant_route_bundle(state, &project_path, fixture)
+            plant_route_bundle(state, &project_path, fixture)?;
+            // The node serves a keyless route only once its limits are named.
+            common::public_routes::name_planted_keyless_routes(state, &fixture.node)?;
+            Ok(())
         },
         |cmd| {
             cmd.env(HMAC_SECRET_ENV, HMAC_SECRET);
@@ -205,15 +208,23 @@ fn principal_id(auth: &str, name: &str) -> String {
     }
 }
 
-async fn route_whose_authority_covers_the_item_launches(auth: &str) {
+/// A route whose authority covers the item still starts no run when its
+/// principal is not a key: a webhook acts for no identity, so the launch is
+/// refused with the typed 403 and no thread id is exposed.
+async fn route_whose_authority_covers_the_item_but_names_no_identity_is_refused(auth: &str) {
     let (h, _project) = start().await;
 
     let (status, body) = post(&h, auth, "covered").await;
 
-    assert_eq!(status, reqwest::StatusCode::ACCEPTED, "body={body:#}");
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "body={body:#}");
+    assert_eq!(
+        body.get("code").and_then(Value::as_str),
+        Some("route_principal_has_no_identity"),
+        "body={body:#}"
+    );
     assert!(
-        body.get("thread_id").and_then(Value::as_str).is_some(),
-        "an admitted route launch exposes its thread id: {body:#}"
+        body.get("thread_id").is_none(),
+        "a refused route launch must not expose a thread id: {body:#}"
     );
 }
 
@@ -283,19 +294,51 @@ async fn route_that_declares_no_authority_lends_nothing(auth: &str) {
     );
 }
 
+/// A keyless route lends on behalf of a caller who holds only the node's
+/// no-key role, so a keyless route lending anything beyond that role is set
+/// aside at boot and answers 404: it is never served, whatever its manifest
+/// backs. The three routes below lend the whole launch profile, which the
+/// shipped no-key role does not hold. The judgement of what a served route
+/// lends, its coverage of the launched item and its manifest's backing, is one
+/// function for both auth kinds (`lend_route_authority`, called for every route
+/// principal at `routes/dispatcher.rs:321`), so the `hmac` cases below prove
+/// those refusals for `none` routes as well.
 #[tokio::test(flavor = "multi_thread")]
-async fn anonymous_route_whose_authority_covers_the_item_launches() {
-    route_whose_authority_covers_the_item_launches("none").await;
-}
+async fn anonymous_route_lending_beyond_the_no_key_role_is_set_aside() {
+    let (h, _project) = start().await;
 
-#[tokio::test(flavor = "multi_thread")]
-async fn anonymous_route_whose_authority_leaves_a_declared_cap_uncovered_is_refused() {
-    route_whose_authority_leaves_a_declared_cap_uncovered_is_refused("none").await;
-}
+    for name in ["covered", "partial", "unbacked"] {
+        let (status, body) = post(&h, "none", name).await;
+        assert_eq!(status, reqwest::StatusCode::NOT_FOUND, "{name}: {body:#}");
+    }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn anonymous_route_whose_manifest_does_not_back_its_authority_is_refused() {
-    route_whose_manifest_does_not_back_its_authority_is_refused("none").await;
+    let (status, body) = h
+        .post_execute("service:system/routes", ".", json!({}))
+        .await
+        .expect("post system/routes");
+    assert_eq!(status, reqwest::StatusCode::OK, "{body:#}");
+    let skipped = body["result"]["skipped_public_routes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("skipped routes missing: {body:#}"));
+    for name in ["covered", "partial", "unbacked"] {
+        let id = format!("{BUNDLE}/none-{name}");
+        let entry = skipped
+            .iter()
+            .find(|entry| entry["id"] == id.as_str())
+            .unwrap_or_else(|| panic!("`{id}` is not listed as set aside: {skipped:?}"));
+        assert_eq!(
+            entry["code"], "route_lends_beyond_no_key_role",
+            "{id}: {entry}"
+        );
+    }
+    // A keyless route that declares nothing lends nothing, so it is served
+    // (and refused at the launch, below).
+    assert!(
+        skipped
+            .iter()
+            .all(|entry| entry["id"] != format!("{BUNDLE}/none-bare").as_str()),
+        "a route that lends nothing is not set aside: {skipped:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -304,8 +347,8 @@ async fn anonymous_route_that_declares_no_authority_lends_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn hmac_route_whose_authority_covers_the_item_launches() {
-    route_whose_authority_covers_the_item_launches("hmac").await;
+async fn hmac_route_whose_authority_covers_the_item_but_names_no_identity_is_refused() {
+    route_whose_authority_covers_the_item_but_names_no_identity_is_refused("hmac").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

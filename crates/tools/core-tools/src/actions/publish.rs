@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde::Serialize;
 
 use crate::actions::build_bundle::{self, RebuildReport};
@@ -40,13 +40,13 @@ pub struct PublishOptions {
     /// Registry/dependency roots supplying kind schemas + parsers for sign-items.
     ///
     /// When publishing `core` itself, pass the same path as `bundle_source`.
-    /// Bundles that depend on kinds from multiple bundles (for example RyeOS UI
+    /// Bundles that depend on kinds from multiple bundles (for example ryeos UI
     /// depends on `surface` from standard and base parsers/handlers from core)
     /// must pass each dependency root so every signable item is discovered and
     /// validated during authoring.
     pub registry_roots: Vec<PathBuf>,
     /// Author signing key used for every signing operation in this run.
-    pub signing_key: SigningKey,
+    pub signing_key: Ed25519SigningKey,
     /// Node trust store used to verify dependency bundle schemas,
     /// parsers, and handlers during the sign-items phase.
     pub base_trust_store: Option<TrustStore>,
@@ -298,8 +298,7 @@ fn run_publish_in_place(
         (None, false)
     };
 
-    let author_fingerprint =
-        lillux::signature::compute_fingerprint(&opts.signing_key.verifying_key());
+    let author_fingerprint = lillux::signature::compute_fingerprint(&opts.signing_key.public_key());
 
     Ok(PublishReport {
         bundle_source: bundle_source.to_path_buf(),
@@ -359,7 +358,7 @@ fn remap_publish_report_paths(report: &mut PublishReport, staging: &Path, live_r
 /// Returns `(validated_count, signed_count)`.
 fn bootstrap_sign_kinds_and_parsers(
     source: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<(usize, usize)> {
     let mut validated = 0usize;
     let mut signed = 0usize;
@@ -416,7 +415,7 @@ fn bootstrap_sign_kinds_and_parsers(
 /// existing signature was already valid and the file was left untouched.
 fn sign_raw_in_place(
     path: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
 ) -> Result<bool> {
@@ -437,7 +436,7 @@ fn sign_raw_in_place(
 fn already_signed_for_body(
     existing: &str,
     body: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
 ) -> bool {
@@ -447,9 +446,11 @@ fn already_signed_for_body(
     let Some(header) = lillux::signature::parse_signature_line(first_line, prefix, suffix) else {
         return false;
     };
-    let verifying_key = signing_key.verifying_key();
+    let verifying_key = signing_key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,
@@ -861,7 +862,7 @@ fn lint_item_namespaces(
 pub(super) fn generate_and_sign_manifest_in_place(
     bundle_source: &Path,
     effective_bundle_name: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<(PathBuf, bool)> {
     let ai_dir = bundle_source.join(ryeos_engine::AI_DIR);
     let source_path = ai_dir.join("manifest.source.yaml");
@@ -910,12 +911,12 @@ pub(super) fn generate_and_sign_manifest_in_place(
 /// Returns `(path, changed)`.
 fn write_publisher_trust_doc(
     bundle_source: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     owner: &str,
 ) -> Result<(PathBuf, bool)> {
-    let vk = signing_key.verifying_key();
+    let vk = signing_key.public_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
-    let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+    let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
     let doc = ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!("ed25519:{key_b64}"),

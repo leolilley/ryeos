@@ -15,7 +15,7 @@ use std::path::Path;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture, register_presigned_fixture_bundle};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::{SignerRole, SignerScope};
 use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now};
 use serde_json::{Value, json};
@@ -44,7 +44,7 @@ const ROUTE: &str = r#"id: revoked-signer-demo/hello
 path: /revoked-signer-demo/hello
 methods:
   - GET
-auth: none
+auth: ryeos_signed
 limits:
   body_bytes_max: 0
   timeout_ms: 30000
@@ -57,12 +57,12 @@ response:
       query: true
 "#;
 
-fn second_publisher() -> SigningKey {
-    SigningKey::from_bytes(&[0x61; 32])
+fn second_publisher() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x61; 32])
 }
 
 fn second_publisher_fingerprint() -> String {
-    lillux::signature::compute_fingerprint(&second_publisher().verifying_key())
+    lillux::signature::compute_fingerprint(&second_publisher().public_key())
 }
 
 /// Pin the second publisher and install a bundle it signed throughout: the
@@ -75,7 +75,7 @@ fn plant_second_publisher_bundle(
     let key = second_publisher();
     common::pin_signer(
         state_path,
-        &key.verifying_key(),
+        &key.public_key(),
         SignerRole::Publisher,
         SignerScope::everywhere(),
     );
@@ -95,7 +95,10 @@ fn plant_second_publisher_bundle(
         std::fs::write(path, sign(body))?;
     }
     std::fs::write(root.join(".ryeos/manifest.yaml"), sign(&manifest))?;
-    register_presigned_fixture_bundle(state_path, BUNDLE, &root, fixture)
+    register_presigned_fixture_bundle(state_path, BUNDLE, &root, fixture)?;
+    // The node serves the keyless route only once its limits are named.
+    common::public_routes::name_planted_keyless_routes(state_path, &fixture.node)?;
+    Ok(())
 }
 
 async fn get_signed(h: &DaemonHarness, path: &str) -> (u16, Value) {
@@ -144,8 +147,14 @@ async fn sign_operation(h: &DaemonHarness, operation: &str, arguments: Value) ->
             inputs: Default::default(),
             expected_result: Default::default(),
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)
+                .expect("the node records offline limits"),
             lifetime_minutes: None,
-            remote: None,
+            grant: ryeos_node::offline_operation::sign::signer_authority(
+                &report,
+                report["signer"]["fingerprint"].as_str().expect("signer"),
+            )
+            .expect("the signing key holds a grant on the node"),
         },
         &key,
     )
@@ -155,7 +164,7 @@ async fn sign_operation(h: &DaemonHarness, operation: &str, arguments: Value) ->
 async fn queue_operation(h: &DaemonHarness, operation: &str, arguments: Value) {
     let delivery = sign_operation(h, operation, arguments).await;
     let (status, reply) = h
-        .post_json(
+        .post_json_on_operator_socket(
             "/offline-operations",
             serde_json::to_value(&delivery).expect("delivery json"),
         )
@@ -215,9 +224,19 @@ async fn resolve_tool(h: &DaemonHarness) -> (u16, Value) {
 }
 
 /// The status of an anonymous request to the bundle's route.
+/// A GET to the bundle's route, signed by the operator: the run its handler
+/// starts is owned by that identity, and a route that names no identity
+/// starts none.
 async fn route_status(h: &DaemonHarness) -> u16 {
-    reqwest::Client::new()
-        .get(format!("http://{}{ROUTE_PATH}", h.bind))
+    let key = h.user_key.clone().expect("fast fixture operator key");
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new().get(format!("http://{}{ROUTE_PATH}", h.bind));
+    for (name, value) in
+        common::build_signed_headers_for_bytes(&key, node_key, "GET", ROUTE_PATH, b"")
+    {
+        request = request.header(name, value);
+    }
+    request
         .send()
         .await
         .expect("get the bundle route")

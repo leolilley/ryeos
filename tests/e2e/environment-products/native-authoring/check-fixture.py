@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Source-level native qualifier checks; no RyeOS admission or executable runs."""
+"""Source-level native qualifier checks; no ryeos admission or executable runs."""
 
 import importlib.util
 import hashlib
@@ -155,7 +155,7 @@ def main():
                 raise AssertionError("changed selected inspector was accepted")
 
     print("native authoring qualifier source, bounds, identities and compact result checked")
-    print("No RyeOS admission, signing, node, product capture or qualification was run")
+    print("No ryeos admission, signing, node, product capture or qualification was run")
 
 
 if __name__ == "__main__":

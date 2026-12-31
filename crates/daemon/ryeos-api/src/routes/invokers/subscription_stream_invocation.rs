@@ -1,8 +1,8 @@
 //! Subscription stream invoker — path-driven event tail for existing threads.
 //!
-//! Extracts `thread_id` from `input`, checks principal ownership,
-//! subscribes to thread events, and returns `RouteInvocationResult::Stream`
-//! with initial replay and lag recovery.
+//! Extracts `thread_id` from `input`, judges the tail capability at the
+//! thread's owner, subscribes to thread events, and returns
+//! `RouteInvocationResult::Stream` with initial replay and lag recovery.
 
 use crate::route_error::RouteDispatchError;
 use crate::routes::invocation::{
@@ -34,6 +34,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
         &self,
         ctx: RouteInvocationContext,
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
+        require_tail_capability_held(&ctx)?;
         // Thread ID comes from input (mode interpolates from captures).
         let thread_id = ctx
             .input
@@ -45,12 +46,8 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
         // Last-Event-ID for resumption.
         let last_event_id = parse_last_event_id(&ctx.headers)?;
 
-        // Ownership check: only the thread creator can subscribe.
-        let principal = ctx
-            .principal
-            .as_ref()
-            .ok_or(RouteDispatchError::Unauthorized)?;
-
+        // The tail capability is judged at the thread's owner: a scope that
+        // does not reach it answers as a thread that does not exist.
         let thread_detail = ctx
             .state
             .state_store
@@ -58,14 +55,13 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
             .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")))?
             .ok_or(RouteDispatchError::NotFound)?;
 
-        let requested_by = match &thread_detail.requested_by {
-            Some(r) => r,
-            None => return Err(RouteDispatchError::NotFound),
-        };
-
-        if principal.id != *requested_by {
-            return Err(RouteDispatchError::NotFound);
-        }
+        let owner = ryeos_app::record_owner::stamped_owner(
+            &ctx.state,
+            &thread_detail.chain_root_id,
+            &thread_detail.thread_id,
+        )
+        .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")))?;
+        require_tail_at_owner(&ctx, &thread_id, owner)?;
 
         // Built once for the stream; every record below passes it.
         let floor = caller_floor(&ctx.state, ctx.principal.as_ref())?;
@@ -75,6 +71,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
         let last_seen = last_event_id;
 
         let events_svc = ctx.state.events.clone();
+        let byte_budget = super::stream_helpers::shared_replay_budget(&ctx.state.events)?;
         let state_store_clone = ctx.state.state_store.clone();
         let keep_alive_secs = self.keep_alive_secs;
 
@@ -100,6 +97,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                     after_chain_seq: last_seen,
                     limit: replay_batch_size,
                     event_types: None,
+                    byte_budget,
                 })
                 .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")));
 
@@ -131,6 +129,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                                 after_chain_seq: Some(max_seq),
                                 limit: replay_batch_size,
                                 event_types: None,
+                                byte_budget,
                             });
 
                         match page {
@@ -196,6 +195,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                                             },
                                             limit: replay_batch_size,
                                             event_types: None,
+                                            byte_budget,
                                         });
 
                                     match page_result {

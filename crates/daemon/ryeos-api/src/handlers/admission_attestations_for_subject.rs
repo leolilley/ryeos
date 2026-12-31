@@ -67,7 +67,7 @@ fn admission_attestation_to_json(
     record: ryeos_state::AdmissionAttestationRecord,
     cas: &lillux::CasStore,
     local_issuer: &str,
-    local_key: &lillux::crypto::VerifyingKey,
+    local_key: &lillux::crypto::PublicKey,
 ) -> Result<Value> {
     let attestation_value: Value = cas
         .get_object(&record.attestation_hash)
@@ -124,8 +124,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:admission/attestations-for-subject",
     endpoint: "admission.attestations-for-subject",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.admission/attestations-for-subject"],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, state).await

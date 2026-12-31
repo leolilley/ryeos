@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-11T02:56:41Z:2fb6833976d8b70a851eb73f1fbbda892e250081e3bae0069472ce1a40ef495a:bAGHBzx6qBwk/31hFc+m0OkyePliv5VqDCC9FW8eFzNKUQNnlDw7a18c6qhNdgSzo8lwpYk5XKF4VGOl0C9OCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-27T21:24:36Z:f2324544591fae081d2d60497c65c1702d6bd3e2236c4686984fc2a4e9a5c58f:ed25519.OnUiQMv2pH87B8UBziK76DMq6swQmadxZp2N9mMM9Nv/0PIQzzR6b4yCwLNoO44j9ExHylS4I3a2Y4CefpxoCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/worker_execution"
 inventory_policy:
   admission:
@@ -21,9 +21,15 @@ execution:
   thread_profile:
     name: worker_execution
     root_executable: true
-    supports_interrupt: false
+    # Continuation is a property of the chain (the chain-fold and resume
+    # policies read it for every kind, and for a thread that sealed no acts),
+    # not an act a tool can decline, so it stays a fact of the kind.
     supports_continuation: true
-    supports_operator_followup: false
+    # Interrupt, follow-up and decline are the acts the thread's item signed
+    # and its launch sealed (`config.thread_acts`), read per thread. The kind
+    # declares no interrupt or follow-up fact of its own, and the loader
+    # refuses one declared beside this key.
+    acts_from_item: true
   hooks:
     authored_path: [hooks]
     plan_derived: effective_hook_plan
@@ -49,7 +55,61 @@ composed_value_contract:
   required:
     version: {type: single, prim: string}
     category: {type: single, prim: string}
-    config: {type: single, prim: mapping}
+    config:
+      type: single
+      prim: mapping
+      contract:
+        root_type: mapping
+        required:
+          # The word of each route of the item's route set: the thread act a
+          # call of that route is (`followup`, `interrupt` or `none`), which a
+          # service item's capability clause maps to a capability. Its shape
+          # is checked at launch, and the session start refuses a map that
+          # does not cover the admitted profile's route set exactly.
+          route_acts: {type: single, prim: mapping}
+          # How each act on a thread of this item is delivered, as signed
+          # data sealed with the launch. `none` says the item takes no such
+          # act; a missing field is refused here, never defaulted.
+          thread_acts:
+            type: single
+            prim: mapping
+            contract:
+              root_type: mapping
+              required:
+                interrupt:
+                  type: single
+                  prim: mapping
+                  contract:
+                    root_type: mapping
+                    required:
+                      mode: { type: single, prim: string, enum: [mid_turn, between_turns, none] }
+                followup:
+                  type: single
+                  prim: mapping
+                  contract:
+                    root_type: mapping
+                    required:
+                      mode: { type: single, prim: string, enum: [mid_turn, between_turns, none] }
+                decline:
+                  type: single
+                  prim: mapping
+                  contract:
+                    root_type: mapping
+                    required:
+                      reason: { type: single, prim: string, enum: [in_reply, next_prompt, none] }
+                    optional:
+                      # The longest reason, in characters, a decline on this
+                      # item may carry: signed data, with no default in code.
+                      # An item that takes a reason states it; an item that
+                      # takes none carries no limit at all.
+                      max_chars: { type: single, prim: integer }
+                    rules:
+                      - { kind: required_when, field: max_chars, sibling: reason, values: [in_reply, next_prompt] }
+                      - { kind: forbidden_when, field: max_chars, sibling: reason, values: [none] }
+                      # At least one character; no upper bound is imposed here:
+                      # the limit is the item's own signed number (the range's
+                      # top is the widest whole number the contract can state).
+                      - { kind: integer_range, field: max_chars, minimum: 1, maximum: 9223372036854775807 }
     requires: {type: single, prim: mapping}
   optional:
     description: {type: single, prim: string}

@@ -27,7 +27,7 @@ pub fn verify_large_manifest_payload(
             let bytes = crate::object_closure::load_exact_cas_blob_with_cas(
                 &cas,
                 hash,
-                crate::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES.min(limits.max_blob_bytes),
+                crate::objects::MAX_LARGE_CONTENT_FILE_BYTES.min(limits.max_blob_bytes),
             )?;
             if entry.size != Some(bytes.len() as u64) {
                 bail!(

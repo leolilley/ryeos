@@ -34,10 +34,6 @@ pub const CONFIG_REF: &str = "config:ryeos/ui/machines";
 const CONFIG_PATH: &str = "ryeos/ui/machines.yaml";
 const SCHEMA: &str = "ryeos.ui.node.machines.v1";
 
-/// What a caller needs to see locality at all: the node service's own
-/// capability.
-pub const NODE_CAPABILITY: &str = "ryeos.execute.service.node/locality/groups";
-
 /// The state key of a declaration record that could not be used.
 const STATE_DECLARATION_INVALID: &str = "declaration_invalid";
 
@@ -382,21 +378,6 @@ pub fn machines_response(groups: &LocalityGroups, words: &MachinesWords) -> Valu
     })
 }
 
-/// Refuse a caller that does not hold the node service's capability.
-pub fn require_node_capability(ctx: &HandlerContext) -> Result<(), HandlerError> {
-    if ctx
-        .scopes
-        .iter()
-        .any(|granted| ryeos_runtime::authorizer::cap_matches(granted, NODE_CAPABILITY))
-    {
-        Ok(())
-    } else {
-        Err(HandlerError::Forbidden(format!(
-            "machines need the {NODE_CAPABILITY} capability"
-        )))
-    }
-}
-
 /// Resolve and verify the signed machines wording.
 pub fn load_words(state: &AppState) -> Result<MachinesWords> {
     let value = super::ui_attention::load_signed_config(state, CONFIG_PATH, CONFIG_REF)?;
@@ -413,7 +394,6 @@ pub async fn handle_machines(
     state: Arc<AppState>,
 ) -> Result<Value> {
     crate::seat_auth::require_seat_caller(&ctx, &state)?;
-    require_node_capability(&ctx)?;
     let _req: MachinesRequest = serde_json::from_value(params)
         .map_err(|e| HandlerError::BadRequest(format!("invalid request: {e}")))?;
     let words = load_words(&state)?;
@@ -425,8 +405,7 @@ pub const MACHINES_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/node/machines",
     endpoint: "ui.ryeos.node.machines",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[NODE_CAPABILITY],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move { handle_machines(params, ctx, state).await })
     },
 };

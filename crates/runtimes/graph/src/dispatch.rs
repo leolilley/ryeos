@@ -110,6 +110,10 @@ pub struct ActionDispatchError {
     /// nor a terminal leaf failure: native recovery must re-drive the exact
     /// same operation occurrence.
     pub outcome_unknown: bool,
+    /// The daemon parked the run before this step: its owner's grant no
+    /// longer holds what the step needs. The walker cuts a continuation at
+    /// this node instead of committing it.
+    pub waiting_on_capability: bool,
 }
 
 impl From<anyhow::Error> for ActionDispatchError {
@@ -118,6 +122,7 @@ impl From<anyhow::Error> for ActionDispatchError {
             diagnostic: format!("{error:#}"),
             retryable: false,
             outcome_unknown: false,
+            waiting_on_capability: false,
         }
     }
 }
@@ -286,6 +291,7 @@ pub async fn dispatch_action(
             diagnostic: format!("dispatch failed: {error}"),
             retryable: !outcome_unknown && error.retryable(),
             outcome_unknown,
+            waiting_on_capability: error.run_waiting_on_capability(),
         }
     })?;
 
@@ -310,6 +316,7 @@ pub async fn dispatch_action(
             diagnostic: format!("invalid daemon dispatch evidence: {error:#}"),
             retryable: false,
             outcome_unknown: false,
+            waiting_on_capability: false,
         })?;
     let retained_effect_result = response
         .dispatch
@@ -318,6 +325,7 @@ pub async fn dispatch_action(
             diagnostic: format!("invalid daemon retained-result projection: {error:#}"),
             retryable: false,
             outcome_unknown: false,
+            waiting_on_capability: false,
         })?;
     let daemon_dispatch = response.dispatch;
     let classified_result = match retained_effect_result {

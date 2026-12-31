@@ -62,48 +62,12 @@ pub struct Request {
     pub title: Option<String>,
 }
 
-use ryeos_app::thread_lifecycle::TITLE_FACET_KEY;
-/// Longest accepted title, in Unicode scalar values.
-const TITLE_MAX_SCALARS: usize = 160;
-/// Longest stretch of `input` a derived title keeps, in Unicode scalar values.
-const DERIVED_TITLE_MAX_SCALARS: usize = 80;
+use ryeos_app::thread_lifecycle::{TITLE_FACET_KEY, derive_title};
 
-/// An explicit title: trimmed, 1..=160 Unicode scalars, no control characters.
+/// An explicit title: trimmed, 1..=160 Unicode scalars, no control
+/// characters. The check is the one `threads.set_facet` runs for a rename.
 fn validate_title(raw: &str) -> Result<String, HandlerError> {
-    let title = raw.trim();
-    let scalars = title.chars().count();
-    if scalars == 0 || scalars > TITLE_MAX_SCALARS {
-        return Err(HandlerError::BadRequest(format!(
-            "title must be 1..={TITLE_MAX_SCALARS} characters after trimming; got {scalars}"
-        )));
-    }
-    if title.chars().any(char::is_control) {
-        return Err(HandlerError::BadRequest(
-            "title must not contain control characters".to_string(),
-        ));
-    }
-    Ok(title.to_string())
-}
-
-/// The default title for operator `input`: its first non-empty line with
-/// whitespace and control characters collapsed to single spaces, cut to at
-/// most 80 Unicode scalar values on a scalar boundary, with a single `…`
-/// appended only when something was cut. `None` when no line has any text.
-fn derive_title(input: &str) -> Option<String> {
-    let line = input.split(['\n', '\r']).find_map(|line| {
-        let collapsed = line
-            .split(|c: char| c.is_whitespace() || c.is_control())
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        (!collapsed.is_empty()).then_some(collapsed)
-    })?;
-    let mut scalars = line.chars();
-    let kept: String = scalars.by_ref().take(DERIVED_TITLE_MAX_SCALARS).collect();
-    if scalars.next().is_none() {
-        return Some(kept);
-    }
-    Some(format!("{}…", kept.trim_end()))
+    ryeos_app::thread_lifecycle::validate_title(raw).map_err(HandlerError::BadRequest)
 }
 
 #[derive(serde::Deserialize)]
@@ -270,32 +234,23 @@ fn authorize_execution_refs(
     ctx: &HandlerContext,
     state: &AppState,
 ) -> Result<(), HandlerError> {
-    authorize_execution_refs_for(item_ref, ref_bindings, &ctx.scopes, &state.authorizer)
-}
-
-fn authorize_execution_refs_for(
-    item_ref: &str,
-    ref_bindings: &BTreeMap<String, String>,
-    scopes: &[String],
-    authorizer: &ryeos_runtime::authorizer::Authorizer,
-) -> Result<(), HandlerError> {
     ryeos_executor::execution::launch_preparation::validate_ref_bindings(ref_bindings)
         .map_err(dispatch_error)?;
+    let grant = ctx.grant_at_gate();
+    // Each ref the input launches needs its execute capability, judged by the
+    // one check at the new thread the launch makes for the caller's identity.
     for (label, value) in std::iter::once(("item_ref", item_ref)).chain(
         ref_bindings
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str())),
     ) {
-        let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(value)
-            .map_err(|error| HandlerError::BadRequest(format!("invalid {label}: {error}")))?;
-        let required = ryeos_runtime::authorizer::canonical_cap(
-            &canonical.kind,
-            &canonical.bare_id,
-            "execute",
-        );
-        let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-        authorizer.authorize(scopes, &policy).map_err(|_| {
-            HandlerError::Forbidden(format!("missing required capability: {required}"))
+        ryeos_app::execute_ref::require_execute_ref(state, &grant, value).map_err(|refusal| {
+            match refusal {
+                ryeos_app::execute_ref::ExecuteRefRefusal::Invalid(error) => {
+                    HandlerError::BadRequest(format!("invalid {label}: {error}"))
+                }
+                missing => HandlerError::Forbidden(missing.to_string()),
+            }
         })?;
     }
     Ok(())
@@ -499,6 +454,9 @@ fn build_and_launch_error(
         BuildAndLaunchError::CapabilityRejected { reason } => dispatch_error(
             ryeos_executor::dispatch_error::DispatchError::CapabilityRejected { reason },
         ),
+        BuildAndLaunchError::NodeRequirementRefused(refused) => dispatch_error(
+            ryeos_executor::dispatch_error::DispatchError::NodeRequirementRefused(refused),
+        ),
         BuildAndLaunchError::LaunchPreparation(error) => dispatch_error(*error),
         BuildAndLaunchError::LaunchCancelled { stage, .. } => {
             dispatch_error(ryeos_executor::dispatch_error::DispatchError::LaunchCancelled { stage })
@@ -651,6 +609,23 @@ fn admit_fresh_launch(
     })
 }
 
+/// An act that was recorded but never staged gets its one outcome at once.
+fn refuse_unstaged(
+    state: &AppState,
+    detail: &ryeos_app::state_store::ThreadDetail,
+    queued_chain_seq: i64,
+    code: &str,
+) -> Result<(), HandlerError> {
+    ryeos_app::queued_acts::refuse_unstaged(
+        state,
+        &detail.chain_root_id,
+        &detail.thread_id,
+        queued_chain_seq,
+        code,
+    )
+    .map_err(|error| HandlerError::Internal(format!("close the queued act: {error:#}")))
+}
+
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
@@ -679,11 +654,15 @@ pub async fn handle(
     // Full daemon-authored execution facts for a kind — every arm returns both
     // so the client gates the operator-input affordance on
     // `supports_operator_followup`, not on `supports_continuation` alone.
-    let exec_facts = |kind: &str| {
-        json!({
-            "supports_continuation": state.threads.supports_continuation_for_kind(kind),
-            "supports_operator_followup": state.threads.supports_operator_followup_for_kind(kind),
-        })
+    let exec_facts = |kind: &str, thread_id: &str| -> Result<Value, HandlerError> {
+        let facts = state
+            .threads
+            .execution_facts_for_thread(kind, thread_id)
+            .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+        Ok(json!({
+            "supports_continuation": facts.supports_continuation,
+            "supports_operator_followup": facts.supports_operator_followup,
+        }))
     };
 
     let (thread_id, rebind) = match target {
@@ -710,7 +689,7 @@ pub async fn handle(
                 ryeos_executor::execution::project_source::resolve_project_context(
                     &state,
                     &ryeos_executor::execution::project_source::ProjectSource::LiveFs,
-                    &admitted_project.canonical,
+                    admitted_project.canonical(),
                     &ctx.fingerprint,
                     &format!("thread-input-{thread_id}"),
                     None,
@@ -728,7 +707,7 @@ pub async fn handle(
                 .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
             let launch_provenance =
                 ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-                    project_ctx.effective_path.clone(),
+                    admitted_project,
                     project_ctx.request_engine.clone(),
                     resolved_authority.project.clone(),
                 )
@@ -785,7 +764,7 @@ pub async fn handle(
             .get_thread(&thread_id)
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
             .ok_or(HandlerError::NotFound)?;
-        ctx.require_owner(detail.requested_by.as_deref())?;
+        crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &detail.thread_id)?;
 
         // A rebind is judged by the names it asks to replace, first of all:
         // what the thread's sealed contract declares for each name decides
@@ -799,7 +778,6 @@ pub async fn handle(
             super::models_options::judge_requested_rebind(
                 super::models_options::declared_continuation_rebinds(&state, &thread_id)?.as_ref(),
                 rebind.keys().map(String::as_str),
-                ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator(),
             )?;
         }
         validate_rebind_request(&rebind)?;
@@ -820,12 +798,23 @@ pub async fn handle(
                     "thread {} is kind '{}', which does not support continuation",
                     detail.thread_id, detail.kind
                 ),
-                "execution": exec_facts(&detail.kind),
+                "execution": exec_facts(&detail.kind, &detail.thread_id)?,
             }));
+        }
+        // A kind that reads its acts from the item answers with the same typed
+        // refusal as an interrupt: the code and the sealed mode, not a kind
+        // sentence.
+        if let Some(refusal) = state
+            .threads
+            .follow_up_refusal_for_thread(&detail.kind, &detail.thread_id)
+            .map_err(|err| HandlerError::Internal(format!("{err:#}")))?
+        {
+            return Err(refusal.into_handler_error());
         }
         if !state
             .threads
-            .supports_operator_followup_for_kind(&detail.kind)
+            .supports_operator_followup_for_thread(&detail.kind, &detail.thread_id)
+            .map_err(|err| HandlerError::Internal(format!("{err:#}")))?
         {
             return Ok(json!({
                 "thread_id": Value::Null,
@@ -835,7 +824,7 @@ pub async fn handle(
                      and does not accept operator follow-up",
                     detail.thread_id, detail.kind
                 ),
-                "execution": exec_facts(&detail.kind),
+                "execution": exec_facts(&detail.kind, &detail.thread_id)?,
             }));
         }
 
@@ -845,12 +834,38 @@ pub async fn handle(
             // the runtime next polls), then — for an interrupt — nudge the
             // runtime to cut its current cognition.
             FollowUpDecision::Live => {
-                let pending = match state
-                    .live_input
-                    .enqueue(&detail.thread_id, operator_input.clone())
-                {
+                // The act's durable record comes first: who acted, the act and
+                // the grant it was admitted on. It is judged again when the
+                // runtime reaches the boundary that takes it.
+                let act = if is_interrupt {
+                    ryeos_app::queued_acts::QueuedActKind::Interrupt
+                } else {
+                    ryeos_app::queued_acts::QueuedActKind::Followup
+                };
+                let queued_chain_seq = ryeos_app::queued_acts::record_queued(
+                    &state,
+                    &detail.chain_root_id,
+                    &detail.thread_id,
+                    &ctx.fingerprint,
+                    act,
+                )
+                .map_err(|error| match error.downcast::<HandlerError>() {
+                    // A refusal the record named (an unrecorded grant, an
+                    // unreadable log) is the answer, not a fault.
+                    Ok(refusal) => refusal,
+                    Err(error) => {
+                        HandlerError::Internal(format!("record the queued act: {error:#}"))
+                    }
+                })?;
+                let pending = match state.live_input.enqueue(
+                    &detail.thread_id,
+                    operator_input
+                        .clone()
+                        .with_queued_chain_seq(queued_chain_seq),
+                ) {
                     EnqueueOutcome::Accepted { pending } => pending,
                     EnqueueOutcome::Full { pending } => {
+                        refuse_unstaged(&state, &detail, queued_chain_seq, "act_queue_full")?;
                         return Ok(json!({
                             "thread_id": Value::Null,
                             "delivery": "refused",
@@ -859,10 +874,11 @@ pub async fn handle(
                                  wait for them to fold",
                                 detail.thread_id, pending
                             ),
-                            "execution": exec_facts(&detail.kind),
+                            "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                         }));
                     }
                     EnqueueOutcome::Closed => {
+                        refuse_unstaged(&state, &detail, queued_chain_seq, "act_queue_closed")?;
                         // Finalized between the status read and the enqueue.
                         // The live window closed; resubmitting takes the
                         // settled continuation path.
@@ -874,10 +890,11 @@ pub async fn handle(
                                  resubmit to continue",
                                 detail.thread_id
                             ),
-                            "execution": exec_facts(&detail.kind),
+                            "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                         }));
                     }
                     EnqueueOutcome::TooLarge { bytes, max } => {
+                        refuse_unstaged(&state, &detail, queued_chain_seq, "act_too_large")?;
                         return Err(HandlerError::BadRequest(format!(
                             "operator input is {bytes} serialized bytes; maximum is {max}"
                         )));
@@ -923,7 +940,7 @@ pub async fn handle(
                         "delivery": "submitted",
                         "notice": notice,
                         "pending": pending,
-                        "execution": exec_facts(&detail.kind),
+                        "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                     }),
                     rebind_report(&rebind, RebindOutcome::ThreadRunning),
                 ));
@@ -933,7 +950,7 @@ pub async fn handle(
                     "thread_id": Value::Null,
                     "delivery": "refused",
                     "notice": notice,
-                    "execution": exec_facts(&detail.kind),
+                    "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                 }));
             }
             FollowUpDecision::Continue => detail,
@@ -1019,7 +1036,7 @@ pub async fn handle(
                     "thread_id": successor.thread_id,
                     "delivery": "launched",
                     "notice": Value::Null,
-                    "execution": exec_facts(&successor.kind),
+                    "execution": exec_facts(&successor.kind, &successor.thread_id)?,
                 }),
                 rebind_report(&rebind, RebindOutcome::Applied(&rebind_changes)),
             ));
@@ -1033,7 +1050,7 @@ pub async fn handle(
                      follow that thread or start a new chain",
                     previous.thread_id, successor.thread_id
                 ),
-                "execution": exec_facts(&successor.kind),
+                "execution": exec_facts(&successor.kind, &successor.thread_id)?,
             }),
             rebind_report(&rebind, RebindOutcome::Conflict),
         ));
@@ -1189,7 +1206,7 @@ pub async fn handle(
                     "thread_id": detail.thread_id,
                     "delivery": "launched",
                     "notice": Value::Null,
-                    "execution": exec_facts(&detail.kind),
+                    "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                 }),
                 rebind_report(&rebind, RebindOutcome::Applied(&rebind_changes)),
             ))
@@ -1212,7 +1229,7 @@ pub async fn handle(
                     "thread_id": detail.thread_id,
                     "delivery": "launched",
                     "notice": Value::Null,
-                    "execution": exec_facts(&detail.kind),
+                    "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                 }),
                 rebind_report(&rebind, RebindOutcome::Applied(&rebind_changes)),
             ))
@@ -1230,7 +1247,7 @@ pub async fn handle(
                          follow that thread or start a new chain",
                         previous.thread_id, detail.thread_id
                     ),
-                    "execution": exec_facts(&detail.kind),
+                    "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                 }),
                 rebind_report(&rebind, RebindOutcome::Conflict),
             ))
@@ -1242,8 +1259,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/input",
     endpoint: "threads.input",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.threads/input"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -1318,6 +1334,7 @@ mod tests {
             executor_ref: Some("executor:test/directive".to_string()),
             runtime_ref: Some("runtime:test/directive".to_string()),
             live_root_identity,
+            confined_workspace: None,
         }
     }
 
@@ -1325,6 +1342,7 @@ mod tests {
         project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     ) -> ryeos_app::state_store::ThreadDetail {
         ryeos_app::state_store::ThreadDetail {
+            title: None,
             thread_id: "T-identity".to_string(),
             chain_root_id: "T-identity".to_string(),
             kind: "directive_run".to_string(),
@@ -1565,43 +1583,6 @@ mod tests {
             rebind_report(&requested, RebindOutcome::Conflict),
             Some(json!({"applied": false, "reason": "conflict"}))
         );
-    }
-
-    #[test]
-    fn a_rebound_binding_needs_the_execute_capability_on_the_new_ref() {
-        let authorizer = ryeos_runtime::authorizer::Authorizer::new();
-        let rebind = BTreeMap::from([(
-            "model".to_string(),
-            "directive:test/models/second".to_string(),
-        )]);
-        let item = "directive:test/item";
-        let item_cap = "ryeos.execute.directive.test/item".to_string();
-
-        let error = authorize_execution_refs_for(
-            item,
-            &rebind,
-            std::slice::from_ref(&item_cap),
-            &authorizer,
-        )
-        .expect_err("the caller cannot execute the new binding");
-        match error {
-            HandlerError::Forbidden(message) => assert!(
-                message.contains("ryeos.execute.directive.test/models/second"),
-                "{message}"
-            ),
-            other => panic!("expected a forbidden refusal, got {other:?}"),
-        }
-
-        authorize_execution_refs_for(
-            item,
-            &rebind,
-            &[
-                item_cap,
-                "ryeos.execute.directive.test/models/second".to_string(),
-            ],
-            &authorizer,
-        )
-        .expect("a caller holding both capabilities may rebind");
     }
 
     #[test]

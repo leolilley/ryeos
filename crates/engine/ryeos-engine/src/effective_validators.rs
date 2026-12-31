@@ -123,8 +123,13 @@ impl EffectiveValidatorRegistry {
                     EffectiveValidateResponse::Valid {
                         normalized,
                         effect_authorizations,
+                        recorded_callees,
                     },
-            } => EffectiveValidationSuccess::from_normalized(&normalized, effect_authorizations),
+            } => EffectiveValidationSuccess::from_normalized(
+                &normalized,
+                effect_authorizations,
+                recorded_callees,
+            ),
             HandlerResponse::EffectiveValidate {
                 response: EffectiveValidateResponse::Invalid { code, message },
             } => Err(EngineError::EffectiveValidationRejected {

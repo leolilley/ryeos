@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-13T21:47:42Z:32a57a491d296d2535311abb6da626bfd935fcbc2c0f2f327695ccc3565a07d4:7JhX8hcnJk48mId8Crn92fiWzkCt9QKkYrwX7EFglMoi87UgpfHhBCOFPmXRUOkqPT9rb4dL+4QFnKv/HUUeCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:32a57a491d296d2535311abb6da626bfd935fcbc2c0f2f327695ccc3565a07d4:ed25519.guBV99vAxRaMoiAPR/oKvKl0B6QaWbGCb4+ptbMvKj4SPL3BKqn1CfEsMergnUUqkLUULpZKGPkEnkQ42h5xAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: future
 tags: [ryeos, security, env, secrets, architecture]

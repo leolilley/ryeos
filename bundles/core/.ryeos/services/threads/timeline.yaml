@@ -1,15 +1,19 @@
-# ryeos:signed:2026-12-01T23:40:12Z:0af48d4dbf765db67e02a063866bc0cb3f8e933f0b61f3aeca6e84857ad72c7a:3hrgRAhvf3xOoH9yk4pdfsDh2pi1RlFYJP7CCYY4Mq4FcROr+h8Kqj7RvVsAp75HNXo0/tSzUYpLsrcHPJspAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:6deb55cccfaeed9016fc3259a5d50fad839f1bce6f2371a3c9cf0ddc77843fba:ed25519.Zw2WOk++CU8njCTGWWs411Ri7azuPxtIddHY8Qh0uOQEEbpNNiD4aAe/899nhA+4ThRWyPJHeC4tM5iGPJlMCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "timeline"
 kind: service
 endpoint: threads.timeline
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: chain_root_id
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
 availability: daemon_only
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/timeline"]
 schema:
   chain_root_id: string
   limit: integer?

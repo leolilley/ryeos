@@ -13,10 +13,6 @@ fn provider_setup_registry_matches_native_selection() {
     assert_eq!(descriptor.is_some(), cfg!(feature = "model-provider-setup"));
     if let Some(descriptor) = descriptor {
         assert_eq!(descriptor.service_ref, "service:model-providers/validate");
-        assert_eq!(
-            descriptor.required_caps,
-            &["ryeos.execute.service.model-providers/validate"]
-        );
     } else {
         assert!(registry.get("model-providers.validate").is_none());
     }

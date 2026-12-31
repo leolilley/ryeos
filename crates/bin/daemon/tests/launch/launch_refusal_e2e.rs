@@ -22,7 +22,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::MockProvider;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::Value;
 
 const REFUSAL: &str = "hard_spend_bound_ineligible";
@@ -44,11 +44,17 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn plant_mock_provider(root: &Path, base_url: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_mock_provider(
+    root: &Path,
+    base_url: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{base_url}"
@@ -77,7 +83,7 @@ pricing:
     Ok(())
 }
 
-fn plant_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
@@ -86,7 +92,7 @@ fn plant_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn plant_directive(project: &Path, signer: &SigningKey) {
+fn plant_directive(project: &Path, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/directives");
     std::fs::create_dir_all(&dir).expect("directives dir");
     let body = "---\nname: refused\ncategory: \"\"\ndescription: \"declares a hard spend limit\"\nmodel:\n  tier: general\nlimits:\n  spend_usd: \"1\"\n---\nSay hello.\n";
@@ -94,7 +100,7 @@ fn plant_directive(project: &Path, signer: &SigningKey) {
     std::fs::write(dir.join("refused.md"), signed).expect("write directive");
 }
 
-fn plant_graph(project: &Path, signer: &SigningKey, name: &str, body: &str) {
+fn plant_graph(project: &Path, signer: &Ed25519SigningKey, name: &str, body: &str) {
     let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("graphs dir");
     let signed = lillux::signature::sign_content(body, signer, "#", None);
@@ -400,6 +406,73 @@ async fn a_restart_after_a_refused_child_adds_no_second_record() {
 
     let refusals = child_refusals_on_the_admission_chain(&mut run, &child).await;
     assert_one_chain_refusal(&child, &refusals);
+}
+
+/// Every chain `threads/run_chains` lists for the run `thread` belongs to.
+async fn run_chains(run: &Run, thread: &str) -> Vec<Value> {
+    let (status, body) = run
+        .h
+        .post_execute(
+            "service:threads/run_chains",
+            run.project.path().to_str().unwrap(),
+            serde_json::json!({ "thread_id": thread }),
+        )
+        .await
+        .expect("threads/run_chains");
+    assert!(status.is_success(), "{body:#}");
+    body.pointer("/result/chains")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("no chains in {body:#}"))
+        .clone()
+}
+
+/// No listed child chain has a link and no signed `child_thread_spawned` event,
+/// and `child` is listed with its event.
+fn assert_children_have_their_event(chains: &[Value], child: &str) {
+    assert!(
+        chains.iter().all(|entry| entry["lineage"] != "link_only"),
+        "a child has a link and no lineage event: {chains:#?}"
+    );
+    let entry = chains
+        .iter()
+        .find(|entry| entry["chain_root_id"] == child)
+        .unwrap_or_else(|| panic!("{child} is not listed: {chains:#?}"));
+    assert_eq!(entry["lineage"], "signed", "{entry:#}");
+    assert!(!entry["spawned_event"].is_null(), "{entry:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dispatched_child_has_its_lineage_event_before_and_after_a_restart() {
+    let mut run = start().await;
+    let parent = execute(&run, "graph:detach_parent").await;
+    let (child, _, _) = refused_child_terminal(&mut run, &parent).await;
+    assert_children_have_their_event(&run_chains(&run, &parent).await, &child);
+
+    // Kill the node and start it again: startup recovery and the window pass
+    // run over the child's row a second time and add no link-only child.
+    run.h.restart().await.expect("kill and restart the node");
+    assert!(
+        run.h
+            .wait_for_thread_terminal_event(&child, Duration::from_secs(60))
+            .await
+    );
+    assert_children_have_their_event(&run_chains(&run, &parent).await, &child);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_followed_child_has_its_lineage_event_before_and_after_a_restart() {
+    let mut run = start().await;
+    let parent = execute(&run, "graph:follow_parent").await;
+    let (child, _, _) = refused_child_terminal(&mut run, &parent).await;
+    assert_children_have_their_event(&run_chains(&run, &parent).await, &child);
+
+    run.h.restart().await.expect("kill and restart the node");
+    assert!(
+        run.h
+            .wait_for_thread_terminal_event(&child, Duration::from_secs(60))
+            .await
+    );
+    assert_children_have_their_event(&run_chains(&run, &parent).await, &child);
 }
 
 /// Stop the node and read every `admission_refused` payload on the project's

@@ -194,11 +194,7 @@ pub fn external_runtime_recipe_source(
     let (storage, maximum_file_bytes, maximum_total_bytes) = if large_runtime {
         ("large_content", 536_870_912, 1_073_741_824)
     } else {
-        (
-            "content",
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES,
-            134_217_728,
-        )
+        ("content", 32 * 1024 * 1024, 134_217_728)
     };
     let relationship = format!(
         r#"category: fixtures
@@ -590,6 +586,7 @@ config_schema:
     let worker = format!(
         r#"category: test
 version: "1.0.0"
+workload_profile: "worker:claude-code/portable"
 executor_id: "@subprocess"
 description: Joined external candidate structured-session fixture
 execution_protocol: protocol:ryeos/core/trusted_structured_session
@@ -684,6 +681,11 @@ config:
   environment_binding: null
   required_credential_state: active
   route_set: session
+  route_acts:
+    session.read: none
+    session.resume: none
+    session.start: none
+    turn.start: followup
   allowed_effect_classes: [credential_read, external_effect, pure_read, session_mutation]
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
@@ -698,6 +700,10 @@ config:
     max_uncontacted_attempts: 1
   candidate_disposition: retained_for_review
   workload_client_delegation_caps: []
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
 limits:
   duration_seconds: 360
 requires:
@@ -708,7 +714,13 @@ requires:
       - ryeos.runtime.dedicated_session.terminate
 "#;
     let execution = if real_codex && scripted_model_origin.is_none() {
+        // The handshake profile replaces the route set with its one
+        // inspection route, so the route words follow it.
         execution
+            .replace(
+                "  route_acts:\n    session.read: none\n    session.resume: none\n    session.start: none\n    turn.start: followup\n",
+                "  route_acts:\n    environment.inspect: none\n",
+            )
             .replace("    kind: bounded_turn\n    session_start_route: session.start\n    turn_start_route: turn.start\n    max_uncontacted_attempts: 1", "    kind: session")
             .replace("candidate_disposition: retained_for_review", "candidate_disposition: owner_decision")
     } else {

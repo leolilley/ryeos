@@ -731,7 +731,7 @@ pub trait BundlePublisherAuthority: Send + Sync + 'static {
 /// publisher call.
 pub const PUBLISHER_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Explicit authenticated client for publisher custody outside the RyeOS
+/// Explicit authenticated client for publisher custody outside the ryeos
 /// daemon. The remote authority must share (or explicitly import into) this
 /// node's CAS; responses only return typed CAS coordinates and never key
 /// material. Configuration is injected by the process composition root and is
@@ -2052,10 +2052,7 @@ impl PersistentBundleReleaseAdapter {
         };
         if let Some(namespace) = namespace {
             let catalog = self.policy.require_catalog(namespace)?;
-            anyhow::ensure!(
-                !catalog.frozen,
-                "bundle publication catalog is frozen by node policy"
-            );
+            catalog.ensure_not_frozen()?;
         }
         Ok(())
     }

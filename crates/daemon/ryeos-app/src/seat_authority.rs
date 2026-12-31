@@ -3,8 +3,8 @@
 //! A thread read is judged by key and principal only, never by the kind of
 //! caller. The thread's sealed project identity names its owner; a reader key
 //! that speaks for that owner now reads it, unless the seat is a view of
-//! another project. A thread with no project identity is read by the key that
-//! launched it. Every path also requires the reader key to be active, so a
+//! another project. A thread with no project identity is read by the keys of
+//! the identity its birth was stamped with. Every path also requires the reader key to be active, so a
 //! retired or revoked key reads nothing. A checkout path is never authority:
 //! two principals sharing a folder see only their own threads.
 //!
@@ -235,12 +235,17 @@ pub struct ThreadReader {
     /// A source a project-authored view or Surface declared reads threads of
     /// its seat's own project and nothing else.
     project_authored_source: bool,
+    /// The read was admitted at scope any: it reaches threads of every owner.
+    every_owner: bool,
+    /// The read was admitted at scope named owners: it reaches the threads
+    /// these identities own and nothing else.
+    named_owners: Option<Vec<ryeos_state::principal_id::PrincipalId>>,
 }
 
 impl ThreadReader {
     /// The reader a signed request is: its key and no seat. It reads the
-    /// threads of projects its key speaks for now and the unstated threads it
-    /// launched. A bare fingerprint is written in its `fp:` form.
+    /// threads of projects its key speaks for now and the unstated threads its
+    /// identity owns. A bare fingerprint is written in its `fp:` form.
     pub fn for_signed_key(fingerprint: &str) -> Self {
         let key = if fingerprint.starts_with("fp:") {
             fingerprint.to_owned()
@@ -251,6 +256,30 @@ impl ThreadReader {
             key,
             seat_project: SeatProjectState::Projectless,
             project_authored_source: false,
+            every_owner: false,
+            named_owners: None,
+        }
+    }
+
+    /// [`Self::for_signed_key`] for a read the service gate admitted at scope
+    /// any: it reads threads of every owner while its key is active.
+    pub fn for_signed_key_at_scope_any(fingerprint: &str) -> Self {
+        Self {
+            every_owner: true,
+            ..Self::for_signed_key(fingerprint)
+        }
+    }
+
+    /// [`Self::for_signed_key`] for a read the service gate admitted at scope
+    /// named owners: it reads the threads those identities own, and nothing
+    /// of any other owner, while its key is active.
+    pub fn for_signed_key_at_named_owners(
+        fingerprint: &str,
+        owners: Vec<ryeos_state::principal_id::PrincipalId>,
+    ) -> Self {
+        Self {
+            named_owners: Some(owners),
+            ..Self::for_signed_key(fingerprint)
         }
     }
 
@@ -267,6 +296,8 @@ impl ThreadReader {
             key: key.to_owned(),
             seat_project: SeatProjectState::from_sealed(bound_to_checkout, signer_project),
             project_authored_source,
+            every_owner: false,
+            named_owners: None,
         }
     }
 
@@ -284,12 +315,19 @@ impl ThreadReader {
     /// Everything this reader's judgement depends on, as canonical text, so a
     /// cursor or revision can be bound to the reader it was issued to.
     pub fn judgement_text(&self) -> String {
-        serde_json::json!({
+        let mut text = serde_json::json!({
             "key": self.key,
             "seat_project": self.seat_project,
             "project_authored_source": self.project_authored_source,
-        })
-        .to_string()
+        });
+        if self.every_owner {
+            text["every_owner"] = serde_json::Value::Bool(true);
+        }
+        if let Some(owners) = &self.named_owners {
+            text["named_owners"] =
+                serde_json::json!(owners.iter().map(ToString::to_string).collect::<Vec<_>>());
+        }
+        text.to_string()
     }
 
     /// Whether this reader may read `subject`, judged against `trust` (the
@@ -297,9 +335,21 @@ impl ThreadReader {
     pub fn admits(&self, trust: &TrustStore, subject: &AuthoritativeThreadSubject) -> bool {
         // A retired or revoked key reads nothing, whichever path would admit
         // it. A key the registry has never recorded acts for itself.
-        if trust.owner_for(&self.key).is_err() {
+        let Ok(reader) = crate::handler_context::acting_identity_of_key(trust, &self.key) else {
             return false;
+        };
+        if self.every_owner {
+            return true;
         }
+        if let Some(owners) = &self.named_owners {
+            return subject
+                .owner
+                .as_ref()
+                .is_some_and(|owner| owners.contains(owner));
+        }
+        // The identity the thread was stamped with at its birth, never the
+        // key that launched it.
+        let owns = subject.owner.as_ref() == Some(&reader);
         let (sealed, live) = match &subject.project_authority {
             ExecutionProjectAuthority::LiveProject { signer_project, .. } => {
                 (signer_project.identity(), true)
@@ -310,32 +360,29 @@ impl ThreadReader {
             ExecutionProjectAuthority::Projectless { .. } => (None, false),
         };
         // A stated project's threads are read by the keys of its owner: an
-        // ownership consequence, never a grant of any act. These three arms
-        // are this file's entry in the principal-owner guard's
-        // SPEAKS_FOR_CALLERS, which pins their count; unstated threads never
-        // ask it.
+        // ownership consequence, never a grant of any act. The key's identity,
+        // resolved once above, is compared with the project's owner.
+        let owns_project = |project: &ryeos_state::project_identity::ProjectIdentity| {
+            ryeos_runtime::grant_check::is_own(Some(&reader), Some(project.owner()))
+        };
         if self.project_authored_source {
             return live
                 && sealed.is_some_and(|project| {
                     self.seat_project == SeatProjectState::Stated(project.clone())
-                        && trust.speaks_for(&self.key, project.owner())
+                        && owns_project(project)
                 });
         }
         match sealed {
             Some(project) => match &self.seat_project {
                 // A project view reads only its own project.
-                SeatProjectState::Stated(seat) => {
-                    seat == project && trust.speaks_for(&self.key, project.owner())
-                }
-                SeatProjectState::Projectless => trust.speaks_for(&self.key, project.owner()),
+                SeatProjectState::Stated(seat) => seat == project && owns_project(project),
+                SeatProjectState::Projectless => owns_project(project),
                 // Bound to a checkout that states no identity now (renamed, or
-                // its registration lapsed): the key still reads what it
-                // launched itself, and nothing else of the project.
-                SeatProjectState::Absent(_) => {
-                    subject.requested_by.as_deref() == Some(self.key.as_str())
-                }
+                // its registration lapsed): the reader still reads what its
+                // identity owns, and nothing else of the project.
+                SeatProjectState::Absent(_) => owns,
             },
-            None => subject.requested_by.as_deref() == Some(self.key.as_str()),
+            None => owns,
         }
     }
 }

@@ -9,9 +9,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
+use ryeos_app::external_content::qualification_testimony::ContentExportSelection;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::typed_refusal;
-use ryeos_app::operator_external_content::qualification_testimony::ContentExportSelection;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::objects::Attestation;
@@ -124,7 +124,7 @@ impl Request {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
     req.validate()?;
     let request = QualificationTestimonyExportRequest {
         remote: req.remote,
@@ -150,8 +150,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/export-qualification-testimony",
     endpoint: "external-content.export-qualification-testimony",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/export-qualification-testimony"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { handle(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -170,10 +169,6 @@ mod tests {
         )))
         .unwrap();
         assert_eq!(descriptor["endpoint"], DESCRIPTOR.endpoint);
-        assert_eq!(
-            descriptor["required_caps"],
-            serde_json::json!(DESCRIPTOR.required_caps)
-        );
         assert_eq!(
             descriptor["schema"],
             serde_json::json!({
@@ -283,10 +278,6 @@ mod tests {
         assert_eq!(
             DESCRIPTOR.endpoint,
             "external-content.export-qualification-testimony"
-        );
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            ["ryeos.execute.service.external-content/export-qualification-testimony"]
         );
     }
 }

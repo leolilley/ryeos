@@ -1,9 +1,11 @@
-# ryeos:signed:2026-12-01T23:40:12Z:c3262e04399d112d3277be97c054024f2f107830a90192ff90a5e452037284c9:9Lf0eTxg6s0WqCrThVMKBUvftatMX8p1rL3rFasYeXT7+QqEYiMIZAuQgm4X726v8WxaCup4WfhPo9clrRi4DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:2dc633323cdd4bcbcdc0e1fc0759cb1bc5c5032822c485bca0f61219e68eecd0:ed25519.NYmbASY/6cv7BUGMKZrG/GUZiaMS3ruY6vrs68Pl6+wednsPN1lWXRZwNqOBF4xW3HWcUyD9z9wBXEA5IzVZBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: remote.thread-status
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/admin"]
 schema:
   remote: string?
@@ -29,6 +31,9 @@ disclosure:
     - "/thread/pending"
     - "/thread/execution/supports_continuation"
     - "/thread/execution/supports_operator_followup"
+    - "/thread/acts/interrupt"
+    - "/thread/acts/followup"
+    - "/thread/acts/decline"
     - "/thread/follow/role"
     - "/thread/follow/display_state"
     - "/thread/follow/phase"

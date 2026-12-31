@@ -26,7 +26,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ExecutionPolicy, ExecutionResponse, LIVE_PROJECT_WRITE_CAPABILITY, OPERATOR_VAULT_CAPABILITY,
 };
@@ -36,31 +36,37 @@ const SECRET_NAME: &str = "ZEN_API_KEY";
 const OTHER_NAME: &str = "UNLISTED_API_KEY";
 const ITEM_REF: &str = "directive:test/vault_ceiling";
 
-fn principal_of(key: &SigningKey) -> String {
+fn principal_of(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
 /// Replace the node-signed `sealed_vault_names` section, as
 /// `ryeos node policy-apply sealed_vault_names` would on a stopped node.
-fn write_sealed_vault_names(
-    state_path: &Path,
-    node: &SigningKey,
-    recipients: &[&str],
-    writers: &[&str],
-) -> anyhow::Result<()> {
+/// The `sealed_vault_names` section's body: the recipients and writers of the
+/// one name, as a policy body without a signature line.
+fn vault_names_body(recipients: &[&str], writers: &[&str]) -> anyhow::Result<String> {
     let list = |principals: &[&str]| json!({"principals": principals, "capabilities": []});
-    let body = serde_yaml::to_string(&json!({
+    Ok(serde_yaml::to_string(&json!({
         "schema": 1,
         "names": [{
             "name": SECRET_NAME,
             "recipients": list(recipients),
             "writers": list(writers),
         }],
-    }))?;
-    let signed = lillux::signature::sign_content(&body, node, "#", None);
+    }))?)
+}
+
+fn write_sealed_vault_names(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+    recipients: &[&str],
+    writers: &[&str],
+) -> anyhow::Result<()> {
+    let signed =
+        lillux::signature::sign_content(&vault_names_body(recipients, writers)?, node, "#", None);
     std::fs::write(
         state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
         signed,
@@ -68,15 +74,49 @@ fn write_sealed_vault_names(
     Ok(())
 }
 
+/// Replace the `sealed_vault_names` section of the stopped node the way its
+/// operator does: a signed policy-apply request the node judges and applies,
+/// which logs the section and seals the completion over it.
+fn apply_sealed_vault_names(
+    state_path: &Path,
+    operator: &Ed25519SigningKey,
+    recipients: &[&str],
+    writers: &[&str],
+) -> anyhow::Result<()> {
+    let policy = vault_names_body(recipients, writers)?.into_bytes();
+    let pinned = ryeos_node::offline_operation::handlers::prospective_policy_apply_digest(
+        state_path,
+        "sealed_vault_names",
+        &policy,
+    )?;
+    ryeos_node::offline_operation::apply_local(
+        state_path,
+        &ryeos_node::offline_operation::BareHost,
+        operator,
+        ryeos_node::offline_operation::LocalDraft {
+            operation: "node.policy-apply".to_owned(),
+            arguments: json!({ "section": "sealed_vault_names" }),
+            inputs: std::collections::BTreeMap::from([("policy".to_owned(), policy)]),
+            expected_result: std::collections::BTreeMap::from([(
+                "policy_generation".to_owned(),
+                pinned,
+            )]),
+        },
+    )?;
+    Ok(())
+}
+
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"
@@ -104,7 +144,7 @@ pricing:
     Ok(())
 }
 
-fn plant_project(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_project(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let routing = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
@@ -146,7 +186,7 @@ fn plant_sealed_vault_secrets(
 /// A signed `/execute` call as `key`, returning the status and JSON body.
 async fn execute_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     body: Value,
 ) -> (reqwest::StatusCode, Value) {
     let bytes = serde_json::to_vec(&body).unwrap();
@@ -171,7 +211,7 @@ async fn execute_as(
 
 async fn service_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     service: &str,
     parameters: Value,
 ) -> (reqwest::StatusCode, Value) {
@@ -190,7 +230,7 @@ async fn service_as(
 
 async fn launch_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     project: &Path,
 ) -> (reqwest::StatusCode, Value) {
     execute_as(
@@ -211,7 +251,7 @@ async fn launch_as(
 /// preview reports whether each declared secret would be delivered.
 async fn preview_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     project: &Path,
 ) -> (reqwest::StatusCode, Value) {
     execute_as(
@@ -246,11 +286,11 @@ fn listed_names(body: &Value) -> Vec<String> {
 async fn a_second_principal_is_bounded_by_the_name_ceilings() {
     let initial = "sk-vault-ceiling-initial-0ddba11";
     let overwrite = "sk-vault-ceiling-overwrite-bad";
-    let principal_b = SigningKey::from_bytes(&[0x5a_u8; 32]);
+    let principal_b = Ed25519SigningKey::from_seed(&[0x5a_u8; 32]);
     let b_for_plant = principal_b.clone();
     // C is pinned as an operator signer of this node, so only the name
     // ceilings stand between it and the node's own secrets.
-    let signer_c = SigningKey::from_bytes(&[0x5c_u8; 32]);
+    let signer_c = Ed25519SigningKey::from_seed(&[0x5c_u8; 32]);
     let c_for_plant = signer_c.clone();
 
     let mock = MockProvider::start(vec![
@@ -298,7 +338,7 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
             )?;
             common::pin_signer(
                 state_path,
-                &c_for_plant.verifying_key(),
+                &c_for_plant.public_key(),
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::operator_default(),
             );
@@ -420,13 +460,10 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
         signer_c_id.as_str(),
     ];
     recipients.sort();
-    write_sealed_vault_names(&h.state_path, &fixture.node, &recipients, &[&operator])
+    // The signed init completion binds the policy generation: the policy-apply
+    // operation seals it again over the new section.
+    apply_sealed_vault_names(&h.state_path, &operator_key, &recipients, &[&operator])
         .expect("apply the new ceiling");
-    // The signed init completion binds the policy generation, so the stopped
-    // node's completion is sealed again over the edited policy, as the offline
-    // policy-apply operation leaves it.
-    common::fast_fixture::seal_initialized_state(&h.state_path)
-        .expect("seal the node over the new ceiling");
     h.respawn_with(|_| {})
         .await
         .expect("restart on the new policy");

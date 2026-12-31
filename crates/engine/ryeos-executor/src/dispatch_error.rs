@@ -89,13 +89,12 @@ pub enum DispatchError {
         bundle: String,
         project_path: String,
     },
-    #[error(
-        "insufficient capabilities for runtime '{runtime}': required {required:?}, caller_scopes {caller_scopes:?}"
-    )]
+    #[error("insufficient capabilities for runtime '{runtime}': required {required:?} ({refusal})")]
     InsufficientCaps {
         runtime: String,
         required: Vec<String>,
-        caller_scopes: Vec<String>,
+        /// The one check's refusal: its code and message.
+        refusal: String,
     },
     #[error("alias cycle detected resolving '{root_ref}': visited {visited:?}")]
     AliasCycle {
@@ -111,6 +110,16 @@ pub enum DispatchError {
     /// etc.). The variant name carries the diagnostic context.
     #[error("{reason}")]
     CapabilityRejected { reason: String },
+    /// A webhook handler's directive run has no owner to run under. `code` is
+    /// one of the stable codes of `ryeos_app::route_handler_owner`.
+    #[error("{code}: {message}")]
+    HandlerDirectiveRefused { code: String, message: String },
+    /// A launch declares a node requirement this node's signed capability
+    /// report does not meet, or cannot be judged against. The refusal keeps
+    /// its own code and, for an unmet requirement, every unmet entry as data.
+    /// `Display` is the refusal's message.
+    #[error("{}", .0.message)]
+    NodeRequirementRefused(ryeos_app::node_requirement_admission::NodeRequirementRefused),
     #[error("streaming dispatch outcome is not implemented")]
     StreamingNotImplemented,
     /// The daemon is shutting down and admits no new dispatch.
@@ -118,6 +127,10 @@ pub enum DispatchError {
     ShuttingDown,
     #[error("project source error: {0}")]
     ProjectSource(String),
+    /// The person's own bundles could not join the launch: the registrations
+    /// cannot be read (503) or a bundle has a node bundle's name (409).
+    #[error("{code}: {detail}")]
+    OwnBundles { code: &'static str, detail: String },
     // ── operator-fixable failures (not 500) ───────────────────────
     /// Service handler not found in the in-process handler registry.
     /// The kind schema declared `InProcessHandler { Services }` but
@@ -133,13 +146,21 @@ pub enum DispatchError {
     /// Service capability denied — the caller lacks the scope required
     /// by the service handler's declared capabilities.
     #[error(
-        "service '{service_ref}' denied: caller scopes {caller_scopes:?} do not include required '{required}'"
+        "service '{service_ref}' denied: caller scopes {caller_scopes:?} do not include required '{required}' ({reason_code}: {reason})"
     )]
     ServiceCapDenied {
         service_ref: String,
         required: String,
         caller_scopes: Vec<String>,
+        /// The authority check's typed reason (`capability_missing`,
+        /// `scope_outside`, `resource_outside`, `condition_unmet`).
+        reason_code: &'static str,
+        reason: String,
     },
+    /// The node could not tell whether the caller's grant allows the service:
+    /// a cause of the node's own, never a missing or unmet piece of the grant.
+    #[error("service '{service_ref}': authority unavailable: {cause}")]
+    AuthorityUnavailable { service_ref: String, cause: String },
     /// The service handler itself refused the call as forbidden, for the
     /// reason it gives. The caller held the service's declared capabilities
     /// (that check is `ServiceCapDenied`); this is the handler's own rule.
@@ -191,7 +212,19 @@ pub enum DispatchError {
     /// Subprocess run failed — the waited or detached run encountered
     /// an error after resolution succeeded.
     #[error("subprocess run failed for '{item_ref}': {detail}")]
-    SubprocessRunFailed { item_ref: String, detail: String },
+    SubprocessRunFailed {
+        item_ref: String,
+        /// The step that failed (`run`, `settle`, `observe`, `join`, ...),
+        /// answered as a typed field.
+        step: String,
+        detail: String,
+        /// The thread whose diagnostics hold the reason, set only when that
+        /// record was stored.
+        thread_id: Option<String>,
+        /// A code from a closed set naming what failed, never text from the
+        /// cause chain.
+        cause: Option<&'static str>,
+    },
     /// A daemon-owned restartable launch resolved only mutable node-policy
     /// executable authority. Refuse before thread birth rather than silently
     /// weakening its lifecycle contract.
@@ -390,6 +423,19 @@ pub enum DispatchError {
         warning_count: usize,
         details: ContractViolationDetails,
     },
+    /// The item's parsed source value breaks its kind's source contract,
+    /// before composition. Names the item and the layer it was read from;
+    /// `details` carries the per-field violations.
+    #[error(
+        "source contract violation: `{canonical_ref}` in the {layer} layer ({error_count} errors, {warning_count} warnings)"
+    )]
+    SourceValueContractViolation {
+        canonical_ref: String,
+        layer: String,
+        error_count: usize,
+        warning_count: usize,
+        details: ContractViolationDetails,
+    },
     /// The daemon cannot prove that a previously reserved hook action is safe
     /// to issue again, or the durable identity/response record drifted. This is
     /// always fatal and non-retryable: retrying could duplicate an external
@@ -497,7 +543,10 @@ impl DispatchError {
             error @ ryeos_engine::error::EngineError::ConfigRootAmbiguous { .. } => {
                 Self::LaunchPreparationFailed {
                     code: "config_root_ambiguous".to_owned(),
-                    message: error.to_string(),
+                    message: {
+                        tracing::warn!(error = %error, "node config root is ambiguous");
+                        "the node-config directory is ambiguous".to_owned()
+                    },
                     classification: "configuration".to_owned(),
                     binding: None,
                     details: Box::new(BTreeMap::new()),
@@ -565,7 +614,15 @@ impl DispatchError {
             Self::PreBirthAdmissionRefused(error) => return error.http_status(),
             _ => {}
         }
-        if source_owner_trust_refusal(self).is_some() || signer_standing_refusal(self).is_some() {
+        if let Some(refusal) = caller_refusal(self) {
+            return StatusCode::from_u16(refusal.class.status())
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        if let Some(trust) = signer_standing_refusal(self) {
+            return StatusCode::from_u16(trust.signer_standing_status())
+                .unwrap_or(StatusCode::FORBIDDEN);
+        }
+        if source_owner_trust_refusal(self).is_some() {
             return StatusCode::FORBIDDEN;
         }
         if native_headroom_refusal(self).is_some() {
@@ -590,6 +647,7 @@ impl DispatchError {
             | Self::AliasCycle { .. }
             | Self::AliasChainTooLong { .. }
             | Self::CapabilityRejected { .. }
+            | Self::NodeRequirementRefused(_)
             | Self::SchemaMisconfigured { .. }
             | Self::RootExecutorMissing { .. }
             | Self::DirectContinuationUnsupported { .. } => StatusCode::BAD_REQUEST,
@@ -598,6 +656,7 @@ impl DispatchError {
             | Self::ServiceCapDenied { .. }
             | Self::ServiceRefused { .. }
             | Self::MissingCap { .. }
+            | Self::HandlerDirectiveRefused { .. }
             | Self::LaunchPolicyForbidden { .. } => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::ServiceNotInstalled { .. }
@@ -606,8 +665,14 @@ impl DispatchError {
             Self::NotRootExecutable { .. } | Self::StreamingNotImplemented => {
                 StatusCode::NOT_IMPLEMENTED
             }
+            Self::OwnBundles { code, .. }
+                if *code == ryeos_node_runtime::own_bundle_registrations::OWN_BUNDLE_REGISTRATIONS_UNREADABLE =>
+            {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             // State-conflict: push-first, checkout race, etc.
-            Self::ProjectSource(_)
+            Self::OwnBundles { .. }
+            | Self::ProjectSource(_)
             | Self::ProjectSourcePushFirst(_)
             | Self::AmbiguousItemFormats { .. }
             | Self::ReservedNamespaceShadow { .. }
@@ -631,6 +696,7 @@ impl DispatchError {
             | Self::ProjectionInvariant { .. }
             | Self::InvalidLaunchMode { .. }
             | Self::ComposedValueContractViolation { .. }
+            | Self::SourceValueContractViolation { .. }
             | Self::UnknownTargetSite { .. }
             | Self::TargetSiteUnsupported { .. }
             | Self::TargetSiteResolutionFailed { .. } => StatusCode::BAD_REQUEST,
@@ -660,9 +726,9 @@ impl DispatchError {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
             Self::StreamingNotDetachable => StatusCode::BAD_REQUEST,
-            Self::ProcessCreationBusy { .. } | Self::ShuttingDown => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            Self::ProcessCreationBusy { .. }
+            | Self::ShuttingDown
+            | Self::AuthorityUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::HookDispatchIntegrity { .. }
             | Self::RecordingIntegrity { .. }
             | Self::RuntimeActionOutcomeUnknown { .. }
@@ -681,6 +747,9 @@ impl DispatchError {
             Self::PreBirthAdmissionRefused(error) => return error.code(),
             _ => {}
         }
+        if let Some(refusal) = caller_refusal(self) {
+            return refusal.code;
+        }
         if native_headroom_refusal(self).is_some() {
             return ryeos_app::native_headroom::NativeHeadroomInsufficient::CODE;
         }
@@ -688,7 +757,7 @@ impl DispatchError {
             return crate::execution::external_content::LARGE_OBJECT_QUARANTINED_CODE;
         }
         if selected_qualification_refusal(self).is_some() {
-            return ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused::CODE;
+            return ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::CODE;
         }
         if let Some(refusal) = qualification_refusal(self) {
             return refusal.code();
@@ -716,11 +785,15 @@ impl DispatchError {
             Self::AliasChainTooLong { .. } => "alias_chain_too_long",
             Self::SchemaMisconfigured { .. } => "schema_misconfigured",
             Self::CapabilityRejected { .. } => "capability_rejected",
+            Self::HandlerDirectiveRefused { code, .. } => code.as_str(),
+            Self::NodeRequirementRefused(refused) => refused.code.as_str(),
             Self::StreamingNotImplemented => "streaming_not_implemented",
             Self::ShuttingDown => "daemon_shutting_down",
             Self::ProjectSource(_) => "project_source",
+            Self::OwnBundles { code, .. } => code,
             Self::ServiceHandlerMissing { .. } => "service_handler_missing",
             Self::ServiceCapDenied { .. } => "service_cap_denied",
+            Self::AuthorityUnavailable { .. } => "authority_unavailable",
             Self::ServiceRefused { .. } => "service_refused",
             Self::ServiceUnavailable { .. } => "service_unavailable",
             Self::ServiceNotInstalled { .. } => "service_not_installed",
@@ -754,6 +827,7 @@ impl DispatchError {
             Self::StreamingNotDetachable => "streaming_not_detachable",
             Self::InvalidLaunchMode { .. } => "invalid_launch_mode",
             Self::ComposedValueContractViolation { .. } => "contract_violation",
+            Self::SourceValueContractViolation { .. } => "source_contract_violation",
             Self::UnknownTargetSite { .. } => "unknown_target_site",
             Self::TargetSiteUnsupported { .. } => "target_site_unsupported",
             Self::TargetSiteResolutionFailed { .. } => "target_site_resolution_failed",
@@ -791,6 +865,19 @@ impl DispatchError {
     }
 }
 
+/// A declared caller refusal raised below the dispatch layer travels as an
+/// internal error's cause; it answers its own code and fixed text.
+pub(crate) fn caller_refusal(
+    error: &DispatchError,
+) -> Option<&ryeos_engine::caller_refusal::CallerRefusal> {
+    match error {
+        DispatchError::Internal(error) => {
+            ryeos_engine::caller_refusal::CallerRefusal::in_chain(error)
+        }
+        _ => None,
+    }
+}
+
 /// A source-owner signature refusal raised below the dispatch layer travels
 /// as an internal error's cause; it is still a launch-policy refusal and is
 /// reported as one.
@@ -805,39 +892,22 @@ fn source_owner_trust_refusal(
     }
 }
 
-/// The error behind any number of shared (cached) wrappers, which a cause
-/// chain does not descend into.
-fn unshared(error: &ryeos_engine::error::EngineError) -> &ryeos_engine::error::EngineError {
-    let mut error = error;
-    while let ryeos_engine::error::EngineError::Shared(inner) = error {
-        error = inner;
-    }
-    error
-}
-
 /// A launch item signed by a key the node revoked or retired is refused by the
 /// trust registry deep inside verification; it travels as an internal error's
 /// cause and is still a launch-policy refusal that keeps the registry's code.
-fn signer_standing_refusal(error: &DispatchError) -> Option<&ryeos_engine::trust::TrustError> {
+pub(crate) fn signer_standing_refusal(
+    error: &DispatchError,
+) -> Option<&ryeos_engine::trust::TrustError> {
     use ryeos_engine::trust::TrustError;
     let DispatchError::Internal(error) = error else {
         return None;
     };
     error.chain().find_map(|cause| {
         let trust = match cause.downcast_ref::<ryeos_engine::error::EngineError>() {
-            Some(engine) => match unshared(engine) {
-                ryeos_engine::error::EngineError::Trust(trust) => trust,
-                _ => return None,
-            },
+            Some(engine) => engine.trust_refusal()?,
             None => cause.downcast_ref::<TrustError>()?,
         };
-        matches!(
-            trust,
-            TrustError::SignerRevoked { .. }
-                | TrustError::SignerRetired { .. }
-                | TrustError::SignerRetiredUnheld { .. }
-        )
-        .then_some(trust)
+        trust.is_signer_standing().then_some(trust)
     })
 }
 
@@ -873,12 +943,12 @@ pub(crate) fn refused_reference_large_object(
 /// changing the selection, not an internal failure, and keeps its own code.
 pub(crate) fn selected_qualification_refusal(
     error: &DispatchError,
-) -> Option<
-    &ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused,
-> {
+) -> Option<&ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused> {
     match error {
         DispatchError::Internal(error) => {
-            ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused::find(error)
+            ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::find(
+                error,
+            )
         }
         _ => None,
     }
@@ -914,10 +984,49 @@ pub(crate) fn native_headroom_refusal(
     }
 }
 
+/// A schema or resolution failure answered to the caller as the kind and the
+/// step that failed. The cause (paths, engine text) goes to the node log only.
+pub(crate) fn schema_misconfigured(
+    kind: &str,
+    step: &str,
+    cause: &dyn std::fmt::Display,
+) -> DispatchError {
+    tracing::warn!(kind, step, error = %cause, "schema misconfigured");
+    DispatchError::SchemaMisconfigured {
+        kind: kind.to_owned(),
+        detail: format!("{step} failed"),
+    }
+}
+
+/// A capability admission failure answered with the step; the cause goes to
+/// the node log only.
+pub(crate) fn capability_rejected(step: &str, cause: &dyn std::fmt::Display) -> DispatchError {
+    tracing::warn!(step, error = %cause, "capability rejected");
+    DispatchError::CapabilityRejected {
+        reason: format!("{step} failed"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::http::StatusCode;
+
+    #[test]
+    fn a_refused_own_bundle_launch_carries_its_code_as_a_field_with_its_status() {
+        let unreadable = DispatchError::OwnBundles {
+            code: "own_bundle_registrations_unreadable",
+            detail: "x".to_owned(),
+        };
+        assert_eq!(unreadable.code(), "own_bundle_registrations_unreadable");
+        assert_eq!(unreadable.http_status(), StatusCode::SERVICE_UNAVAILABLE);
+        let shadowed = DispatchError::OwnBundles {
+            code: "own_bundle_shadowed",
+            detail: "x".to_owned(),
+        };
+        assert_eq!(shadowed.code(), "own_bundle_shadowed");
+        assert_eq!(shadowed.http_status(), StatusCode::CONFLICT);
+    }
 
     #[test]
     fn an_ambiguous_config_root_keeps_its_code_and_other_errors_stay_internal() {
@@ -929,7 +1038,8 @@ mod tests {
         assert_eq!(refused.code(), "config_root_ambiguous");
         assert_eq!(refused.http_status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!refused.retryable());
-        assert!(refused.to_string().contains("/node/.ryeos"), "{refused}");
+        // The path stays in the node log; the refusal names the cause only.
+        assert!(!refused.to_string().contains("/node/.ryeos"), "{refused}");
 
         let other = DispatchError::from_config_roots(EngineError::Internal("x".to_owned()));
         assert!(matches!(other, DispatchError::Internal(_)), "{other}");
@@ -956,7 +1066,7 @@ mod tests {
     #[test]
     fn selected_qualification_refusal_is_a_typed_non_retryable_conflict() {
         let refusal = anyhow::Error::new(
-            ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused::new(
+            ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::new(
                 "remote product testimony differs from the selected qualification",
             ),
         )
@@ -1026,6 +1136,31 @@ mod tests {
                 .is_none_or(serde_json::Value::is_null),
             "a stale refusal with no plan comparison carries no details"
         );
+    }
+
+    #[test]
+    fn no_node_requirement_refusal_is_retryable() {
+        use ryeos_app::node_requirement_admission::{
+            NodeRequirementRefused, NodeRequirementRefusedCode as Code,
+        };
+        for code in [
+            Code::Unmet,
+            Code::ReportAbsent,
+            Code::ReportInvalid,
+            Code::ReportUnreadablePersistent,
+            Code::CredentialKindRefused,
+            Code::DeclarationInvalid,
+        ] {
+            let err = DispatchError::NodeRequirementRefused(NodeRequirementRefused::new(
+                code,
+                "launch refused",
+            ));
+            assert_eq!(err.code(), code.as_str());
+            assert_eq!(err.http_status(), StatusCode::BAD_REQUEST);
+            assert!(!err.retryable(), "{}", code.as_str());
+            let payload = crate::structured_error::dispatch_error_value(&err);
+            assert_eq!(payload["retryable"], false);
+        }
     }
 
     #[test]
@@ -1259,6 +1394,24 @@ mod tests {
     }
 
     #[test]
+    fn source_contract_violation_has_its_own_code_and_a_bad_request_status() {
+        let e = DispatchError::SourceValueContractViolation {
+            canonical_ref: "work:foo/bar".to_string(),
+            layer: "project".to_string(),
+            error_count: 1,
+            warning_count: 0,
+            details: sample_details(),
+        };
+        assert_eq!(e.code(), "source_contract_violation");
+        assert_eq!(e.http_status(), StatusCode::BAD_REQUEST);
+        let text = e.to_string();
+        assert!(
+            text.contains("work:foo/bar") && text.contains("project layer"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn contract_violation_display_includes_ref_and_counts() {
         let e = DispatchError::ComposedValueContractViolation {
             canonical_ref: "work:foo/bar".to_string(),
@@ -1332,6 +1485,20 @@ mod tests {
     }
 
     #[test]
+    fn every_signer_standing_refusal_answers_its_own_code_and_the_one_mapped_status() {
+        use ryeos_engine::error::EngineError;
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let code = refusal.code();
+            let status = refusal.signer_standing_status();
+            let error = DispatchError::Internal(
+                anyhow::Error::new(EngineError::Trust(refusal)).context("verify the launch root"),
+            );
+            assert_eq!(error.code(), code);
+            assert_eq!(error.http_status().as_u16(), status, "{code}");
+        }
+    }
+
+    #[test]
     fn a_revoked_or_retired_signer_is_a_typed_launch_policy_refusal() {
         use ryeos_engine::error::EngineError;
         use ryeos_engine::trust::TrustError;
@@ -1359,6 +1526,19 @@ mod tests {
         }));
         assert_eq!(retired.http_status(), StatusCode::FORBIDDEN);
         assert_eq!(retired.code(), "trust_signer_retired");
+        // A key its principal's pinned record revoked, for an item the record
+        // does not vouch for, answers its own code on the same path.
+        let record_revoked = DispatchError::Internal(
+            anyhow::Error::new(EngineError::Trust(TrustError::PrincipalKeyRevoked {
+                fingerprint: "12".repeat(32),
+                principal: format!("pid:v1:{}", "34".repeat(32)),
+            }))
+            .context("verify the launch root"),
+        );
+        assert_eq!(record_revoked.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(record_revoked.code(), "principal_key_revoked");
+        let body = crate::structured_error::dispatch_error_value(&record_revoked);
+        assert_eq!(body["code"], "principal_key_revoked");
         let other = DispatchError::Internal(anyhow::Error::new(EngineError::Trust(
             TrustError::Unreadable {
                 path: "x".into(),

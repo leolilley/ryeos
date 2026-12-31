@@ -356,12 +356,18 @@ fn resolution_error_to_engine(
             subject: requested_root.to_string(),
             detail: reason,
         },
-        ResolutionError::IntegrityFailure { item_ref, reason } => {
-            EngineError::EffectiveItemUntrusted {
-                canonical_ref: item_ref,
-                fingerprint: reason,
-            }
-        }
+        // A key its principal's record revoked keeps its typed refusal, so
+        // the answer carries `principal_key_revoked` and not only wording.
+        ResolutionError::IntegrityFailure {
+            refusal: Some(refusal),
+            ..
+        } => EngineError::Shared(refusal),
+        ResolutionError::IntegrityFailure {
+            item_ref, reason, ..
+        } => EngineError::EffectiveItemUntrusted {
+            canonical_ref: item_ref,
+            fingerprint: reason,
+        },
         ResolutionError::MissingItem { item_ref, .. } => EngineError::EffectiveItemNotFound {
             canonical_ref: item_ref,
         },
@@ -370,6 +376,16 @@ fn resolution_error_to_engine(
             item_ref, report, ..
         } => EngineError::ComposedValueContractViolation {
             canonical_ref: item_ref,
+            report,
+        },
+        ResolutionError::SourceValueContractViolation {
+            item_ref,
+            layer,
+            report,
+            ..
+        } => EngineError::SourceValueContractViolation {
+            canonical_ref: item_ref,
+            layer: layer.as_str().to_owned(),
             report,
         },
         other => EngineError::EffectiveItemCompositionFailed {
@@ -945,10 +961,18 @@ pub struct Engine {
     /// generation; directory basenames are never treated as bundle identity.
     registered_bundle_roots: Vec<crate::item_resolution::RegisteredBundleRoot>,
 
+    /// A person's own bundles that no longer join this engine because the
+    /// launch's grant no longer allows an own-space install. They supply
+    /// nothing; they are kept only so an item that only one of them held
+    /// fails as `OwnBundleAdmissionLapsed` rather than plain not-found.
+    lapsed_own_bundle_roots: Vec<crate::item_resolution::RegisteredBundleRoot>,
+
     /// Operator-owned `.ryeos/` root. This is intentionally excluded from
     /// ordinary item resolution and is admitted only for signed launch-config
     /// inputs, between an active project and installed bundles.
     node_config_root: Option<PathBuf>,
+    /// What the node's authority log head records of its own role files.
+    node_role_record: Option<std::sync::Arc<dyn crate::role_source::NodeRoleRecord>>,
 
     /// Generation guard shared with launch preparation. It is inert for
     /// directly-constructed test engines and active for node engines.
@@ -1109,6 +1133,16 @@ impl CheckedEngineGeneration<'_> {
     ) -> Result<Option<Value>, EngineError> {
         self.engine
             .load_trusted_node_over_bundle_config(relative_path)
+    }
+
+    /// See [`Engine::verify_node_config_candidate`].
+    pub fn verify_node_config_candidate(
+        &self,
+        relative_path: &str,
+        signed_text: &str,
+    ) -> Result<Value, EngineError> {
+        self.engine
+            .verify_node_config_candidate(relative_path, signed_text)
     }
 
     pub fn request_engine_generation_identity(&self) -> &str {
@@ -1598,7 +1632,9 @@ impl Engine {
             execution_resource_policy: None,
             bundle_roots,
             registered_bundle_roots: Vec::new(),
+            lapsed_own_bundle_roots: Vec::new(),
             node_config_root: None,
+            node_role_record: None,
             isolation_generation: std::sync::Arc::new(
                 crate::isolation::IsolationRuntime::disabled_for_authoring(),
             ),
@@ -1687,27 +1723,70 @@ impl Engine {
             trust_store: &self.trust_store,
             project_authority: None,
         };
-        let mut merged: Option<Value> = None;
-        for root in roots.ordered.iter().rev().filter(|root| {
-            matches!(
-                root.space,
-                crate::contracts::ItemSpace::Bundle | crate::contracts::ItemSpace::Node
-            )
-        }) {
-            let candidate = root.ai_root.join("config").join(relative_path);
-            if !candidate.exists() {
-                continue;
+        crate::config_loading::load_trusted_node_over_bundle_layers(relative_path, &load_context)
+            .map_err(|failed| failed.error)
+    }
+
+    /// Judge a signed config file offered for the node's own layer by the one
+    /// check config resolution runs: the file is staged beside the node's copy
+    /// (so it is judged as Node space, kind config), verified against the
+    /// trust store and parsed, and the staged file is removed again. Returns
+    /// the parsed value. Nothing the caller offers is left in the layer.
+    pub fn verify_node_config_candidate(
+        &self,
+        relative_path: &str,
+        signed_text: &str,
+    ) -> Result<Value, EngineError> {
+        use crate::config_loading::{ConfigLoadContext, load_and_verify_trusted_config_file};
+
+        let roots = self.launch_config_roots(&self.resolution_roots(
+            None,
+            LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+        ))?;
+        let node_root = roots
+            .ordered
+            .iter()
+            .find(|root| root.space == crate::contracts::ItemSpace::Node)
+            .ok_or_else(|| EngineError::InvalidRuntimeConfig {
+                path: relative_path.to_owned(),
+                reason: "the node has no config layer of its own".to_owned(),
+            })?;
+        let live = node_root.ai_root.join("config").join(relative_path);
+        let directory = live
+            .parent()
+            .ok_or_else(|| EngineError::InvalidRuntimeConfig {
+                path: relative_path.to_owned(),
+                reason: "config path has no directory".to_owned(),
+            })?;
+        std::fs::create_dir_all(directory).map_err(|error| EngineError::InvalidRuntimeConfig {
+            path: directory.display().to_string(),
+            reason: format!("could not prepare the node config directory: {error}"),
+        })?;
+        struct Staged(std::path::PathBuf);
+        impl Drop for Staged {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
             }
-            let layer = crate::config_loading::load_and_verify_trusted_config_file(
-                &candidate,
-                &load_context,
-            )?;
-            merged = Some(match merged {
-                Some(base) => crate::config_loading::deep_merge(base, layer),
-                None => layer,
-            });
         }
-        Ok(merged)
+        let staged = Staged(directory.join(format!(
+            ".candidate-{}-{}.yaml",
+            std::process::id(),
+            lillux::time::timestamp_millis()
+        )));
+        std::fs::write(&staged.0, signed_text).map_err(|error| {
+            EngineError::InvalidRuntimeConfig {
+                path: staged.0.display().to_string(),
+                reason: format!("could not stage the candidate: {error}"),
+            }
+        })?;
+        let load_context = ConfigLoadContext {
+            roots: &roots,
+            parsers: &self.parser_dispatcher,
+            kinds: &self.kinds,
+            trust_store: &self.trust_store,
+            project_authority: None,
+        };
+        load_and_verify_trusted_config_file(&staged.0, &load_context)
     }
 
     /// The ids of the Configs that installed bundles ship under `prefix`
@@ -1770,6 +1849,14 @@ impl Engine {
                     .and_then(|signer| signer.label.clone())
             })
             .filter(|label| !label.is_empty())
+    }
+
+    /// The names of the bundles this engine holds, in registration order.
+    pub fn registered_bundle_names(&self) -> Vec<String> {
+        self.registered_bundle_roots
+            .iter()
+            .map(|bundle| bundle.name.clone())
+            .collect()
     }
 
     pub fn registered_bundle_root(&self, name: &str) -> Option<&std::path::Path> {
@@ -1841,6 +1928,59 @@ impl Engine {
         Ok(derived)
     }
 
+    /// The engine one person's runs resolve through: this node's registered
+    /// bundles, then that person's own bundles after them as ordinary bundle
+    /// roots. A name the node or the person already holds is refused as
+    /// `OwnBundleShadowed`. The derived engine has its own caches and, because
+    /// the generation fingerprint folds every registered root in, its own
+    /// executor-cache namespace; the node's engine is unchanged. The caller
+    /// passes only the roots of the identity the run is for.
+    pub fn with_own_bundle_roots(
+        &self,
+        own: &[crate::item_resolution::RegisteredBundleRoot],
+    ) -> Result<Self, EngineError> {
+        let registered =
+            crate::item_resolution::with_own_bundles(&self.registered_bundle_roots, own)?;
+        let mut derived = self.clone();
+        derived.registered_bundle_roots = registered;
+        derived.parser_overlay_cache =
+            std::sync::Arc::new(crate::parser_overlay_cache::ParserOverlayCache::default());
+        derived.immutable_request_snapshot_cache =
+            Arc::new(Mutex::new(ImmutableRequestSnapshotCache::default()));
+        Ok(derived)
+    }
+
+    /// The engine of a person whose own bundles have lapsed: this node's
+    /// engine, with the lapsed bundles remembered so that an item only one of
+    /// them supplied fails typed (`own_bundle_admission_lapsed`).
+    pub fn with_lapsed_own_bundles(
+        &self,
+        lapsed: Vec<crate::item_resolution::RegisteredBundleRoot>,
+    ) -> Self {
+        let mut derived = self.clone();
+        derived.lapsed_own_bundle_roots = lapsed;
+        derived
+    }
+
+    /// The lapsed own bundle that holds `item_ref`'s file, when there is one.
+    pub fn lapsed_own_bundle_holding(&self, item_ref: &CanonicalRef) -> Option<String> {
+        let schema = self.kinds.get(&item_ref.kind)?;
+        self.lapsed_own_bundle_roots.iter().find_map(|root| {
+            let directory = root
+                .canonical_root
+                .join(crate::AI_DIR)
+                .join(&schema.directory);
+            schema.extensions.iter().find_map(|spec| {
+                let path = directory.join(format!("{}{}", item_ref.bare_id, spec.ext));
+                matches!(
+                    lillux::inspect_optional_entry_no_follow(&path),
+                    Ok(Some(lillux::secure_fs::PinnedEntryType::Regular))
+                )
+                .then(|| root.name.clone())
+            })
+        })
+    }
+
     /// Resolve one exact publisher-owned Config from a retained project
     /// snapshot. This is deliberately separate from merged config resolution:
     /// release input ownership must not be changed by an overlay or a live
@@ -1903,6 +2043,21 @@ impl Engine {
                     .is_some(),
             "registry-owned daemon bundle roots must carry their retained generation identity"
         );
+    }
+
+    /// The record of the node's authority log that a role in the node's own
+    /// space is read against. An engine without one refuses every such role.
+    pub fn with_node_role_record(
+        mut self,
+        record: std::sync::Arc<dyn crate::role_source::NodeRoleRecord>,
+    ) -> Self {
+        self.node_role_record = Some(record);
+        self
+    }
+
+    /// The installed record of the node's authority log, if any.
+    pub fn node_role_record(&self) -> Option<&dyn crate::role_source::NodeRoleRecord> {
+        self.node_role_record.as_deref()
     }
 
     pub fn with_node_config_root(mut self, node_config_root: PathBuf) -> Self {
@@ -2535,6 +2690,35 @@ impl Engine {
     }
 
     fn resolve_current_with_request_snapshot_and_source(
+        &self,
+        ctx: &PlanContext,
+        item_ref: &CanonicalRef,
+        project_root: Option<PathBuf>,
+        request_snapshot: &EffectiveRequestSnapshot,
+        project_content: Option<&dyn crate::project_content::AuthoritativeProjectContent>,
+    ) -> Result<(ResolvedItem, String), EngineError> {
+        let resolved = self.resolve_current_with_request_snapshot_and_source_inner(
+            ctx,
+            item_ref,
+            project_root,
+            request_snapshot,
+            project_content,
+        );
+        match resolved {
+            Err(EngineError::ItemNotFound { .. }) if !self.lapsed_own_bundle_roots.is_empty() => {
+                match self.lapsed_own_bundle_holding(item_ref) {
+                    Some(bundle) => Err(EngineError::OwnBundleAdmissionLapsed {
+                        bundle,
+                        canonical_ref: item_ref.to_string(),
+                    }),
+                    None => resolved,
+                }
+            }
+            other => other,
+        }
+    }
+
+    fn resolve_current_with_request_snapshot_and_source_inner(
         &self,
         ctx: &PlanContext,
         item_ref: &CanonicalRef,
@@ -4689,49 +4873,7 @@ impl Engine {
         &self,
         roots: &ResolutionRoots,
     ) -> Result<ResolutionRoots, EngineError> {
-        let mut ordered = roots.ordered.clone();
-        let Some(node_config_root) = &self.node_config_root else {
-            return Ok(ResolutionRoots {
-                logical_project: roots.logical_project.clone(),
-                owned_namespaces: roots.owned_namespaces.clone(),
-                ordered,
-            });
-        };
-        let node_config_ai_root = node_config_root.join(crate::AI_DIR);
-        let mut already_present = false;
-        for root in &ordered {
-            if !same_directory(&root.ai_root, &node_config_ai_root) {
-                continue;
-            }
-            refuse_beside_node_config(root.space, &node_config_ai_root)?;
-            already_present = true;
-        }
-        if already_present {
-            return Ok(ResolutionRoots {
-                logical_project: roots.logical_project.clone(),
-                owned_namespaces: roots.owned_namespaces.clone(),
-                ordered,
-            });
-        }
-        let position = ordered
-            .iter()
-            .position(|root| root.space == crate::contracts::ItemSpace::Bundle)
-            .unwrap_or(ordered.len());
-        ordered.insert(
-            position,
-            ResolutionRoot {
-                space: crate::contracts::ItemSpace::Node,
-                identity: crate::contracts::ItemSourceRoot::Node,
-                label: "node-config".to_string(),
-                ai_root: node_config_ai_root,
-                content_root: Some(node_config_root.clone()),
-            },
-        );
-        Ok(ResolutionRoots {
-            logical_project: roots.logical_project.clone(),
-            owned_namespaces: roots.owned_namespaces.clone(),
-            ordered,
-        })
+        launch_config_roots_for(self.node_config_root.as_deref(), roots)
     }
 
     /// Composite cache fingerprint over the kind registry and the
@@ -4890,6 +5032,57 @@ fn append_identity_field(bytes: &mut Vec<u8>, field: &[u8]) {
     bytes.extend_from_slice(field);
 }
 
+/// [`Engine::launch_config_roots`] with the node-config root given directly,
+/// for a caller that reads items with no engine built.
+pub fn launch_config_roots_for(
+    node_config_root: Option<&Path>,
+    roots: &ResolutionRoots,
+) -> Result<ResolutionRoots, EngineError> {
+    let mut ordered = roots.ordered.clone();
+    let Some(node_config_root) = node_config_root else {
+        return Ok(ResolutionRoots {
+            logical_project: roots.logical_project.clone(),
+            owned_namespaces: roots.owned_namespaces.clone(),
+            ordered,
+        });
+    };
+    let node_config_ai_root = node_config_root.join(crate::AI_DIR);
+    let mut already_present = false;
+    for root in &ordered {
+        if !same_directory(&root.ai_root, &node_config_ai_root) {
+            continue;
+        }
+        refuse_beside_node_config(root.space, &node_config_ai_root)?;
+        already_present = true;
+    }
+    if already_present {
+        return Ok(ResolutionRoots {
+            logical_project: roots.logical_project.clone(),
+            owned_namespaces: roots.owned_namespaces.clone(),
+            ordered,
+        });
+    }
+    let position = ordered
+        .iter()
+        .position(|root| root.space == crate::contracts::ItemSpace::Bundle)
+        .unwrap_or(ordered.len());
+    ordered.insert(
+        position,
+        ResolutionRoot {
+            space: crate::contracts::ItemSpace::Node,
+            identity: crate::contracts::ItemSourceRoot::Node,
+            label: "node-config".to_string(),
+            ai_root: node_config_ai_root,
+            content_root: Some(node_config_root.to_path_buf()),
+        },
+    );
+    Ok(ResolutionRoots {
+        logical_project: roots.logical_project.clone(),
+        owned_namespaces: roots.owned_namespaces.clone(),
+        ordered,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4897,8 +5090,7 @@ mod tests {
         EffectivePrincipal, ExecutionHints, ItemSpace, Principal, ProjectContext, TrustClass,
     };
     use crate::trust::{TrustStore, TrustedSigner};
-    use base64::Engine as _;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use std::fs;
     use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -5010,13 +5202,13 @@ mod tests {
         }
     }
 
-    fn test_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[42u8; 32])
+    fn test_signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[42u8; 32])
     }
 
     fn test_trust_store() -> TrustStore {
         let sk = test_signing_key();
-        let vk = sk.verifying_key();
+        let vk = sk.public_key();
         let fp = crate::trust::compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,
@@ -6112,6 +6304,76 @@ formats:
     }
 
     #[test]
+    fn a_persons_own_bundles_follow_the_nodes_and_never_displace_them() {
+        let root = |name: &str, path: &str| crate::item_resolution::RegisteredBundleRoot {
+            owned_namespaces: Vec::new(),
+            name: name.to_owned(),
+            canonical_root: PathBuf::from(path),
+        };
+        // No live bundles are read: the engine holds no parsers or handlers.
+        let node = Engine::new(
+            KindRegistry::empty(),
+            crate::parsers::ParserDispatcher::new(
+                crate::parsers::ParserRegistry::empty(),
+                std::sync::Arc::new(crate::handlers::HandlerRegistry::empty()),
+            ),
+            vec![],
+        )
+        .with_registered_bundle_roots(vec![root("core", "/bundles/core")]);
+        let derived = node
+            .with_own_bundle_roots(&[root("mine", "/own/p/mine")])
+            .unwrap();
+
+        // The person's own roots come after the node's; the node's engine
+        // never sees them.
+        let labels: Vec<String> = derived
+            .resolution_roots(
+                None,
+                LogicalProject::Absent(crate::contracts::LogicalProjectAbsence::Projectless),
+            )
+            .ordered
+            .iter()
+            .map(|r| r.label.clone())
+            .collect();
+        assert_eq!(labels, ["bundle:core", "bundle:mine"]);
+        assert_eq!(
+            derived.registered_bundle_name_at(Path::new("/own/p/mine")),
+            Some("mine")
+        );
+        assert_eq!(
+            node.registered_bundle_name_at(Path::new("/own/p/mine")),
+            None
+        );
+        // Its own executor-cache namespace.
+        assert_ne!(
+            derived.request_engine_generation_identity(),
+            node.request_engine_generation_identity()
+        );
+        // Another person's roots are simply not passed: a second derived
+        // engine holds none of the first's.
+        let other = node
+            .with_own_bundle_roots(&[root("theirs", "/own/q/theirs")])
+            .unwrap();
+        assert_eq!(
+            other.registered_bundle_name_at(Path::new("/own/p/mine")),
+            None
+        );
+
+        // A name the node holds, or the person already holds, is refused.
+        for own in [
+            vec![root("core", "/own/p/core")],
+            vec![root("mine", "/own/p/a"), root("mine", "/own/p/b")],
+        ] {
+            let error = node.with_own_bundle_roots(&own).unwrap_err();
+            assert!(
+                matches!(error, EngineError::OwnBundleShadowed { .. }),
+                "{error:?}"
+            );
+            assert!(error.to_string().starts_with("own_bundle_shadowed:"));
+        }
+    }
+
+    #[test]
     fn registered_resolution_roots_keep_project_ai_root_first() {
         crate::skip_without_live_bundles!();
         let engine = test_engine().with_registered_bundle_roots(vec![
@@ -6223,10 +6485,9 @@ formats:
 
     fn signed_tool_content(
         body: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         fingerprint: &str,
     ) -> String {
-        use lillux::crypto::Signer;
         use sha2::{Digest, Sha256};
 
         let hash = {
@@ -6238,8 +6499,13 @@ formats:
             }
             out
         };
-        let sig: lillux::crypto::Signature = signing_key.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig_b64 = lillux::signature::envelope::sign_field(
+            signing_key,
+            lillux::signature::envelope::LineDomain::Item,
+            "2026-04-10T00:00:00Z",
+            &hash,
+            fingerprint,
+        );
         format!("# ryeos:signed:2026-04-10T00:00:00Z:{hash}:{sig_b64}:{fingerprint}\n{body}")
     }
 
@@ -6253,8 +6519,8 @@ formats:
 
         let kinds = KindRegistry::load_base(&[kinds_dir], &ts).unwrap();
 
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[42u8; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
+        let verifying_key = signing_key.public_key();
         let fp = crate::trust::compute_fingerprint(&verifying_key);
 
         let body = "# ryeos-tool:\n#   note: hello\nprint('hello')\n";
@@ -6526,8 +6792,8 @@ formats:
 
         let kinds = KindRegistry::load_base(&[kinds_dir], &ts).unwrap();
 
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[42u8; 32]);
-        let fp = crate::trust::compute_fingerprint(&signing_key.verifying_key());
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
+        let fp = crate::trust::compute_fingerprint(&signing_key.public_key());
 
         let body = "# ryeos-tool:\n#   note: hello\nprint('hello')\n";
         let content = signed_tool_content(body, &signing_key, &fp);
@@ -7023,6 +7289,7 @@ formats:
     /// nothing, and removing the bundle removes the line.
     #[test]
     fn installed_recording_depths_list_only_verified_installed_declarations() {
+        crate::skip_without_live_bundles!();
         let workspace = crate::test_support::workspace_root();
         let strip = |text: &str| -> String {
             text.lines()
@@ -7049,16 +7316,17 @@ formats:
         );
         assert_ne!(foreign_body, worker_body);
 
-        let other_key = SigningKey::from_bytes(&[43u8; 32]);
-        let install = |bundle: &Path, relative: &str, body: &str, key: Option<&SigningKey>| {
-            let path = bundle.join(AI_DIR).join(relative);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let text = match key {
-                Some(key) => lillux::signature::sign_content(body, key, "#", None),
-                None => body.to_owned(),
+        let other_key = Ed25519SigningKey::from_seed(&[43u8; 32]);
+        let install =
+            |bundle: &Path, relative: &str, body: &str, key: Option<&Ed25519SigningKey>| {
+                let path = bundle.join(AI_DIR).join(relative);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let text = match key {
+                    Some(key) => lillux::signature::sign_content(body, key, "#", None),
+                    None => body.to_owned(),
+                };
+                fs::write(path, text).unwrap();
             };
-            fs::write(path, text).unwrap();
-        };
         let engine_over = |bundle: &Path| {
             let kinds = crate::test_support::load_live_kind_registry();
             let composers = crate::composers::ComposerRegistry::from_kinds(

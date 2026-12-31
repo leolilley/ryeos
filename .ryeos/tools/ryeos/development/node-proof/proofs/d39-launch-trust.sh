@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T16:56:34Z:ce3d820f871eea2008e64fecfbcdc96cc1ce9cdbc19ce1522a4efe5221c17942:ID+R55XhhdjJRvFku0nrrH2QtwGsA3BbgQl4tkEhpyVr5aeN5vsD264M7MX9xZPVEPIOGz60pdE4Ic/lAYm+BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T12:34:45Z:755dd2a82ddc7b0e2aed79c031a33d31b219d5e8f34b207550d30fc45d1adb90:ed25519.tmCaqgXB+iXF9GwbmcpTWcyE9nNWS56V2hjcztSqlJP9c5scxxozCCPd5abcHTvGH3jEgB+YTZOzNuJfJFRDAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -60,7 +60,7 @@ body = (
     "model:\n  tier: general\n---\nSay done.\n"
 )
 digest = hashlib.sha256(body.encode()).hexdigest()
-signature = base64.b64encode(bytes([0xA7]) * 64).decode()
+signature = "ed25519." + base64.b64encode(bytes([0xA7]) * 64).decode()
 fingerprint = "ab" * 32
 header = f"<!-- ryeos:signed:2026-12-05T00:00:00Z:{digest}:{signature}:{fingerprint} -->\n"
 open(sys.argv[1], "w").write(header + body)
@@ -158,7 +158,7 @@ fi
 # 3. A grant for another key exists: the admission ends.
 openssl genpkey -algorithm ed25519 -out "$tmp/other.pem" 2>/dev/null
 other_pub="$(openssl pkey -in "$tmp/other.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
-op authorize-key --public-key "ed25519:$other_pub" --label d39-end \
+op authorize-key --custody file --public-key "ed25519:$other_pub" --label d39-end \
     --scopes ryeos.execute.service.threads/list >"$tmp/grant.json"
 note "authorize-key for another key: $(tr -d '\n' <"$tmp/grant.json" | cut -c1-300)"
 premise "another key granted"

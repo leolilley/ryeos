@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T15:32:38Z:a7bdf2d545453d78e22a91ca23e324e2affeaa8da942963069ab0001278b0201:HIF1H016k5AJu7TLVNQZkOKCeEP7vzCUZoU8T3eUcgvlVBpnVZmld8yz2ejZ/SQLMb+TmVOIj5maslREfALhDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:30Z:0289d4bbf50e55a7e5f5a554780eecff297e47c4025ad3d23ea5eae104f2739a:ed25519.S9EIoU9MDET3Pa8UKVGO1UtlrV9IakBSk4YwH24XNe+VzBdDkGAKF4uKm5n+D3RpxkO3mpyOjsPRQLLJAgxOCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "build-and-test"
@@ -89,7 +89,7 @@ It does all of this as one atomic authoring refresh:
 2. deletes derived bundle state: `.ryeos/bin`, `.ryeos/objects`, `.ryeos/refs`, stale
    `PUBLISHER_TRUST.toml`;
 3. stages binaries into `bundles/{core,knowledge,directive,graph}/.ryeos/bin/<triple>/`;
-4. runs `ryeos-core-tools build` for core and standard, which signs items and
+4. runs `ryeos-core-tools build` for each bundle in the set, which signs items and
    rebuilds CAS manifests.
 
 Hard rules:
@@ -98,8 +98,9 @@ Hard rules:
 - Do not edit signed bundle YAML and leave the old signature.
 - Do not verify source bundles without `--registry-root`; installed bundle
   registrations may be stale while you are repairing the source tree.
-- Use `.dev-keys/PUBLISHER_DEV.pem` for dev bundles. Do not use old `--seed 42`
-  docs or ad-hoc keys.
+- Use the dev key for dev bundles (where it is and how to check it: the
+  `## Dev key` section of `signing.md`). Do not use old `--seed 42` docs or
+  ad-hoc keys.
 
 ## Init/reinit after bundle changes
 
@@ -232,7 +233,7 @@ Add the usual `--app-root`, `--host-class`, `--prefix` and
 ### Clean-cut execution-state upgrades
 
 The installer never silently discards authoritative execution history. If an
-installed release advances an immutable thread/capsule/project-authority
+installed release advances an immutable thread/admitted-launch-capsule/project-authority
 contract, restart can correctly refuse retained history from the predecessor
 epoch. Inspect and apply the explicit offline cutover while the daemon is
 stopped. The command is `ryeos node reset execution-history`; there are no

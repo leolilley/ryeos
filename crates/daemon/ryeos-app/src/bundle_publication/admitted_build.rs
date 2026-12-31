@@ -1,7 +1,7 @@
 //! Admission wrappers for purpose-owned bundle build and qualification owners.
 //!
 //! These wrappers do not launch an ambient command and do not possess publisher
-//! keys.  A composition root supplies the RyeOS execution owner that produced
+//! keys.  A composition root supplies the ryeos execution owner that produced
 //! the retained product/qualification testimony.  This module binds that
 //! testimony to the exact release input before it can cross the release API.
 
@@ -308,7 +308,7 @@ pub trait BundleSourceSnapshotAuthority: Send + Sync {
     ) -> anyhow::Result<()>;
 }
 
-/// Source authority backed by RyeOS's verified immutable project
+/// Source authority backed by ryeos's verified immutable project
 /// materialization. No VCS executable or mutable checkout metadata is source
 /// authority.
 #[derive(Debug, Clone)]
@@ -346,7 +346,7 @@ impl BundleSourceSnapshotAuthority for PinnedProjectSourceSnapshotAuthority {
         self.materialization.ensure_path_binding()?;
         anyhow::ensure!(
             self.materialization.snapshot_hash() == source_snapshot_hash,
-            "release source does not select the verified RyeOS project snapshot"
+            "release source does not select the verified ryeos project snapshot"
         );
         Ok(())
     }
@@ -365,7 +365,7 @@ pub struct AdmittedBuildReceipt {
     pub selected_product_identity: String,
     pub selected_product_witness: String,
     pub input_content_manifest_hash: String,
-    /// Exact retained RyeOS execution evidence for the build process.
+    /// Exact retained ryeos execution evidence for the build process.
     pub execution_evidence_hash: String,
 }
 

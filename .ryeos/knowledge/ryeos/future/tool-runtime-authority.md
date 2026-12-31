@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:39f386199c7fcfe37aadd3bdfdb33c6903aabad96ac434fcd01f6b7afe2d7489:s/fTHefWvAPOOh1vX6e+0Q/gZO4Df+O2TMDni1tMnOlj1q9tfEat30zZJiVCOoa5zLpGL8Ii9ICSPVb1JT7+DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:15Z:39f386199c7fcfe37aadd3bdfdb33c6903aabad96ac434fcd01f6b7afe2d7489:ed25519.FSmvl+agwa1q28deTfRRTB1N/DQui0GuYxsy7o2987aKSGzEK8AqVXfJvyFGRCz2eOEfAi9z3J2htiGxEA5/CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Future: Tool Runtime Authority Model
 
 ## Status

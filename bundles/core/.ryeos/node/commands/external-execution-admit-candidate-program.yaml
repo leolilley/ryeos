@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-23T01:55:47Z:34d0f2198c267589e7b0be061a1425fa7431767b6d3dc08ead298b66cc09e2a1:HczjJ6ZsWEpwa4iNjJjQqD0S9wUhy0YP6JiFgSR1+HZMD/5Hpl3l+A6IL6sc+c+ojuFHKGHGxOXlzdF1CrSgDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:35Z:34d0f2198c267589e7b0be061a1425fa7431767b6d3dc08ead298b66cc09e2a1:ed25519.8yRbaihON4LAE0gChDtukWT0dOwzc12hqPL/mvocbGPvACwAGiM4zcrizdCj5U7sw35x1KNNyfoEeaNCBr61Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-execution, admit-candidate-program]
 description: Derive the admitted candidate program and runtime content qualification binding for a published content qualification without writing state
 arguments:

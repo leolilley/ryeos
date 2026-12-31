@@ -210,6 +210,8 @@ fn with_budget_and_counting_vault(
         .into_iter()
         .collect(),
         remote_offline_operations: Vec::new(),
+        gc_park_wait_millis: 60_000,
+        gc_park_retries: 3,
     };
     state.node_policy = Arc::new(
         ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
@@ -442,7 +444,10 @@ fn open_store(
         identity,
     ));
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     let owner =
         crate::state_store::test_native::TestStateStore::open(root, signer, Arc::new(trust))
             .unwrap();

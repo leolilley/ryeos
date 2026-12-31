@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::contracts::ItemSpace;
@@ -115,7 +115,7 @@ pub enum TrustError {
 
     #[error(
         "trust_record_schema_unsupported: {path} declares schema `{seen}`, this node reads \
-         `{expected}`. Re-pin the signer with `ryeos trust pin` using a current RyeOS build"
+         `{expected}`. Re-pin the signer with `ryeos trust pin` using a current ryeos build"
     )]
     RecordSchemaUnsupported {
         path: PathBuf,
@@ -207,13 +207,6 @@ pub enum TrustError {
     )]
     EndorsementRecordInvalid { path: PathBuf, reason: String },
 
-    #[error(
-        "key_link_record_invalid: {path} {reason}. Key-link documents are node-signed and \
-         named by their id; remove the file with the node stopped and link the key again \
-         with `ryeos node key link`"
-    )]
-    KeyLinkRecordInvalid { path: PathBuf, reason: String },
-
     #[error("{reason}")]
     PrincipalPinInvalid { reason: String },
 
@@ -229,7 +222,7 @@ pub enum TrustError {
     },
 
     /// A pinned principal record names the signing key for a principal other
-    /// than the one a lineage, a key link or another record gives it. `reason`
+    /// than the one a lineage or another record gives it. `reason`
     /// is the ownership refusal's own text.
     #[error("{reason}")]
     OwnerRecordConflict { reason: String },
@@ -248,7 +241,7 @@ pub enum SignerStandingRefusal {
         principal: String,
     },
     /// A pinned principal record names the key for a principal other than
-    /// the one its lineage or key links give it.
+    /// the one its lineage gives it.
     OwnerRecordConflict { reason: String },
 }
 
@@ -292,6 +285,71 @@ impl From<SignerStandingRefusal> for TrustError {
 }
 
 impl TrustError {
+    /// Whether this refusal says a signer's standing keeps an item from
+    /// verifying, so a caller is told its own code and not a generic failure:
+    /// a revoked, retired or retired-unheld signer, a key its principal's record
+    /// revoked, a conflicting owner record, or a signer outside its scope.
+    /// These are the refusals item verification can return per item; the
+    /// record and event-chain errors are made when the registry loads.
+    pub fn is_signer_standing(&self) -> bool {
+        matches!(
+            self,
+            TrustError::SignerRevoked { .. }
+                | TrustError::SignerRetired { .. }
+                | TrustError::SignerRetiredUnheld { .. }
+                | TrustError::SignerOutOfScope { .. }
+                | TrustError::PrincipalKeyRevoked { .. }
+                | TrustError::OwnerRecordConflict { .. }
+        )
+    }
+
+    /// One of each refusal `is_signer_standing` lists, for tests that walk
+    /// them. The exhaustive match in `signer_standing_samples_cover_the_list`
+    /// stops a new variant from being added without a decision here.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn signer_standing_samples() -> Vec<TrustError> {
+        let fp = || "ab".repeat(32);
+        vec![
+            TrustError::SignerRevoked {
+                fingerprint: fp(),
+                label: "label".into(),
+            },
+            TrustError::SignerRetired {
+                fingerprint: fp(),
+                label: "label".into(),
+                path: "path".into(),
+            },
+            TrustError::SignerRetiredUnheld {
+                fingerprint: fp(),
+                label: "label".into(),
+                path: "path".into(),
+                digest: "digest".into(),
+            },
+            TrustError::SignerOutOfScope {
+                fingerprint: fp(),
+                label: "label".into(),
+                scope: "scope".into(),
+                kind: "tool".into(),
+                space: "bundle".into(),
+                project: String::new(),
+            },
+            TrustError::PrincipalKeyRevoked {
+                fingerprint: fp(),
+                principal: format!("pid:v1:{}", "34".repeat(32)),
+            },
+            TrustError::OwnerRecordConflict {
+                reason: "reason".into(),
+            },
+        ]
+    }
+
+    /// The HTTP status a signer-standing refusal answers with, wherever it
+    /// surfaces (launch roots, command input, ref binding): the one place
+    /// that says it. All are launch-policy refusals of the caller's request.
+    pub fn signer_standing_status(&self) -> u16 {
+        403
+    }
+
     /// Stable machine code.
     pub fn code(&self) -> &'static str {
         match self {
@@ -309,7 +367,6 @@ impl TrustError {
             TrustError::Unreadable { .. } => "trust_registry_unreadable",
             TrustError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
             TrustError::EndorsementRecordInvalid { .. } => "endorsement_record_invalid",
-            TrustError::KeyLinkRecordInvalid { .. } => "key_link_record_invalid",
             TrustError::PrincipalPinInvalid { .. } => "principal_pin_invalid",
             TrustError::PrincipalKeyRevoked { .. } => "principal_key_revoked",
             TrustError::OwnerRecordConflict { .. } => "owner_record_conflict",
@@ -658,7 +715,7 @@ impl SignerRecord {
     /// Build a record for a key. `event` is filled by the writer once the
     /// event that produces the record exists.
     pub fn new(
-        verifying_key: &VerifyingKey,
+        verifying_key: &PublicKey,
         label: &str,
         role: SignerRole,
         scope: SignerScope,
@@ -669,7 +726,7 @@ impl SignerRecord {
             fingerprint: super::compute_fingerprint(verifying_key),
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             label: label.to_string(),
             role,
@@ -680,7 +737,7 @@ impl SignerRecord {
     }
 
     /// Decode `public_key` and check it hashes to `fingerprint`.
-    pub fn verifying_key(&self) -> Result<VerifyingKey, String> {
+    pub fn verifying_key(&self) -> Result<PublicKey, String> {
         let key =
             super::keys::tagged(&self.public_key, self.role.as_str()).map_err(
                 |error| match error {
@@ -698,9 +755,6 @@ impl SignerRecord {
                     }
                 },
             )?;
-        let key = *key
-            .as_ed25519()
-            .ok_or_else(|| "public_key is not an Ed25519 key".to_string())?;
         let actual = super::compute_fingerprint(&key);
         if actual != self.fingerprint {
             return Err(format!(
@@ -727,7 +781,7 @@ impl SignerRecord {
     }
 
     /// Render the node-signed on-disk form.
-    pub fn render_signed(&self, node_key: &SigningKey) -> Result<String, TrustError> {
+    pub fn render_signed(&self, node_key: &Ed25519SigningKey) -> Result<String, TrustError> {
         let body = serde_yaml::to_string(self).map_err(|e| TrustError::RecordTampered {
             path: PathBuf::from(format!("{}.yaml", self.fingerprint)),
             reason: format!("cannot serialize record: {e}"),
@@ -849,7 +903,7 @@ fn envelope() -> crate::contracts::SignatureEnvelope {
 pub fn verify_node_signed_text(
     path: &Path,
     bytes: &[u8],
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<String, TrustError> {
     let content = std::str::from_utf8(bytes).map_err(|_| TrustError::RecordTampered {
         path: path.to_path_buf(),
@@ -889,10 +943,20 @@ pub fn verify_node_signed_text(
             reason: "does not match its signed content hash".to_string(),
         });
     }
-    if !lillux::signature::verify_signature(&header.content_hash, &header.signature_b64, node_key) {
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
+        &header.content_hash,
+        &header.signer_fingerprint,
+        &header.signature_b64,
+        node_key,
+    ) {
         return Err(TrustError::RecordTampered {
             path: path.to_path_buf(),
-            reason: "carries an invalid node signature".to_string(),
+            reason: format!(
+                "carries an invalid node signature: {}",
+                super::node_signature::node_signature_refusal(&header, node_key)
+            ),
         });
     }
     Ok(lillux::signature::strip_signature_lines_with_envelope(
@@ -904,7 +968,7 @@ pub fn verify_node_signed_text(
 pub fn parse_signer_record(
     path: &Path,
     bytes: &[u8],
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<SignerRecord, TrustError> {
     let body = verify_node_signed_text(path, bytes, node_key)?;
     let value: serde_yaml::Value =
@@ -973,7 +1037,7 @@ pub fn parse_signer_record(
 }
 
 /// Read the node verifying key from the node's public identity document.
-pub fn load_node_verifying_key(app_root: &Path) -> Result<VerifyingKey, TrustError> {
+pub fn load_node_verifying_key(app_root: &Path) -> Result<PublicKey, TrustError> {
     let path = node_public_identity_path(app_root);
     let unavailable = |reason: String| TrustError::NodeIdentityUnavailable {
         path: path.clone(),
@@ -997,9 +1061,6 @@ pub fn load_node_verifying_key(app_root: &Path) -> Result<VerifyingKey, TrustErr
             super::keys::KeyRead::Length(_) => "signing_key must decode to 32 bytes".to_string(),
         })
     })?;
-    let key = *key
-        .as_ed25519()
-        .ok_or_else(|| unavailable("missing `signing_key` (ed25519:<base64>)".to_string()))?;
     if let Some(principal) = doc.get("principal_id").and_then(|v| v.as_str()) {
         let expected = format!("fp:{}", super::compute_fingerprint(&key));
         if principal != expected {
@@ -1019,7 +1080,7 @@ pub fn load_node_verifying_key(app_root: &Path) -> Result<VerifyingKey, TrustErr
 /// refusal still refuses the whole registry.
 pub fn load_signer_records(
     signers_dir: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Vec<SignerRecord>, TrustError> {
     let (records, refused) = load_signer_records_reporting(signers_dir, node_key)?;
     for refusal in &refused {
@@ -1036,7 +1097,7 @@ pub fn load_signer_records(
 /// reports (doctor, `ryeos trust list`).
 pub fn load_signer_records_reporting(
     signers_dir: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<(Vec<SignerRecord>, Vec<TrustError>), TrustError> {
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut count = 0_usize;
@@ -1162,7 +1223,7 @@ impl TrustEvent {
         format!("{:08}-{}.yaml", self.seq, self.digest())
     }
 
-    pub fn render_signed(&self, node_key: &SigningKey) -> Result<String, TrustError> {
+    pub fn render_signed(&self, node_key: &Ed25519SigningKey) -> Result<String, TrustError> {
         let body = serde_yaml::to_string(self).map_err(|e| TrustError::EventChainBroken {
             path: PathBuf::from(self.file_name()),
             reason: format!("cannot serialize event: {e}"),
@@ -1175,7 +1236,7 @@ impl TrustEvent {
 pub fn parse_trust_event(
     path: &Path,
     bytes: &[u8],
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<TrustEvent, TrustError> {
     let body = verify_node_signed_text(path, bytes, node_key)?;
     let value: serde_yaml::Value =
@@ -1216,7 +1277,7 @@ pub fn parse_trust_event(
 /// digest, every event node-signed. A missing directory is an empty chain.
 pub fn load_event_chain(
     events_dir: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Vec<TrustEvent>, TrustError> {
     Ok(load_event_chain_timed(events_dir, node_key)?
         .into_iter()
@@ -1229,7 +1290,7 @@ pub fn load_event_chain(
 /// like any other unreadable record.
 pub fn load_event_chain_timed(
     events_dir: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Vec<(TrustEvent, String)>, TrustError> {
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut count = 0_usize;
@@ -1344,24 +1405,35 @@ pub struct SuccessionStatement {
     pub new_public_key: String,
     pub new_fingerprint: String,
     pub issued_at: String,
+    /// Where the new key is held, stated by the holder of the old key. Read
+    /// only for a key whose grant states a custody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custody: Option<super::KeyCustody>,
 }
 
 impl SuccessionStatement {
-    pub fn new(old_fingerprint: &str, new_key: &VerifyingKey, issued_at: &str) -> Self {
+    pub fn new(old_fingerprint: &str, new_key: &PublicKey, issued_at: &str) -> Self {
         Self {
             schema: SUCCESSION_SCHEMA.to_string(),
             old_fingerprint: old_fingerprint.to_string(),
             new_public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(new_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(new_key.raw_bytes())
             ),
             new_fingerprint: super::compute_fingerprint(new_key),
             issued_at: issued_at.to_string(),
+            custody: None,
         }
     }
 
+    /// This statement, stating where the new key is held.
+    pub fn with_custody(mut self, custody: Option<super::KeyCustody>) -> Self {
+        self.custody = custody;
+        self
+    }
+
     /// Render signed by the old key.
-    pub fn render_signed(&self, old_key: &SigningKey) -> Result<String, String> {
+    pub fn render_signed(&self, old_key: &Ed25519SigningKey) -> Result<String, String> {
         let body = serde_yaml::to_string(self).map_err(|e| e.to_string())?;
         Ok(lillux::signature::sign_content(&body, old_key, "#", None))
     }
@@ -1391,8 +1463,11 @@ impl SuccessionStatement {
         if actual != header.content_hash {
             return Err("succession statement was edited after signing".to_string());
         }
-        if !lillux::signature::verify_signature(
+        if !lillux::signature::verify_line_signature(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
+            &header.signer_fingerprint,
             &header.signature_b64,
             &old_key,
         ) {
@@ -1421,7 +1496,7 @@ impl SuccessionStatement {
 
     /// The new key, judged under `role`: the successor enters the role of the
     /// key it replaces.
-    pub fn new_verifying_key(&self, role: SignerRole) -> Result<VerifyingKey, String> {
+    pub fn new_verifying_key(&self, role: SignerRole) -> Result<PublicKey, String> {
         let key =
             super::keys::tagged(&self.new_public_key, role.as_str()).map_err(
                 |error| match error {
@@ -1437,9 +1512,7 @@ impl SuccessionStatement {
                     super::keys::KeyRead::Invalid(d) => format!("invalid new public key: {d}"),
                 },
             )?;
-        key.as_ed25519()
-            .copied()
-            .ok_or_else(|| "invalid new public key".to_string())
+        Ok(key)
     }
 }
 
@@ -1496,5 +1569,43 @@ mod signer_role_rows_tests {
         }
         assert!(lillux::crypto::admitted_algorithms("not a signer role").is_empty());
         assert!(lillux::crypto::admitted_algorithms("trusted signer").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod signer_standing_tests {
+    use super::TrustError;
+
+    #[test]
+    fn signer_standing_samples_cover_the_list() {
+        let samples = TrustError::signer_standing_samples();
+        for sample in &samples {
+            assert!(sample.is_signer_standing(), "{}", sample.code());
+            assert_eq!(sample.signer_standing_status(), 403);
+        }
+        // A new variant fails to compile here until it is placed on one side.
+        fn standing(error: &TrustError) -> bool {
+            match error {
+                TrustError::SignerRevoked { .. }
+                | TrustError::SignerRetired { .. }
+                | TrustError::SignerRetiredUnheld { .. }
+                | TrustError::SignerOutOfScope { .. }
+                | TrustError::PrincipalKeyRevoked { .. }
+                | TrustError::OwnerRecordConflict { .. } => true,
+                TrustError::RecordUnsigned { .. }
+                | TrustError::RecordWrongSigner { .. }
+                | TrustError::RecordTampered { .. }
+                | TrustError::RecordNameMismatch { .. }
+                | TrustError::RecordSchemaUnsupported { .. }
+                | TrustError::EventChainBroken { .. }
+                | TrustError::NodeIdentityUnavailable { .. }
+                | TrustError::Unreadable { .. }
+                | TrustError::AuthoringScopeRetired { .. }
+                | TrustError::EndorsementRecordInvalid { .. }
+                | TrustError::PrincipalPinInvalid { .. } => false,
+            }
+        }
+        assert_eq!(samples.len(), 6);
+        assert!(samples.iter().all(standing));
     }
 }

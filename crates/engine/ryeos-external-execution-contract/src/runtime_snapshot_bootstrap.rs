@@ -54,10 +54,9 @@ impl RuntimeSnapshotBootstrapIntent {
             ensure!(valid_hash(hash), "bootstrap {label} digest is invalid");
         }
         let principal = self.owner_principal.strip_prefix("fp:").unwrap_or_default();
-        ensure!(
-            valid_hash(principal),
-            "bootstrap owner principal is invalid"
-        );
+        if let Err(error) = lillux::crypto::Fingerprint::parse(principal) {
+            anyhow::bail!("bootstrap owner principal is invalid: {error}");
+        }
         for (label, value, maximum) in [
             ("provider", &self.provider_id, 128),
             ("group", &self.provider_group_id, 256),
@@ -494,6 +493,18 @@ mod tests {
         assert!(changed.validate().is_err());
         changed.operation_id = changed.derived_operation_id().unwrap();
         assert_ne!(changed.operation_id, original.operation_id);
+    }
+
+    #[test]
+    fn uppercase_owner_principal_fingerprint_is_refused() {
+        let mut upper = intent();
+        upper.owner_principal = format!("fp:{}", "AB".repeat(32));
+        let error = upper.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("bootstrap owner principal is invalid"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
     }
 
     #[test]

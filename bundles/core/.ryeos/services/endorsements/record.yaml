@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:10Z:db7be8e595b3d67b8d0bf701e11d1bc24919994b9a9855366f5a6488a434384f:5YAp7MN9DlU4eyFFf2zFVUsLter6NsHtzzxa6HZPOwJZvBfxsnGt+tJejcZNd9qHssLJq653J9tPT7tgDZ2sDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:52Z:932ef96c5e4bbe177c93e38edd940cb31018f681d5a0fdde053daaec82b8cd3c:ed25519.D1jZWHTydXgt9P7/38bc6YOhFa5mycrfuwBYqRCRDknDfWqV4lpmi4OJVMLNuxeBnrQdjGFT26rJoPdF0yRxCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: endorsements.record
-class: owner_filtered
+owner:
+  none: true
 issues_authority: true
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.endorsements/record"]
 schema:
   endorsement: object?

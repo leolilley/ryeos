@@ -47,17 +47,26 @@
 //! is kept, the node starts under a protected host-runtime binding inside a
 //! delegated cgroup subtree, and an unqualified host fails rather than skips.
 
+pub mod bundle_left_behind;
 pub mod bundle_release_fixture;
 pub mod callback_probe;
 pub mod catalog_policy_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
+pub mod installed_cli;
+pub mod launcher;
+pub mod live_session;
+pub mod local_worker_route;
 pub mod mock_provider;
 pub mod process_scopes;
+pub mod public_routes;
 pub mod remote_delegation;
+mod respawn_retry;
+pub mod restart_record;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod runtime_phase_cut;
+pub mod schedule_at;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -67,7 +76,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
 use base64::Engine;
-use lillux::crypto::{Signer as _, SigningKey};
+use lillux::crypto::Ed25519SigningKey;
 use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
@@ -114,7 +123,7 @@ pub fn ryeosd_binary() -> PathBuf {
 }
 
 fn ryeosd_command() -> Command {
-    let mut command = Command::new(ryeosd_binary());
+    let mut command = launcher::command(ryeosd_binary());
     // Debug daemon builds cross the default 2 MiB Tokio worker stack while
     // constructing the fully verified inventory/launch closure used by these
     // real-process integration tests. Release installs are optimized below
@@ -233,6 +242,14 @@ async fn stop_and_collect_daemon_stderr(child: &mut Child, stderr_path: &Path) -
     stderr
 }
 
+/// The `startup.sequence` of a `node_starting` readiness body, when it has one.
+fn startup_sequence(body: &str) -> Option<u64> {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()?
+        .pointer("/error/startup/sequence")?
+        .as_u64()
+}
+
 async fn wait_for_daemon_ready(
     child: &mut Child,
     bind: SocketAddr,
@@ -244,6 +261,18 @@ async fn wait_for_daemon_ready(
         .build()
         .expect("the HTTP client builds");
     let url = format!("http://{bind}/_ryeos/ready");
+
+    // The daemon's own readiness report says whether startup recovery is still
+    // moving: its `startup.sequence` advances with every phase or progress
+    // update. A daemon that keeps advancing is given a fresh window of the
+    // original length each time it does, up to a hard cap of three windows
+    // from now; one whose sequence stops moving for a whole window fails with
+    // the state it was last seen in.
+    let started = Instant::now();
+    let window = deadline.saturating_duration_since(started);
+    let hard_cap = started + window * 3;
+    let mut deadline = deadline;
+    let mut last_sequence: Option<u64> = None;
 
     loop {
         let detail = match client
@@ -265,6 +294,12 @@ async fn wait_for_daemon_ready(
                         "{context} reported a terminal startup failure at {url}: HTTP {status}: \
                          {body}\ndaemon stderr:\n{stderr}"
                     );
+                }
+                if let Some(sequence) = startup_sequence(&body)
+                    && last_sequence != Some(sequence)
+                {
+                    last_sequence = Some(sequence);
+                    deadline = deadline.max((Instant::now() + window).min(hard_cap));
                 }
                 format!("HTTP {status}: {body}")
             }
@@ -320,7 +355,28 @@ async fn wait_for_daemon_discovery(
 /// `RYEOS_TEST_CLI_BINARY` names a differently featured CLI built into its own
 /// target directory, so a qualification build never replaces the CLI beside
 /// the daemon.
+///
+/// The path returned is that CLI in an install layout whose package is the
+/// workspace's bundle tree (see [`installed_cli`]), so the commands the
+/// package carries resolve as they do on an installed node.
 pub fn ryeos_binary() -> PathBuf {
+    static INSTALLED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    INSTALLED
+        .get_or_init(|| {
+            let cli = prepared_ryeos_binary();
+            installed_cli::installed(&cli, &ryeosd_binary(), &workspace_root().join("bundles"))
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "lay out the prepared ryeos CLI {} as an install: {error}",
+                        cli.display()
+                    )
+                })
+        })
+        .clone()
+}
+
+/// The prepared CLI binary itself, where the validation queue built it.
+fn prepared_ryeos_binary() -> PathBuf {
     let candidate = match std::env::var_os("RYEOS_TEST_CLI_BINARY").filter(|v| !v.is_empty()) {
         Some(explicit) => PathBuf::from(explicit),
         None => ryeosd_binary()
@@ -594,7 +650,7 @@ fn fixture_trusted_signer_dir() -> PathBuf {
 /// fingerprint.
 pub fn pin_signer(
     app_root: &Path,
-    verifying_key: &lillux::crypto::VerifyingKey,
+    verifying_key: &lillux::crypto::PublicKey,
     role: ryeos_engine::trust::SignerRole,
     scope: ryeos_engine::trust::SignerScope,
 ) -> String {
@@ -626,7 +682,6 @@ pub fn pin_signer(
 /// into the app root's signer registry so the core bundle's items verify
 /// under the daemon's trust store.
 pub fn populate_trusted_keys(app_root: &Path) {
-    use lillux::crypto::DecodePublicKey as _;
     for entry in
         std::fs::read_dir(fixture_trusted_signer_dir()).expect("read fixture trusted_signers")
     {
@@ -636,7 +691,7 @@ pub fn populate_trusted_keys(app_root: &Path) {
         let pem = doc["public_key"]["pem"]
             .as_str()
             .expect("fixture trusted signer public_key.pem");
-        let vk = lillux::crypto::VerifyingKey::from_public_key_pem(pem)
+        let vk = lillux::crypto::PublicKey::from_public_key_pem(pem)
             .expect("decode fixture trusted signer key");
         pin_signer(
             app_root,
@@ -678,10 +733,10 @@ pub struct DaemonHarness {
     /// Operator signing key from the fast fixture. Used by `post_execute` to
     /// sign requests. `None` when the daemon was started via `start()`
     /// instead of `start_fast()`.
-    pub user_key: Option<SigningKey>,
+    pub user_key: Option<Ed25519SigningKey>,
     /// Node identity key from the fast fixture. Used to compute the
     /// daemon's principal_id for audience binding.
-    pub node_key: Option<SigningKey>,
+    pub node_key: Option<Ed25519SigningKey>,
 }
 
 #[derive(Clone, Copy)]
@@ -690,11 +745,13 @@ enum FastBundleSelection {
     CoreScheduling,
     CoreKnowledge,
     Standard,
+    StandardLocal,
     StandardCentralAuth,
     Development,
     DevelopmentHosted,
     ReleaseAuthority,
     BundleSource,
+    Authored(fast_fixture::FastFixtureProfile),
 }
 
 impl DaemonHarness {
@@ -706,7 +763,7 @@ impl DaemonHarness {
     /// registrations on every request, so no restart is needed.
     pub fn register_checkout_for_key(
         &self,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         checkout: &Path,
         name: &str,
     ) -> anyhow::Result<()> {
@@ -715,7 +772,7 @@ impl DaemonHarness {
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         let fingerprint = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            lillux::signature::compute_fingerprint(&key.public_key())
         );
         let owner = trust
             .owner_for(&fingerprint)
@@ -976,6 +1033,28 @@ impl DaemonHarness {
         .await
     }
 
+    /// Like [`start_fast_with`], but the node is initialized under its `local`
+    /// host class: enforced namespace isolation, so a realization-member
+    /// command can run. The host must be able to run the namespace sandbox;
+    /// where it cannot, the node fails to start and says why.
+    pub async fn start_fast_standard_local_with<S, F>(
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::StandardLocal,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     /// Like [`start_fast_with`], but under the authored Standard-central-auth
     /// composition: Core, Scheduling, the workflow bundles and central-auth.
     pub async fn start_fast_standard_central_auth_with<S, F>(
@@ -1083,11 +1162,36 @@ impl DaemonHarness {
         .await
     }
 
+    /// Like [`start_fast_with`], but under any shipped profile, named by its
+    /// file stem, initialized under the named host class it declares.
+    pub async fn start_fast_authored_with<S, F>(
+        profile: &'static str,
+        host_class: &'static str,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::Authored(fast_fixture::FastFixtureProfile::Authored {
+                name: profile,
+                host_class,
+            }),
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     /// Like [`start_fast_with`], but initializes the daemon with an explicit
     /// node identity. This is required by cross-site tests: two daemons using
     /// the ordinary deterministic fixture would authenticate as one node.
     pub async fn start_fast_with_node_key<S, F>(
-        node_key: SigningKey,
+        node_key: Ed25519SigningKey,
         plant: S,
         tweak: F,
     ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
@@ -1110,8 +1214,8 @@ impl DaemonHarness {
     /// `knowledge` kind, for a test that needs a second node that does not
     /// already hold the bundle it pulls.
     pub async fn start_fast_core_knowledge_with_node_and_user_keys(
-        node_key: SigningKey,
-        user_key: SigningKey,
+        node_key: Ed25519SigningKey,
+        user_key: Ed25519SigningKey,
     ) -> anyhow::Result<(Self, fast_fixture::FastFixture)> {
         Self::start_fast_with_optional_identities(
             Some(node_key),
@@ -1129,8 +1233,8 @@ impl DaemonHarness {
     /// member (re-signed with the fixture's node key) and have the sealed
     /// generation carry it.
     pub async fn start_fast_core_knowledge_with_node_and_user_keys_and_plant<S>(
-        node_key: SigningKey,
-        user_key: SigningKey,
+        node_key: Ed25519SigningKey,
+        user_key: Ed25519SigningKey,
         plant: S,
     ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
     where
@@ -1150,8 +1254,8 @@ impl DaemonHarness {
     /// the faithful shape for forwarding tests: the source operator must be an
     /// origin-bound remote authority on the target, never its local operator.
     pub async fn start_fast_with_node_and_user_keys<S, F>(
-        node_key: SigningKey,
-        user_key: SigningKey,
+        node_key: Ed25519SigningKey,
+        user_key: Ed25519SigningKey,
         plant: S,
         tweak: F,
     ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
@@ -1169,9 +1273,32 @@ impl DaemonHarness {
         .await
     }
 
+    /// [`Self::start_fast_with_node_and_user_keys`] under the Development
+    /// profile's `hosted` host class: the shape a hosting provider runs, with
+    /// the development bundles (the worker bundles among them) installed.
+    pub async fn start_fast_development_hosted_with_node_and_user_keys<S, F>(
+        node_key: Ed25519SigningKey,
+        user_key: Ed25519SigningKey,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            Some(node_key),
+            Some(user_key),
+            FastBundleSelection::DevelopmentHosted,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     async fn start_fast_with_optional_identities<S, F>(
-        node_key: Option<SigningKey>,
-        user_key: Option<SigningKey>,
+        node_key: Option<Ed25519SigningKey>,
+        user_key: Option<Ed25519SigningKey>,
         bundle_selection: FastBundleSelection,
         plant: S,
         tweak: F,
@@ -1226,8 +1353,8 @@ impl DaemonHarness {
     }
 
     async fn start_fast_with_bundle_root_override<S, F>(
-        node_key: Option<SigningKey>,
-        user_key: Option<SigningKey>,
+        node_key: Option<Ed25519SigningKey>,
+        user_key: Option<Ed25519SigningKey>,
         bundle_selection: FastBundleSelection,
         bundle_root_override: Option<(String, PathBuf)>,
         plant: S,
@@ -1249,7 +1376,7 @@ impl DaemonHarness {
             FastBundleSelection::CoreKnowledge => {
                 copy_core_to_temp_prepared(&["core", "knowledge"])?
             }
-            FastBundleSelection::Standard => {
+            FastBundleSelection::Standard | FastBundleSelection::StandardLocal => {
                 let names = fast_fixture::FastFixtureProfile::Standard.exact_bundles()?;
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 copy_core_to_temp_prepared(&names)?
@@ -1275,6 +1402,11 @@ impl DaemonHarness {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 copy_core_to_temp_prepared(&names)?
             }
+            FastBundleSelection::Authored(profile) => {
+                let names = profile.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
         };
 
         let selected_profile = match bundle_selection {
@@ -1282,6 +1414,7 @@ impl DaemonHarness {
             FastBundleSelection::CoreScheduling => fast_fixture::FastFixtureProfile::CoreScheduling,
             FastBundleSelection::CoreKnowledge => fast_fixture::FastFixtureProfile::CoreKnowledge,
             FastBundleSelection::Standard => fast_fixture::FastFixtureProfile::Standard,
+            FastBundleSelection::StandardLocal => fast_fixture::FastFixtureProfile::StandardLocal,
             FastBundleSelection::StandardCentralAuth => {
                 fast_fixture::FastFixtureProfile::StandardCentralAuth
             }
@@ -1293,6 +1426,7 @@ impl DaemonHarness {
                 fast_fixture::FastFixtureProfile::ReleaseAuthority
             }
             FastBundleSelection::BundleSource => fast_fixture::FastFixtureProfile::BundleSource,
+            FastBundleSelection::Authored(profile) => profile,
         };
         let fixture = match (node_key, user_key) {
             (Some(node_key), Some(user_key)) => {
@@ -1329,7 +1463,7 @@ impl DaemonHarness {
             FastBundleSelection::CoreKnowledge => {
                 fast_fixture::register_core_knowledge_composition(&state_path, &fixture)?
             }
-            FastBundleSelection::Standard => {
+            FastBundleSelection::Standard | FastBundleSelection::StandardLocal => {
                 fast_fixture::register_standard_composition(&state_path, &fixture)?
             }
             FastBundleSelection::StandardCentralAuth => {
@@ -1343,6 +1477,9 @@ impl DaemonHarness {
             }
             FastBundleSelection::BundleSource => {
                 fast_fixture::register_bundle_source_composition(&state_path, &fixture)?
+            }
+            FastBundleSelection::Authored(profile) => {
+                fast_fixture::register_authored_composition(&state_path, &fixture, profile.name())?
             }
             FastBundleSelection::CoreOnly | FastBundleSelection::CoreScheduling => {}
         }
@@ -1364,7 +1501,7 @@ impl DaemonHarness {
         // requests — unless the `plant` closure already wrote an authorized
         // key for it (e.g. a capability-restricted key for a cap-rejection
         // test), in which case we must not clobber it.
-        let user_fp = lillux::signature::compute_fingerprint(&fixture.user.verifying_key());
+        let user_fp = lillux::signature::compute_fingerprint(&fixture.user.public_key());
         let user_key_path = state_path
             .join(ryeos_engine::AI_DIR)
             .join("node")
@@ -1764,6 +1901,57 @@ impl DaemonHarness {
         Ok((status, value))
     }
 
+    /// POST JSON to an authenticated daemon route over the node's operator
+    /// socket, signed as [`Self::post_json`] signs it: the request arrives on
+    /// the machine, as the command line's local delivery does.
+    pub async fn post_json_on_operator_socket(
+        &self,
+        route_path: &str,
+        body: serde_json::Value,
+    ) -> anyhow::Result<(reqwest::StatusCode, serde_json::Value)> {
+        use base64::Engine as _;
+        let body_bytes = serde_json::to_vec(&body)?;
+        let (Some(user_key), Some(node_key)) = (&self.user_key, &self.node_key) else {
+            anyhow::bail!("the operator socket needs the fast fixture's keys");
+        };
+        let headers: serde_json::Map<String, serde_json::Value> =
+            build_signed_headers_for_bytes(user_key, node_key, "POST", route_path, &body_bytes)
+                .into_iter()
+                .map(|(name, value)| (name, serde_json::Value::String(value)))
+                .chain(std::iter::once((
+                    "content-type".to_owned(),
+                    serde_json::Value::String("application/json".to_owned()),
+                )))
+                .collect();
+        let params = serde_json::json!({
+            "method": "POST",
+            "path": route_path,
+            "headers": headers,
+            "body": base64::engine::general_purpose::STANDARD.encode(&body_bytes),
+        });
+        let env = ryeos_node::LocalLifecycleEnv::load(Some(self.state_path.clone()))?;
+        let answer = env
+            .call_operator_socket_within(
+                "service.request",
+                params,
+                std::time::Duration::from_secs(30),
+            )
+            .await?;
+        let status = answer
+            .get("status")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|status| u16::try_from(status).ok())
+            .and_then(|status| reqwest::StatusCode::from_u16(status).ok())
+            .ok_or_else(|| anyhow::anyhow!("the socket answer has no status"))?;
+        let bytes = answer
+            .get("body")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| base64::engine::general_purpose::STANDARD.decode(text).ok())
+            .ok_or_else(|| anyhow::anyhow!("the socket answer's body is not base64"))?;
+        let value = serde_json::from_slice(&bytes).unwrap_or(serde_json::json!({}));
+        Ok((status, value))
+    }
+
     /// Send one request with no signature, cookie or credential of any kind,
     /// as a stranger would. Returns (status, response headers, body bytes).
     pub async fn raw_request(
@@ -1796,6 +1984,27 @@ impl DaemonHarness {
             self.kill_daemon().await?;
         }
         Ok(())
+    }
+
+    /// Send `signal` to the daemon child and wait for it to end, returning how
+    /// it ended. For a test that needs the daemon to die by a signal its own
+    /// handler can record, not SIGKILL.
+    #[cfg(unix)]
+    pub async fn end_daemon_by_signal(
+        &mut self,
+        signal: i32,
+    ) -> anyhow::Result<std::process::ExitStatus> {
+        let pid = self
+            .child
+            .id()
+            .context("the daemon child has no process id")?;
+        lillux::fatal_signal::send_signal(pid, signal)
+            .with_context(|| format!("kill({pid}, {signal}) failed"))?;
+        let status = tokio::time::timeout(Duration::from_secs(10), self.child.wait())
+            .await
+            .context("the daemon did not end within 10s of the signal")??;
+        let _ = std::fs::remove_file(&self.uds_path);
+        Ok(status)
     }
 
     /// SIGKILL the daemon child and wait for it to exit and for the
@@ -1901,7 +2110,9 @@ impl DaemonHarness {
     /// recovery, initialization checks), so a port another process takes in
     /// that window still fails the replacement's bind. The probe closes the
     /// long gap a test leaves between stopping a daemon and respawning it, not
-    /// the daemon's start-up time.
+    /// the daemon's start-up time. `respawn_with` repeats such a start once on
+    /// `:0` when the daemon says it lost the port and the bundle-set state is
+    /// untouched (see `respawn_retry`).
     fn respawn_bind(&self) -> SocketAddr {
         match std::net::TcpListener::bind(self.bind) {
             Ok(_probe) => self.bind,
@@ -1962,6 +2173,11 @@ impl DaemonHarness {
     /// automatically at startup and picks up any orphaned threads.
     ///
     /// **No ``** is passed — state is already initialized.
+    ///
+    /// The tweak may add arguments and set or remove environment variables, and must not call
+    /// `env_clear` or change the arguments the harness gave: a start that loses its port to another
+    /// process is repeated once on `:0` with the tweak's additions replayed (see `respawn_retry`),
+    /// and a tweak that cannot be replayed exactly turns that retry off.
     pub async fn respawn_with<F: FnOnce(&mut Command)>(&mut self, tweak: F) -> anyhow::Result<()> {
         self.stop_live_daemon_before_respawn().await?;
         // A restarted node keeps the same configured endpoint while that port
@@ -1978,24 +2194,70 @@ impl DaemonHarness {
         let daemon_json = self.state_path.join("daemon.json");
         let _ = std::fs::remove_file(&daemon_json);
 
+        let bundle_state_before = respawn_retry::BundleState::of(&self.state_path);
         let mut cmd = self.respawn_command(bind)?;
+        let as_built = respawn_retry::Shape::of(&cmd);
         cmd.stdout(Stdio::null())
             .stderr(daemon_stderr_stdio(&stderr_log_path)?)
             .kill_on_drop(true);
 
         tweak(&mut cmd);
+        let tweak_added = respawn_retry::Tweak::between(&as_built, &respawn_retry::Shape::of(&cmd));
 
         let startup_deadline = daemon_startup_deadline()?;
         self.child = cmd.spawn()?;
 
-        wait_for_daemon_discovery(
+        let mut stderr_log_path = stderr_log_path;
+        if let Err(first) = wait_for_daemon_discovery(
             &mut self.child,
             &daemon_json,
             &stderr_log_path,
             "respawned daemon",
             startup_deadline,
         )
-        .await?;
+        .await
+        {
+            // Lost the port between the probe and the daemon's own bind: one more start on `:0`.
+            let log = std::fs::read_to_string(&stderr_log_path).unwrap_or_default();
+            let (Some(retry_bind), Some(tweak_added)) =
+                (respawn_retry::retry_bind(bind, &log), tweak_added)
+            else {
+                return Err(first);
+            };
+            // A start that touched the bundle set (recovery, a journal, an apply) is not repeated.
+            if !respawn_retry::BundleState::allows_retry(
+                &bundle_state_before,
+                &respawn_retry::BundleState::of(&self.state_path),
+            ) {
+                return Err(first.context(
+                    "not retried: the failed start changed or found bundle-set state, so a second start would not see what it saw",
+                ));
+            }
+            let harness_id = next_harness_id();
+            stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
+            let _ = std::fs::remove_file(&daemon_json);
+            let mut retry = self.respawn_command(retry_bind)?;
+            retry
+                .stdout(Stdio::null())
+                .stderr(daemon_stderr_stdio(&stderr_log_path)?)
+                .kill_on_drop(true);
+            tweak_added.replay(&mut retry);
+            let startup_deadline = daemon_startup_deadline()?;
+            self.child = retry.spawn()?;
+            if let Err(second) = wait_for_daemon_discovery(
+                &mut self.child,
+                &daemon_json,
+                &stderr_log_path,
+                "respawned daemon (second attempt)",
+                startup_deadline,
+            )
+            .await
+            {
+                return Err(respawn_retry::both_failed(
+                    bind, &first, retry_bind, &second,
+                ));
+            }
+        }
         self.bind = read_actual_bind(&daemon_json)?;
         Self::note_moved_endpoint(bind_before, self.bind);
 
@@ -2223,25 +2485,12 @@ impl StandaloneHarness {
     /// is started once as a daemon and stopped in order before any
     /// `run_service()` call.
     pub async fn new_initialized() -> anyhow::Result<Self> {
-        Self::new_initialized_authorizing(&[]).await
-    }
-
-    /// Like [`Self::new_initialized`], but the sealed node policy also grants
-    /// explicit command-registration authority to each named bundle. A bundle
-    /// installed later by `bundle/install` must already hold that authority:
-    /// installation refuses a prospective bundle set the node policy does not
-    /// cover, and the policy generation cannot change after initialization.
-    pub async fn new_initialized_authorizing(bundle_names: &[&str]) -> anyhow::Result<Self> {
         let (mut node, fixture) = DaemonHarness::start_fast_with_optional_identities(
             None,
             None,
             FastBundleSelection::Standard,
             |state_path, _user_space, fixture| {
-                fast_fixture::register_standard_composition(state_path, fixture)?;
-                for bundle_name in bundle_names {
-                    fast_fixture::authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
-                }
-                Ok(())
+                fast_fixture::register_standard_composition(state_path, fixture)
             },
             |_| {},
         )
@@ -2377,13 +2626,13 @@ pub async fn run_service_standalone_fresh(
 /// Signs with `user_key` using the daemon's principal_id (from `node_key`)
 /// as the audience. Returns a vec of (header_name, header_value) pairs.
 pub fn build_signed_headers_for_bytes(
-    user_key: &SigningKey,
-    node_key: &SigningKey,
+    user_key: &Ed25519SigningKey,
+    node_key: &Ed25519SigningKey,
     method: &str,
     path: &str,
     body: &[u8],
 ) -> Vec<(String, String)> {
-    let fp = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+    let fp = lillux::signature::compute_fingerprint(&user_key.public_key());
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -2394,15 +2643,15 @@ pub fn build_signed_headers_for_bytes(
     // Audience = daemon's principal_id (from node key).
     let audience = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&node_key.verifying_key())
+        lillux::signature::compute_fingerprint(&node_key.public_key())
     );
 
     let body_hash = lillux::cas::sha256_hex(body);
     let content_hash = ryeos_request_signing::content_hash(
         method, path, &body_hash, &timestamp, &nonce, &audience,
     );
-    let sig: lillux::crypto::Signature = user_key.sign(content_hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+    let sig = user_key.sign(content_hash.as_bytes());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
     vec![
         ("x-ryeos-key-id".into(), format!("fp:{fp}")),
@@ -2443,7 +2692,10 @@ pub fn open_stopped_node_store(
         &identity,
     ));
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     ryeos_app::test_support::TestStateStore::open(state_path, signer, std::sync::Arc::new(trust))
 }
 

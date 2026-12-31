@@ -15,11 +15,11 @@ use ryeos_node::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
 use ryeos_node::bundle_staging::{self as staging, StagedBundle};
 use serde_json::{Value, json};
 
-use super::bundle_install::{InstallAuthority, LaneInstall};
 use super::bundle_pull::{
-    Pins, PublicKeyDoc, check_manifest_standing, check_publisher_pinned, export_response,
-    lane_receipt, publisher_fingerprint, verify_publication_at,
+    Pins, PublicKeyDoc, check_signer_standing, export_response, lane_receipt,
+    publisher_fingerprint, verify_publication_at,
 };
+use ryeos_node::bundle_install::{InstallAuthority, LaneInstall};
 
 /// The evidence files a publication stage carries. Apply reads only the bytes
 /// the verified stage returned under these names.
@@ -116,19 +116,14 @@ fn standing_refused(detail: impl Into<String>) -> anyhow::Error {
 
 /// Whether the stage's publisher still stands on this node: pinned, neither
 /// retired nor revoked, and with standing for the manifest's digest. Any
-/// refusal is `publisher_standing_refused`, whose detail carries the check's
+/// refusal is `publisher_standing_refused`, whose text carries the check's
 /// own stable code.
 fn check_publisher_standing(
     trust: &ryeos_engine::trust::TrustStore,
     manifest: &ryeos_engine::trust::PublicationManifest,
 ) -> Result<()> {
-    check_publisher_pinned(trust, manifest).map_err(|error| {
-        standing_refused(format!(
-            "the publisher is not a signer this node trusts now: {error}"
-        ))
-    })?;
-    check_manifest_standing(trust, manifest)
-        .map_err(|error| standing_refused(format!("the publisher has no standing now: {error}")))
+    check_signer_standing(trust, Some(manifest), None)
+        .map_err(|refusal| standing_refused(refusal.to_string()))
 }
 
 fn evidence<'a>(files: &'a BTreeMap<String, Vec<u8>>, name: &str) -> Result<&'a [u8]> {
@@ -238,7 +233,7 @@ pub(crate) fn prepare_apply_lane(
         lillux::time::unix_secs_now(),
     )?;
 
-    if verified.served.record.root.manifest_hash != manifest_hash {
+    if verified.served.record.root.bundle_export_manifest_hash() != Some(manifest_hash) {
         return Err(evidence_invalid(
             "the record's manifest hash is not the one the stage's record names",
         ));
@@ -361,7 +356,7 @@ pub(crate) fn applied_lane_report(lane: &LaneInstall) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use lillux::signature::compute_fingerprint;
     use ryeos_engine::trust::{
         PUBLICATION_MANIFEST_KIND, PUBLICATION_MANIFEST_SCHEMA, PublicationManifest, SignerRecord,
@@ -369,12 +364,12 @@ mod tests {
     };
     use ryeos_node_runtime::node_policy::NodePolicySnapshot;
 
-    fn node_verifying_key() -> lillux::crypto::VerifyingKey {
-        SigningKey::from_bytes(&[7; 32]).verifying_key()
+    fn node_verifying_key() -> lillux::crypto::PublicKey {
+        Ed25519SigningKey::from_seed(&[7; 32]).public_key()
     }
 
-    fn publisher_key() -> lillux::crypto::VerifyingKey {
-        SigningKey::from_bytes(&[11; 32]).verifying_key()
+    fn publisher_key() -> lillux::crypto::PublicKey {
+        Ed25519SigningKey::from_seed(&[11; 32]).public_key()
     }
 
     fn publisher_manifest() -> PublicationManifest {

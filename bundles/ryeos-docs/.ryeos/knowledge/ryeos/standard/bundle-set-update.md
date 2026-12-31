@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:7e5628c46865d5df0d5f89243df43ca39755e1cc4f8a3ac613953de109b3d7cb:HwQufibQmuFUl93VnptUBDCC4k2rU94p6KY+zrpR0qj6k7T5+cehij5Ppg0PRvEn3hAp97ViX+nHOWrdd2xnCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:01Z:7e5628c46865d5df0d5f89243df43ca39755e1cc4f8a3ac613953de109b3d7cb:ed25519.0nifewowftldXz6tA/o9IgnQlQaH9+t0TOrNdlrO75c90l6AWhVwGZHxXggCJmWhfgjXxBzUWFFa9yTJefOfCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Stopped-node bundle-set update
 
 `ryeos node bundle-set update` is the consumer operation for independently published

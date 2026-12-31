@@ -59,6 +59,11 @@ pub(crate) fn when_holds(when: &Option<When>, event: &Value, cx: &Context) -> bo
             .one_of
             .as_ref()
             .is_none_or(|(p, literals)| get(event, p).is_some_and(|value| literals.contains(value)))
+        && when.starts_with.as_ref().is_none_or(|(p, prefix)| {
+            get(event, p)
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.starts_with(prefix.as_str()))
+        })
         && when.on_spine.is_none_or(|want| on_spine() == want)
 }
 

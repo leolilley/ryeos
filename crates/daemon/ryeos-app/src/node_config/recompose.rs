@@ -466,6 +466,7 @@ fn installed_bindings(
         bundles: Vec::new(),
         routes: Vec::new(),
         commands: Vec::new(),
+        unadmitted_commands: Vec::new(),
     })
 }
 

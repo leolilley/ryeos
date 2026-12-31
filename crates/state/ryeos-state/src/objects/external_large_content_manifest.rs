@@ -159,9 +159,9 @@ impl ExternalLargeContentManifestObject {
                                 "external large-content blob_hash",
                                 blob_hash,
                             )?;
-                            if size > super::MAX_EXTERNAL_CONTENT_FILE_BYTES {
+                            if size > MAX_LARGE_CONTENT_FILE_BYTES {
                                 anyhow::bail!(
-                                    "external large-content blob entry `{}` exceeds the content-tier file bound",
+                                    "external large-content blob entry `{}` exceeds the format file bound",
                                     entry.path
                                 );
                             }

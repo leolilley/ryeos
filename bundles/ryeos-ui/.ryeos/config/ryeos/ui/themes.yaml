@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-22T00:22:30Z:f6c3d5594947eb47c563e5cc1a8fef027985dad6d7952c5f8b5c61b13a3ae38f:an5ygaN7LpUNqGq2UChl2X2c6YAAetavuxy7kkll+0ZrNEXXWIGySsSlc8y3q+ZBCenjUZIggQwHBrRZYRQjBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:03Z:f6c3d5594947eb47c563e5cc1a8fef027985dad6d7952c5f8b5c61b13a3ae38f:ed25519.ME7yjAQJSpGams2ryLf+YYbhn+HhOjyu6WSwkCqM7DqEUJh23jd0VTkKwF8MC8ghSv0BHEdJSqyBnpf5gtx1BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.0.0"
 description: Which themes `system` follows, and the theme a node uses when nothing else names one.

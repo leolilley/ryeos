@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:06:13Z:a0a8623ae069b6f95cfb084d6d3c90094c712629758af276ab953b37ee38e2ff:CO6IlupvI6Boq8GJQgToHSFZxZiXa/lUOXWSPUD7dKopK7ueqNp9gZH7bxlo6jDZn4CFsoIznC3q2A5iKyZdCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:33Z:a0a8623ae069b6f95cfb084d6d3c90094c712629758af276ab953b37ee38e2ff:ed25519.wcpiZtcexX/06VQ1cKyfdLNbV6avwzu/rok8PjVz3f0gdlz+0PpyHwcy6eDotEoRJFU7w84QOb/bvgGXmLv9CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, bindings]
 description: List a consumer's content bindings and whether each still authorizes it at a generation
 arguments:

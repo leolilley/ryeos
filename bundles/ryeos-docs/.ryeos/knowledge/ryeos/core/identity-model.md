@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T01:19:21Z:68996c7684df1713fc4f374f8ed6bf22040f00e702b1433588275828ace8dd7f:3a6MiOijQejaGifIobfUxZF9oRNaf6tYkfIDQiRFijcZrTDGRh0pImW+MGCTo/RrC3L4kygrzC0D/UoDp1rWDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-29T03:55:08Z:a529cc02191ed8d743e8ae174ca6edd582286dbfe46e9062e04c94d26424c091:ed25519.NLh9ebAzLMIHJW7cg3XJ0ZclCYRJyfa9WDVDKPukGaJxGvNezyTXnF8CORba5W/Wir6eazRTNGtN5UQKWU3OBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -102,7 +102,8 @@ An operator rotation also:
 - installs `operator/genesis.json` as the genesis the command signed with the
   new key, which records `predecessor_fingerprint` and `predecessor_created_at`
   (the node checks it against the new public key before installing it);
-- issues the new operator's grant (schema 3, `expires_at = "never"`) with
+- issues the new operator's grant (schema 4), held by the same identity, with
+  the same capabilities, expiry and `[issued]` record as the old key's grant and
   `authorized_by` naming the old operator and the rotation request's digest, and
   removes the retired key's grant;
 - reseals the init completion, signed by the node key and carrying the
@@ -215,33 +216,54 @@ never writes signer records.
 
 ### Grant lifetime, provenance and renewal
 
-Every grant is a schema-3 body and carries two fields that older grants lack:
+Every grant is a schema-4 body. Besides the key, its class and origin site, it
+carries:
 
-- `expires_at`, required: an RFC 3339 UTC time, or the literal `never`. Only
-  the configured operator's own grant (written by `ryeos init` and by
-  `ryeos node reset authorization`) is issued as `never`. A grant of any other
-  class, or any other `local_client`, always ends.
+- `identity`, required: the `pid:v1:<64 hex>` identity that holds the grant,
+  from the node's ownership resolver. `label` is display text only.
+- `roles`, required (may be empty): role names. A grant naming a role holds the
+  name and none of the role's capabilities.
+- `[[capabilities]]`: each direct capability with its `name`, a required
+  `scope` (`"any"`, `"own"` or `{ named_owners = ["pid:v1:..."] }`) and an
+  optional `resources` list narrowing it to named resources.
+- `conditions`, required: must be empty; no kind of condition is defined yet.
+- `expires_at`, required: an RFC 3339 UTC time, or the literal `none`. Only the
+  first holder's grant (written by `ryeos init` and by
+  `ryeos node reset authorization`) is issued as `none`. A grant of any other
+  class, or any other `local_client`, always ends. `never` is refused.
+- `[issued] { kind, issuer, key, evidence }`: `passed_on` (with the `key` that
+  passed it on) or `admission` (with its `evidence`: `admission:<token>`, the
+  self-enrolment evidence, or `genesis`), and the `issuer` identity.
 - `authorized_by { principal, request_digest }`: the `fp:<64 hex>` of the key
-  that asked for the grant and the `ryeos-request-v1` content hash of the
-  signed request that carried the ask. `granted_by` stays the granting
-  authority (the asking principal, or `admission:<token>` for an admitted
-  node); `authorized_by` is the evidence.
+  that asked for this generation of the grant and the `ryeos-request-v1`
+  content hash of the signed request that carried the ask.
+
+A grant that omits a required field, names an unknown one, misspells a role
+name, states a condition, or narrows to an empty list is refused with
+`grant_field_invalid`, naming the field. The service gate reads only direct
+capabilities at scope `any` with no narrowing; a capability of another scope,
+a narrowed one and every capability of a named role are not yet read, so a
+grant admits less than it says and never more.
 
 | Issuance path | `authorized_by.principal` | `authorized_by.request_digest` |
 |---|---|---|
 | `authorize-key` (online) | the authenticated caller | hash of the caller's signed request |
 | `authorize-client` through the daemon | the configured local operator | hash of the operator's signed request |
-| `ryeos-core-tools authorize-client` on the volume | the configured operator | absent: no signed request exists |
 | `admission/claim` | the admitted key | hash of the admitted key's signed claim |
 | `renew-key` | the renewing caller | hash of the renewing request |
+| `ryeos authorize-client --custody file` on a stopped node | the configured operator | hash of the operator's signed request |
 | `ryeos init` and daemon start repair | the configured operator | absent: init is not a signed request |
 | `node reset authorization` | the signer of the offline request | the offline request digest |
 
-The node-policy `authorization` section sets the longest lifetime per class
-(`local_client`, `remote_node`, `remote_principal`) and `warn_before_secs`, in
-signed data. The shipped profiles allow 365, 90 and 30 days. A request that
-names no lifetime receives the class maximum; one above it is refused with
-`grant_lifetime_exceeds_policy` (HTTP 400), which names the maximum.
+The node-policy `authorization` section holds only `warn_before_secs`, in
+signed data. How long a grant may live is the issuing role's own limit,
+`issued_grant_lifetime_secs`: the largest value among the caller's roles that
+give the issuing capability (the shipped `full` role allows 365 days). A
+request that names no lifetime receives that limit; one above it is refused
+with `grant_lifetime_exceeds_policy` (HTTP 400), which names the limit and the
+role. A caller whose roles give the capability with no such limit is refused
+`issued_grant_lifetime_limit_missing`. A grant made through a token or a
+self-enrolment lasts the role's `lifetime_secs`.
 
 An expired grant authenticates nothing. The holder of its key, once its
 signature verifies, receives HTTP 401 `grant_expired` naming the cure; anyone
@@ -256,7 +278,7 @@ refused renewal is `grant_renewal_not_permitted`, `grant_renewal_scopes_not_cove
 `authorize-client` aimed at the operator's fingerprint are refused with
 `grant_is_operator` (HTTP 409) rather than rewriting it as a bounded grant.
 
-Grants written before schema 3 are refused, not read: `grant_schema_stale`
+Grants written before schema 4 are refused, not read: `grant_schema_stale`
 names the cure (re-issue the key with `ryeos authorize-client`, or run
 `ryeos node reset authorization` and re-issue every key). A grant of the
 retired `remote_operator` class is refused as `grant_class_stale`: re-admit the
@@ -280,12 +302,11 @@ display and is never parsed back into authority.
 
 An owner is a different name: the principal that owns projects,
 `pid:v1:<sha256 of the key's inception record>`. Every key in a key's rotation
-lineage speaks for the same owner, and so does a key joined to it by a key
-link (see the CLI reference, "Rotation and keys"). A link carries ownership
-only, never scope, and expires. It is renewed by making a new link for the
-same key and owner before the old one ends; while both are live the owner does
-not change, and the old one lapses or is withdrawn by its id. A key with
-neither lineage nor link is its own owner.
+lineage speaks for the same owner, and so does a key that a principal record
+the node has pinned lists as active (see the CLI reference, "Rotation and
+keys"). A record carries ownership only, never scope: what the key may do comes
+from its own grant, and the grant's expiry limits it. A key with neither
+lineage nor record is its own owner.
 
 A grant's `label` is free text for people. Two grants may share a label and
 stay distinct, and code never matches on a label. The configured operator's
@@ -376,7 +397,7 @@ from the operator's machine). The session is always minted by a principal that
 holds a key; a human without a key on the node machine has no other login.
 
 What a session may do is bounded by the node's signed `ui_browser_sessions`
-policy (schema 6), never by the cookie flags alone:
+policy (schema 8), never by the cookie flags alone:
 
 - **Authority ceiling.** `session_scopes` is the most any browser session on
   this node may hold. The session's grant is the minter's scopes intersected
@@ -395,6 +416,25 @@ policy (schema 6), never by the cookie flags alone:
   grant one session beyond those its bindings name. A full set refuses the
   grant (the row then reads `picture_state: unavailable`); there is no code
   default.
+- **Framing.** `frame_ancestors` lists the origins (`scheme://host[:port]`, no
+  path, no wildcard) allowed to put the UI in a frame. Every page the node
+  serves for the UI (`/ui`, `/ui/assets/*` and the launch redirect) carries
+  `Content-Security-Policy: frame-ancestors` with that list, or
+  `frame-ancestors 'none'` plus `X-Frame-Options: DENY` when it is empty. The
+  field is required: a policy without it is refused, naming the field. The
+  picture route keeps its own policy.
+- **Pages from another site.** `page_origins` lists the origins
+  (`scheme://host[:port]`, no path, no wildcard, never `null`) whose pages may
+  call this node from a browser. A listed origin's pre-request is answered
+  without running the route, and its answers carry
+  `Access-Control-Allow-Origin` with that origin; every answer carries
+  `Vary: Origin`; none carries `Access-Control-Allow-Credentials`.
+  `preflight_max_age_secs` (at most 7200) is how long a browser may keep a
+  pre-request answer, so removing an origin takes effect at browsers within
+  that time. A request from any origin other than the node's own, listed or
+  not, never takes the session cookie, and no launch is answered to it. The
+  node's own origin is the launch URL's origin: `public_origin` when set,
+  otherwise `http://` plus the bind address. Both fields are required.
 - **End.** A session ends itself with `POST /ui/api/session/end`
   (`ui.session.end`); the response clears the cookie.
 - **List and revoke.** The configured local operator lists live sessions with
@@ -405,6 +445,7 @@ policy (schema 6), never by the cookie flags alone:
   or launch tokens.
 
 Sessions live in daemon memory; a restart ends them all. A node whose policy
-generation still carries `ui_browser_sessions` at schema 5 or older refuses to
-start until the section is re-issued at schema 6, which adds `max_art_grants`:
-the most picture hashes one session's grant set may hold.
+generation still carries `ui_browser_sessions` at schema 6 or older refuses to
+start until the section is re-issued at schema 8, which adds `page_origins` and
+`preflight_max_age_secs` (schema 7 added `frame_ancestors`; schema 6 added `max_art_grants`: the most picture hashes one session's grant
+set may hold).

@@ -16,6 +16,7 @@
 use serde::Deserialize;
 
 use crate::route_error::RouteDispatchError;
+use crate::routes::caller_check::{check_caller, launch_target};
 use crate::routes::invocation::{
     CompiledRouteInvocation, PrincipalPolicy, RouteInvocationContext, RouteInvocationContract,
     RouteInvocationOutput, RouteInvocationResult,
@@ -138,6 +139,9 @@ pub(crate) struct FixedPrincipalConfinement {
     /// The project environment the route admitted: the operator vault only
     /// when the signed route declares it and its signed manifest allows it.
     pub environment: ryeos_app::execution_policy::LocalLiveEnvironment,
+    /// The directive refs the signed route lets the item's tool ask the
+    /// daemon to run.
+    pub dispatch_refs: Vec<String>,
 }
 
 /// A dispatch whose input, authority, project and (for a fixed principal)
@@ -326,14 +330,27 @@ impl CompiledDispatchInvoker {
                 "execute",
             );
             let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-            ctx.state
-                .authorizer
-                .authorize(&principal_scopes, &policy)
-                .map_err(|_| {
-                    RouteDispatchError::Forbidden(format!(
-                        "missing required capability for ref binding '{name}': {required}"
-                    ))
-                })?;
+            // A fixed route principal holds no grant of its own beyond its
+            // scopes; a caller principal brings the grant its request was
+            // admitted with.
+            let grant = match (&self.authority, ctx.principal.as_ref()) {
+                (DispatchAuthority::CallerPrincipal, Some(principal)) => {
+                    principal.handler_context().caller_grant
+                }
+                _ => None,
+            };
+            check_caller(
+                &ctx.state.authorizer,
+                grant.as_ref(),
+                &principal_scopes,
+                &policy,
+                &launch_target(grant.as_ref()),
+            )
+            .map_err(|_| {
+                RouteDispatchError::Forbidden(format!(
+                    "missing required capability for ref binding '{name}': {required}"
+                ))
+            })?;
         }
 
         // A caller principal runs the standard profile, operator vault
@@ -350,10 +367,63 @@ impl CompiledDispatchInvoker {
             })?;
         let site_id = ctx.state.threads.site_id().to_string();
         let origin_site_id = authenticated_origin_site_id.unwrap_or_else(|| site_id.clone());
+        // A caller principal brings the grant its request was admitted with; a
+        // fixed route principal holds none beyond its scopes.
+        let live_grant = match (&self.authority, ctx.principal.as_ref()) {
+            (DispatchAuthority::CallerPrincipal, Some(principal)) => {
+                principal.handler_context().caller_grant
+            }
+            _ => None,
+        };
+        // The directory the launch is built on comes from an admission made
+        // before anything reads the path: a fixed route principal's confined
+        // workspace, or, for a caller, the registration admission every other
+        // live launch goes through.
+        let admitted = match confinement {
+            Some(confinement) => ryeos_app::live_project_path::admit_confined_live_workspace(
+                &confinement.workspace,
+                &project_path,
+            ),
+            None => {
+                // A caller reaches every owner's checkouts only when it holds
+                // the item's execute capability at scope any.
+                let every_owner = self
+                    .item_ref
+                    .split_once(':')
+                    .is_some_and(|(kind, subject)| {
+                        check_caller(
+                            &ctx.state.authorizer,
+                            live_grant.as_ref(),
+                            &principal_scopes,
+                            &ryeos_runtime::authorizer::AuthorizationPolicy::require(
+                                &ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute"),
+                            ),
+                            &ryeos_runtime::grant_check::Target::undeclared(),
+                        )
+                        .is_ok()
+                    });
+                ryeos_app::live_project_path::admit_live_project_path(
+                    &ctx.state,
+                    &principal_id,
+                    every_owner,
+                    &project_path,
+                )
+            }
+        }
+        .map_err(|refusal| match refusal {
+            ryeos_app::live_project_path::LiveProjectPathRefusal::BadPath(message) => {
+                RouteDispatchError::BadRequest(message)
+            }
+            refusal
+            @ ryeos_app::live_project_path::LiveProjectPathRefusal::ConfinedWalkFault(_) => {
+                RouteDispatchError::Internal(refusal.to_string())
+            }
+            other => RouteDispatchError::Forbidden(other.to_string()),
+        })?;
         let project_ctx = ryeos_executor::execution::project_source::resolve_project_context(
             &ctx.state,
             &ryeos_executor::execution::project_source::ProjectSource::LiveFs,
-            &project_path,
+            admitted.canonical(),
             &principal_id,
             &format!("dispatch-{}", ryeos_app::thread_lifecycle::new_thread_id()),
             None,
@@ -366,6 +436,7 @@ impl CompiledDispatchInvoker {
             logical_project: ryeos_app::project_registry::live_logical_project(
                 &ctx.state,
                 &principal_id,
+                live_grant.as_ref(),
                 &principal_scopes,
                 &project_path,
             ),
@@ -422,13 +493,13 @@ impl CompiledDispatchInvoker {
             )?;
         }
         let provenance = ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-            project_ctx.effective_path.clone(),
+            admitted,
             project_ctx.request_engine.clone(),
             resolved_authority.project,
         )
         .map_err(|error| RouteDispatchError::BadRequest(format!("{error:#}")))?;
         let provenance = match (confinement, ctx.workspace_lifeline.clone()) {
-            (Some(_), Some(lifeline)) => {
+            (Some(confinement), Some(lifeline)) => {
                 if !lifeline.owns_effective_path(provenance.effective_path()) {
                     return Err(RouteDispatchError::Internal(format!(
                         "dispatch invoker for '{}': request workspace guard does not own {}",
@@ -436,7 +507,12 @@ impl CompiledDispatchInvoker {
                         provenance.effective_path().display()
                     )));
                 }
-                provenance.with_workspace_lifeline(Some(lifeline))
+                // The launch was admitted by the confined walk below this
+                // workspace, so a resume admits it the same way.
+                provenance
+                    .with_workspace_lifeline(Some(lifeline))
+                    .with_confined_workspace(confinement.workspace.clone())
+                    .map_err(|error| RouteDispatchError::Internal(format!("{error:#}")))?
             }
             (Some(_), None) => {
                 return Err(RouteDispatchError::Internal(format!(
@@ -450,6 +526,7 @@ impl CompiledDispatchInvoker {
         let exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: principal_id.clone(),
             caller_scopes: principal_scopes,
+            caller_grant: None,
             engine: project_ctx.request_engine.clone(),
             plan_ctx,
             requested_call: None,
@@ -470,6 +547,9 @@ impl CompiledDispatchInvoker {
                     ryeos_node_runtime::disclosure::DisclosureClass::Principal
                 }
             },
+            handler_dispatch_refs: confinement
+                .map(|confined| confined.dispatch_refs.clone())
+                .unwrap_or_default(),
         };
 
         let (root_admission, root_dispatch_evidence) = match confinement {
@@ -522,6 +602,27 @@ impl CompiledDispatchInvoker {
             root_admission,
             root_dispatch_evidence,
         } = prepared;
+        // A handler route runs under its fixed route principal, which is not a
+        // key, so the run's owner is the route's verified caller: the identity
+        // its authentication proved, and none for an anonymous or webhook
+        // caller (the run is then refused typed, with nothing stored).
+        let run_owner = match &self.authority {
+            DispatchAuthority::FixedPrincipal { .. } => verified_caller_owner(&ctx),
+            DispatchAuthority::CallerPrincipal => None,
+        };
+        // A route principal that is not a key and has no verified caller to own
+        // the run starts nothing: refused typed here, before anything is stored.
+        if matches!(self.authority, DispatchAuthority::FixedPrincipal { .. })
+            && run_owner.is_none()
+            && matches!(
+                ctx.state.engine.trust_store.owner_for(&principal_id),
+                Err(ryeos_engine::trust::OwnerRefusal::NotAFingerprint(_))
+            )
+        {
+            return Err(RouteDispatchError::no_identity_refusal());
+        }
+        let root_admission =
+            root_admission.map(|admission| admission.with_run_owner(run_owner.clone()));
 
         let dispatch_req = ryeos_executor::dispatch::DispatchRequest {
             launch_mode: "wait",
@@ -531,6 +632,7 @@ impl CompiledDispatchInvoker {
             ref_bindings: config.ref_bindings,
             product_selections: config.product_selections,
             acting_principal: principal_id.as_str(),
+            run_owner: run_owner.clone(),
             project_path: &effective_path,
             provenance,
             lifecycle_authority,
@@ -586,7 +688,7 @@ impl CompiledDispatchInvoker {
                 .await
             }
         }
-        .map_err(|e| RouteDispatchError::Internal(format!("dispatch failed: {e}")))?;
+        .map_err(|e| RouteDispatchError::from_dispatch_failure(&e))?;
 
         Ok(RouteInvocationResult::Json {
             value: result,
@@ -650,6 +752,23 @@ fn unprepared_refusal(
 /// the detailed reason goes to the daemon log.
 pub(crate) const FIXED_PRINCIPAL_REFUSAL: &str =
     "handler route refused: the route's tool could not be admitted";
+
+/// The identity a handler route's verified caller acts for, or none when the
+/// caller is anonymous, a webhook, or not a key. Never read from the request.
+fn verified_caller_owner(
+    ctx: &RouteInvocationContext,
+) -> Option<ryeos_state::principal_id::PrincipalId> {
+    let principal = ctx
+        .principal
+        .as_ref()
+        .filter(|principal| principal.verified)?;
+    ctx.state
+        .engine
+        .trust_store
+        .owner_for(&principal.id)
+        .ok()
+        .map(|owner| owner.principal)
+}
 
 fn fixed_principal_refusal() -> RouteDispatchError {
     RouteDispatchError::Forbidden(FIXED_PRINCIPAL_REFUSAL.to_owned())

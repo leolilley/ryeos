@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T08:22:29Z:c396fb08c11379c0f49ea3ff025f03ade9efdf55d95226ed85e8bc507bea8644:oGHxkDxoePL1lPy7LufU1XV4MFKMF6/REPh+Pm+yTErLq6CfvAN4Aiu8FyuSvJLoWUUWmyzGp44A+SHDwsZQCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-24T08:58:33Z:632dfb508c76690a3f19176e147d4ba891e4a0cd408f922602c0b0f61d002a5f:ed25519.p/aEEr9v2mXQ9OrxcN37yyeiz6mN2zEQfK3+tWYSqETvCgJnIGpR2EYvCVYeDG2WhIpT7stjWpJu4eg/cvxACQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: local-inference
 tags: [execution, managed-activation, persistent-session, local-model, replay]
@@ -28,7 +28,7 @@ initialization publishes a bounded publisher-authored acquisition and
 persistent-process baseline; reinstalling an existing node preserves that
 node's current policy generation.
 
-The bundle ships two exact recorded Qwen3-0.6B CPU profiles:
+The bundle ships two exact recorded Qwen3-0.6B CPU profiles. Both are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model:
 
 - worker:local-inference/qwen3-0.6b-cpu-4096 through
   provider:qwen3-0.6b-cpu-4096; and
@@ -87,6 +87,7 @@ schema: 3
 roots: {}
 limits:
   max_depth: 11
+  # max_entries counts directories as well as files, plus 7 to 10 import entries
   max_entries: 4480
   max_file_bytes: 1503300328
   max_total_bytes: 1514745854

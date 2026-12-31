@@ -1,0 +1,31 @@
+# ryeos:signed:2026-12-26T19:50:28Z:8c1297f587ad0cf77b8e054a2309443ccd51f7a7ee79f51f4299104db6252cf5:ed25519.5GGK+QJKWIbgCe0GbrYEmPnpJuWic9y3/Y5X1gSng9Ac3N+e0OFM+Z4pOy2yYKrH99mKVVBJ3PexxP5p0PfwBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The role of a caller with no key on a node that serves the public page,
+# shipped with the page whose route it opens: the core no-key role's
+# capabilities and the page's front route. A node with the web UI as well
+# names a node role of its own that holds both sets. An owner may narrow it.
+capabilities:
+  - name: ryeos.execute.service.health/status
+    scope: any
+  - name: ryeos.execute.service.identity/public_key
+    scope: any
+  - name: ryeos.execute.service.admission/claim
+    scope: any
+  - name: ryeos.execute.service.external-execution/channel-attach
+    scope: any
+  - name: ryeos.execute.service.external-execution/channel-exchange
+    scope: any
+  - name: ryeos.read.published.list
+    scope: any
+  - name: ryeos.read.published.index
+    scope: any
+  - name: ryeos.read.published.describe
+    scope: any
+  - name: ryeos.read.published.blob
+    scope: any
+  - name: ryeos.serve.route.public/front
+    scope: any
+expiry_required: false
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: none

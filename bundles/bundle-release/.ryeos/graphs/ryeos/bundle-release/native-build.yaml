@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:84f6f0b2aa98e812b26360e8d197bca861a401921dab829b128d587385621a2b:ar5+Dl4RkCqkVfYhCEKc1CEIp2hFKwl1JHhAn5EfLYzkmn15e/E/OTc7NpwuGph0Egm+jCQz5YygIRDA1KvyAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:84f6f0b2aa98e812b26360e8d197bca861a401921dab829b128d587385621a2b:ed25519./sY/sIWwHEjxcDftx6laubMqXuGyTTa0lUhLPkrjgX5Fmf6g1nkrZTy45Rk8l78k/pnVMJAs2ZPc/JydTvmeBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.1"
 category: ryeos/bundle-release
 description: Build exactly one non-core bundle and all payloads selected by the ownership contract into a clean captured output.

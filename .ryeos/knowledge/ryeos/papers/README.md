@@ -3,12 +3,12 @@ category: ryeos/papers
 tags: [papers, research-program, index]
 version: "0.2.0"
 description: >
-  Index and conventions for the RyeOS papers folder: the white paper thesis
+  Index and conventions for the ryeos papers folder: the white paper thesis
   plus working notes for a four-paper research program on portable verified
   execution and its downstream consequences.
 ---
 
-# RyeOS papers
+# Ryeos papers
 
 Working notes for a research program. One white paper and four papers, each
 defending exactly one claim, arranged so that downstream claims state their upstream assumptions and additional proof obligations.
@@ -19,7 +19,7 @@ paper notes.
 
 ## The program in one paragraph
 
-RyeOS represents execution as signed, content-addressed, durable objects,
+Ryeos represents execution as signed, content-addressed, durable objects,
 separating work from its current executor. This motivates portable authority,
 recoverable histories and attributable judgment. These are connected design
 obligations, not automatic consequences of serializing a run. The papers

@@ -1,15 +1,15 @@
 //! End to end: `service:threads/list` on the shared read envelope, judged row
 //! by row by the caller's thread reader.
 //!
-//! The node runs three keys: P1 (the operator), P2 (a second key linked to
-//! P1's owner, so it speaks for the same principal) and Q (a key of another
+//! The node runs three keys: P1 (the operator), P2 (a second key that P1's pinned
+//! principal record adds, so it speaks for the same principal) and Q (a key of another
 //! principal). P1 registers a checkout as a stated project and launches
 //! threads in it and outside any project. These tests prove, on a real
 //! daemon, that:
 //!
-//! 1. a stated project's thread is listed to every key of its owner, a
-//!    projectless thread only to the key that launched it, and nothing of P
-//!    to Q;
+//! 1. a stated project's thread and a projectless thread are both listed
+//!    to every key of the identity that launched them, and nothing of P to
+//!    Q;
 //! 2. the cursor pages without repeating a row, the pages together are the
 //!    unpaged answer, and a cursor that was altered or that another
 //!    principal presents is refused;
@@ -29,9 +29,9 @@ use std::time::Duration;
 
 use common::DaemonHarness;
 use common::fast_fixture::{
-    FAST_FIXTURE_TIME, FastFixture, register_fixture_bundle, write_authorized_key_with_scopes,
+    FAST_FIXTURE_TIME, FastFixture, register_fixture_bundle, write_authorized_key_with_own_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
@@ -87,20 +87,20 @@ config:
   args: [\"threads-list\"]
 ";
 
-/// P2: a second key of the operator's principal, joined to it by a key link.
-fn second_key_of_p() -> SigningKey {
-    SigningKey::from_bytes(&[0x61_u8; 32])
+/// P2: a second key of the operator's principal, added by its pinned record.
+fn second_key_of_p() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x61_u8; 32])
 }
 
 /// Q: a key of another principal.
-fn other_principal() -> SigningKey {
-    SigningKey::from_bytes(&[0x62_u8; 32])
+fn other_principal() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x62_u8; 32])
 }
 
-fn principal_of(key: &SigningKey) -> String {
+fn principal_of(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -149,38 +149,29 @@ fn plant_bundle(state_path: &Path, fixture: &FastFixture, probe: bool) -> anyhow
     register_fixture_bundle(state_path, BUNDLE, &root, fixture)
 }
 
-/// Pin a link that joins `added` to the owner the operator key acts for,
+/// Pin the operator's principal record adding `added`,
 /// before the daemon loads its registry.
-fn link_to_operator_owner(
+fn add_to_operator_record(
     state_path: &Path,
     fixture: &FastFixture,
-    added: &SigningKey,
+    added: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
-    let owner = trust
-        .owner_for(&principal_of(&fixture.user))
-        .map_err(|error| anyhow::anyhow!("operator owner: {error}"))?
-        .principal
-        .to_string();
-    ryeos_engine::trust::pin_link_for_tests(
+    ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
         &fixture.node,
         &fixture.user,
-        added,
-        &owner,
-        3600,
+        &[added],
     )
-    .map_err(|error| anyhow::anyhow!("pin the second key's link: {error}"))?;
+    .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
     Ok(())
 }
 
 /// The running node and its three keys, with P1's registered checkout.
 struct World {
     h: DaemonHarness,
-    p1: SigningKey,
-    p2: SigningKey,
-    q: SigningKey,
+    p1: Ed25519SigningKey,
+    p2: Ed25519SigningKey,
+    q: Ed25519SigningKey,
     project: tempfile::TempDir,
     /// The project's identity, `pid:v1:<owner>/<name>`.
     identity: String,
@@ -197,23 +188,23 @@ async fn start_with(probe: bool) -> World {
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
             plant_bundle(state_path, fixture, probe)?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &p2_plant,
                 &fixture.node,
                 &["ryeos.execute.*"],
             )?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &q_plant,
                 &fixture.node,
                 &["ryeos.execute.*"],
             )?;
-            link_to_operator_owner(state_path, fixture, &p2_plant)
+            add_to_operator_record(state_path, fixture, &p2_plant)
         };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
-        .expect("start a daemon with a linked second key and another principal");
+        .expect("start a daemon with a second key of the operator's record and another principal");
     let p1 = h.user_key.clone().expect("fast fixture operator key");
 
     let project = tempfile::tempdir().expect("project tempdir");
@@ -239,7 +230,7 @@ async fn start_with(probe: bool) -> World {
 }
 
 /// The identity a checkout registered by `key` under [`PROJECT_NAME`] has.
-fn project_identity(state_path: &Path, key: &SigningKey) -> String {
+fn project_identity(state_path: &Path, key: &Ed25519SigningKey) -> String {
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)
         .unwrap_or_else(|error| panic!("load the node registry: {error}"));
     let owner = trust
@@ -254,7 +245,11 @@ fn project_identity(state_path: &Path, key: &SigningKey) -> String {
 }
 
 /// A signed `/execute` call as `key`.
-async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (StatusCode, Value) {
+async fn execute_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    body: Value,
+) -> (StatusCode, Value) {
     let bytes = serde_json::to_vec(&body).expect("encode the request");
     let node_key = h.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new()
@@ -284,7 +279,7 @@ fn thread_id_of(status: StatusCode, body: &Value) -> String {
 }
 
 /// Launch [`TOOL_REF`] outside any project as `key`.
-async fn launch_projectless(w: &World, key: &SigningKey) -> String {
+async fn launch_projectless(w: &World, key: &Ed25519SigningKey) -> String {
     let (status, body) = execute_as(
         &w.h,
         key,
@@ -301,7 +296,7 @@ async fn launch_projectless(w: &World, key: &SigningKey) -> String {
 }
 
 /// Launch [`PROBE_REF`] outside any project as `key`.
-async fn launch_probe(w: &World, key: &SigningKey) -> String {
+async fn launch_probe(w: &World, key: &Ed25519SigningKey) -> String {
     let (status, body) = execute_as(
         &w.h,
         key,
@@ -318,7 +313,7 @@ async fn launch_probe(w: &World, key: &SigningKey) -> String {
 }
 
 /// Launch [`TOOL_REF`] in P's registered checkout as `key`.
-async fn launch_in_project(w: &World, key: &SigningKey) -> String {
+async fn launch_in_project(w: &World, key: &Ed25519SigningKey) -> String {
     let (status, body) = execute_as(
         &w.h,
         key,
@@ -335,7 +330,7 @@ async fn launch_in_project(w: &World, key: &SigningKey) -> String {
 }
 
 /// `service:threads/list` as `key` with `params`.
-async fn list_as(w: &World, key: &SigningKey, params: Value) -> (StatusCode, Value) {
+async fn list_as(w: &World, key: &Ed25519SigningKey, params: Value) -> (StatusCode, Value) {
     execute_as(
         &w.h,
         key,
@@ -390,8 +385,7 @@ fn assert_cursor_refused(status: StatusCode, body: &Value) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_project_thread_is_listed_to_every_key_of_its_owner_and_a_projectless_one_only_to_its_launcher()
- {
+async fn a_thread_is_listed_to_every_key_of_its_owner_and_to_no_other_principal() {
     let w = start().await;
     let project_thread = launch_in_project(&w, &w.p1).await;
     let projectless_thread = launch_projectless(&w, &w.p1).await;
@@ -433,12 +427,12 @@ async fn a_project_thread_is_listed_to_every_key_of_its_owner_and_a_projectless_
         "{body:#}"
     );
 
-    // P2 speaks for P's owner: it reads the project's thread, never the
-    // projectless thread P1 launched.
+    // P2 speaks for P's owner: a thread is owned by the identity that
+    // launched it, so P2 reads the project's thread and the projectless one.
     let (status, body) = list_as(&w, &w.p2, json!({"limit": 200})).await;
     let p2_ids = listed_ids(status, &body);
     assert!(p2_ids.contains(&project_thread), "{body:#}");
-    assert!(!p2_ids.contains(&projectless_thread), "{body:#}");
+    assert!(p2_ids.contains(&projectless_thread), "{body:#}");
 
     // Q is another principal: none of P's threads.
     let (status, body) = list_as(&w, &w.q, json!({"limit": 200})).await;
@@ -616,7 +610,8 @@ async fn a_project_named_by_identity_narrows_the_listing_and_a_path_is_refused()
         assert_eq!(row["project"]["identity"], json!(w.identity), "{body:#}");
     }
 
-    // P2 naming the same project reads its thread; Q reads none of it.
+    // P2 naming the same project reads its thread and, narrowed, not the
+    // projectless one; Q reads none of it.
     let (status, body) = list_as(&w, &w.p2, json!({"project": w.identity, "limit": 200})).await;
     let p2_ids = listed_ids(status, &body);
     assert!(p2_ids.contains(&project_thread), "{body:#}");
@@ -649,18 +644,26 @@ async fn a_thread_of_an_exact_id_only_kind_is_left_out_unless_asked_and_asking_w
     assert!(ids.contains(&ordinary), "{body:#}");
     assert!(ids.contains(&probe), "listed when asked for: {body:#}");
 
-    // Asked for, a reader who may not read it still does not list it: another
-    // principal, and a second key of P's owner (the thread is projectless, so
-    // only its launcher reads it).
-    for key in [&w.q, &w.p2] {
-        let (status, body) = list_as(
-            &w,
-            key,
-            json!({"limit": 200, "include_exact_id_only": true}),
-        )
-        .await;
-        let ids = listed_ids(status, &body);
-        assert!(!ids.contains(&probe), "not widened: {body:#}");
-        assert!(!ids.contains(&ordinary), "not widened: {body:#}");
-    }
+    // Asked for, a second key of P's owner reads both, since a thread is
+    // owned by its launcher's identity.
+    let (status, body) = list_as(
+        &w,
+        &w.p2,
+        json!({"limit": 200, "include_exact_id_only": true}),
+    )
+    .await;
+    let ids = listed_ids(status, &body);
+    assert!(ids.contains(&ordinary), "{body:#}");
+    assert!(ids.contains(&probe), "{body:#}");
+
+    // Asked for, a reader who may not read it still does not list it.
+    let (status, body) = list_as(
+        &w,
+        &w.q,
+        json!({"limit": 200, "include_exact_id_only": true}),
+    )
+    .await;
+    let ids = listed_ids(status, &body);
+    assert!(!ids.contains(&probe), "not widened: {body:#}");
+    assert!(!ids.contains(&ordinary), "not widened: {body:#}");
 }

@@ -91,7 +91,7 @@ dockerfile_stage_instructions() {
 expected="$(printf '%s\n' "${daemon_images[@]}" | sort)"
 discovered="$(printf '%s\n' "${discovered_images[@]}" | sort)"
 if [[ "$discovered" != "$expected" ]]; then
-    echo "daemon Dockerfile inventory does not match discovered RyeOS images" >&2
+    echo "daemon Dockerfile inventory does not match discovered ryeos images" >&2
     echo "expected:" >&2
     printf '%s\n' "$expected" >&2
     echo "discovered:" >&2
@@ -327,7 +327,18 @@ assert_composition_pair() {
             exit 1
         }
     done
-    if grep -E '^COPY --from=' <<<"$final_stage" | grep -Ev "^COPY --from=($pair|composition-publication) " >/dev/null; then
+    # The image also carries the signed record of that same daemon, made from
+    # the pair in the stage named for it.
+    record="${pair%-pair}-record"
+    [[ "$(grep -Ec "^COPY --from=$record /build/target/$bundle_set/binaries.yaml /usr/local/share/ryeos/binaries.yaml$" <<<"$final_stage")" -eq 1 ]] || {
+        echo "Dockerfile.release target $stage must take the record of its daemon from $record" >&2
+        exit 1
+    }
+    grep -Eq "^FROM $pair AS $record$" "$root/Dockerfile.release" || {
+        echo "Dockerfile.release stage $record must be made from $pair" >&2
+        exit 1
+    }
+    if grep -E '^COPY --from=' <<<"$final_stage" | grep -Ev "^COPY --from=($pair|$record|composition-publication) " >/dev/null; then
         echo "Dockerfile.release target $stage copies from outside its pair and the composition publication" >&2
         exit 1
     fi
@@ -446,13 +457,13 @@ fi
     fi
     RYEOS_INIT_HOST_CLASS=hosted
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081'
-    [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args --node-profile hosted-workflow --host-class hosted" ]]
+    [[ "${INIT_ARGS[*]}" == "init --non-interactive --confirm-plan --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args --node-profile hosted-workflow --host-class hosted" ]]
 
     # A present generation is preserved. Even a malformed occupant takes this
-    # path so real RyeOS rejects it instead of silently falling back to seed.
+    # path so real ryeos rejects it instead of silently falling back to seed.
     mkdir -p "$policy_test_root/.ryeos/node/policies"
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null
-    [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
+    [[ "${INIT_ARGS[*]}" == "init --non-interactive --confirm-plan --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
 
     # A declared class that differs from the recorded one is warned about
     # plainly; the same class, or no record, is silent.
@@ -497,12 +508,12 @@ fi
     unset RYEOS_INIT_HOST_CLASS
     # Preserving a present generation selects nothing, so it needs no class.
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null
-    [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
+    [[ "${INIT_ARGS[*]}" == "init --non-interactive --confirm-plan --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
     RYEOS_INIT_HOST_CLASS=hosted
     rm -rf "$policy_test_root/.ryeos/node/policies"
     : > "$policy_test_root/.ryeos/node/policies"
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null
-    [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
+    [[ "${INIT_ARGS[*]}" == "init --non-interactive --confirm-plan --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
 
     # Pre-start bundle-set update: unset changes nothing, success and an
     # already-current report proceed, any failure refuses the start.
@@ -1007,6 +1018,33 @@ grep -Fq 'released-bundles = RELEASED_BUNDLES_DIR' "$controller_release_bake" ||
     echo "controller-release Bake target must take its bundles from the materialized release directory" >&2
     exit 1
 }
+# The daemon is the release's own too: the image takes `ryeosd` and its record
+# only from the released-node context, after the build stage has verified them
+# with `ryeos binaries verify`, and no stage of this chain compiles `ryeosd`.
+grep -Fq 'released-node    = RELEASED_NODE_DIR' "$controller_release_bake" || {
+    echo "controller-release Bake target must take its daemon and record from the released node directory" >&2
+    exit 1
+}
+controller_release_final="$(dockerfile_stage_instructions "$root/Dockerfile.release" "$controller_release_stage")"
+for pair in 'bin/ryeosd /usr/local/bin/ryeosd' 'share/ryeos/binaries.yaml /usr/local/share/ryeos/binaries.yaml'; do
+    [[ "$(grep -Fxc "COPY --from=controller-release-binaries /released-node/$pair" <<<"$controller_release_final")" -eq 1 ]] || {
+        echo "$controller_release_stage must take $pair from the checked released-node copy exactly once" >&2
+        exit 1
+    }
+done
+if grep -E '^COPY --from=controller-release-binaries /build/target/.*/ryeosd ' <<<"$controller_release_final" >/dev/null; then
+    echo "$controller_release_stage must not take a compiled ryeosd" >&2
+    exit 1
+fi
+controller_release_build="$(dockerfile_stage_instructions "$root/Dockerfile.release" controller-release-binaries)"
+grep -Fq 'binaries verify --prefix /released-node' <<<"$controller_release_build" || {
+    echo "controller-release-binaries must verify the released daemon and record" >&2
+    exit 1
+}
+if grep -Eq 'ryeos_build_daemon_pair|-p ryeosd|ryeosd/' <<<"$controller_release_build"; then
+    echo "controller-release-binaries must not compile ryeosd" >&2
+    exit 1
+fi
 if grep -Fq "$controller_release_stage" "$composition_bake" "$release_bake"; then
     echo "the released-bundle controller stage must not be a composition or release candidate" >&2
     exit 1

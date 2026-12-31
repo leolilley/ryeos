@@ -5288,7 +5288,7 @@ mod custody_drop_tests {
         let mut head_trust = ryeos_state::refs::TrustStore::new();
         head_trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         let store = super::super::test_native::TestStateStore::open(
             app_root.path(),

@@ -21,19 +21,6 @@
 #       digest: 800d4969489634cc3bbc5774bd9e99a330cdc23bbc1fd0fd231ec6a88ca9acdf
 #       mount_root: execution_runtime
 #       mount: producer-python
-#   external_product_slots:
-#     - id: subject
-#       relationship_ref: config:ryeos-runtime/gnu-cuda-products-draft
-#       relationship: driver_to_qualification_verifier
-#       kind: tree
-#       mount_root: execution_runtime
-#       mount: driver
-#     - id: gnu_runtime
-#       relationship_ref: config:ryeos-runtime/gnu-cuda-products-draft
-#       relationship: gnu_runtime_to_qualification_verifier
-#       kind: tree
-#       mount_root: execution_runtime
-#       mount: python-gnu-private
 """Offline static qualification for one exact retained driver/GNU pair."""
 from __future__ import annotations
 

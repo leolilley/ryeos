@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use ryeos_node::offline_operation::facts::MANDATORY_FACTS;
-use ryeos_node::offline_operation::sign::{Delivery, RemoteSigner, SignDraft, sign_request_now};
+use ryeos_node::offline_operation::sign::{
+    Delivery, SignDraft, sign_request_now, signer_authority,
+};
 use ryeos_node::offline_operation::table::lookup;
 use serde_json::{Value, json};
 
@@ -48,7 +50,8 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     lillux::atomic_write_private(path, bytes).with_context(|| format!("write {}", path.display()))
 }
 
-pub(crate) fn operator_key_path(
+/// The key a signing command uses: `--signing-key`, else this machine's client key.
+pub(crate) fn client_key_path(
     app_root: Option<PathBuf>,
     signing_key: Option<PathBuf>,
 ) -> Result<PathBuf> {
@@ -66,10 +69,11 @@ pub(crate) fn operator_key_path(
 #[command(
     name = "ryeos node offline-operation sign",
     about = "Sign an offline-operation request against a node's facts, without the node",
-    long_about = "Builds and signs one request. The facts it is signed against come from the node: a file holding the output of `ryeos node offline-operation facts --json` (local, or of a remote with --remote), or the volume of a node on this machine. The facts name the authority the signing key holds on that node, read for that key: the node's local operator signs without a grant, and a remote operator's request names its current grant digest and origin site from them. Facts read for another key, or for a key the node holds no grant for, are refused. The request is valid for one hour unless --lifetime-minutes says otherwise, up to 24 hours. The output is a delivery document for `submit`; --stage-dir also writes the files a platform delivers to a node that cannot start.",
-    no_binary_name = true
+    long_about = "Builds and signs one request. The facts it is signed against come from the node: a file holding the output of `ryeos node offline-operation facts --json` (local, or of a remote with --remote), or the volume of a node on this machine. The facts name the grant the signing key holds on that node, read for that key: every request names that grant's current digest, and a grant bound to an origin site names the site too. Facts read for another key, or for a key the node holds no grant for, are refused. The request is valid for the node's recorded default lifetime unless --lifetime-minutes says otherwise, up to the node's recorded maximum. The output is a delivery document for `submit`; --stage-dir also writes the files a platform delivers to a node that cannot start.",
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct SignArgs {
+pub(crate) struct SignArgs {
     /// The operation id, for example `node.policy-apply`.
     #[arg(long)]
     operation: String,
@@ -108,8 +112,8 @@ struct SignArgs {
     #[arg(long)]
     app_root: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 
@@ -141,10 +145,10 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     };
     let spec = lookup(&args.operation)
         .with_context(|| format!("this build has no offline operation `{}`", args.operation))?;
-    let key_path = operator_key_path(args.app_root, args.signing_key)?;
+    let key_path = client_key_path(args.app_root, args.signing_key)?;
     let key = lillux::crypto::load_signing_key(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer_fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let signer_fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     let report = match (&args.facts, &args.from_node) {
         (Some(path), None) => read_json(path, "facts")?,
         (None, Some(app_root)) => {
@@ -156,7 +160,7 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         }
         _ => bail!("give exactly one of --facts and --from-node"),
     };
-    let remote = signer_authority(&report, &signer_fingerprint)?;
+    let grant = signer_authority(&report, &signer_fingerprint)?;
     let facts = report
         .get("facts")
         .and_then(Value::as_object)
@@ -201,8 +205,9 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
             inputs,
             expected_result,
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes: args.lifetime_minutes,
-            remote,
+            grant,
         },
         &key,
     )?;
@@ -243,60 +248,6 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     }
     console.status(&banner)?;
     Ok(())
-}
-
-/// Facts that name no signer: read before signers were reported, or taken
-/// from a startup log.
-pub const FACTS_WITHOUT_SIGNER: &str = "offline_operation_facts_without_signer";
-/// Facts read for another key than the one signing.
-pub const FACTS_FOR_ANOTHER_SIGNER: &str = "offline_operation_facts_for_another_signer";
-/// The node holds no usable grant for the signing key.
-pub const SIGNER_UNGRANTED: &str = "offline_operation_signer_ungranted";
-
-/// The authority the signing key holds on the node, from the facts read for
-/// it: `None` for the node's local operator, who names no grant, or the grant
-/// digest and origin site a remote operator's request names. Every other case
-/// is refused with its code and cure; nothing is assumed.
-fn signer_authority(report: &Value, fingerprint: &str) -> Result<Option<RemoteSigner>> {
-    let read_again = "read them again for this key: `ryeos node offline-operation facts --json \
-                      [--signing-key <key>]` on the node's machine, or `ryeos node \
-                      offline-operation facts --remote <name> --json` through your own node";
-    let Some(signer) = report.get("signer").filter(|value| value.is_object()) else {
-        bail!(
-            "{FACTS_WITHOUT_SIGNER}: the facts do not say what authority the signing key holds on the node; {read_again}"
-        );
-    };
-    let text = |field: &str| signer.get(field).and_then(Value::as_str);
-    if text("fingerprint") != Some(fingerprint) {
-        bail!(
-            "{FACTS_FOR_ANOTHER_SIGNER}: the facts were read for {}, but the signing key is {fingerprint}; {read_again}",
-            text("fingerprint").unwrap_or("no key")
-        );
-    }
-    if signer.get("local_operator") == Some(&Value::Bool(true)) {
-        return Ok(None);
-    }
-    let Some(grant_digest) = text("grant_digest") else {
-        // The free-text reason reaches only the operator; any other reader
-        // gets the closed code.
-        let reason = text("grant_error")
-            .or_else(|| text("grant_error_code"))
-            .map(|error| format!(" ({error})"))
-            .unwrap_or_default();
-        bail!(
-            "{SIGNER_UNGRANTED}: the node holds no usable grant for {fingerprint}{reason}; its local operator grants it a remote_principal grant bound to your origin site with the exact `ryeos.offline.<operation>` scope"
-        );
-    };
-    let Some(origin_site_id) = text("origin_site_id") else {
-        bail!(
-            "{SIGNER_UNGRANTED}: the node's grant for {fingerprint} is a `{}` grant bound to no origin site; only a remote_principal grant may sign offline operations from outside the node",
-            text("principal_class").unwrap_or("unknown")
-        );
-    };
-    Ok(Some(RemoteSigner {
-        grant_digest: grant_digest.to_owned(),
-        origin_site_id: origin_site_id.to_owned(),
-    }))
 }
 
 /// Write the request and its inputs as a platform delivers them to a node
@@ -350,8 +301,14 @@ async fn call(
     };
     let headers = signer.sign(method, path, &bytes, &discovered.principal_id)?;
     let target = format!("{}{path}", discovered.base_url.trim_end_matches('/'));
-    let reply = match method {
-        "POST" => crate::transport::http::post_json(&target, &headers, &bytes).await?,
+    let reply = match (method, url, config_root.as_deref()) {
+        // A delivery to the node on this machine goes over its operator
+        // socket: an operation that needs the machine counts only for a
+        // request that arrived there.
+        ("POST", None, Some(root)) => {
+            crate::transport::socket::post_json(root, path, &headers, &bytes).await?
+        }
+        ("POST", ..) => crate::transport::http::post_json(&target, &headers, &bytes).await?,
         _ => crate::transport::http::get_json(&target, &headers).await?,
     };
     Ok(reply)
@@ -481,9 +438,10 @@ pub async fn run_remote_facts(
     name = "ryeos node offline-operation submit",
     about = "Send a signed offline-operation request to a running node's route",
     long_about = "The node verifies the request exactly as it will at its next startup and queues it. It applies nothing while running. The node keeps running unless --stop is given; with --stop it makes a plain operator stop, and its supervisor (or the hosting platform) starts it again, which applies the request. The key that authenticates the delivery must be the key that signed the request. With --remote <name> the request and its input files go to this operator's own node, which forwards them to that remote under the operator's stored delegation (`ryeos remote delegate --remote <name> --scopes ryeos.execute.service.offline-operations/submit,...`; with --stop the delegation must also lend `ryeos.execute.service.offline-operations/stop`, and the remote's grant to you and to this node must hold it: a stop is a separate scope from queueing); the remote records the operator as the principal and this node's site as the forwarding node.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct SubmitArgs {
+pub(crate) struct SubmitArgs {
     /// The delivery document `sign` wrote.
     #[arg(long)]
     file: PathBuf,
@@ -601,9 +559,10 @@ pub async fn run_submit(argv: &[String], console: &crate::tty::Console) -> Resul
     name = "ryeos node offline-operation list",
     about = "Show what a node has queued, applied and refused",
     long_about = "The ledger tip, the requests waiting in the inbox, the newest receipts and the refusals on record. Without --url it reads the volume of the local node, running or not.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ListArgs {
+pub(crate) struct ListArgs {
     /// The node's base URL. Defaults to the local node's volume.
     #[arg(long)]
     url: Option<String>,
@@ -755,6 +714,9 @@ fn receipt_line(item: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ryeos_node::offline_operation::sign::{
+        FACTS_FOR_ANOTHER_SIGNER, FACTS_WITHOUT_SIGNER, SIGNER_UNGRANTED,
+    };
 
     #[test]
     fn a_refused_receipt_prints_its_outcome_and_code() {
@@ -819,44 +781,47 @@ mod tests {
     }
 
     #[test]
-    fn the_signer_authority_comes_from_facts_read_for_this_key() {
+    fn the_signer_grant_comes_from_facts_read_for_this_key() {
         let key = "a".repeat(64);
-        let local = json!({ "signer": { "fingerprint": key, "local_operator": true } });
-        assert!(signer_authority(&local, &key).unwrap().is_none());
-
         let remote = json!({ "signer": {
             "fingerprint": key,
-            "local_operator": false,
             "principal_class": "remote_principal",
             "grant_digest": "b".repeat(64),
             "origin_site_id": "site:origin-a",
         }});
-        let signer = signer_authority(&remote, &key).unwrap().unwrap();
+        let signer = signer_authority(&remote, &key).unwrap();
         assert_eq!(signer.grant_digest, "b".repeat(64));
-        assert_eq!(signer.origin_site_id, "site:origin-a");
+        assert_eq!(signer.origin_site_id.as_deref(), Some("site:origin-a"));
+
+        // A grant bound to no origin site is a key on the node's machine: the
+        // request names its grant and no site.
+        let unbound = json!({ "signer": {
+            "fingerprint": key,
+            "principal_class": "local_client",
+            "grant_digest": "b".repeat(64),
+            "origin_site_id": null,
+        }});
+        let signer = signer_authority(&unbound, &key).unwrap();
+        assert_eq!(signer.grant_digest, "b".repeat(64));
+        assert_eq!(signer.origin_site_id, None);
 
         let refused = |report: Value| signer_authority(&report, &key).unwrap_err().to_string();
         assert!(refused(json!({ "facts": {} })).starts_with(FACTS_WITHOUT_SIGNER));
         assert!(
-            refused(json!({ "signer": { "fingerprint": "c".repeat(64), "local_operator": true } }))
+            refused(json!({ "signer": { "fingerprint": "c".repeat(64) } }))
                 .starts_with(FACTS_FOR_ANOTHER_SIGNER)
         );
+        // A key with no usable grant is refused typed before anything is
+        // signed, and the free-text reason reaches the reader.
         let ungranted = refused(json!({ "signer": {
             "fingerprint": key,
-            "local_operator": false,
             "grant_digest": null,
             "grant_error": "the grant expired",
         }}));
         assert!(ungranted.starts_with(SIGNER_UNGRANTED), "{ungranted}");
         assert!(ungranted.contains("the grant expired"), "{ungranted}");
-        let unbound = refused(json!({ "signer": {
-            "fingerprint": key,
-            "local_operator": false,
-            "principal_class": "local_client",
-            "grant_digest": "b".repeat(64),
-            "origin_site_id": null,
-        }}));
-        assert!(unbound.starts_with(SIGNER_UNGRANTED), "{unbound}");
+        let none = refused(json!({ "signer": { "fingerprint": key, "grant_digest": null }}));
+        assert!(none.starts_with(SIGNER_UNGRANTED), "{none}");
     }
 
     #[test]

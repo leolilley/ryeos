@@ -20,7 +20,7 @@ use ryeos_state::objects::{
     QualificationWorkerTranscriptManifest, QualificationWorkerTranscriptStream,
 };
 
-use crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot;
+use crate::external_content::product_qualification::PreparedExternalQualificationRoot;
 use crate::process::ExecutionProcessIdentity;
 use crate::runtime_db::external_execution::{
     QualificationWorkerCommandPhase, QualificationWorkerCommandRecord,

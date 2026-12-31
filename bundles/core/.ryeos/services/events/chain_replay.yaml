@@ -1,18 +1,25 @@
-# ryeos:signed:2026-12-01T23:40:10Z:c9a9f4bef72eab4a9adb83f268c8029d4057702413e55783c2125da1661b1f70:orRm1Xc9G8Cch95w5ltZRqE2W+ZsU3/pOi74vor3n1KqmVzOs6+6DUynd4504t64NaHF6TT1RM0Aux3DkQSyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:52Z:a54e31a622dc6cc74665e9e2d16ec8dbf6d0e99fe5fe1b3b9324bfcffbb44685:ed25519.tTDaso/7pdiWak4xnnyddfQ9L+E0oNoTrxvIV3eI2DDODjAg25JRTPcejvSCBfpxrqZbgg6/YMayr7rG1ZC4CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "events"
 name: "chain_replay"
 kind: service
 endpoint: events.chain_replay
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: chain_root_id
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.events/chain_replay"]
 schema:
   chain_root_id: string
   after_chain_seq: integer?
   limit: integer?
+limits:
+  max_replay_bytes: 6291456
+  max_scanned_events: 4096
 description: "Replay events for a chain (by chain_root_id)"
 disclosure:
   principal:
@@ -28,6 +35,7 @@ disclosure:
     - "/events/*/prev_chain_event_hash"
     - "/events/*/prev_thread_event_hash"
     - "/next_cursor"
+    - "/truncated"
     - "/summary/status"
     - "/summary/input_tokens"
     - "/summary/output_tokens"

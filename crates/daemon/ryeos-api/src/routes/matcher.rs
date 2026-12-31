@@ -208,6 +208,7 @@ mod tests {
                 status: Some(200),
                 content_type: Some("text/plain".to_string()),
                 body_b64: Some("aGVsbG8=".to_string()), // "hello"
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -215,7 +216,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::new(),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         };
         Arc::new(CompiledRoute {
             id: id.to_string(),

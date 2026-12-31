@@ -98,12 +98,9 @@ pub fn reissue_capacity(request: ReissueRequest<'_>) -> Result<ReissueReport> {
         "operator re-issuance needs the operator's consent: sign it with the operator key or \
          apply it under the operator's signed request",
     )?;
-    ensure!(
-        operator_fingerprint == report.operator_fingerprint,
-        "operator key differs from the one that initialized this node"
-    );
+    // Who may act was judged by the key's grant (or, for a queued request, by
+    // the request's envelope); no check here asks which kind of signer it is.
     let lineage = super::OperatorLineage::load(app_root)?;
-    lineage.require_member(&operator_fingerprint)?;
     let binding: NativeCapacityAccountBinding = report.capacity_account;
     let policy = binding.policy.clone();
     ensure!(
@@ -645,9 +642,10 @@ impl<'lock> StoppedCapacityAccount<'lock> {
         };
         let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
         let document = ReissuanceDocument {
-            body,
             request: identity.signer.request(),
             signature: identity.signer.sign(canonical.as_bytes()),
+            node_seal: identity.signer.node_seal(canonical.as_bytes()),
+            body,
         };
         let document_bytes = serde_json::to_vec(&document)?;
         ensure!(
@@ -918,7 +916,7 @@ mod controls {
     use super::*;
     use crate::apply_authority::Authority;
     use base64::Engine as _;
-    use lillux::crypto::{Signer as _, SigningKey};
+    use lillux::crypto::Ed25519SigningKey;
 
     struct Fixture {
         _temporary: tempfile::TempDir,
@@ -930,7 +928,7 @@ mod controls {
         policy: NodeNativeCapacityPolicy,
         issuance: [u8; 32],
         account_identity: lillux::PinnedRegularFileIdentity,
-        operator: SigningKey,
+        operator: Ed25519SigningKey,
         /// A debit of a process this test owned and has already reaped, so
         /// death is proven by the kernel, never assumed from a number.
         dead: IncarnationDebit,
@@ -954,6 +952,15 @@ mod controls {
         assert!(exact.has_ended().unwrap());
         exact
     }
+
+    /// The fixture's operator key, as `operator` holds it.
+    static FIXTURE_OPERATOR: std::sync::LazyLock<Ed25519SigningKey> =
+        std::sync::LazyLock::new(|| Ed25519SigningKey::from_seed(&[7; 32]));
+    /// A unit control makes no node, so the fixture's key is not judged.
+    static FIXTURE_JUDGED: std::sync::LazyLock<crate::apply_authority::JudgedKey<'static>> =
+        std::sync::LazyLock::new(|| {
+            crate::apply_authority::JudgedKey::unjudged_for_tests(&FIXTURE_OPERATOR)
+        });
 
     impl Fixture {
         fn new() -> Self {
@@ -1006,20 +1013,20 @@ mod controls {
                 policy,
                 issuance: genesis.target().issuance_digest,
                 account_identity: account.identity().unwrap(),
-                operator: SigningKey::from_bytes(&[7; 32]),
+                operator: Ed25519SigningKey::from_seed(&[7; 32]),
                 dead,
             }
         }
 
         fn identity(&self) -> ReissueIdentity<'_> {
             ReissueIdentity {
-                signer: DocumentSigner::Operator(&self.operator),
+                signer: DocumentSigner::Key(&FIXTURE_JUDGED),
                 operator_fingerprint: ryeos_engine::trust::compute_fingerprint(
-                    &self.operator.verifying_key(),
+                    &self.operator.public_key(),
                 ),
                 lineage: OperatorLineage::single(
-                    &ryeos_engine::trust::compute_fingerprint(&self.operator.verifying_key()),
-                    &self.operator.verifying_key(),
+                    &ryeos_engine::trust::compute_fingerprint(&self.operator.public_key()),
+                    &self.operator.public_key(),
                 ),
                 node_fingerprint: "c".repeat(64),
                 policy: self.policy.clone(),
@@ -1327,7 +1334,7 @@ mod controls {
         // Foreign: the anchor names a document another key signed.
         let f = Fixture::new();
         let (current, _) = f.current();
-        let foreign = SigningKey::from_bytes(&[9; 32]);
+        let foreign = Ed25519SigningKey::from_seed(&[9; 32]);
         let body = ReissuanceBody {
             schema: REISSUANCE_SCHEMA.to_owned(),
             operator_fingerprint: f.identity().operator_fingerprint,
@@ -1341,7 +1348,10 @@ mod controls {
             previous_reissuance_digest: None,
             reason: "foreign".to_owned(),
             issued_at: lillux::time::iso8601_now(),
-            authority: Authority::Operator,
+            authority: Authority::Key {
+                key_fingerprint: f.identity().operator_fingerprint,
+                grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
+            },
         };
         let canonical = lillux::canonical_json(&serde_json::to_value(&body).unwrap()).unwrap();
         let signature = foreign.sign(canonical.as_bytes());
@@ -1350,8 +1360,9 @@ mod controls {
             request: None,
             signature: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
             ),
+            node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
         })
         .unwrap();
         std::fs::write(f.document_path(), &document).unwrap();
@@ -1428,7 +1439,8 @@ mod controls {
         assert_eq!(
             document.body.authority,
             Authority::NodeUnderRequest {
-                request_digest: request.digest().unwrap()
+                request_digest: request.digest().unwrap(),
+                proof_digest: None,
             }
         );
         assert_eq!(document.request.as_ref(), Some(&request));
@@ -1447,16 +1459,15 @@ mod controls {
         let signature =
             crate::offline_operation::contract::decode_signature(&document.signature).unwrap();
         assert!(
-            lillux::crypto::verify_ed25519(&node.verifying_key(), canonical.as_bytes(), &signature)
+            node.public_key()
+                .verify(canonical.as_bytes(), &signature)
                 .is_ok()
         );
         assert!(
-            lillux::crypto::verify_ed25519(
-                &f.operator.verifying_key(),
-                canonical.as_bytes(),
-                &signature
-            )
-            .is_err()
+            f.operator
+                .public_key()
+                .verify(canonical.as_bytes(), &signature)
+                .is_err()
         );
     }
 
@@ -1464,7 +1475,7 @@ mod controls {
     fn a_document_whose_request_the_operator_did_not_sign_is_refused() {
         let f = Fixture::new();
         let node = OperatorLineage::test_node_key();
-        let stranger = SigningKey::from_bytes(&[9; 32]);
+        let stranger = Ed25519SigningKey::from_seed(&[9; 32]);
         // The request names the real operator but carries a stranger's signature.
         let mut request =
             crate::apply_authority::test_request(&node, &f.operator, "node.capacity.reissue");

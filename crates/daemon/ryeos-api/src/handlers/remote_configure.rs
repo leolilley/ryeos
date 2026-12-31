@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 use crate::handler_context::HandlerContext;
@@ -51,27 +51,23 @@ pub const REMOTE_KEY_PIN_MISMATCH: &str = "remote_key_pin_mismatch";
 
 pub use crate::remote::config::PinSource;
 
-fn is_fingerprint_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 /// Check the caller's expected fingerprint is well formed before any
 /// network traffic.
 pub fn validate_expected_fingerprint(expect_fingerprint: Option<&str>) -> Result<(), HandlerError> {
-    match expect_fingerprint {
-        Some(expected) if !is_fingerprint_hex(expected) => Err(HandlerError::Structured {
+    let Some(expected) = expect_fingerprint else {
+        return Ok(());
+    };
+    match crate::read_envelope::typed_fingerprint_refusal(expected, "") {
+        Some(reason) => Err(HandlerError::Structured {
             code: REMOTE_EXPECTED_FINGERPRINT_INVALID.to_string(),
             status: 400,
             body: serde_json::json!({
                 "code": REMOTE_EXPECTED_FINGERPRINT_INVALID,
-                "message": "expect_fingerprint must be 64 lowercase hex characters (the SHA-256 of the remote node public key)",
+                "message": format!("expect_fingerprint must be 64 lowercase hex characters (the SHA-256 of the remote node public key): {reason}"),
                 "expect_fingerprint": expected,
             }),
         }),
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 
@@ -133,11 +129,10 @@ fn refuse(code: &str, status: u16, message: impl Into<String>) -> anyhow::Error 
     ))
 }
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn handle(req: Request, _ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     // A remote pin decides whose signatures the node accepts from that
-    // remote, so only the configured local operator may make one.
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)
-        .context("remote configure requires the configured local operator")?;
+    // remote; the item declares no owner, so the gate admitted the caller
+    // only at scope any.
 
     let request_digest = {
         let request = serde_json::json!({
@@ -233,7 +228,10 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
                 ),
             ));
         }
-        if pubkey.vault_fingerprint != descriptor.vault_fingerprint {
+        if !crate::remote::descriptor::vault_fingerprints_match(
+            &pubkey.vault_fingerprint,
+            &descriptor.vault_fingerprint,
+        ) {
             return Err(refuse(
                 "remote_descriptor_vault_fingerprint_mismatch",
                 409,
@@ -306,8 +304,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/configure",
     endpoint: "remote.configure",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/configure"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -327,6 +324,21 @@ mod tests {
             HandlerError::Structured { code, status, body } => (code, status, body),
             other => panic!("expected a structured refusal, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn an_uppercase_expected_fingerprint_is_refused_with_the_lowercased_fix() {
+        let upper = "AB".repeat(32);
+        let (code, status, body) = code(validate_expected_fingerprint(Some(&upper)).unwrap_err());
+        assert_eq!(code, REMOTE_EXPECTED_FINGERPRINT_INVALID);
+        assert_eq!(status, 400);
+        let message = body["message"].as_str().unwrap();
+        assert!(message.contains("64 lowercase hex"), "{message}");
+        assert!(
+            message.contains(&format!("did you mean `{}`?", upper.to_ascii_lowercase())),
+            "{message}"
+        );
+        validate_expected_fingerprint(Some(&upper.to_ascii_lowercase())).unwrap();
     }
 
     #[test]

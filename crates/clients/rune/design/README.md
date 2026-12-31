@@ -4,7 +4,7 @@ This is an isolated, interactive HTML/CSS design prototype, not the installed
 renderer and not execution evidence. All statuses, conversations, changes and
 projects are synthetic. It makes no network or daemon calls.
 
-The study preserves RyeOS's Gruvbox palette and explores typography, tile
+The study preserves ryeos's Gruvbox palette and explores typography, tile
 chrome, optional navigation slots, view set tabs, contextual input and the
 launcher. Overview/Development and the launcher can be opened; other controls
 are appearance specimens. No production implementation is claimed.
@@ -33,11 +33,10 @@ input and binding owners. In particular, the prototype's composer does not
 prove destination isolation, and its tab labels do not prove retained tab state.
 The next qualification screenshot must use the actual renderer and shared model.
 
-The production visual fixture uses `body.heading` for static introductory content
-(`title`, optional `eyebrow`, `summary`, and `metadata` string list). This is
-separate from the navigation title. It is authored content, not inferred worker
-state; the fixture's task and message data remain synthetic. Dynamic task context
-must come through admitted source projections, not by updating this static body.
+Display-size introductory content is the `hero` widget over a source record
+(`frame-v2.md`); the tile's former static `body.heading` is gone. The fixture's
+task and message data remain synthetic. Dynamic task context must come through
+admitted source projections, not static body text.
 Timeline author labels reuse ordinary line records and their metadata; prose
 continues to use flow records. No provider-specific renderer is involved.
 

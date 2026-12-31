@@ -1,11 +1,17 @@
-# ryeos:signed:2026-12-01T23:40:13Z:22be650c62f1f4b753c1d527f5227ce02a9ad8e79be8cc76dc0e0bc41102a590:MGQoFlf51F7tUgZgYdUv9sM/RBMkOMTELc+R36qrwd11pVhCHhI3FzDeMPheT40tZVu3t6N1S5kpZZ9sDfBwCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:6d06fdddaa8950e53b0e5491a9422235ab2783b2a6675b8aa3dc5aa3492a0bf1:ed25519.it1xZsigUl/dZ+tHs5839TkOdUbMJDc0p5d9e+o9ie/TbqF+aCbhcwITnTuK9dK9qrQ61MB8RyFKisF5KG9RBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/runs"]
 name: ryeos-ui/field/runs
 version: "1.0.0"
 description: Returns bounded project, item, definition, and opaque-facet scoped run-summary facts.
 endpoint: ui.ryeos.field.runs
-class: owner_filtered
+owner:
+  record_kind: project
+  request_field: [project_path]
+  when_absent: node_wide
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

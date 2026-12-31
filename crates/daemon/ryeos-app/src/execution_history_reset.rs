@@ -33,6 +33,8 @@ mod offline_policy;
 mod operational_owner;
 mod original_operation;
 mod original_quota_claim;
+#[cfg(test)]
+mod policy_fixture_tests;
 mod scratch;
 mod stale_recovery;
 use offline_policy::OfflineResetPolicyOwner;
@@ -2122,7 +2124,7 @@ fn run_execution_history_reset_owned(
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let head_trust = Arc::new(head_trust);
     // Capture all required State roots/trust/fences without opening SQLite.
@@ -2358,7 +2360,7 @@ fn run_execution_history_reset_owned(
         }
         if schema_cut.to != current_runtime_schema_epoch {
             anyhow::bail!(
-                "execution-history schema cut targets epoch {}, but this RyeOS build owns epoch {}",
+                "execution-history schema cut targets epoch {}, but this ryeos build owns epoch {}",
                 schema_cut.to,
                 current_runtime_schema_epoch
             );
@@ -3754,49 +3756,7 @@ mod tests {
         StateLock::acquire_with_timeout(lock_path, std::time::Duration::from_secs(60))
     }
 
-    pub(super) fn install_offline_policy(
-        config: &Config,
-        identity: &ryeos_node_runtime::identity::NodeIdentity,
-        enabled: bool,
-    ) {
-        use ryeos_node_runtime::node_policy::generation::{
-            NodeInitProfile, NodePolicyUpdate, publish_policy_update,
-        };
-        let source = ryeos_engine::test_support::workspace_root()
-            .join("bundles/.ryeos/node/init/profiles/core.yaml");
-        let raw = std::fs::read_to_string(&source).unwrap();
-        let mut profile: NodeInitProfile =
-            serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap();
-        if !enabled {
-            profile.policies.get_mut("maintenance").unwrap()["offline_reset"] =
-                serde_json::Value::Null;
-        }
-        let generation = profile
-            .for_host_class("local")
-            .unwrap()
-            .validated_generation(
-                &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
-                &source,
-            )
-            .unwrap();
-        let trust =
-            ryeos_engine::trust::TrustStore::from_registry(*identity.verifying_key(), Vec::new())
-                .unwrap();
-        // Validating the quota reads the process-wide native state, which a
-        // concurrent host's install or teardown moves through windows that
-        // refuse as an inherited process. Hold the serial for the publish;
-        // callers must not already hold it.
-        let _serial = lillux_sqlite::test_host::serial();
-        let lock = acquire_state_lock(&default_lock_path(&config.app_root)).unwrap();
-        publish_policy_update(
-            &config.app_root,
-            &NodePolicyUpdate::initial(generation),
-            identity,
-            &trust,
-            &lock,
-        )
-        .unwrap();
-    }
+    pub(super) use super::policy_fixture_tests::install_offline_policy;
 
     /// Names the app root of the failed acquisition that
     /// [`failed_acquisition_attempt_child`] runs in its own process.

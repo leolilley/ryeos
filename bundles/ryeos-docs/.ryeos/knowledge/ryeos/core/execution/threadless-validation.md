@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-07T09:01:08Z:47ddd06b5d4b6509cba7010b9e5d5a38b6feef95c44311833c8e21d61058b0e9:SquxhDq2NeRLCChxVx7sBGFJCqp28YFQEH9ffL/R8dFO4NQ2GBwwCZ0KbcHnDrnAk1yUX2CjUYAJaqKED663AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:47ddd06b5d4b6509cba7010b9e5d5a38b6feef95c44311833c8e21d61058b0e9:ed25519.flSrmYTwwHeud1j9eFtbHR2zwm0xoRY4nq6/aATIaWFjBabzkD4ue5mCGr9SGLD8LtfyXV4RV7ycAdr/OOmpCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/execution
 tags: [execution, validation, admission, snapshots]

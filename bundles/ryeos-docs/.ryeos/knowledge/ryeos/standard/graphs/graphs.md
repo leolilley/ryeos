@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T17:18:47Z:42e9f91c3c2efc44b3592aac07081ffb4d5977333c4ce981c578255361d0abc8:rUF41IW5bXMs7opnV1qPhI13Ip8+yRaUShUWczHeBj13zUJmllp0vMMIoENuZRj+WFCYNzoISczdsAIyrpUFBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T17:28:27Z:c2af466f8dddb3eec36042597f494aa2f399f7491720aa8b4f37911f2506afd7:ed25519.QEEnsOUf6EkRuEsWylTlZ7ZcRWCdwe+Ib/AkPuZsAsPVGGuFEp9hPAm3BVpnzCbmp7pJDbGqtcNMfif6UV01Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, graphs, dag, state-machine]
 version: "1.1.1"
@@ -430,6 +430,7 @@ Graphs run as threads. You can:
 - Tail events: `ryeos thread tail <id>`
 - Cancel: `ryeos commands submit <id> cancel`
 - Inspect state: `ryeos thread get <id>`
+- Read the state variables at a step: `ryeos thread graph-state <id> [--step <n>]`
 - Resume interrupted graphs from their identity-bearing local checkpoint
 
 Cancel and kill are **cooperative**: they are honored at a node boundary and

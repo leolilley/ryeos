@@ -19,6 +19,10 @@ use ryeos_node_runtime::node_policy::sections::persistent_sessions::PersistentSe
 
 use ryeos_state::objects::{PersistentSessionLifecycleContract, PersistentSessionWireContract};
 
+mod park;
+
+pub use park::{ParkCancel, ParkedExclusiveSessions, SessionParkRefusal, SessionParkStop};
+
 const IO_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const STREAM_BACKLOG_EVENTS: usize = 128;
 const TERMINAL_STREAM_RETENTION_MS: u64 = 5 * 60 * 1_000;
@@ -816,8 +820,9 @@ impl SessionProcess {
                         })
                 });
                 if let Some(bytes) = retained {
-                    const MAX_DIAGNOSTIC_BYTES: usize = 2_048;
-                    let tail = &bytes[bytes.len().saturating_sub(MAX_DIAGNOSTIC_BYTES)..];
+                    let tail = &bytes[bytes
+                        .len()
+                        .saturating_sub(crate::diagnostic_tail::DIAGNOSTIC_TAIL_BYTES)..];
                     Some(String::from_utf8_lossy(tail).into_owned())
                 } else {
                     owner.stderr_diagnostic_tail()
@@ -2831,6 +2836,9 @@ struct PoolState {
     exclusive_starts_in_flight: usize,
     /// The stage of each exclusive start counted above, by session id.
     exclusive_start_stages: HashMap<String, AdmittedStartStageCell>,
+    /// Exclusive sessions an online GC is parking: a request for one of them
+    /// waits for the release instead of being refused as busy.
+    parked: std::collections::HashSet<String>,
     /// Once process-tree cleanup cannot be proved, the pool admits no further
     /// work in this daemon generation. Capacity must never be recycled while
     /// an old ownership unit may still exist.
@@ -3130,6 +3138,7 @@ impl PersistentSessionPool {
                 exclusive_notes: HashMap::new(),
                 exclusive_starts_in_flight: 0,
                 exclusive_start_stages: HashMap::new(),
+                parked: std::collections::HashSet::new(),
                 cleanup_unproved: None,
             }),
             changed: Condvar::new(),
@@ -3404,13 +3413,12 @@ impl PersistentSessionPool {
                 .ok_or_else(|| anyhow!("exclusive persistent session is not attached"))?;
             (Arc::clone(&entry.process), entry.contract.clone())
         };
-        if process
-            .leased
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            bail!("exclusive persistent session already has an active request");
-        }
+        self.lease_exclusive(
+            session_id,
+            &process,
+            absolute_deadline,
+            "exclusive persistent session already has an active request",
+        )?;
         if let Err(error) =
             require_resource_service_window(&process, contract.lifecycle.request_timeout_ms)
         {
@@ -3523,13 +3531,12 @@ impl PersistentSessionPool {
                 .ok_or_else(|| anyhow!("exclusive persistent session is not attached"))?;
             (Arc::clone(&entry.process), entry.contract.clone())
         };
-        if process
-            .leased
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            bail!("exclusive persistent session already has an active control request");
-        }
+        self.lease_exclusive(
+            session_id,
+            &process,
+            absolute_deadline,
+            "exclusive persistent session already has an active control request",
+        )?;
         if let Err(error) =
             require_resource_service_window(&process, contract.lifecycle.request_timeout_ms)
         {
@@ -6050,6 +6057,15 @@ fn attach_completion_diagnostic(
 fn process_completion_diagnostic(
     completion: &ryeos_engine::contracts::ExecutionCompletion,
 ) -> String {
+    // A worker the launcher never executed has no exit status at all. Say
+    // that, and record the launcher's own reason operator-side only: the
+    // answer carries no stage or errno, as for every other spawn failure.
+    if let Some(reason) = completion.launch_failure_diagnostic.as_deref() {
+        let bounded: String = reason.chars().take(512).collect();
+        tracing::warn!(reason = %bounded, "persistent-session worker was not launched");
+        return "persistent-session worker was not launched; the launcher's reason is in the daemon log"
+            .to_owned();
+    }
     let exit_code = completion
         .error
         .as_ref()
@@ -6811,7 +6827,48 @@ fn spawn_idle_reaper(inner: Weak<PoolInner>) {
 
 #[cfg(test)]
 mod tests {
+    use ryeos_engine::contracts::{ExecutionCompletion, ThreadTerminalStatus};
+
+    fn failed_completion(
+        error: Option<Value>,
+        launch_failure: Option<&str>,
+    ) -> ExecutionCompletion {
+        ExecutionCompletion {
+            launch_failure_diagnostic: launch_failure.map(str::to_owned),
+            status: ThreadTerminalStatus::Failed,
+            outcome_code: None,
+            result: None,
+            error,
+            artifacts: Vec::new(),
+            final_cost: None,
+            continuation_request: None,
+            metadata: None,
+        }
+    }
+
+    #[test]
+    fn a_worker_the_launcher_never_executed_is_named_so_and_its_reason_stays_off_the_answer() {
+        let text = process_completion_diagnostic(&failed_completion(
+            Some(serde_json::json!({"code": "engine_error", "step": "spawn"})),
+            Some("the target was not executed: stage=exec errno=13 permission"),
+        ));
+        assert!(text.contains("was not launched"), "{text}");
+        assert!(!text.contains("errno"), "{text}");
+        assert!(!text.contains("unknown"), "{text}");
+    }
+
+    #[test]
+    fn a_worker_that_exited_keeps_its_exit_code_in_the_diagnostic() {
+        let text = process_completion_diagnostic(&failed_completion(
+            Some(serde_json::json!({"exit_code": 7, "stderr": ""})),
+            None,
+        ));
+        assert_eq!(text, "persistent-session process exited with code 7");
+    }
+
     use super::*;
+
+    mod park_tests;
 
     #[test]
     fn manifest_initial_missing_budget_and_cancel_refuse_with_actual_mutex_held() {

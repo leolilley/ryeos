@@ -112,8 +112,8 @@ pub fn check_kernel_floor(
     })
 }
 
-/// The init system that supervises host services here. Only runit has a
-/// host-service adapter today.
+/// The init system that supervises host services here. runit and systemd
+/// each have a host-service adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitSystem {
     Runit,
@@ -132,21 +132,24 @@ impl InitSystem {
 
     /// Whether a host class that needs a host service can have one here.
     pub const fn has_host_service_adapter(self) -> bool {
-        matches!(self, Self::Runit)
+        matches!(self, Self::Runit | Self::Systemd)
     }
 }
 
-/// Observe the init system from the directories each one keeps while it runs.
+/// The init system that supervises host services here: the one host-service
+/// manager probe, so admission, doctor, setup output and provisioning give the
+/// same answer. A host the probe refuses has none.
 pub fn init_system() -> InitSystem {
-    let present = |path: &str| std::path::Path::new(path).is_dir();
-    // runit can supervise services beside systemd, so its own directories
-    // decide first.
-    if present("/etc/runit/sv") || present("/run/runit") {
-        InitSystem::Runit
-    } else if present("/run/systemd/system") {
-        InitSystem::Systemd
-    } else {
-        InitSystem::None
+    init_system_from(crate::host_service::host_service_manager())
+}
+
+pub(crate) fn init_system_from(
+    probed: Result<crate::HostServiceProbe, crate::HostServiceManagerRefusal>,
+) -> InitSystem {
+    match probed.map(|probe| probe.manager) {
+        Ok(crate::HostServiceManager::Runit) => InitSystem::Runit,
+        Ok(crate::HostServiceManager::Systemd) => InitSystem::Systemd,
+        Err(_) => InitSystem::None,
     }
 }
 

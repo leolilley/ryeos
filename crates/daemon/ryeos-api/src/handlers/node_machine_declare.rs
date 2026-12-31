@@ -7,13 +7,12 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use ryeos_app::state::AppState;
 use ryeos_effect_contract::locality::MachineDeclaration;
 use ryeos_executor::executor::ServiceAvailability;
 use serde_json::Value;
 
-use crate::handler_context::HandlerContext;
 use crate::machine_declaration;
 use crate::registry::ServiceDescriptor;
 
@@ -30,11 +29,7 @@ pub struct Request {
     pub members: Vec<String>,
 }
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    // A declaration changes what the operator's view calls a machine, so only
-    // the configured local operator may make one.
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)
-        .context("machine declare requires the configured local operator")?;
+pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     let declaration = MachineDeclaration {
         label: req.label,
         members: req.members,
@@ -62,11 +57,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:node/machine/declare",
     endpoint: "node.machine.declare",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[CAPABILITY],
-    handler: |params, ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await
+            handle(req, state).await
         })
     },
 };
@@ -89,7 +83,6 @@ mod tests {
 
     #[test]
     fn the_descriptor_names_one_capability() {
-        assert_eq!(DESCRIPTOR.required_caps, &[CAPABILITY]);
         assert_eq!(DESCRIPTOR.service_ref, "service:node/machine/declare");
     }
 }

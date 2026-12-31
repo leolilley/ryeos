@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-13T05:04:32Z:a1e03826c128fbcaaa6f3040d05b6c43c7d5b1ea997c271476bf0375820e02b3:a3WeHsTXvlnW/u+MFvszW6r3EFSzu9hv29RId9ZzlmXyyIEkzn+3CeT4OHxBo3sZdThQMo190AzS9tLKDurHBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:47d7797d106a617cedbb3c221d5804b1cec5a125a0347e558218b06716a0781a:ed25519.TLHHETWo9cd3iGD4UjkRKu8tUhao+Ys2L2oIbyy5meMumpbYQEpSFLHF8AvoUu1JLs9aPBKg1lgVuBEVKaerAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, signing, trust, keys, revocation, recovery]
 version: "0.1.1"
@@ -39,7 +39,7 @@ or node boundary. See `knowledge:ryeos/future/substrate-growth-roadmap`.
 ## The questions a design must answer
 
 1. **Succession without orphaning.** If the publisher key rotates, every
-   sealed capsule's contributors still carry the old fingerprint. Recovery
+   sealed admitted launch capsule's contributors still carry the old fingerprint. Recovery
    revalidates against *current* policy — so succession needs an attestation
    path ("key B succeeds key A as of T, signed by A") that lets old-signed
    history remain recoverable without keeping A live. Without this, rotation
@@ -68,5 +68,5 @@ hygiene done before it is urgent.
 
 - first genuine need to rotate any key (schedule the design *before* this);
 - hosted-node or first-contact work starts;
-- capsule export/portability work starts (a traveling capsule makes the
+- admitted launch capsule export/portability work starts (a traveling admitted launch capsule makes the
   succession question another node's problem too).

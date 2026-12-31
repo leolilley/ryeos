@@ -1,6 +1,6 @@
 //! Generic cross-site worker-placement authority.
 //!
-//! The wire object remains RyeOS's ordinary signed `Attestation`. These
+//! The wire object remains ryeos's ordinary signed `Attestation`. These
 //! structures make the evidence under the two handoff policies exhaustive and
 //! typed so mutable sync-job phases or mere trust-store membership can never
 //! be interpreted as placement or chain-writer authority.
@@ -435,8 +435,12 @@ impl WorkerHandoffPhase {
     }
 }
 
+pub mod workload_profile;
+
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
+    pub mod fault_profile;
+
     use std::collections::BTreeMap;
     use std::fmt;
     use std::io::Write;
@@ -2218,6 +2222,8 @@ pub struct WorkerSessionHandoffJobOperation {
     pub target_project_path: String,
     pub project_route_digest: String,
     pub target_credential_profile_id: String,
+    /// The workload profile the session ran under, read from the sealed capsule.
+    pub workload_profile_id: String,
     pub follow_delivery_reservation_attestation_hash: Option<String>,
 }
 
@@ -2243,6 +2249,7 @@ impl WorkerSessionHandoffJobOperation {
         target_project_path: String,
         project_route_digest: String,
         target_credential_profile_id: String,
+        workload_profile_id: String,
         follow_delivery_reservation_attestation_hash: Option<String>,
     ) -> anyhow::Result<Self> {
         let operation = Self {
@@ -2268,6 +2275,7 @@ impl WorkerSessionHandoffJobOperation {
             target_project_path,
             project_route_digest,
             target_credential_profile_id,
+            workload_profile_id,
             follow_delivery_reservation_attestation_hash,
         };
         operation.validate()?;
@@ -2311,8 +2319,12 @@ impl WorkerSessionHandoffJobOperation {
                 "target credential profile",
                 self.target_credential_profile_id.as_str(),
             ),
+            ("workload profile", self.workload_profile_id.as_str()),
         ] {
             label_value(label, value)?;
+        }
+        if self.workload_profile_id.len() > 256 {
+            bail!("worker handoff workload profile is not bounded");
         }
         for (label, path) in [
             ("source project path", self.source_project_path.as_str()),
@@ -2791,7 +2803,7 @@ impl WorkerPlacementPreflightResponse {
     pub fn validate_against(
         &self,
         request: &WorkerPlacementPreflightRequest,
-        target_key: &lillux::crypto::VerifyingKey,
+        target_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<()> {
         request.validate()?;
         self.evidence.validate()?;
@@ -3121,7 +3133,7 @@ impl WorkerHandoffAbortFenceEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_ABORT_FENCE_POLICY
@@ -3200,7 +3212,7 @@ impl WorkerHandoffAdoptionReceiptEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_ADOPTION_RECEIPT_POLICY
@@ -3318,7 +3330,7 @@ impl WorkerHandoffTerminalCompletionEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_TERMINAL_COMPLETION_POLICY
@@ -3374,7 +3386,7 @@ impl WorkerHandoffTerminalFailureEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_TERMINAL_FAILURE_POLICY
@@ -3394,7 +3406,7 @@ impl WorkerHandoffTerminalFailureEvidence {
 impl WorkerHandoffTargetTerminalEvidence {
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         match attestation.policy.as_str() {
             WORKER_HANDOFF_ADOPTION_RECEIPT_POLICY => Ok(Self::Adoption(
@@ -3546,7 +3558,7 @@ pub struct CredentialGenerationReservation {
     pub generation: u64,
     pub reservation_id: String,
     /// Opaque workload-session coordinate that the target worker must recover.
-    /// It is provider-neutral and never interpreted by RyeOS.
+    /// It is provider-neutral and never interpreted by ryeos.
     pub upstream_session_id: String,
     pub subject_contract_digest: String,
     pub subject_digest: String,
@@ -4573,14 +4585,14 @@ mod tests {
     };
 
     struct PreflightTestSigner {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl PreflightTestSigner {
         fn new() -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&[42; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]);
+            let fingerprint = lillux::crypto::fingerprint(&signing_key.public_key());
             Self {
                 signing_key,
                 fingerprint,
@@ -4590,16 +4602,15 @@ mod tests {
 
     impl Signer for PreflightTestSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.signing_key.sign(data).to_bytes().to_vec()
+            self.signing_key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 
@@ -4642,6 +4653,7 @@ mod tests {
             "/target/project".into(),
             "8".repeat(64),
             "credential:target".into(),
+            "worker:handoff-fixture/portable".to_owned(),
             None,
         )
         .unwrap();
@@ -5052,6 +5064,7 @@ mod tests {
             "/target/project".into(),
             "8".repeat(64),
             "credential:target".into(),
+            "worker:handoff-fixture/portable".to_owned(),
             None,
         )
         .unwrap();
@@ -5256,6 +5269,7 @@ mod tests {
             executor_ref: Some("native:worker-execution".into()),
             runtime_ref: Some("runtime:worker-execution-runtime".into()),
             live_root_identity: None,
+            confined_workspace: None,
         }
     }
 
@@ -5302,6 +5316,24 @@ mod tests {
                 scopes: vec!["*".into()],
             },
         }
+    }
+
+    #[test]
+    fn remote_adoption_refuses_a_live_project_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rebind = remote_rebind();
+        rebind.target_project_authority =
+            crate::execution_policy::synthetic_test_live_project_authority(dir.path());
+        rebind.target_project_context = ProjectContext::LocalPath {
+            path: dir.path().to_path_buf(),
+        };
+        let error = rebind.validate_target_project_authority().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("requires a pinned-COW target project authority"),
+            "{error:#}"
+        );
     }
 
     #[test]

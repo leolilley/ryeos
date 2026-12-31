@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-21T01:00:45Z:0a0b7b0572eed79607d8529928a4d1d430499c693bdd6651be57da1298d50760:gdYYHe3bg3UCTWeU+4Zi8IbhEyJEh4sJxSpYJJ/kJiWBMFEPYoxJzxAHt3Lg+VGqzmz0y6XEtMnYUlnrPZpiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:09Z:0a0b7b0572eed79607d8529928a4d1d430499c693bdd6651be57da1298d50760:ed25519.u0dtd6orfnXJrxfB1BFbXttNBaGwlpqcSlMcQwdy8lbdcZ1xue19XxePtxoaIt4YvYq7gnjUxcLs24Y8joIVAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 version: "1.0.1"
 description: Named retained exact Cargo vendor closure

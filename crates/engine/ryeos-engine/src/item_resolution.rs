@@ -16,7 +16,7 @@ use crate::contracts::{
 use crate::error::EngineError;
 use crate::kind_registry::{InProcessRegistryKind, KindRegistry, KindSchema};
 
-/// Maximum source bytes accepted for one resolvable RyeOS item.
+/// Maximum source bytes accepted for one resolvable ryeos item.
 ///
 /// This is shared by live-filesystem and admitted-CAS reads so changing the
 /// source authority cannot change the item language's resource contract.
@@ -186,6 +186,28 @@ pub fn select_registered_bundle(
     match selection {
         RegisteredBundleSelection::Only => Ok(vec![selected.clone()]),
     }
+}
+
+/// The node's registered bundles with one person's own bundles after them.
+///
+/// The node's roots keep their order and are never displaced: an own bundle
+/// that has the name of a node bundle, or of another of the same person's, is
+/// refused and the caller's run does not start. Only the person's own roots
+/// are passed; another person's are never read.
+pub fn with_own_bundles(
+    registered: &[RegisteredBundleRoot],
+    own: &[RegisteredBundleRoot],
+) -> Result<Vec<RegisteredBundleRoot>, EngineError> {
+    let mut combined = registered.to_vec();
+    for bundle in own {
+        if combined.iter().any(|held| held.name == bundle.name) {
+            return Err(EngineError::OwnBundleShadowed {
+                name: bundle.name.clone(),
+            });
+        }
+        combined.push(bundle.clone());
+    }
+    Ok(combined)
 }
 
 /// A single labeled search root.
@@ -1200,6 +1222,7 @@ mod tests {
                 .collect(),
             thread_profile: None,
             composed_value_contract: crate::contracts::ValueShape::any_mapping(),
+            source_value_contract: None,
             composer: "handler:ryeos/core/identity".to_owned(),
             composer_config: serde_json::Value::Null,
             runtime: None,
@@ -1213,6 +1236,7 @@ mod tests {
             activation: Default::default(),
             version: None,
             display_name: None,
+            form: None,
         }
     }
 

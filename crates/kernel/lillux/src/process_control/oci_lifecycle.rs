@@ -1,6 +1,6 @@
 //! Bounded OCI lifecycle coordinates retained by the installed host adapter.
 //!
-//! OCI vocabulary stays inside Lillux. RyeOS receives only an opaque
+//! OCI vocabulary stays inside Lillux. Ryeos receives only an opaque
 //! generation digest and never parses container IDs, hook state, host PIDs, or
 //! cgroup identities.
 

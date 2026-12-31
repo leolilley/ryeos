@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 pub struct SyntheticExternalArtifacts<'a> {
     pub adapter: &'a Path,
@@ -20,15 +20,36 @@ pub fn install_signed_test_bundle_with_guest_admission(
     root: &Path,
     connector_new_group: bool,
     independent_guest_runtime_admission: bool,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     artifacts: &SyntheticExternalArtifacts<'_>,
+) -> (PathBuf, ryeos_engine::trust::TrustStore, PathBuf) {
+    install_signed_test_bundle_with_provider_id(
+        root,
+        connector_new_group,
+        independent_guest_runtime_admission,
+        key,
+        artifacts,
+        "codex-hosted",
+    )
+}
+
+/// The same bundle declaring its external provider as `provider_id`. A node
+/// that also registers the shipped codex bundle needs a distinct id: it
+/// refuses two bundles that own one provider declaration.
+pub fn install_signed_test_bundle_with_provider_id(
+    root: &Path,
+    connector_new_group: bool,
+    independent_guest_runtime_admission: bool,
+    key: &Ed25519SigningKey,
+    artifacts: &SyntheticExternalArtifacts<'_>,
+    provider_id: &str,
 ) -> (PathBuf, ryeos_engine::trust::TrustStore, PathBuf) {
     let bundle = root.join("synthetic-external");
     let ai = bundle.join(ryeos_engine::AI_DIR);
     let target = lillux::platform::current_binary_target().unwrap();
     let bin = ai.join("bin").join(target);
     std::fs::create_dir_all(&bin).unwrap();
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     let cas = lillux::cas::CasStore::new(ai.join("objects"));
     let mut item_source_hashes = serde_json::Map::new();
     let executables = [
@@ -138,7 +159,7 @@ external_lifecycle_adapters:
       - idempotent_termination
       - exact_terminal_observation
 {guest_admission}external_providers:
-  - id: codex-hosted
+  - id: {provider_id}
     protocol: ryeos.external-execution.provider-declaration.v2
     targets: [{target}]
     connector: ryeos-synthetic-external-candidate-connector
@@ -168,8 +189,9 @@ external_lifecycle_adapters:
     let trust =
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint,
-            verifying_key: key.verifying_key(),
+            verifying_key: key.public_key(),
             label: Some("synthetic-external-test".into()),
-        }]);
+        }])
+        .with_succession_chain(&[]);
     (bundle, trust, adapter_path.unwrap())
 }

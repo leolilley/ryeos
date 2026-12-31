@@ -32,8 +32,27 @@ pub struct PushResult {
     /// conflict detection (can't recompute later; workspace may drift).
     pub tree: ProjectTree,
     pub tree_entries: usize,
+    /// File blobs the push sent, and file blobs the receiver already had.
     pub blobs_uploaded: usize,
     pub blobs_skipped: usize,
+    /// Typed objects (snapshot, tree, manifest) the push sent, and ones the
+    /// receiver already had. Blobs are counted only in the fields above.
+    pub objects_uploaded: usize,
+    pub objects_skipped: usize,
+    /// `.ryeos` paths an AI-only capture did not ship, by path and reason;
+    /// empty for pushes that capture no sync table.
+    pub left_out: Vec<ryeos_project_capture::LeftOutPath>,
+}
+
+impl PushResult {
+    /// The left-out list as it appears in every handler's result: one object
+    /// per path with its path and the reason's stable name.
+    pub fn left_out_json(&self) -> Vec<serde_json::Value> {
+        self.left_out
+            .iter()
+            .map(|left| serde_json::json!({"path": left.path, "reason": left.reason.as_str()}))
+            .collect()
+    }
 }
 
 /// Upload one already-admitted project generation without reopening or
@@ -95,6 +114,9 @@ pub async fn push_snapshot_generation(
                 tree,
                 blobs_uploaded: 0,
                 blobs_skipped: 0,
+                objects_uploaded: 0,
+                objects_skipped: 0,
+                left_out: Vec::new(),
             });
         }
         let upload_session = client
@@ -138,8 +160,11 @@ pub async fn push_snapshot_generation(
             tree_hash: snapshot.project_tree_hash,
             tree_entries: tree.files.len(),
             tree,
-            blobs_uploaded: upload.uploaded,
-            blobs_skipped: upload.skipped,
+            blobs_uploaded: upload.uploaded_blobs,
+            blobs_skipped: upload.skipped_blobs,
+            objects_uploaded: upload.uploaded_objects,
+            objects_skipped: upload.skipped_objects,
+            left_out: Vec::new(),
         })
     }
     .await;
@@ -252,8 +277,11 @@ pub async fn push_descendant_snapshot_with_session(
             tree_hash: snapshot.project_tree_hash,
             tree_entries: tree.files.len(),
             tree,
-            blobs_uploaded: upload.uploaded,
-            blobs_skipped: upload.skipped,
+            blobs_uploaded: upload.uploaded_blobs,
+            blobs_skipped: upload.skipped_blobs,
+            objects_uploaded: upload.uploaded_objects,
+            objects_skipped: upload.skipped_objects,
+            left_out: Vec::new(),
         })
     }
     .await;
@@ -280,6 +308,7 @@ pub async fn push_project_ai_only(
     project_name: &ryeos_state::project_identity::ProjectName,
     remote_ignore: &IgnoreMatcher,
     expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
+    strict: bool,
 ) -> Result<PushResult> {
     let project = ryeos_state::project_identity::PushedProject::Named {
         name: project_name.clone(),
@@ -292,6 +321,31 @@ pub async fn push_project_ai_only(
     )?;
 
     let transfer_ignore = state.ignore_matcher.union(remote_ignore)?;
+    // The receiver decides what it admits: read its table, send only the roots
+    // of ours it has, and report the rest. Nothing is uploaded when the table
+    // cannot be read or when `strict` finds a root to drop.
+    let max_entries = crate::handlers::service_bounds::item_max_items(
+        state,
+        crate::handlers::sync_table::DESCRIPTOR.service_ref,
+    )?;
+    let receiver_table = client.get_sync_table(max_entries).await?;
+    let (send_table, dropped_roots) = ryeos_state::project_sync_receiver::narrow_to_receiver(
+        &state.sync_include,
+        &receiver_table,
+    )?;
+    if strict && !dropped_roots.is_empty() {
+        let roots = dropped_roots
+            .iter()
+            .map(|dropped| format!("{} ({})", dropped.root, dropped.reason.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(ryeos_app::handler_error::typed_refusal(
+            "remote_sync_root_missing",
+            422,
+            format!("the remote cannot take these roots of the project's table: {roots}"),
+        )
+        .into());
+    }
     let local_cas = authority.cas_store()?;
     let recovery = authority.require_recovery()?;
     let project_root = lillux::PinnedDirectory::open(local_project_path)?.ok_or_else(|| {
@@ -311,14 +365,17 @@ pub async fn push_project_ai_only(
             &transfer_ignore,
             ProjectSyncScope::AiOnly,
         )?;
-        let tree = {
+        let ryeos_project_capture::AiOnlyCapture {
+            tree,
+            left_out: capture_left_out,
+        } = {
             let guard = authority.acquire_shared_guard()?;
-            ryeos_project_capture::ingest_project_tree_ai_only(
+            ryeos_project_capture::ingest_project_tree_ai_only_reporting(
                 authority,
                 &guard,
                 &project_root,
                 &policy,
-                &state.sync_include,
+                &send_table,
             )?
         };
         ryeos_state::project_sync::validate_captured_policy_source(&local_cas, &tree, &policy)?;
@@ -354,6 +411,7 @@ pub async fn push_project_ai_only(
                 .collect(),
             created_at: lillux::time::iso8601_now(),
             source: "remote_ai_sync".to_string(),
+            restored_from: None,
         };
         let (snapshot_hash, upload_closure) = {
             let guard = authority.acquire_shared_guard()?;
@@ -399,8 +457,25 @@ pub async fn push_project_ai_only(
             tree_hash,
             tree,
             tree_entries,
-            blobs_uploaded: upload.uploaded,
-            blobs_skipped: upload.skipped,
+            blobs_uploaded: upload.uploaded_blobs,
+            blobs_skipped: upload.skipped_blobs,
+            objects_uploaded: upload.uploaded_objects,
+            objects_skipped: upload.skipped_objects,
+            left_out: dropped_roots
+                .iter()
+                .map(|dropped| ryeos_project_capture::LeftOutPath {
+                    path: dropped.root.clone(),
+                    reason: match dropped.reason {
+                        ryeos_state::project_sync_receiver::DroppedRootReason::ReceiverLacksRoot => {
+                            ryeos_project_capture::LeftOutReason::ReceiverLacksRoot
+                        }
+                        ryeos_state::project_sync_receiver::DroppedRootReason::ReceiverRootShapeDiffers => {
+                            ryeos_project_capture::LeftOutReason::ReceiverRootShapeDiffers
+                        }
+                    },
+                })
+                .chain(capture_left_out)
+                .collect(),
         })
     }
     .await;
@@ -504,6 +579,7 @@ pub async fn push_project(
                 .collect(),
             created_at: lillux::time::iso8601_now(),
             source: ProjectSnapshot::SOURCE_PUSH.to_string(),
+            restored_from: None,
         };
         let (snapshot_hash, upload_closure) = {
             let guard = authority.acquire_shared_guard()?;
@@ -548,8 +624,11 @@ pub async fn push_project(
             tree_hash,
             tree,
             tree_entries,
-            blobs_uploaded: upload.uploaded,
-            blobs_skipped: upload.skipped,
+            blobs_uploaded: upload.uploaded_blobs,
+            blobs_skipped: upload.skipped_blobs,
+            objects_uploaded: upload.uploaded_objects,
+            objects_skipped: upload.skipped_objects,
+            left_out: Vec::new(),
         })
     }
     .await;
@@ -617,8 +696,10 @@ pub(crate) fn collect_snapshot_upload_hashes(
 pub(crate) struct StagedUploadResult {
     pub staging_id: String,
     pub expected_previous_hash: Option<String>,
-    pub uploaded: usize,
-    pub skipped: usize,
+    pub uploaded_blobs: usize,
+    pub uploaded_objects: usize,
+    pub skipped_blobs: usize,
+    pub skipped_objects: usize,
 }
 
 pub(crate) async fn upload_missing(
@@ -654,10 +735,12 @@ pub(crate) async fn upload_missing(
             &upload_closure.blob_hashes,
         )
         .await?;
-    let skipped = has_resp.found_object_hashes.len() + has_resp.found_blob_hashes.len();
+    let skipped_objects = has_resp.found_object_hashes.len();
+    let skipped_blobs = has_resp.found_blob_hashes.len();
     let missing_objects = has_resp.missing_object_hashes;
     let missing_blobs = has_resp.missing_blob_hashes;
-    let uploaded = missing_objects.len() + missing_blobs.len();
+    let uploaded_objects = missing_objects.len();
+    let uploaded_blobs = missing_blobs.len();
 
     let limits = ryeos_state::object_closure::ObjectClosureLimits::for_project_snapshot_transport();
     // The final publication root must itself be bound to the server-issued
@@ -841,8 +924,10 @@ pub(crate) async fn upload_missing(
     Ok(StagedUploadResult {
         staging_id,
         expected_previous_hash,
-        uploaded,
-        skipped,
+        uploaded_blobs,
+        uploaded_objects,
+        skipped_blobs,
+        skipped_objects,
     })
 }
 
@@ -1238,6 +1323,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-11-30T00:00:00Z".to_owned(),
             source: "test".to_owned(),
+            restored_from: None,
         }
         .to_value();
         superseded["schema"] = serde_json::Value::from(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);

@@ -2,12 +2,13 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{
-    KeyAlgorithm, KeySignature, PublicKey, Signature, Signer, SigningKey, VerifyingKey,
-};
+use lillux::crypto::{Ed25519SigningKey, KeySignature, PublicKey};
 use serde::{Deserialize, Serialize};
 
-use crate::grant_revocation::MAX_REVOCATION_REASON_BYTES;
+pub use crate::grant_body::{
+    GrantCapability, GrantCondition, GrantContent, GrantFieldError, GrantScope, Issuance,
+    IssueKind, PrincipalId,
+};
 
 /// Load the current node fingerprint through its single canonical key owner.
 pub fn node_identity_fingerprint(app_root: &Path) -> Result<String> {
@@ -25,11 +26,26 @@ pub fn node_identity_fingerprint(app_root: &Path) -> Result<String> {
     Ok(identity.fingerprint().to_string())
 }
 
+/// The node's fingerprint and public key, from its single canonical key owner.
+pub fn node_identity_key(app_root: &Path) -> Result<(String, PublicKey)> {
+    let key_path = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("identity")
+        .join("private_key.pem");
+    let identity = NodeIdentity::load(&key_path)
+        .with_context(|| format!("load node identity from {}", key_path.display()))?;
+    Ok((
+        identity.fingerprint().to_string(),
+        identity.verifying_key().clone(),
+    ))
+}
+
 #[derive(Clone)]
 pub struct NodeIdentity {
     // Immutable identity handles share the original secret allocation.
-    signing_key: std::sync::Arc<SigningKey>,
-    verifying_key: VerifyingKey,
+    signing_key: std::sync::Arc<Ed25519SigningKey>,
+    verifying_key: PublicKey,
     fingerprint: String,
 }
 
@@ -58,8 +74,37 @@ pub struct PublicIdentityDoc {
     pub principal_id: String,
     pub signing_key: String,
     pub created_at: String,
+    /// The node's label, when it has one. Absent or a valid name, never
+    /// `null`, so one document has one encoding. It is under the
+    /// self-signature, so a verifier cannot be handed one with it stripped.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::node_name::deserialize_present_name"
+    )]
+    pub node_name: Option<String>,
     #[serde(rename = "_signature")]
     pub signature: SignatureDoc,
+}
+
+/// The bytes a public identity document's self-signature covers. `node_name`
+/// is part of them only when the document has one, so a document without a
+/// name verifies as it always did.
+fn public_identity_payload(
+    kind: &str,
+    principal_id: &str,
+    signing_key: &str,
+    created_at: &str,
+    node_name: Option<&str>,
+) -> Result<Vec<u8>> {
+    let mut body = serde_json::json!({
+        "kind": kind, "principal_id": principal_id,
+        "signing_key": signing_key, "created_at": created_at,
+    });
+    if let Some(name) = node_name {
+        body["node_name"] = serde_json::Value::String(name.to_owned());
+    }
+    Ok(lillux::canonical_json(&body)?.into_bytes())
 }
 
 impl PublicIdentityDoc {
@@ -71,15 +116,13 @@ impl PublicIdentityDoc {
     }
 
     /// [`Self::verified_fingerprint`] with the verifying key it proved.
-    pub fn verified_key(&self) -> Result<(String, VerifyingKey)> {
+    pub fn verified_key(&self) -> Result<(String, PublicKey)> {
         if self.kind != "identity/v1" {
             bail!("public node identity has an unsupported kind");
         }
         // The refusal is the typed RoleKeyRefusal itself.
         let public = lillux::crypto::admit_tagged(&self.signing_key, lillux::crypto::role::NODE)?;
-        let key = *public
-            .as_ed25519()
-            .context("public node identity requires an ed25519 key")?;
+        let key = public.clone();
         let fingerprint = public.fingerprint().to_hex();
         let principal = format!("fp:{fingerprint}");
         if self.principal_id != principal || self.signature.signer != principal {
@@ -89,11 +132,16 @@ impl PublicIdentityDoc {
             .context("invalid public node identity self-signature")?;
         // Exactly the existing authoring contract in build_public_identity_at;
         // do not introduce a second signature envelope for host supervision.
-        let payload = lillux::canonical_json(&serde_json::json!({
-            "kind": self.kind, "principal_id": self.principal_id,
-            "signing_key": self.signing_key, "created_at": self.created_at,
-        }))?
-        .into_bytes();
+        if let Some(name) = &self.node_name {
+            crate::node_name::validate_node_name(name)?;
+        }
+        let payload = public_identity_payload(
+            &self.kind,
+            &self.principal_id,
+            &self.signing_key,
+            &self.created_at,
+            self.node_name.as_deref(),
+        )?;
         public
             .verify(&payload, &signature)
             .context("invalid public node identity self-signature")?;
@@ -126,9 +174,9 @@ impl NodeIdentity {
     }
 
     /// An identity over a signing key the caller already loaded.
-    pub fn from_signing_key(signing_key: SigningKey) -> Result<Self> {
-        let verifying_key = signing_key.verifying_key();
-        let fingerprint = lillux::sha256_hex(verifying_key.as_bytes());
+    pub fn from_signing_key(signing_key: Ed25519SigningKey) -> Result<Self> {
+        let verifying_key = signing_key.public_key();
+        let fingerprint = lillux::sha256_hex(verifying_key.raw_bytes());
         Ok(Self {
             signing_key: std::sync::Arc::new(signing_key),
             verifying_key,
@@ -145,8 +193,68 @@ impl NodeIdentity {
     /// Like [`Self::write_public_identity`] but takes the timestamp explicitly,
     /// for byte-deterministic test fixtures.
     pub fn write_public_identity_at(&self, path: &Path, now: &str) -> Result<()> {
-        let doc = self.build_public_identity_at(now)?;
-        let json = serde_json::to_vec_pretty(&doc)?;
+        self.write_named_public_identity_at(path, now, None)
+    }
+
+    /// Like [`Self::write_public_identity_at`], with the node's name when it
+    /// has one. The name is checked here and signed with the document.
+    pub fn write_named_public_identity_at(
+        &self,
+        path: &Path,
+        now: &str,
+        node_name: Option<&str>,
+    ) -> Result<()> {
+        let doc = self.build_public_identity_at(now, now, node_name)?;
+        self.publish_public_identity(path, &doc)
+    }
+
+    /// Write the document at `path` afresh, carrying over the name the
+    /// document already there has, so signing a node's identity again (a
+    /// repeated first run) never drops the name its owner chose. A missing
+    /// or unreadable document carries no name.
+    ///
+    /// A document already there that verifies against this identity's own key
+    /// is the one to keep: it is left as it is, so a repeated first run (and a
+    /// bare one that only lists what it would do) writes nothing.
+    pub fn write_public_identity_keeping_name(&self, path: &Path) -> Result<()> {
+        let current = Self::load_public_identity(path).ok();
+        if current.as_ref().is_some_and(|doc| {
+            doc.verified_fingerprint()
+                .is_ok_and(|fp| fp == self.fingerprint)
+        }) {
+            return Ok(());
+        }
+        let name = current.and_then(|doc| doc.node_name);
+        self.write_named_public_identity_at(path, &lillux::time::iso8601_now(), name.as_deref())
+    }
+
+    /// Re-sign the document at `path` with `node_name`, keeping its
+    /// `created_at`. The document there must already verify against this
+    /// identity's own key, so a rename never adopts another node's document.
+    /// Returns the name it carried before.
+    pub fn write_renamed_public_identity(
+        &self,
+        path: &Path,
+        node_name: &str,
+    ) -> Result<Option<String>> {
+        let current = Self::load_public_identity(path)?;
+        let fingerprint = current.verified_fingerprint()?;
+        anyhow::ensure!(
+            fingerprint == self.fingerprint,
+            "the public identity document at {} belongs to another key",
+            path.display()
+        );
+        let doc = self.build_public_identity_at(
+            &current.created_at,
+            &lillux::time::iso8601_now(),
+            Some(node_name),
+        )?;
+        self.publish_public_identity(path, &doc)?;
+        Ok(current.node_name)
+    }
+
+    fn publish_public_identity(&self, path: &Path, doc: &PublicIdentityDoc) -> Result<()> {
+        let json = serde_json::to_vec_pretty(doc)?;
         let parent_path = path
             .parent()
             .context("public identity path has no parent")?;
@@ -204,29 +312,38 @@ impl NodeIdentity {
         serde_json::from_slice(&data).context("failed to parse public identity document")
     }
 
-    fn build_public_identity_at(&self, now: &str) -> Result<PublicIdentityDoc> {
+    fn build_public_identity_at(
+        &self,
+        created_at: &str,
+        signed_at: &str,
+        node_name: Option<&str>,
+    ) -> Result<PublicIdentityDoc> {
+        if let Some(name) = node_name {
+            crate::node_name::validate_node_name(name)?;
+        }
         let principal_id = format!("fp:{}", self.fingerprint);
         let signing_key_str = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(self.verifying_key.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(self.verifying_key.raw_bytes())
         );
-        let unsigned = serde_json::json!({
-            "kind": "identity/v1",
-            "principal_id": principal_id,
-            "signing_key": signing_key_str,
-            "created_at": now,
-        });
-        let payload = lillux::canonical_json(&unsigned)?.into_bytes();
-        let signature: Signature = self.signing_key.sign(&payload);
+        let payload = public_identity_payload(
+            "identity/v1",
+            &principal_id,
+            &signing_key_str,
+            created_at,
+            node_name,
+        )?;
+        let signature = self.signing_key.sign(&payload);
         Ok(PublicIdentityDoc {
             kind: "identity/v1".to_string(),
             principal_id,
             signing_key: signing_key_str,
-            created_at: now.to_string(),
+            created_at: created_at.to_string(),
+            node_name: node_name.map(str::to_owned),
             signature: SignatureDoc {
                 signer: format!("fp:{}", self.fingerprint),
-                sig: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
-                signed_at: now.to_string(),
+                sig: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
+                signed_at: signed_at.to_string(),
             },
         })
     }
@@ -247,16 +364,16 @@ impl NodeIdentity {
         format!("site:{}", self.fingerprint)
     }
 
-    pub fn verifying_key(&self) -> &VerifyingKey {
+    pub fn verifying_key(&self) -> &PublicKey {
         &self.verifying_key
     }
 
-    pub fn signing_key(&self) -> &SigningKey {
+    pub fn signing_key(&self) -> &Ed25519SigningKey {
         &self.signing_key
     }
 
     pub fn verify_hash(&self, hash_hex: &str, signature: &[u8]) -> Result<()> {
-        let key = PublicKey::from_ed25519(self.verifying_key).context("node key refused")?;
+        let key = &self.verifying_key;
         let signature =
             KeySignature::from_bytes(signature).context("signature verification failed")?;
         key.verify(hash_hex.as_bytes(), &signature)
@@ -288,10 +405,10 @@ pub enum WildcardPolicy {
     AllowBootstrap,
 }
 
-/// Schema of the node-signed grant body. Version 3 added the required
-/// `expires_at` and `authorized_by` fields and renamed the forwarded-principal
-/// class to `remote_principal`.
-pub const AUTHORIZED_KEY_SCHEMA_VERSION: u32 = 3;
+/// Schema of the node-signed grant body. Version 4 names the identity that
+/// holds the grant, its roles, its direct capabilities with their scope, its
+/// conditions and how it was issued; the explicit no-expiry is `none`.
+pub const AUTHORIZED_KEY_SCHEMA_VERSION: u32 = 4;
 
 /// Prefix of every offline-operation scope. An offline operation is
 /// authorized only by a grant that names its exact scope; no wildcard pattern
@@ -316,9 +433,8 @@ pub fn matches_only_by_wildcard(scopes: &[String], required: &str) -> bool {
             .any(|scope| ryeos_runtime::authorizer::cap_matches(scope, required))
 }
 
-/// Refuse every scope under the offline-operation prefix. Writers that act
-/// for anyone but the node's local operator use this: only the local operator
-/// may put an offline scope into a grant.
+/// Refuse every scope under the offline-operation prefix. A delegation uses
+/// this: offline scopes are grant-only and are never lent.
 pub fn reject_offline_scopes(scopes: &[String]) -> Result<()> {
     if let Some(scope) = scopes
         .iter()
@@ -331,24 +447,25 @@ pub fn reject_offline_scopes(scopes: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Exact scope that lets a caller make the node stop when it delivers an
-/// offline operation. Queueing a request and stopping the node are separate
-/// scopes: holding the queue scope, or a wildcard that would match this one,
-/// never grants it.
+/// The name the shipped `offline-operations/submit` item declares for the
+/// stop's capability. Fixtures and the guard that ties them to the item use
+/// it; no admission decision reads it, because each judges by what the item
+/// declares.
 pub const OFFLINE_STOP_SCOPE: &str = "ryeos.execute.service.offline-operations/stop";
 
-/// [`reject_offline_scopes`], and also the exact stop scope. Writers of a
-/// grant that act for anyone but the node's local operator use this: only the
-/// local operator may put the stop scope into a grant. A delegation does not
-/// use it: a delegation only lends part of what its signer's own grant holds.
-pub fn reject_offline_grant_scopes(scopes: &[String]) -> Result<()> {
-    reject_offline_scopes(scopes)?;
-    if scopes.iter().any(|scope| scope == OFFLINE_STOP_SCOPE) {
-        bail!(
-            "scope `{OFFLINE_STOP_SCOPE}` stops the node; only the node's local operator may grant it"
-        );
-    }
-    Ok(())
+/// Whether `scopes` hold `capability` by the one authorizer's exact rule: only
+/// an entry that names it meets it, never a wildcard. A capability a service
+/// item declares must be named is judged by this call wherever the grant is not
+/// the gate's own (a forwarding node's grant, what a delegation lends), so the
+/// origin and the remote refuse the same requests.
+pub fn holds_named_capability(scopes: &[String], capability: &str) -> bool {
+    use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+    Authorizer::new()
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(scopes),
+            &AuthorizationPolicy::require_all_exact(&[capability]),
+        )
+        .is_ok()
 }
 
 /// Refuse any scope that is a wildcard under the offline-operation prefix.
@@ -366,7 +483,7 @@ pub fn reject_offline_scope_wildcards(scopes: &[String]) -> Result<()> {
 /// co-sign a configured operator's forwarded request.
 pub const FORWARDED_OPERATOR_ATTESTATION_SCOPE: &str = "ryeos.attest.request.forwarded-operator";
 
-/// Validate the one wire spelling accepted for authenticated RyeOS site
+/// Validate the one wire spelling accepted for authenticated ryeos site
 /// identities. Site ids are protocol identifiers, not display names: keeping
 /// the alphabet deliberately small makes the value byte-stable across TOML,
 /// JSON, signatures, and remote admission claims.
@@ -413,1629 +530,19 @@ pub fn validate_forwarding_origin_assertion(
 
 pub use ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass;
 
-/// Closed create-only publication failure used by online authorization paths.
-/// Callers may expose this as a conflict without parsing an anyhow message;
-/// all other publication failures remain internal errors.
-#[derive(Debug, thiserror::Error)]
-pub enum AuthorizedKeyCreateError {
-    #[error("authorized-key fingerprint already has a grant")]
-    AlreadyExists,
-}
+pub use crate::grant_file::*;
 
-/// When a grant stops authenticating its key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GrantExpiry {
-    /// The grant never lapses. Only the node's configured operator grant is
-    /// issued this way.
-    Never,
-    /// The grant lapses at this Unix second: from then on it authenticates
-    /// nothing.
-    At(u64),
-}
+#[cfg(test)]
+#[path = "identity_node_name_tests.rs"]
+mod node_name_tests;
 
-const GRANT_NEVER_EXPIRES: &str = "never";
+#[cfg(test)]
+#[path = "identity_grant_end_tests.rs"]
+mod grant_end_tests;
 
-impl GrantExpiry {
-    /// The exact text a grant body carries: `never` or an RFC 3339 UTC time.
-    pub fn to_grant_text(self) -> String {
-        match self {
-            Self::Never => GRANT_NEVER_EXPIRES.to_owned(),
-            Self::At(secs) => lillux::time::iso8601_from_unix_secs(secs),
-        }
-    }
-
-    pub fn from_grant_text(text: &str) -> Result<Self> {
-        if text == GRANT_NEVER_EXPIRES {
-            return Ok(Self::Never);
-        }
-        let secs = lillux::time::unix_secs_from_iso8601(text).ok_or_else(|| {
-            anyhow::anyhow!("authorized-key expires_at must be `never` or an RFC 3339 UTC time")
-        })?;
-        if lillux::time::iso8601_from_unix_secs(secs) != text {
-            bail!("authorized-key expires_at must be written in canonical UTC form");
-        }
-        Ok(Self::At(secs))
-    }
-
-    pub fn is_expired_at(self, now: u64) -> bool {
-        matches!(self, Self::At(secs) if now >= secs)
-    }
-}
-
-/// Who asked for a grant, and the exact signed request that admitted it.
-/// The node signs every grant; this records the asking principal's evidence
-/// next to that signature.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AuthorizedBy {
-    /// `fp:<64 hex>` of the key that asked for the grant.
-    pub principal: String,
-    /// `ryeos-request-v1` content hash of the signed request (or the digest
-    /// of the signed claim) that caused the grant. Absent only where no signed
-    /// request exists, such as the operator grant written at initialization.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub request_digest: Option<String>,
-}
-
-fn is_lower_sha256_hex(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-impl AuthorizedBy {
-    /// The grant was asked for by the key `principal_fingerprint` (bare hex,
-    /// with or without the `fp:` prefix), through a signed request.
-    pub fn principal_request(principal_fingerprint: &str, request_digest: Option<String>) -> Self {
-        let bare = principal_fingerprint
-            .strip_prefix("fp:")
-            .unwrap_or(principal_fingerprint);
-        Self {
-            principal: format!("fp:{bare}"),
-            request_digest,
-        }
-    }
-
-    pub fn validate(&self) -> Result<()> {
-        if !self
-            .principal
-            .strip_prefix("fp:")
-            .is_some_and(is_lower_sha256_hex)
-        {
-            bail!("authorized_by.principal must be `fp:` and a SHA-256 fingerprint");
-        }
-        if let Some(digest) = &self.request_digest
-            && !is_lower_sha256_hex(digest)
-        {
-            bail!("authorized_by.request_digest must be a lowercase SHA-256 digest");
-        }
-        Ok(())
-    }
-}
-
-/// A narrowing of one exact offline scope on a grant: the operation it names
-/// may be applied under the grant only while the request's `argument` (a JSON
-/// pointer into the request's arguments) equals `equals`, at most `max_uses`
-/// times, and until `not_after`. A constraint only narrows; it never widens
-/// what the exact scope allows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OfflineConstraint {
-    /// The exact offline scope this constraint narrows.
-    pub scope: String,
-    /// JSON pointer (RFC 6901) into the request's arguments.
-    pub argument: String,
-    /// The exact string the pointed-at argument must equal.
-    pub equals: String,
-    /// Most requests that may be applied under the grant for this operation.
-    pub max_uses: u32,
-    /// Unix seconds after which the constraint no longer admits a request;
-    /// tighter than the grant's own expiry.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub not_after: Option<u64>,
-}
-
-/// Whether `pointer` is a non-empty RFC 6901 JSON pointer: it starts with `/`
-/// and every `~` is the start of `~0` or `~1`.
-pub fn is_valid_json_pointer(pointer: &str) -> bool {
-    if !pointer.starts_with('/') {
-        return false;
-    }
-    let mut chars = pointer.chars();
-    while let Some(c) = chars.next() {
-        if c == '~' && !matches!(chars.next(), Some('0' | '1')) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Check the constraints of a grant about to be written, against the grant's
-/// own scopes: each names one exact offline scope that the grant also names,
-/// points with a valid JSON pointer, allows at least one use, and no
-/// (scope, argument) pair repeats. Which pointers an operation lets a grant
-/// bind is the operation table's rule, checked by the node that owns the table.
-pub fn validate_offline_constraints(
-    constraints: &[OfflineConstraint],
-    scopes: &[String],
-) -> Result<()> {
-    for (index, constraint) in constraints.iter().enumerate() {
-        let scope = &constraint.scope;
-        if !scope.starts_with(OFFLINE_OPERATION_SCOPE_PREFIX) || scope.contains('*') {
-            bail!("offline constraint scope `{scope}` is not an exact offline-operation scope");
-        }
-        if !scopes.iter().any(|granted| granted == scope) {
-            bail!("offline constraint scope `{scope}` is not named in the grant's scopes");
-        }
-        if !is_valid_json_pointer(&constraint.argument) {
-            bail!(
-                "offline constraint argument `{}` is not a JSON pointer",
-                constraint.argument
-            );
-        }
-        if constraint.max_uses == 0 {
-            bail!("offline constraint on `{scope}` must allow at least one use");
-        }
-        if constraints[..index]
-            .iter()
-            .any(|earlier| earlier.scope == *scope && earlier.argument == constraint.argument)
-        {
-            bail!(
-                "offline constraint on `{scope}` binds `{}` twice",
-                constraint.argument
-            );
-        }
-    }
-    Ok(())
-}
-
-/// The lifetime and provenance every grant is issued with.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GrantTerms {
-    pub expires_at: GrantExpiry,
-    pub authorized_by: AuthorizedBy,
-    /// Per-operation argument constraints on the grant's offline scopes.
-    pub offline_constraints: Vec<OfflineConstraint>,
-}
-
-impl GrantTerms {
-    /// Terms of the configured operator's own grant, the one grant that never
-    /// lapses. Callers: initialization and the offline authorization reset.
-    pub fn operator(authorized_by: AuthorizedBy) -> Self {
-        Self {
-            expires_at: GrantExpiry::Never,
-            authorized_by,
-            offline_constraints: Vec::new(),
-        }
-    }
-
-    /// Fixed far-future terms for fixtures that do not exercise expiry.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_tests() -> Self {
-        Self {
-            expires_at: GrantExpiry::At(4_102_444_800),
-            authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
-            offline_constraints: Vec::new(),
-        }
-    }
-}
-
-/// A requested grant lifetime the node's authorization policy refuses.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum GrantLifetimeError {
-    #[error(
-        "a {} grant may live at most {maximum_secs} seconds under this node's authorization \
-         policy; {requested_secs} seconds were requested. Request a shorter lifetime",
-        class.as_str()
-    )]
-    ExceedsPolicy {
-        class: AuthorizedKeyPrincipalClass,
-        requested_secs: u64,
-        maximum_secs: u64,
-    },
-    #[error("a grant lifetime must be at least one second")]
-    Zero,
-}
-
-impl GrantLifetimeError {
-    /// Stable machine-readable code of the refusal.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::ExceedsPolicy { .. } => "grant_lifetime_exceeds_policy",
-            Self::Zero => "grant_lifetime_invalid",
-        }
-    }
-}
-
-/// A grant this node will not authenticate, with the cure each refusal names.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AuthorizedKeyError {
-    #[error(
-        "authorized-key grant {fingerprint} expired at {expired_at}; ask the principal that \
-         granted it or the node operator to renew it with `ryeos renew-key`"
-    )]
-    Expired {
-        fingerprint: String,
-        expired_at: String,
-    },
-    #[error(
-        "authorized-key grant {fingerprint} was revoked at {revoked_at} by {revoked_by} ({reason}); \
-         a revoked grant stays refused even if its file is put back. To trust the key again, \
-         authorize it afresh with `ryeos authorize-client`: a new grant is a new generation"
-    )]
-    Revoked {
-        fingerprint: String,
-        grant_digest: String,
-        revoked_at: String,
-        revoked_by: String,
-        reason: String,
-    },
-    #[error(
-        "authorized-key grant {fingerprint} uses schema_version {seen} but this node admits only \
-         {admitted}; re-issue it: remove the grant file and authorize the key again with \
-         `ryeos authorize-client`, or run `ryeos node reset authorization` on the stopped node \
-         and re-issue every key"
-    )]
-    StaleSchema {
-        fingerprint: String,
-        seen: u32,
-        admitted: u32,
-    },
-    #[error(
-        "authorized-key grant {fingerprint} has the retired class `{class}`; re-admit the key as \
-         `remote_principal`: remove the grant file and authorize the key again with \
-         `ryeos authorize-client --origin-site-id <site>`"
-    )]
-    StaleClass { fingerprint: String, class: String },
-    #[error(
-        "authorized-key grant {fingerprint} never expires but is not the configured operator's \
-         grant; re-issue it with a bounded lifetime"
-    )]
-    NeverExpiresNotOperator { fingerprint: String },
-}
-
-impl AuthorizedKeyError {
-    /// Stable machine-readable code of the refusal.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::Expired { .. } => "grant_expired",
-            Self::Revoked { .. } => "grant_revoked",
-            Self::StaleSchema { .. } => "grant_schema_stale",
-            Self::StaleClass { .. } => "grant_class_stale",
-            Self::NeverExpiresNotOperator { .. } => "grant_never_expires_not_operator",
-        }
-    }
-}
-
-/// A renewal this node refuses.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AuthorizedKeyRenewError {
-    #[error("no authorized-key grant exists for fingerprint {fingerprint}")]
-    NotFound { fingerprint: String },
-    #[error(
-        "only the principal that granted {fingerprint} or the node operator may renew it; \
-         the grantee cannot renew its own grant"
-    )]
-    NotGranterOrOperator { fingerprint: String },
-    #[error("the configured operator's grant never expires and is not renewed")]
-    NeverExpires,
-    #[error(
-        "the renewing principal no longer holds the scope `{scope}` of grant {fingerprint}; \
-         renew it as the node operator, or re-issue the grant with narrower scopes"
-    )]
-    ScopesNoLongerCovered { fingerprint: String, scope: String },
-}
-
-impl AuthorizedKeyRenewError {
-    /// Stable machine-readable code of the refusal.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::NotFound { .. } => "grant_not_found",
-            Self::NotGranterOrOperator { .. } => "grant_renewal_not_permitted",
-            Self::NeverExpires => "grant_never_expires",
-            Self::ScopesNoLongerCovered { .. } => "grant_renewal_scopes_not_covered",
-        }
-    }
-}
-
-/// Exact semantic subject of a node-signed authorized-key grant.
-///
-/// Scope reconciliation must carry this explicitly. Inferring it from the
-/// presence of one optional origin field previously made an admitted
-/// `remote_node` grant impossible to maintain without reclassifying it.
-#[derive(Debug, Clone, Copy)]
-pub enum AuthorizedKeySubject<'a> {
-    LocalClient,
-    RemoteNode {
-        origin_site_id: &'a str,
-    },
-    /// A configured operator key forwarded by another RyeOS node. The key
-    /// remains the workflow owner, while the node-signed grant constrains the
-    /// one source site whose separately admitted node key may co-sign it.
-    RemotePrincipal {
-        origin_site_id: &'a str,
-    },
-}
-
-#[derive(Serialize)]
-struct AuthorizedKeyGrantBody<'a> {
-    schema_version: u32,
-    principal_class: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    origin_site_id: Option<&'a str>,
-    fingerprint: &'a str,
-    public_key: String,
-    scopes: &'a [String],
-    label: &'a str,
-    granted_by: &'a str,
-    created_at: &'a str,
-    expires_at: String,
-    // Tables, so they stay last in the serialized body.
-    authorized_by: &'a AuthorizedBy,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    offline_constraints: &'a [OfflineConstraint],
-}
-
-/// Just enough of any grant body, current or stale, to name why a stale grant
-/// is refused. Deliberately lenient: its job is to read old shapes.
-#[derive(Debug, Deserialize)]
-struct GrantBodyHeader {
-    schema_version: u32,
-    #[serde(default)]
-    principal_class: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RetainedAuthorizedKeyGrantBody {
-    schema_version: u32,
-    principal_class: String,
-    #[serde(default)]
-    origin_site_id: Option<String>,
-    fingerprint: String,
-    public_key: String,
-    scopes: Vec<String>,
-    label: String,
-    granted_by: String,
-    created_at: String,
-    expires_at: String,
-    authorized_by: AuthorizedBy,
-    #[serde(default)]
-    offline_constraints: Vec<OfflineConstraint>,
-}
-
-/// One node-signed authorized-key grant after exact descriptor-relative read,
-/// signature verification, subject binding, and canonical scope validation.
-#[derive(Debug, Clone)]
-pub struct VerifiedAuthorizedKeyGrant {
-    pub public_key: VerifyingKey,
-    pub scopes: Vec<String>,
-    pub owner: String,
-    pub principal_class: AuthorizedKeyPrincipalClass,
-    /// Site to which a remote grant is constrained. For `remote_node`, the
-    /// subject key itself authenticates this site when it signs a request. For
-    /// `remote_principal`, this is only an allow-list constraint until a
-    /// separately admitted source-node key co-signs the exact request.
-    pub configured_origin_site_id: Option<String>,
-    /// Whole-file digest of the exact signed grant bytes used for this view.
-    pub source_file_hash: String,
-    pub fingerprint: String,
-    /// The granting authority: the principal that granted the key, or the
-    /// admission token it was admitted with. Renewal belongs to this principal
-    /// and the node operator.
-    pub granted_by: String,
-    pub created_at: String,
-    pub expires_at: GrantExpiry,
-    pub authorized_by: AuthorizedBy,
-    /// Argument constraints narrowing the grant's exact offline scopes.
-    pub offline_constraints: Vec<OfflineConstraint>,
-}
-
-impl VerifiedAuthorizedKeyGrant {
-    /// Refuse a grant that has lapsed at `now` (Unix seconds).
-    pub fn ensure_unexpired(&self, now: u64) -> Result<(), AuthorizedKeyError> {
-        match self.expires_at {
-            GrantExpiry::At(secs) if self.expires_at.is_expired_at(now) => {
-                Err(AuthorizedKeyError::Expired {
-                    fingerprint: self.fingerprint.clone(),
-                    expired_at: lillux::time::iso8601_from_unix_secs(secs),
-                })
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// Whether `principal` (`fp:<hex>` or bare hex) is the granting authority
-    /// recorded on this grant.
-    pub fn was_granted_by(&self, principal: &str) -> bool {
-        let bare = |text: &str| text.strip_prefix("fp:").unwrap_or(text).to_owned();
-        bare(&self.granted_by) == bare(principal)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthorizedKeyTransition {
-    pub previous_principal_class: Option<AuthorizedKeyPrincipalClass>,
-    pub previous_origin_site_id: Option<String>,
-    pub principal_class: AuthorizedKeyPrincipalClass,
-    pub origin_site_id: Option<String>,
-}
-
-/// Load one exact node-signed authorized-key grant that has not lapsed.
-/// Absence is distinct from malformed or unverifiable content: callers may
-/// treat absence as no prior grant, but must never fold corrupt authority into
-/// an empty grant. A lapsed grant fails with [`AuthorizedKeyError::Expired`].
-pub fn load_verified_authorized_key(
-    fingerprint: &str,
-    auth_dir: &Path,
-    node_identity: &NodeIdentity,
-) -> Result<Option<VerifiedAuthorizedKeyGrant>> {
-    load_verified_authorized_key_at(
-        fingerprint,
-        auth_dir,
-        node_identity,
-        lillux::time::unix_secs_now(),
-    )
-}
-
-/// [`load_verified_authorized_key`] judged at an explicit `now` (Unix seconds).
-pub fn load_verified_authorized_key_at(
-    fingerprint: &str,
-    auth_dir: &Path,
-    node_identity: &NodeIdentity,
-    now: u64,
-) -> Result<Option<VerifiedAuthorizedKeyGrant>> {
-    let Some(grant) = load_verified_authorized_key_unjudged(fingerprint, auth_dir, node_identity)?
-    else {
-        return Ok(None);
-    };
-    grant.ensure_unexpired(now)?;
-    Ok(Some(grant))
-}
-
-/// Load one exact node-signed grant without judging its expiry. Request
-/// authentication uses it to verify the caller's signature first, so only the
-/// holder of the key learns that its grant lapsed; renewal and inspection use
-/// it because they act on lapsed grants. Every other reader must use
-/// [`load_verified_authorized_key`].
-pub fn load_verified_authorized_key_unjudged(
-    fingerprint: &str,
-    auth_dir: &Path,
-    node_identity: &NodeIdentity,
-) -> Result<Option<VerifiedAuthorizedKeyGrant>> {
-    let Some(directory) = lillux::PinnedDirectory::open(auth_dir)? else {
-        return Ok(None);
-    };
-    load_verified_authorized_key_from_directory(fingerprint, auth_dir, &directory, node_identity)
-}
-
-/// The funnel every grant read passes through: the verified grant, unless its
-/// digest has a revocation tombstone, which refuses it with
-/// [`AuthorizedKeyError::Revoked`] whatever the file's own signature says.
-fn load_verified_authorized_key_from_directory(
-    fingerprint: &str,
-    auth_dir: &Path,
-    directory: &lillux::PinnedDirectory,
-    node_identity: &NodeIdentity,
-) -> Result<Option<VerifiedAuthorizedKeyGrant>> {
-    let Some(grant) = load_grant_ignoring_revocation(fingerprint, directory, node_identity)? else {
-        return Ok(None);
-    };
-    if let Some(tombstone) = crate::grant_revocation::read_tombstone(
-        &crate::grant_revocation::revocations_dir(auth_dir),
-        &grant.source_file_hash,
-        node_identity,
-    )? {
-        return Err(AuthorizedKeyError::Revoked {
-            fingerprint: fingerprint.to_owned(),
-            grant_digest: tombstone.grant_digest,
-            revoked_at: tombstone.revoked_at,
-            revoked_by: tombstone.revoked_by,
-            reason: tombstone.reason,
-        }
-        .into());
-    }
-    Ok(Some(grant))
-}
-
-/// Read and verify one grant file without consulting the revocation ledger.
-/// Only the funnel above and revocation itself (which must read a grant it
-/// already tombstoned, to finish removing it) may call this.
-fn load_grant_ignoring_revocation(
-    fingerprint: &str,
-    directory: &lillux::PinnedDirectory,
-    node_identity: &NodeIdentity,
-) -> Result<Option<VerifiedAuthorizedKeyGrant>> {
-    let name = format!("{fingerprint}.toml");
-    let Some(file) = directory.open_regular(std::ffi::OsStr::new(&name), false)? else {
-        directory.ensure_path_binding()?;
-        return Ok(None);
-    };
-    let observation = lillux::observe_open_regular_file(&file)?;
-    let bytes = lillux::read_open_regular_file_stable_bounded(&file, &observation, 1024 * 1024)?;
-    directory.ensure_regular_entry_matches(std::ffi::OsStr::new(&name), Some(&file))?;
-    directory.ensure_path_binding()?;
-    let raw = std::str::from_utf8(&bytes).context("authorized-key grant is not UTF-8")?;
-    let (body, header) =
-        lillux::signature::strip_canonical_signature_with_envelope(raw, "#", None, false)?;
-    let header = header.ok_or_else(|| anyhow::anyhow!("unsigned key file"))?;
-    if header.signer_fingerprint != node_identity.fingerprint() {
-        bail!("wrong signer");
-    }
-    let actual_hash = lillux::sha256_hex(body.as_bytes());
-    if actual_hash != header.content_hash {
-        bail!("tampered key file");
-    }
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
-        .context("authorized-key signature is not valid base64")?;
-    node_identity.verify_hash(&header.content_hash, &sig_bytes)?;
-
-    let header: GrantBodyHeader = toml::from_str(&body)
-        .map_err(|error| anyhow::anyhow!("invalid authorized-key grant body: {error}"))?;
-    if header.schema_version != AUTHORIZED_KEY_SCHEMA_VERSION {
-        if header.principal_class.as_deref() == Some("remote_operator") {
-            return Err(AuthorizedKeyError::StaleClass {
-                fingerprint: fingerprint.to_owned(),
-                class: "remote_operator".to_owned(),
-            }
-            .into());
-        }
-        return Err(AuthorizedKeyError::StaleSchema {
-            fingerprint: fingerprint.to_owned(),
-            seen: header.schema_version,
-            admitted: AUTHORIZED_KEY_SCHEMA_VERSION,
-        }
-        .into());
-    }
-    let grant: RetainedAuthorizedKeyGrantBody = toml::from_str(&body)
-        .map_err(|error| anyhow::anyhow!("invalid authorized-key grant body: {error}"))?;
-    if grant.schema_version != AUTHORIZED_KEY_SCHEMA_VERSION {
-        bail!("authorized-key grant schema_version changed while it was read");
-    }
-    let (principal_class, configured_origin_site_id) = match grant.principal_class.as_str() {
-        "local_client" => {
-            if grant.origin_site_id.is_some() {
-                bail!("local_client authorized-key grant cannot carry origin_site_id");
-            }
-            (AuthorizedKeyPrincipalClass::LocalClient, None)
-        }
-        "remote_node" => {
-            let site_id = grant.origin_site_id.as_deref().ok_or_else(|| {
-                anyhow::anyhow!(
-                    "remote_node authorized-key grant has no authenticated origin_site_id"
-                )
-            })?;
-            validate_canonical_site_id(site_id)?;
-            (
-                AuthorizedKeyPrincipalClass::RemoteNode,
-                Some(site_id.to_owned()),
-            )
-        }
-        "remote_principal" => {
-            let site_id = grant.origin_site_id.as_deref().ok_or_else(|| {
-                anyhow::anyhow!(
-                    "remote_principal authorized-key grant has no authenticated origin_site_id"
-                )
-            })?;
-            validate_canonical_site_id(site_id)?;
-            (
-                AuthorizedKeyPrincipalClass::RemotePrincipal,
-                Some(site_id.to_owned()),
-            )
-        }
-        "remote_operator" => {
-            return Err(AuthorizedKeyError::StaleClass {
-                fingerprint: fingerprint.to_owned(),
-                class: "remote_operator".to_owned(),
-            }
-            .into());
-        }
-        other => bail!("unknown authorized-key principal_class '{other}'"),
-    };
-    if grant.fingerprint != fingerprint {
-        bail!("fingerprint mismatch");
-    }
-    // The refusal is the typed RoleKeyRefusal itself, so a caller reads its
-    // code from the error rather than from the message.
-    let public =
-        lillux::crypto::admit_tagged(&grant.public_key, lillux::crypto::role::AUTHORIZED_KEY)?;
-    let public_key = *public
-        .as_ed25519()
-        .ok_or_else(|| anyhow::anyhow!("invalid public key format"))?;
-    let computed = public.fingerprint().to_hex();
-    if computed != fingerprint {
-        bail!(
-            "authorized-key grant public key computes to fingerprint {computed}, not {fingerprint}"
-        );
-    }
-    for scope in &grant.scopes {
-        if let Err(reason) = ryeos_runtime::authorizer::validate_scope_pattern(scope) {
-            bail!("authorized-key grant contains an invalid scope: {reason}");
-        }
-    }
-    if grant.granted_by.trim().is_empty() || grant.created_at.trim().is_empty() {
-        bail!("authorized-key grant audit fields must not be empty");
-    }
-    grant.authorized_by.validate()?;
-    validate_offline_constraints(&grant.offline_constraints, &grant.scopes)?;
-    let expires_at = GrantExpiry::from_grant_text(&grant.expires_at)?;
-    Ok(Some(VerifiedAuthorizedKeyGrant {
-        public_key,
-        scopes: grant.scopes,
-        owner: grant.label,
-        principal_class,
-        configured_origin_site_id,
-        source_file_hash: lillux::sha256_hex(&bytes),
-        fingerprint: grant.fingerprint,
-        granted_by: grant.granted_by,
-        created_at: grant.created_at,
-        expires_at,
-        authorized_by: grant.authorized_by,
-        offline_constraints: grant.offline_constraints,
-    }))
-}
-
-/// Write a node-signed authorized-key TOML entry.
-///
-/// Used by bootstrap (local operator) and the authorize-key handler
-/// (remote delegation). There is exactly one TOML emitter.
-///
-/// The TOML is signed with the node's signing key. Only the node can
-/// create valid authorized keys — remote callers can only request that
-/// the node create one.
-///
-/// ## Wildcard policy
-///
-/// `wildcard` controls whether wildcard scopes are accepted in `scopes`. See
-/// [`WildcardPolicy`] for when each variant is appropriate.
-// One argument per authorized_key TOML field; a dozen call sites
-// (tests included) enumerate them positionally.
-pub fn write_authorized_key_toml(
-    auth_dir: &Path,
-    fingerprint: &str,
-    public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
-    created_at: &str,
-    terms: &GrantTerms,
-    node_signing_key: &lillux::crypto::SigningKey,
-    wildcard: WildcardPolicy,
-) -> Result<std::path::PathBuf> {
-    write_authorized_key_toml_for_subject(
-        auth_dir,
-        fingerprint,
-        public_key_b64,
-        scopes,
-        label,
-        granted_by,
-        created_at,
-        terms,
-        node_signing_key,
-        wildcard,
-        AuthorizedKeySubject::LocalClient,
-    )
-}
-
-/// Create a delegated local-client grant without replacing any incumbent.
-///
-/// Online delegation must not be able to alter the semantic class, site
-/// constraint, scopes, or label of an already-authorized fingerprint. Class
-/// conversion remains an explicit stopped-daemon operation through
-/// `reconcile_authorized_key_toml_scopes`.
-pub fn create_authorized_key_toml(
-    auth_dir: &Path,
-    fingerprint: &str,
-    public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
-    created_at: &str,
-    terms: &GrantTerms,
-    node_signing_key: &lillux::crypto::SigningKey,
-) -> Result<std::path::PathBuf> {
-    let signed = render_authorized_key_toml_for_subject(
-        fingerprint,
-        public_key_b64,
-        scopes,
-        label,
-        granted_by,
-        created_at,
-        terms,
-        node_signing_key,
-        WildcardPolicy::Reject,
-        AuthorizedKeySubject::LocalClient,
-    )?;
-    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
-    let _lock = directory.lock_exclusive()?;
-    directory.ensure_path_binding()?;
-    publish_authorized_key_bytes(&directory, fingerprint, signed.as_bytes(), Some(None))?;
-    Ok(auth_dir.join(format!("{fingerprint}.toml")))
-}
-
-/// Write a node-signed grant for a remote RyeOS node. Unlike a normal client
-/// grant, this binds the admitted signing key to the node's authenticated site
-/// identity. The binding is consumed by remote execution admission; it never
-/// comes from an execute request body or header.
-pub fn write_authorized_remote_node_key_toml(
-    auth_dir: &Path,
-    fingerprint: &str,
-    public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
-    created_at: &str,
-    terms: &GrantTerms,
-    origin_site_id: &str,
-    node_signing_key: &lillux::crypto::SigningKey,
-) -> Result<std::path::PathBuf> {
-    create_authorized_key_toml_for_subject(
-        auth_dir,
-        fingerprint,
-        public_key_b64,
-        scopes,
-        label,
-        granted_by,
-        created_at,
-        terms,
-        node_signing_key,
-        AuthorizedKeySubject::RemoteNode { origin_site_id },
-    )
-}
-
-/// Create a node-signed grant of any class without replacing an incumbent.
-/// A remote subject's origin site must be canonical. Admission redeems a
-/// token through this writer, so the class and origin come from the token.
-pub fn create_authorized_key_toml_for_subject(
-    auth_dir: &Path,
-    fingerprint: &str,
-    public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
-    created_at: &str,
-    terms: &GrantTerms,
-    node_signing_key: &lillux::crypto::SigningKey,
-    subject: AuthorizedKeySubject<'_>,
-) -> Result<std::path::PathBuf> {
-    if let AuthorizedKeySubject::RemoteNode { origin_site_id }
-    | AuthorizedKeySubject::RemotePrincipal { origin_site_id } = subject
-    {
-        validate_canonical_site_id(origin_site_id)
-            .context("remote grant origin_site_id is not canonical")?;
-    }
-    let signed = render_authorized_key_toml_for_subject(
-        fingerprint,
-        public_key_b64,
-        scopes,
-        label,
-        granted_by,
-        created_at,
-        terms,
-        node_signing_key,
-        WildcardPolicy::Reject,
-        subject,
-    )?;
-    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
-    let _lock = directory.lock_exclusive()?;
-    directory.ensure_path_binding()?;
-    publish_authorized_key_bytes(&directory, fingerprint, signed.as_bytes(), Some(None))?;
-    Ok(auth_dir.join(format!("{fingerprint}.toml")))
-}
-
-fn write_authorized_key_toml_for_subject(
-    auth_dir: &Path,
-    fingerprint: &str,
-    public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
-    created_at: &str,
-    terms: &GrantTerms,
-    node_signing_key: &lillux::crypto::SigningKey,
-    wildcard: WildcardPolicy,
-    subject: AuthorizedKeySubject<'_>,
-) -> Result<std::path::PathBuf> {
-    let signed = render_authorized_key_toml_for_subject(
-        fingerprint,
-        public_key_b64,
-        scopes,
-        label,
-        granted_by,
-        created_at,
-        terms,
-        node_signing_key,
-        wildcard,
-        subject,
-    )?;
-    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
-    let _lock = directory.lock_exclusive()?;
-    publish_authorized_key_bytes(&directory, fingerprint, signed.as_bytes(), None)?;
-    Ok(auth_dir.join(format!("{fingerprint}.toml")))
-}
-
-fn render_authorized_key_toml_for_subject(
-    fingerprint: &str,
-    public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
-    created_at: &str,
-    terms: &GrantTerms,
-    node_signing_key: &lillux::crypto::SigningKey,
-    wildcard: WildcardPolicy,
-    subject: AuthorizedKeySubject<'_>,
-) -> Result<String> {
-    // Reject wildcard delegation unless the policy permits it.
-    if wildcard == WildcardPolicy::Reject && scopes.iter().any(|s| s.contains('*')) {
-        bail!(
-            "wildcard scopes rejected. \
-             Wildcard delegation is only permitted during operator bootstrap. \
-             Specify explicit scopes instead."
-        );
-    }
-    for scope in scopes {
-        ryeos_runtime::authorizer::validate_scope_pattern(scope)
-            .map_err(|error| anyhow::anyhow!("authorized-key scope is not canonical: {error}"))?;
-    }
-    reject_offline_scope_wildcards(scopes)?;
-    if fingerprint.len() != 64
-        || !fingerprint
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        bail!("authorized-key fingerprint must be a lowercase SHA-256 digest");
-    }
-    let key_bytes = base64::engine::general_purpose::STANDARD
-        .decode(public_key_b64)
-        .context("decode authorized-key public key")?;
-    let public_key = lillux::crypto::admit_key(
-        PublicKey::from_raw(KeyAlgorithm::Ed25519, &key_bytes)
-            .context("decode authorized-key Ed25519 public key")?,
-        lillux::crypto::role::AUTHORIZED_KEY,
-    )?;
-    let computed_fingerprint = public_key.fingerprint().to_hex();
-    if computed_fingerprint != fingerprint {
-        bail!(
-            "authorized-key fingerprint does not match its public key: declared {fingerprint}, computed {computed_fingerprint}"
-        );
-    }
-    if granted_by.trim().is_empty() || created_at.trim().is_empty() {
-        bail!("authorized-key audit fields must not be empty");
-    }
-    terms.authorized_by.validate()?;
-    validate_offline_constraints(&terms.offline_constraints, scopes)?;
-
-    let (principal_class, origin_site_id) = match subject {
-        AuthorizedKeySubject::LocalClient => ("local_client", None),
-        AuthorizedKeySubject::RemoteNode { origin_site_id } => {
-            ("remote_node", Some(origin_site_id))
-        }
-        AuthorizedKeySubject::RemotePrincipal { origin_site_id } => {
-            ("remote_principal", Some(origin_site_id))
-        }
-    };
-    if terms.expires_at == GrantExpiry::Never
-        && !(matches!(subject, AuthorizedKeySubject::LocalClient)
-            && wildcard == WildcardPolicy::AllowBootstrap)
-    {
-        bail!("only the configured operator's grant may be written without an expiry");
-    }
-    let body = toml::to_string(&AuthorizedKeyGrantBody {
-        schema_version: AUTHORIZED_KEY_SCHEMA_VERSION,
-        principal_class,
-        origin_site_id,
-        fingerprint,
-        public_key: format!("ed25519:{public_key_b64}"),
-        scopes,
-        label,
-        granted_by,
-        created_at,
-        expires_at: terms.expires_at.to_grant_text(),
-        authorized_by: &terms.authorized_by,
-        offline_constraints: &terms.offline_constraints,
-    })
-    .context("serialize authorized-key grant")?;
-
-    Ok(lillux::signature::sign_content(
-        &body,
-        node_signing_key,
-        "#",
-        None,
-    ))
-}
-
-/// Sign a TOML record body with the node key: the body under one leading
-/// `#` signature line, the envelope node-signed grant files use.
-pub fn sign_node_toml(body: &str, node_identity: &NodeIdentity) -> String {
-    lillux::signature::sign_content(body, node_identity.signing_key(), "#", None)
-}
-
-/// Verify a TOML record signed by [`sign_node_toml`] and return its body. An
-/// unsigned record, one signed by any other key, and one whose body was
-/// altered are all refused.
-pub fn verify_node_signed_toml(raw: &str, node_identity: &NodeIdentity) -> Result<String> {
-    verify_node_signed_toml_with_key(
-        raw,
-        node_identity.fingerprint(),
-        node_identity.verifying_key(),
-    )
-}
-
-/// [`verify_node_signed_toml`] for a reader that holds only the node's public
-/// key and fingerprint, such as a backup verified away from its node.
-pub fn verify_node_signed_toml_with_key(
-    raw: &str,
-    node_fingerprint: &str,
-    node_key: &VerifyingKey,
-) -> Result<String> {
-    let (body, header) =
-        lillux::signature::strip_canonical_signature_with_envelope(raw, "#", None, false)?;
-    let header = header.ok_or_else(|| anyhow::anyhow!("unsigned record"))?;
-    if header.signer_fingerprint != node_fingerprint {
-        bail!("wrong signer");
-    }
-    if lillux::sha256_hex(body.as_bytes()) != header.content_hash {
-        bail!("tampered record");
-    }
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
-        .context("record signature is not valid base64")?;
-    PublicKey::from_ed25519(*node_key)
-        .context("node key refused")?
-        .verify(
-            header.content_hash.as_bytes(),
-            &KeySignature::from_bytes(&sig_bytes).context("signature verification failed")?,
-        )
-        .context("signature verification failed")?;
-    Ok(body.to_string())
-}
-
-fn publish_authorized_key_bytes(
-    directory: &lillux::PinnedDirectory,
-    fingerprint: &str,
-    signed: &[u8],
-    expected_file_hash: Option<Option<&str>>,
-) -> Result<()> {
-    let name = format!("{fingerprint}.toml");
-    let expected = directory.open_pinned_regular(std::ffi::OsStr::new(&name), false)?;
-    let expected_state = expected
-        .as_ref()
-        .map(|file| {
-            let observation = file.observation()?;
-            let bytes = file.read_stable_bounded(&observation, 1024 * 1024)?;
-            Ok::<_, anyhow::Error>((observation, bytes))
-        })
-        .transpose()?;
-    match (expected_file_hash, expected_state.as_ref()) {
-        (Some(None), Some(_)) => return Err(AuthorizedKeyCreateError::AlreadyExists.into()),
-        (Some(Some(_)), None) => bail!("authorized-key grant disappeared during reconciliation"),
-        (Some(Some(expected_hash)), Some((_, bytes)))
-            if lillux::sha256_hex(bytes) != expected_hash =>
-        {
-            bail!("authorized-key grant changed during reconciliation")
-        }
-        _ => {}
-    }
-    let validation = expected_state.as_ref().map(|(observation, bytes)| {
-        let observation = observation.clone();
-        let bytes = bytes.clone();
-        move |current: &lillux::PinnedRegularFile| {
-            let current_observation = current.observation()?;
-            if !current_observation.matches_quarantined_incumbent(&observation) {
-                bail!("authorized-key grant metadata changed before publication");
-            }
-            if current.read_stable_bounded(&current_observation, 1024 * 1024)? != bytes {
-                bail!("authorized-key grant bytes changed before publication");
-            }
-            Ok(())
-        }
-    });
-    directory.ensure_path_binding()?;
-    let result = match validation {
-        Some(validate) => directory.replace_pinned_bytes_if_matches_atomic(
-            std::ffi::OsStr::new(&name),
-            expected.as_ref(),
-            validate,
-            signed,
-            0o600,
-        ),
-        None => directory.replace_pinned_bytes_if_matches_atomic(
-            std::ffi::OsStr::new(&name),
-            None,
-            |_| Ok(()),
-            signed,
-            0o600,
-        ),
-    };
-    match result {
-        Ok(()) => Ok(()),
-        Err(error) if error.namespace_committed() => {
-            tracing::warn!(%error, "authorized-key grant committed; retrying its durability barrier");
-            directory.sync().map_err(|sync_error| {
-                anyhow::anyhow!(
-                    "authorized-key grant was committed, but durability remains uncertain after retrying the directory barrier; do not repeat the mutation blindly: {error}; {sync_error:#}"
-                )
-            })
-        }
-        Err(error) => Err(anyhow::anyhow!(error)),
-    }
-}
-
-/// Reconcile and publish one client or node grant under a single pinned
-/// directory lock. The requested subject is explicit so scope maintenance can
-/// never accidentally convert a remote node into an operator (or vice versa).
-/// Remote grants never accept wildcard scopes. The verified incumbent is the exact
-/// compare-and-swap input, so concurrent merge operations cannot silently
-/// lose scopes.
-pub fn reconcile_authorized_key_toml_scopes_for_subject(
-    auth_dir: &Path,
-    fingerprint: &str,
-    public_key_b64: &str,
-    requested_scopes: &[String],
-    label: &str,
-    granted_by: &str,
-    created_at: &str,
-    terms: &GrantTerms,
-    node_identity: &NodeIdentity,
-    wildcard: WildcardPolicy,
-    merge: bool,
-    subject: AuthorizedKeySubject<'_>,
-    allow_semantic_conversion: bool,
-) -> Result<(std::path::PathBuf, Vec<String>, AuthorizedKeyTransition)> {
-    let requested_origin_site_id = match subject {
-        AuthorizedKeySubject::LocalClient => None,
-        AuthorizedKeySubject::RemoteNode { origin_site_id } => Some(origin_site_id),
-        AuthorizedKeySubject::RemotePrincipal { origin_site_id } => Some(origin_site_id),
-    };
-    if let Some(origin_site_id) = requested_origin_site_id {
-        validate_canonical_site_id(origin_site_id)
-            .context("remote authorized-key origin_site_id is not canonical")?;
-        if wildcard != WildcardPolicy::Reject {
-            bail!("remote grants require exact, non-wildcard scopes");
-        }
-    }
-    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
-    let _lock = directory.lock_exclusive()?;
-    directory.ensure_path_binding()?;
-    let existing = load_verified_authorized_key_from_directory(
-        fingerprint,
-        auth_dir,
-        &directory,
-        node_identity,
-    )?;
-    let requested_class = match subject {
-        AuthorizedKeySubject::LocalClient => AuthorizedKeyPrincipalClass::LocalClient,
-        AuthorizedKeySubject::RemoteNode { .. } => AuthorizedKeyPrincipalClass::RemoteNode,
-        AuthorizedKeySubject::RemotePrincipal { .. } => {
-            AuthorizedKeyPrincipalClass::RemotePrincipal
-        }
-    };
-    if merge
-        && let Some(existing) = existing.as_ref()
-        && (existing.principal_class != requested_class
-            || existing.configured_origin_site_id.as_deref() != requested_origin_site_id)
-    {
-        bail!(
-            "cannot merge scopes while changing authorized-key principal class or origin site; rerun without --merge-scopes as an explicit stopped-daemon conversion"
-        );
-    }
-    if let Some(existing) = existing.as_ref()
-        && (existing.principal_class != requested_class
-            || existing.configured_origin_site_id.as_deref() != requested_origin_site_id)
-        && !allow_semantic_conversion
-    {
-        bail!(
-            "authorized-key principal class or origin change requires explicit offline semantic-conversion authorization"
-        );
-    }
-    let existing_scopes = existing
-        .as_ref()
-        .map(|grant| grant.scopes.as_slice())
-        .unwrap_or(&[]);
-    let mut final_scopes = if merge {
-        existing_scopes.to_vec()
-    } else {
-        requested_scopes.to_vec()
-    };
-    if merge {
-        for scope in requested_scopes {
-            if !final_scopes.contains(scope) {
-                final_scopes.push(scope.clone());
-            }
-        }
-    }
-    let dropped = existing_scopes
-        .iter()
-        .filter(|scope| !final_scopes.contains(scope))
-        .cloned()
-        .collect();
-    let transition = AuthorizedKeyTransition {
-        previous_principal_class: existing.as_ref().map(|grant| grant.principal_class),
-        previous_origin_site_id: existing
-            .as_ref()
-            .and_then(|grant| grant.configured_origin_site_id.clone()),
-        principal_class: requested_class,
-        origin_site_id: requested_origin_site_id.map(str::to_owned),
-    };
-    // A merge keeps the incumbent's constraints and adds the requested ones;
-    // a replacement carries exactly the requested ones.
-    let mut final_terms = terms.clone();
-    if merge && let Some(existing) = existing.as_ref() {
-        let mut constraints = existing.offline_constraints.clone();
-        for constraint in &terms.offline_constraints {
-            if !constraints.contains(constraint) {
-                constraints.push(constraint.clone());
-            }
-        }
-        final_terms.offline_constraints = constraints;
-    }
-    let signed = render_authorized_key_toml_for_subject(
-        fingerprint,
-        public_key_b64,
-        &final_scopes,
-        label,
-        granted_by,
-        created_at,
-        &final_terms,
-        node_identity.signing_key(),
-        wildcard,
-        subject,
-    )?;
-    let expected_hash = existing
-        .as_ref()
-        .map(|grant| grant.source_file_hash.as_str());
-    directory.ensure_path_binding()?;
-    publish_authorized_key_bytes(
-        &directory,
-        fingerprint,
-        signed.as_bytes(),
-        Some(expected_hash),
-    )?;
-    Ok((
-        auth_dir.join(format!("{fingerprint}.toml")),
-        dropped,
-        transition,
-    ))
-}
-
-/// Convenience for callers whose contract selects only a local client or a
-/// remote operator. Callers that can maintain a `remote_node` subject use
-/// [`reconcile_authorized_key_toml_scopes_for_subject`] explicitly.
-pub fn reconcile_authorized_key_toml_scopes(
-    auth_dir: &Path,
-    fingerprint: &str,
-    public_key_b64: &str,
-    requested_scopes: &[String],
-    label: &str,
-    granted_by: &str,
-    created_at: &str,
-    terms: &GrantTerms,
-    node_identity: &NodeIdentity,
-    wildcard: WildcardPolicy,
-    merge: bool,
-    remote_principal_origin_site_id: Option<&str>,
-    allow_semantic_conversion: bool,
-) -> Result<(std::path::PathBuf, Vec<String>, AuthorizedKeyTransition)> {
-    let subject = match remote_principal_origin_site_id {
-        Some(origin_site_id) => AuthorizedKeySubject::RemotePrincipal { origin_site_id },
-        None => AuthorizedKeySubject::LocalClient,
-    };
-    reconcile_authorized_key_toml_scopes_for_subject(
-        auth_dir,
-        fingerprint,
-        public_key_b64,
-        requested_scopes,
-        label,
-        granted_by,
-        created_at,
-        terms,
-        node_identity,
-        wildcard,
-        merge,
-        subject,
-        allow_semantic_conversion,
-    )
-}
-
-/// A grant that was re-signed with a new expiry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RenewedAuthorizedKey {
-    /// Digest of the grant generation the renewal superseded.
-    pub previous_grant_digest: String,
-    /// Digest of the renewed grant file.
-    pub grant_digest: String,
-    pub previous_expires_at: GrantExpiry,
-    pub expires_at: GrantExpiry,
-    pub principal_class: AuthorizedKeyPrincipalClass,
-    pub scopes: Vec<String>,
-    pub label: String,
-}
-
-/// Re-sign one existing grant with new `terms` (a new expiry and the
-/// renewer's provenance), keeping its key, class, origin, scopes, label,
-/// granting authority and creation time. Only the principal that granted it
-/// (`renewer`, as `fp:<hex>`) or the node operator (`renewer_is_operator`) may
-/// renew: the grantee cannot extend its own grant. The configured operator's
-/// grant never lapses and is not renewed. A lapsed grant can be renewed.
-pub fn renew_authorized_key_toml(
-    auth_dir: &Path,
-    fingerprint: &str,
-    renewer: &str,
-    renewer_is_operator: bool,
-    terms: &GrantTerms,
-    node_identity: &NodeIdentity,
-) -> Result<RenewedAuthorizedKey> {
-    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
-    let _lock = directory.lock_exclusive()?;
-    directory.ensure_path_binding()?;
-    let existing = load_verified_authorized_key_from_directory(
-        fingerprint,
-        auth_dir,
-        &directory,
-        node_identity,
-    )?
-    .ok_or_else(|| AuthorizedKeyRenewError::NotFound {
-        fingerprint: fingerprint.to_owned(),
-    })?;
-    if existing.expires_at == GrantExpiry::Never {
-        return Err(AuthorizedKeyRenewError::NeverExpires.into());
-    }
-    if !renewer_is_operator && !existing.was_granted_by(renewer) {
-        return Err(AuthorizedKeyRenewError::NotGranterOrOperator {
-            fingerprint: fingerprint.to_owned(),
-        }
-        .into());
-    }
-    let subject = match (
-        existing.principal_class,
-        existing.configured_origin_site_id.as_deref(),
-    ) {
-        (AuthorizedKeyPrincipalClass::LocalClient, _) => AuthorizedKeySubject::LocalClient,
-        (AuthorizedKeyPrincipalClass::RemoteNode, Some(origin_site_id)) => {
-            AuthorizedKeySubject::RemoteNode { origin_site_id }
-        }
-        (AuthorizedKeyPrincipalClass::RemotePrincipal, Some(origin_site_id)) => {
-            AuthorizedKeySubject::RemotePrincipal { origin_site_id }
-        }
-        _ => bail!("a remote authorized-key grant lost its origin site"),
-    };
-    let public_key_b64 =
-        base64::engine::general_purpose::STANDARD.encode(existing.public_key.as_bytes());
-    // Renewal re-dates a grant; it never changes what the grant is
-    // constrained to.
-    let carried_terms = GrantTerms {
-        offline_constraints: existing.offline_constraints.clone(),
-        ..terms.clone()
-    };
-    let signed = render_authorized_key_toml_for_subject(
-        fingerprint,
-        &public_key_b64,
-        &existing.scopes,
-        &existing.owner,
-        &existing.granted_by,
-        &existing.created_at,
-        &carried_terms,
-        node_identity.signing_key(),
-        WildcardPolicy::Reject,
-        subject,
-    )?;
-    directory.ensure_path_binding()?;
-    publish_authorized_key_bytes(
-        &directory,
-        fingerprint,
-        signed.as_bytes(),
-        Some(Some(existing.source_file_hash.as_str())),
-    )?;
-    Ok(RenewedAuthorizedKey {
-        previous_grant_digest: existing.source_file_hash.clone(),
-        grant_digest: lillux::sha256_hex(signed.as_bytes()),
-        previous_expires_at: existing.expires_at,
-        expires_at: terms.expires_at,
-        principal_class: existing.principal_class,
-        scopes: existing.scopes,
-        label: existing.owner,
-    })
-}
-
-/// A revocation this node refuses.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AuthorizedKeyRevokeError {
-    #[error(
-        "no authorized-key grant exists for fingerprint {fingerprint}, and the revocation ledger \
-         holds no tombstone for it; list grants with `ryeos doctor` and name the fingerprint \
-         exactly"
-    )]
-    NotFound { fingerprint: String },
-    #[error("only the principal that granted {fingerprint} or the node operator may revoke it")]
-    NotGranterOrOperator { fingerprint: String },
-    #[error(
-        "the configured operator's grant is revoked only offline: stop the node and run \
-         `ryeos node authorization revoke --fingerprint <fingerprint> --reason <reason>`"
-    )]
-    OperatorGrantIsOfflineOnly,
-    #[error("a revocation needs a reason of 1 to {MAX_REVOCATION_REASON_BYTES} bytes")]
-    BadReason,
-}
-
-impl AuthorizedKeyRevokeError {
-    /// Stable machine-readable code of the refusal.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::NotFound { .. } => "grant_not_found",
-            Self::NotGranterOrOperator { .. } => "grant_revocation_not_permitted",
-            Self::OperatorGrantIsOfflineOnly => "grant_is_operator",
-            Self::BadReason => "grant_revocation_reason_invalid",
-        }
-    }
-}
-
-/// One grant a revocation withdrew.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RevokedAuthorizedKey {
-    pub fingerprint: String,
-    /// Digest of the revoked grant file; live work is found by it.
-    pub grant_digest: String,
-    pub revoked_at: String,
-    pub revoked_by: String,
-    pub reason: String,
-    /// The grant file was already gone and its tombstone already written:
-    /// this call only confirmed an earlier revocation.
-    pub already_revoked: bool,
-    /// Fingerprint of the key whose revocation cascaded to this grant.
-    pub cascaded_from: Option<String>,
-}
-
-fn trimmed_reason(reason: &str) -> Result<&str> {
-    let reason = reason.trim();
-    if reason.is_empty() || reason.len() > MAX_REVOCATION_REASON_BYTES {
-        return Err(AuthorizedKeyRevokeError::BadReason.into());
-    }
-    Ok(reason)
-}
-
-/// Revoke one grant: write its tombstone, then remove the grant file. A crash
-/// between the two leaves a tombstoned grant that is already refused, and
-/// rerunning finishes the removal. When the grant file is gone and the ledger
-/// holds a tombstone for the fingerprint, the call returns that tombstone
-/// as `already_revoked`; with neither it fails with
-/// [`AuthorizedKeyRevokeError::NotFound`].
-pub fn revoke_authorized_key(
-    auth_dir: &Path,
-    fingerprint: &str,
-    reason: &str,
-    revoked_by: &str,
-    node_identity: &NodeIdentity,
-) -> Result<RevokedAuthorizedKey> {
-    let reason = trimmed_reason(reason)?;
-    let revocations = crate::grant_revocation::revocations_dir(auth_dir);
-    let not_found = || AuthorizedKeyRevokeError::NotFound {
-        fingerprint: fingerprint.to_owned(),
-    };
-    let Some(directory) = lillux::PinnedDirectory::open(auth_dir)? else {
-        return Err(not_found().into());
-    };
-    let _lock = directory.lock_exclusive()?;
-    directory.ensure_path_binding()?;
-    let Some(grant) = load_grant_ignoring_revocation(fingerprint, &directory, node_identity)?
-    else {
-        let earlier = crate::grant_revocation::inspect_tombstones(&revocations, node_identity)?
-            .into_iter()
-            .find_map(|entry| match entry.state {
-                crate::grant_revocation::TombstoneState::Sound(tombstone)
-                    if tombstone.fingerprint == fingerprint =>
-                {
-                    Some(*tombstone)
-                }
-                _ => None,
-            })
-            .ok_or_else(not_found)?;
-        return Ok(RevokedAuthorizedKey {
-            fingerprint: earlier.fingerprint,
-            grant_digest: earlier.grant_digest,
-            revoked_at: earlier.revoked_at,
-            revoked_by: earlier.revoked_by,
-            reason: earlier.reason,
-            already_revoked: true,
-            cascaded_from: None,
-        });
-    };
-    let tombstone = crate::grant_revocation::write_tombstone(
-        &revocations,
-        fingerprint,
-        &grant.source_file_hash,
-        revoked_by,
-        reason,
-        node_identity,
-    )?;
-    let name = format!("{fingerprint}.toml");
-    let file = directory
-        .open_pinned_regular(std::ffi::OsStr::new(&name), false)?
-        .ok_or_else(|| anyhow::anyhow!("authorized-key grant disappeared during revocation"))?;
-    directory.remove_pinned_regular_if_same(&file)?;
-    directory.sync()?;
-    Ok(RevokedAuthorizedKey {
-        fingerprint: tombstone.fingerprint,
-        grant_digest: tombstone.grant_digest,
-        revoked_at: tombstone.revoked_at,
-        revoked_by: tombstone.revoked_by,
-        reason: tombstone.reason,
-        already_revoked: false,
-        cascaded_from: None,
-    })
-}
-
-/// One grant a cascading revocation will withdraw.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlannedRevocation {
-    pub fingerprint: String,
-    /// Digest of the grant file on disk now; `None` when the grant is already
-    /// gone (a rerun).
-    pub grant_digest: Option<String>,
-    /// The revoked key this grant is cascaded from; `None` for the target.
-    pub cascaded_from: Option<String>,
-}
-
-/// The grants revoking `fingerprint` withdraws: the target first, then, unless
-/// `keep_delegates`, every grant it (transitively) granted, in the order they
-/// are found. Fingerprints in `protected` are never cascaded to. Reads only.
-pub fn plan_revocation_cascade(
-    auth_dir: &Path,
-    fingerprint: &str,
-    keep_delegates: bool,
-    protected: &[String],
-    node_identity: &NodeIdentity,
-) -> Result<Vec<PlannedRevocation>> {
-    let inspected = inspect_authorized_keys(auth_dir, node_identity)?;
-    let digest_of = |fingerprint: &str| {
-        inspected.iter().find_map(|entry| match &entry.state {
-            GrantFileState::Current(grant) if grant.fingerprint == fingerprint => {
-                Some(grant.source_file_hash.clone())
-            }
-            _ => None,
-        })
-    };
-    let mut planned = vec![PlannedRevocation {
-        fingerprint: fingerprint.to_owned(),
-        grant_digest: digest_of(fingerprint),
-        cascaded_from: None,
-    }];
-    if keep_delegates {
-        return Ok(planned);
-    }
-    let mut frontier = vec![fingerprint.to_owned()];
-    while let Some(granter) = frontier.pop() {
-        for entry in &inspected {
-            let GrantFileState::Current(grant) = &entry.state else {
-                continue;
-            };
-            if !grant.was_granted_by(&granter)
-                || protected.contains(&grant.fingerprint)
-                || planned
-                    .iter()
-                    .any(|done| done.fingerprint == grant.fingerprint)
-            {
-                continue;
-            }
-            planned.push(PlannedRevocation {
-                fingerprint: grant.fingerprint.clone(),
-                grant_digest: Some(grant.source_file_hash.clone()),
-                cascaded_from: Some(granter.clone()),
-            });
-            frontier.push(grant.fingerprint.clone());
-        }
-    }
-    Ok(planned)
-}
-
-/// Revoke `fingerprint` and, unless `keep_delegates`, every grant it
-/// (transitively) granted: delegation was bounded by the granter, so the
-/// granter's revocation withdraws it. See [`plan_revocation_cascade`] for the
-/// order and `protected`. Rerunning converges: delegates still on disk are
-/// revoked even when the target was already revoked.
-pub fn revoke_authorized_key_cascade(
-    auth_dir: &Path,
-    fingerprint: &str,
-    reason: &str,
-    revoked_by: &str,
-    keep_delegates: bool,
-    protected: &[String],
-    node_identity: &NodeIdentity,
-) -> Result<Vec<RevokedAuthorizedKey>> {
-    let planned = plan_revocation_cascade(
-        auth_dir,
-        fingerprint,
-        keep_delegates,
-        protected,
-        node_identity,
-    )?;
-    let mut revoked = Vec::with_capacity(planned.len());
-    for step in planned {
-        let stated: String = reason.trim().chars().take(512).collect();
-        let reason = match &step.cascaded_from {
-            None => reason.to_owned(),
-            Some(granter) => format!("{stated} (delegate of revoked key {granter})"),
-        };
-        let mut receipt = revoke_authorized_key(
-            auth_dir,
-            &step.fingerprint,
-            &reason,
-            revoked_by,
-            node_identity,
-        )?;
-        receipt.cascaded_from = step.cascaded_from;
-        revoked.push(receipt);
-    }
-    Ok(revoked)
-}
-
-/// What reading one grant file found.
-#[derive(Debug, Clone)]
-pub enum GrantFileState {
-    /// Signed by this node and current; it may still have lapsed.
-    Current(Box<VerifiedAuthorizedKeyGrant>),
-    /// Signed by this node but of a retired schema or class.
-    Stale(AuthorizedKeyError),
-    /// Unreadable, unsigned, tampered or malformed.
-    Invalid(String),
-}
-
-#[derive(Debug, Clone)]
-pub struct GrantFileInspection {
-    /// The file name without its `.toml` suffix (a fingerprint when sound).
-    pub name: String,
-    pub state: GrantFileState,
-}
-
-/// Read every grant file in `auth_dir` and report what each is, without
-/// judging expiry and without failing on the first bad file. The doctor uses
-/// it to list lapsed, soon-lapsing, stale and invalid grants.
-pub fn inspect_authorized_keys(
-    auth_dir: &Path,
-    node_identity: &NodeIdentity,
-) -> Result<Vec<GrantFileInspection>> {
-    let Some(directory) = lillux::PinnedDirectory::open(auth_dir)? else {
-        return Ok(Vec::new());
-    };
-    let mut names = directory
-        .entries_no_follow()?
-        .into_iter()
-        .map(|entry| entry.name.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    names.sort();
-    let mut inspections = Vec::with_capacity(names.len());
-    for file_name in names {
-        let Some(name) = file_name.strip_suffix(".toml") else {
-            inspections.push(GrantFileInspection {
-                name: file_name.clone(),
-                state: GrantFileState::Invalid(format!(
-                    "`{file_name}` is not a `<fingerprint>.toml` grant file"
-                )),
-            });
-            continue;
-        };
-        let state = match load_verified_authorized_key_from_directory(
-            name,
-            auth_dir,
-            &directory,
-            node_identity,
-        ) {
-            Ok(Some(grant)) => GrantFileState::Current(Box::new(grant)),
-            Ok(None) => GrantFileState::Invalid("the grant file vanished while listing".into()),
-            Err(error) => match error.downcast::<AuthorizedKeyError>() {
-                Ok(stale) => GrantFileState::Stale(stale),
-                Err(error) => GrantFileState::Invalid(format!("{error:#}")),
-            },
-        };
-        inspections.push(GrantFileInspection {
-            name: name.to_owned(),
-            state,
-        });
-    }
-    Ok(inspections)
-}
+#[cfg(test)]
+#[path = "identity_grant_fields_tests.rs"]
+mod grant_fields_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2079,21 +586,22 @@ mod tests {
 
     #[test]
     fn the_grant_writer_refuses_an_offline_wildcard_whatever_the_wildcard_policy() {
-        let key = SigningKey::from_bytes(&[41; 32]);
+        let key = Ed25519SigningKey::from_seed(&[41; 32]);
         let node = NodeIdentity::from_signing_key(key).unwrap();
-        let client = SigningKey::from_bytes(&[42; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&client.verifying_key());
+        let client = Ed25519SigningKey::from_seed(&[42; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&client.public_key());
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(client.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(client.public_key().raw_bytes());
         let directory = tempfile::tempdir().unwrap();
         for wildcard in [WildcardPolicy::Reject, WildcardPolicy::AllowBootstrap] {
             let error = write_authorized_key_toml(
                 directory.path(),
                 &fingerprint,
                 &encoded,
-                &["ryeos.offline.*".to_owned()],
-                "client",
-                "test",
+                &crate::grant_body::GrantContent::for_tests(
+                    "client",
+                    &["ryeos.offline.*".to_owned()],
+                ),
                 "2026-01-01T00:00:00Z",
                 &GrantTerms::for_tests(),
                 node.signing_key(),
@@ -2106,9 +614,10 @@ mod tests {
             directory.path(),
             &fingerprint,
             &encoded,
-            &["ryeos.offline.node.allow-restart".to_owned()],
-            "client",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "client",
+                &["ryeos.offline.node.allow-restart".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             node.signing_key(),
@@ -2118,11 +627,41 @@ mod tests {
     }
 
     #[test]
+    fn uppercase_authorized_key_fingerprint_is_refused() {
+        let node = NodeIdentity::from_signing_key(Ed25519SigningKey::from_seed(&[26; 32])).unwrap();
+        let client = Ed25519SigningKey::from_seed(&[42; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&client.public_key());
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(client.public_key().raw_bytes());
+        let directory = tempfile::tempdir().unwrap();
+        let error = write_authorized_key_toml(
+            directory.path(),
+            &fingerprint.to_ascii_uppercase(),
+            &encoded,
+            &crate::grant_body::GrantContent::for_tests(
+                "client",
+                &["ryeos.execute.service.remote/run".to_owned()],
+            ),
+            "2026-01-01T00:00:00Z",
+            &GrantTerms::for_tests(),
+            node.signing_key(),
+            WildcardPolicy::Reject,
+        )
+        .unwrap_err();
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("authorized-key fingerprint must be a lowercase SHA-256 digest"),
+            "{message}"
+        );
+        assert!(message.contains("64 lowercase hex"), "{message}");
+    }
+
+    #[test]
     fn public_identity_checks_key_and_existing_self_signature() {
-        let key = SigningKey::from_bytes(&[27; 32]);
+        let key = Ed25519SigningKey::from_seed(&[27; 32]);
         let node = NodeIdentity::from_signing_key(key).unwrap();
         let mut document = node
-            .build_public_identity_at("2026-09-10T00:00:00Z")
+            .build_public_identity_at("2026-09-10T00:00:00Z", "2026-09-10T00:00:00Z", None)
             .unwrap();
         assert_eq!(document.verified_fingerprint().unwrap(), node.fingerprint());
         document.principal_id = format!("fp:{}", "b".repeat(64));
@@ -2131,8 +670,7 @@ mod tests {
         document.created_at = "2026-09-11T00:00:00Z".to_owned();
         assert!(document.verified_fingerprint().is_err());
     }
-    use lillux::crypto::SigningKey;
-    use rand::rngs::OsRng;
+    use lillux::crypto::Ed25519SigningKey;
 
     #[test]
     fn cloned_identity_retains_same_secret_allocation_and_redacted_debug() {
@@ -2142,32 +680,30 @@ mod tests {
         assert_eq!(original.fingerprint(), clone.fingerprint());
         assert!(format!("{clone:?}").contains("<redacted>"));
         drop(original);
-        let signature: Signature = clone.signing_key().sign(b"same original identity");
+        let signature = clone.signing_key().sign(b"same original identity");
         clone
             .verifying_key()
-            .verify_strict(b"same original identity", &signature)
+            .verify(b"same original identity", &signature)
             .unwrap();
     }
 
-    fn test_signing_key() -> SigningKey {
-        SigningKey::generate(&mut OsRng)
+    fn test_signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::generate()
     }
 
     #[test]
     fn wildcard_rejected_by_default() {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
-        let vk = key.verifying_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = key.public_key();
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let result = write_authorized_key_toml(
             dir.path(),
             &fp,
             &key_b64,
-            &["*".to_string()],
-            "test",
-            "test-granter",
+            &crate::grant_body::GrantContent::for_tests("test", &["*".to_string()]),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2181,17 +717,18 @@ mod tests {
     fn prefix_wildcard_rejected_by_default() {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
-        let vk = key.verifying_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = key.public_key();
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let result = write_authorized_key_toml(
             dir.path(),
             &fp,
             &key_b64,
-            &["ryeos.execute.service.*".to_string()],
-            "test",
-            "test-granter",
+            &crate::grant_body::GrantContent::for_tests(
+                "test",
+                &["ryeos.execute.service.*".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2205,17 +742,15 @@ mod tests {
     fn wildcard_allowed_with_bootstrap_policy() {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
-        let vk = key.verifying_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = key.public_key();
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let result = write_authorized_key_toml(
             dir.path(),
             &fp,
             &key_b64,
-            &["*".to_string()],
-            "test",
-            "test-granter",
+            &crate::grant_body::GrantContent::for_tests("test", &["*".to_string()]),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2231,20 +766,21 @@ mod tests {
     fn canonical_scopes_accepted() {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
-        let vk = key.verifying_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = key.public_key();
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let result = write_authorized_key_toml(
             dir.path(),
             &fp,
             &key_b64,
-            &[
-                "ryeos.execute.service.remote/admin".to_string(),
-                "ryeos.execute.service.bundle/install".to_string(),
-            ],
-            "test",
-            "test-granter",
+            &crate::grant_body::GrantContent::for_tests(
+                "test",
+                &[
+                    "ryeos.execute.service.remote/admin".to_string(),
+                    "ryeos.execute.service.bundle/install".to_string(),
+                ],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2257,17 +793,18 @@ mod tests {
     fn round_trip_toml_is_valid() {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
-        let vk = key.verifying_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = key.public_key();
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let path = write_authorized_key_toml(
             dir.path(),
             &fp,
             &key_b64,
-            &["ryeos.execute.service.remote/admin".to_string()],
-            "test-label",
-            "test-granter",
+            &crate::grant_body::GrantContent::for_tests(
+                "test-label",
+                &["ryeos.execute.service.remote/admin".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2283,13 +820,14 @@ mod tests {
             .filter(|l| !l.starts_with("# ryeos:signed:"))
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(body.contains("schema_version = 3"));
+        assert!(body.contains("schema_version = 4"));
         assert!(body.contains("principal_class = \"local_client\""));
         assert!(!body.contains("origin_site_id"));
         assert!(body.contains(&format!("fingerprint = \"{fp}\"")));
         assert!(body.contains("ryeos.execute.service.remote/admin"));
         assert!(body.contains("test-label"));
-        assert!(body.contains("test-granter"));
+        assert!(body.contains("[issued]"));
+        assert!(body.contains("kind = \"admission\""));
     }
 
     #[test]
@@ -2362,17 +900,18 @@ mod tests {
     fn remote_principal_reconciliation_preserves_owner_and_origin() {
         let dir = tempfile::tempdir().unwrap();
         let node = NodeIdentity::from_signing_key(test_signing_key()).unwrap();
-        let client = test_signing_key().verifying_key();
+        let client = test_signing_key().public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
-        let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(client.raw_bytes());
 
         let (path, dropped, transition) = reconcile_authorized_key_toml_scopes(
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.execute.service.remote/run".to_owned()],
-            "configured operator",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "configured operator",
+                &["ryeos.execute.service.remote/run".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &node,
@@ -2413,17 +952,18 @@ mod tests {
     fn remote_principal_reconciliation_rejects_invalid_origin_and_wildcard_mode() {
         let dir = tempfile::tempdir().unwrap();
         let node = NodeIdentity::from_signing_key(test_signing_key()).unwrap();
-        let client = test_signing_key().verifying_key();
+        let client = test_signing_key().public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
-        let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(client.raw_bytes());
         let invoke = |origin, wildcard| {
             reconcile_authorized_key_toml_scopes(
                 dir.path(),
                 &fingerprint,
                 &public_key,
-                &["ryeos.execute.service.remote/run".to_owned()],
-                "configured operator",
-                "test",
+                &crate::grant_body::GrantContent::for_tests(
+                    "configured operator",
+                    &["ryeos.execute.service.remote/run".to_owned()],
+                ),
                 "2026-01-01T00:00:00Z",
                 &GrantTerms::for_tests(),
                 &node,
@@ -2441,16 +981,17 @@ mod tests {
     fn authorized_key_writer_uses_toml_escaping_for_audit_fields() {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
-        let vk = key.verifying_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = key.public_key();
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         let path = write_authorized_key_toml(
             dir.path(),
             &fp,
             &key_b64,
-            &["ryeos.execute.service.remote/admin".to_string()],
-            "operator \"one\"",
-            "bootstrap\\owner",
+            &crate::grant_body::GrantContent::for_tests(
+                "operator \"one\"",
+                &["ryeos.execute.service.remote/admin".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2461,16 +1002,16 @@ mod tests {
         let (_, body) = content.split_once('\n').unwrap();
         let parsed: toml::Value = toml::from_str(body).unwrap();
         assert_eq!(parsed["label"].as_str(), Some("operator \"one\""));
-        assert_eq!(parsed["granted_by"].as_str(), Some("bootstrap\\owner"));
+        assert_eq!(parsed["issued"]["kind"].as_str(), Some("admission"));
     }
 
     #[test]
     fn concurrent_authorized_key_merges_preserve_both_scope_sets() {
         let dir = tempfile::tempdir().unwrap();
         let node = std::sync::Arc::new(NodeIdentity::from_signing_key(test_signing_key()).unwrap());
-        let client = test_signing_key().verifying_key();
+        let client = test_signing_key().public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
-        let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(client.raw_bytes());
         let mut joins = Vec::new();
         for scope in ["ryeos.execute.service.alpha", "ryeos.execute.service.beta"] {
             let directory = dir.path().to_path_buf();
@@ -2483,9 +1024,7 @@ mod tests {
                     &directory,
                     &fingerprint,
                     &public_key,
-                    &[scope],
-                    "client",
-                    "test",
+                    &crate::grant_body::GrantContent::for_tests("client", &[scope]),
                     "2026-01-01T00:00:00Z",
                     &GrantTerms::for_tests(),
                     &node,
@@ -2505,12 +1044,12 @@ mod tests {
             .unwrap();
         assert!(
             grant
-                .scopes
+                .gate_scopes()
                 .contains(&"ryeos.execute.service.alpha".to_owned())
         );
         assert!(
             grant
-                .scopes
+                .gate_scopes()
                 .contains(&"ryeos.execute.service.beta".to_owned())
         );
     }
@@ -2518,18 +1057,19 @@ mod tests {
     #[test]
     fn online_create_never_replaces_an_existing_remote_grant() {
         let dir = tempfile::tempdir().unwrap();
-        let node_key = lillux::crypto::SigningKey::from_bytes(&[71_u8; 32]);
-        let client_key = lillux::crypto::SigningKey::from_bytes(&[72_u8; 32]);
-        let client = client_key.verifying_key();
+        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[71_u8; 32]);
+        let client_key = lillux::crypto::Ed25519SigningKey::from_seed(&[72_u8; 32]);
+        let client = client_key.public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
-        let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(client.raw_bytes());
         let path = write_authorized_remote_node_key_toml(
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.execute.service.remote/run".to_owned()],
-            "remote node",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "remote node",
+                &["ryeos.execute.service.remote/run".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             "site:source",
@@ -2542,9 +1082,10 @@ mod tests {
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.attest.request.forwarded-operator".to_owned()],
-            "changed remote node",
-            "new admission",
+            &crate::grant_body::GrantContent::for_tests(
+                "changed remote node",
+                &["ryeos.attest.request.forwarded-operator".to_owned()],
+            ),
             "2026-01-02T00:00:00Z",
             &GrantTerms::for_tests(),
             "site:different",
@@ -2561,9 +1102,10 @@ mod tests {
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.execute.service.identity/authorize-key".to_owned()],
-            "reclassified",
-            "remote caller",
+            &crate::grant_body::GrantContent::for_tests(
+                "reclassified",
+                &["ryeos.execute.service.identity/authorize-key".to_owned()],
+            ),
             "2026-01-02T00:00:00Z",
             &GrantTerms::for_tests(),
             &node_key,
@@ -2579,19 +1121,20 @@ mod tests {
     #[test]
     fn scope_merge_cannot_change_principal_class_or_origin() {
         let dir = tempfile::tempdir().unwrap();
-        let node_key = lillux::crypto::SigningKey::from_bytes(&[73_u8; 32]);
+        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[73_u8; 32]);
         let node = NodeIdentity::from_signing_key(node_key).unwrap();
-        let client_key = lillux::crypto::SigningKey::from_bytes(&[74_u8; 32]);
-        let client = client_key.verifying_key();
+        let client_key = lillux::crypto::Ed25519SigningKey::from_seed(&[74_u8; 32]);
+        let client = client_key.public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
-        let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(client.raw_bytes());
         reconcile_authorized_key_toml_scopes(
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.execute.service.remote/run".to_owned()],
-            "operator",
-            "offline",
+            &crate::grant_body::GrantContent::for_tests(
+                "operator",
+                &["ryeos.execute.service.remote/run".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &node,
@@ -2606,9 +1149,10 @@ mod tests {
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.execute.service.vault/list".to_owned()],
-            "operator",
-            "offline",
+            &crate::grant_body::GrantContent::for_tests(
+                "operator",
+                &["ryeos.execute.service.vault/list".to_owned()],
+            ),
             "2026-01-02T00:00:00Z",
             &GrantTerms::for_tests(),
             &node,
@@ -2632,6 +1176,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_passed_on_grant_naming_a_role_is_refused_at_write() {
+        let fixture = grant_fixture();
+        let mut content = crate::grant_body::GrantContent::for_tests(
+            "grantee",
+            &["ryeos.execute.service.vault/list".to_owned()],
+        );
+        content.roles = vec!["full".to_owned()];
+        let error = create_authorized_key_toml(
+            &fixture.auth_dir,
+            &fixture.fingerprint,
+            &fixture.public_key,
+            &content,
+            "2026-01-01T00:00:00Z",
+            &terms_expiring(4_102_444_800),
+            fixture.node.signing_key(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<AuthorizedKeyError>()
+                .map(AuthorizedKeyError::code),
+            Some("issue_role_not_passable"),
+            "{error:#}"
+        );
+        // The same content admitted rather than passed on may name the role.
+        create_authorized_key_toml(
+            &fixture.auth_dir,
+            &fixture.fingerprint,
+            &fixture.public_key,
+            &content,
+            "2026-01-01T00:00:00Z",
+            &GrantTerms {
+                issued: Issuance::admission(crate::grant_body::test_identity(), "token"),
+                ..terms_expiring(4_102_444_800)
+            },
+            fixture.node.signing_key(),
+        )
+        .unwrap();
+    }
+
     // ── Grant lifetime, provenance and stale-schema refusals ────────────────
 
     struct GrantFixture {
@@ -2644,11 +1229,11 @@ mod tests {
 
     fn grant_fixture() -> GrantFixture {
         let dir = tempfile::tempdir().unwrap();
-        let node = NodeIdentity::from_signing_key(SigningKey::from_bytes(&[61; 32])).unwrap();
-        let grantee = SigningKey::from_bytes(&[62; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&grantee.verifying_key());
+        let node = NodeIdentity::from_signing_key(Ed25519SigningKey::from_seed(&[61; 32])).unwrap();
+        let grantee = Ed25519SigningKey::from_seed(&[62; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&grantee.public_key());
         let public_key =
-            base64::engine::general_purpose::STANDARD.encode(grantee.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(grantee.public_key().raw_bytes());
         GrantFixture {
             auth_dir: dir.path().join("authorized_keys"),
             _dir: dir,
@@ -2669,41 +1254,8 @@ mod tests {
                 &granter_fingerprint(),
                 Some("c".repeat(64)),
             ),
-            offline_constraints: Vec::new(),
+            issued: Issuance::passed_on(crate::grant_body::test_identity(), &granter_fingerprint()),
         }
-    }
-
-    const LINK_SCOPE: &str = "ryeos.offline.node.key.link";
-
-    fn link_constraint(equals: &str) -> OfflineConstraint {
-        OfflineConstraint {
-            scope: LINK_SCOPE.to_owned(),
-            argument: "/link/body/key".to_owned(),
-            equals: equals.to_owned(),
-            max_uses: 1,
-            not_after: Some(1_900_000_000),
-        }
-    }
-
-    fn issue_constrained(
-        fx: &GrantFixture,
-        scopes: &[String],
-        constraints: Vec<OfflineConstraint>,
-    ) -> Result<std::path::PathBuf> {
-        create_authorized_key_toml(
-            &fx.auth_dir,
-            &fx.fingerprint,
-            &fx.public_key,
-            scopes,
-            "grantee",
-            &granter_fingerprint(),
-            "2026-01-01T00:00:00Z",
-            &GrantTerms {
-                offline_constraints: constraints,
-                ..terms_expiring(2_000_000_000)
-            },
-            fx.node.signing_key(),
-        )
     }
 
     impl GrantFixture {
@@ -2712,9 +1264,10 @@ mod tests {
                 &self.auth_dir,
                 &self.fingerprint,
                 &self.public_key,
-                &["ryeos.execute.service.vault/list".to_owned()],
-                "grantee",
-                &granter_fingerprint(),
+                &crate::grant_body::GrantContent::for_tests(
+                    "grantee",
+                    &["ryeos.execute.service.vault/list".to_owned()],
+                ),
                 "2026-01-01T00:00:00Z",
                 terms,
                 self.node.signing_key(),
@@ -2733,7 +1286,11 @@ mod tests {
         }
 
         fn operator_terms(&self) -> GrantTerms {
-            GrantTerms::operator(AuthorizedBy::principal_request(&self.fingerprint, None))
+            GrantTerms {
+                expires_at: GrantExpiry::None,
+                authorized_by: AuthorizedBy::principal_request(&self.fingerprint, None),
+                issued: Issuance::genesis(crate::grant_body::test_identity()),
+            }
         }
 
         fn write_operator_grant(&self) {
@@ -2741,9 +1298,7 @@ mod tests {
                 &self.auth_dir,
                 &self.fingerprint,
                 &self.public_key,
-                &["*".to_owned()],
-                "operator",
-                &self.fingerprint,
+                &crate::grant_body::GrantContent::for_tests("operator", &["*".to_owned()]),
                 "2026-01-01T00:00:00Z",
                 &self.operator_terms(),
                 self.node.signing_key(),
@@ -2797,9 +1352,10 @@ mod tests {
             &fx.auth_dir,
             &fx.fingerprint,
             &fx.public_key,
-            &["ryeos.execute.service.vault/list".to_owned()],
-            "grantee",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "grantee",
+                &["ryeos.execute.service.vault/list".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &never,
             fx.node.signing_key(),
@@ -2814,9 +1370,10 @@ mod tests {
             &fx.auth_dir,
             &fx.fingerprint,
             &fx.public_key,
-            &["ryeos.execute.service.vault/list".to_owned()],
-            "node",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "node",
+                &["ryeos.execute.service.vault/list".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &never,
             "site:source",
@@ -2831,25 +1388,26 @@ mod tests {
         let grant = load_verified_authorized_key_unjudged(&fx.fingerprint, &fx.auth_dir, &fx.node)
             .unwrap()
             .unwrap();
-        assert_eq!(grant.expires_at, GrantExpiry::Never);
+        assert_eq!(grant.expires_at, GrantExpiry::None);
         assert!(grant.ensure_unexpired(u64::MAX).is_ok());
     }
 
     #[test]
     fn label_is_not_identity() {
         let fx = grant_fixture();
-        let other = SigningKey::from_bytes(&[63; 32]);
-        let other_fp = lillux::signature::compute_fingerprint(&other.verifying_key());
+        let other = Ed25519SigningKey::from_seed(&[63; 32]);
+        let other_fp = lillux::signature::compute_fingerprint(&other.public_key());
         let other_key =
-            base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(other.public_key().raw_bytes());
         for (fp, key) in [(&fx.fingerprint, &fx.public_key), (&other_fp, &other_key)] {
             create_authorized_key_toml(
                 &fx.auth_dir,
                 fp,
                 key,
-                &["ryeos.execute.service.vault/list".to_owned()],
-                "shared label",
-                &granter_fingerprint(),
+                &crate::grant_body::GrantContent::for_tests(
+                    "shared label",
+                    &["ryeos.execute.service.vault/list".to_owned()],
+                ),
                 "2026-01-01T00:00:00Z",
                 &terms_expiring(4_000_000_000),
                 fx.node.signing_key(),
@@ -2862,7 +1420,7 @@ mod tests {
         let second = load_verified_authorized_key_unjudged(&other_fp, &fx.auth_dir, &fx.node)
             .unwrap()
             .unwrap();
-        assert_eq!(first.owner, second.owner);
+        assert_eq!(first.label(), second.label());
         assert_ne!(first.fingerprint, second.fingerprint);
         assert_ne!(first.public_key, second.public_key);
         assert_eq!(
@@ -2889,7 +1447,7 @@ mod tests {
                 typed,
                 AuthorizedKeyError::StaleSchema {
                     seen: 2,
-                    admitted: 3,
+                    admitted: 4,
                     ..
                 }
             ),
@@ -2933,7 +1491,7 @@ mod tests {
             &GrantTerms {
                 expires_at: GrantExpiry::At(5_000),
                 authorized_by: renewer,
-                offline_constraints: Vec::new(),
+                issued: Issuance::passed_on(crate::grant_body::test_identity(), &"e".repeat(64)),
             },
             &fx.node,
         )
@@ -2943,107 +1501,44 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(grant.expires_at, GrantExpiry::At(5_000));
-        assert_eq!(grant.granted_by, granter_fingerprint());
+        assert!(grant.was_granted_by(&granter_fingerprint()));
         assert_eq!(grant.created_at, "2026-01-01T00:00:00Z");
-        assert_eq!(grant.scopes, ["ryeos.execute.service.vault/list"]);
+        assert_eq!(grant.gate_scopes(), ["ryeos.execute.service.vault/list"]);
         assert_eq!(
             grant.authorized_by.request_digest.as_deref(),
             Some("d".repeat(64).as_str())
         );
     }
 
+    /// A grant issued while grants could be narrowed to one request's
+    /// arguments still carries an `offline_constraints` table. It is refused
+    /// typed, naming the re-issue, and listed as stale.
     #[test]
-    fn an_offline_constraint_round_trips_through_issue_and_load() {
+    fn a_grant_carrying_offline_constraints_is_refused_as_retired() {
         let fx = grant_fixture();
-        let constraint = link_constraint(&format!("fp:{}", "b".repeat(64)));
-        issue_constrained(&fx, &[LINK_SCOPE.to_owned()], vec![constraint.clone()]).unwrap();
-        let grant = load_verified_authorized_key(&fx.fingerprint, &fx.auth_dir, &fx.node)
-            .unwrap()
-            .unwrap();
-        assert_eq!(grant.offline_constraints, [constraint]);
-    }
-
-    #[test]
-    fn a_grant_without_constraints_writes_no_constraint_table() {
-        let fx = grant_fixture();
-        let path = issue_constrained(&fx, &[LINK_SCOPE.to_owned()], Vec::new()).unwrap();
-        assert!(
-            !std::fs::read_to_string(path)
-                .unwrap()
-                .contains("offline_constraints")
-        );
-        let grant = load_verified_authorized_key(&fx.fingerprint, &fx.auth_dir, &fx.node)
-            .unwrap()
-            .unwrap();
-        assert!(grant.offline_constraints.is_empty());
-    }
-
-    #[test]
-    fn malformed_offline_constraints_are_refused_at_issue() {
-        let fx = grant_fixture();
-        let scopes = [LINK_SCOPE.to_owned()];
-        let good = link_constraint("fp:x");
-        let cases = [
-            OfflineConstraint {
-                scope: "ryeos.execute.service.vault/list".to_owned(),
-                ..good.clone()
-            },
-            OfflineConstraint {
-                scope: "ryeos.offline.node.*".to_owned(),
-                ..good.clone()
-            },
-            OfflineConstraint {
-                scope: "ryeos.offline.node.allow-restart".to_owned(),
-                ..good.clone()
-            },
-            OfflineConstraint {
-                argument: "link/body/key".to_owned(),
-                ..good.clone()
-            },
-            OfflineConstraint {
-                argument: "/a~2".to_owned(),
-                ..good.clone()
-            },
-            OfflineConstraint {
-                max_uses: 0,
-                ..good.clone()
-            },
-        ];
-        for case in cases {
-            assert!(
-                issue_constrained(&fx, &scopes, vec![case.clone()]).is_err(),
-                "{case:?}"
-            );
-        }
-        assert!(issue_constrained(&fx, &scopes, vec![good.clone(), good]).is_err());
-        assert!(!grant_path(&fx).exists());
-    }
-
-    #[test]
-    fn renewal_keeps_the_offline_constraints() {
-        let fx = grant_fixture();
-        let constraint = link_constraint(&format!("fp:{}", "b".repeat(64)));
-        issue_constrained(&fx, &[LINK_SCOPE.to_owned()], vec![constraint.clone()]).unwrap();
-        let issued = load_verified_authorized_key(&fx.fingerprint, &fx.auth_dir, &fx.node)
-            .unwrap()
-            .unwrap();
-        renew_authorized_key_toml(
-            &fx.auth_dir,
-            &fx.fingerprint,
-            &granter_fingerprint(),
-            false,
-            &terms_expiring(2_100_000_000),
-            &fx.node,
-        )
-        .unwrap();
-        let grant = load_verified_authorized_key(&fx.fingerprint, &fx.auth_dir, &fx.node)
-            .unwrap()
-            .unwrap();
-        assert_eq!(grant.expires_at, GrantExpiry::At(2_100_000_000));
-        assert_eq!(grant.offline_constraints, [constraint]);
-        // The signed issue time a single-use ceiling counts from is carried
-        // through renewal, so a renewed grant has the ceiling it had before.
-        assert_eq!(grant.created_at, issued.created_at);
+        fx.write_raw(&format!(
+            "schema_version = {AUTHORIZED_KEY_SCHEMA_VERSION}\nprincipal_class = \"local_client\"\n\
+             fingerprint = \"{}\"\npublic_key = \"ed25519:{}\"\n\
+             scopes = [\"ryeos.offline.node.allow-restart\"]\nlabel = \"old\"\n\
+             granted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\n\
+             expires_at = \"2100-01-01T00:00:00Z\"\n\
+             [authorized_by]\nprincipal = \"{}\"\n\
+             [[offline_constraints]]\nscope = \"ryeos.offline.node.allow-restart\"\n\
+             argument = \"/x\"\nequals = \"y\"\nmax_uses = 1\n",
+            fx.fingerprint,
+            fx.public_key,
+            granter_fingerprint()
+        ));
+        let error =
+            load_verified_authorized_key(&fx.fingerprint, &fx.auth_dir, &fx.node).unwrap_err();
+        let typed = error.downcast_ref::<AuthorizedKeyError>().unwrap();
+        assert_eq!(typed.code(), "grant_constraints_retired");
+        assert!(typed.to_string().contains("authorize-client"), "{typed}");
+        let inspected = inspect_authorized_keys(&fx.auth_dir, &fx.node).unwrap();
+        assert!(matches!(
+            inspected[0].state,
+            GrantFileState::Stale(AuthorizedKeyError::StaleConstraints { .. })
+        ));
     }
 
     #[test]
@@ -3126,7 +1621,7 @@ mod tests {
 
     #[test]
     fn grant_expiry_text_round_trips_and_refuses_other_spellings() {
-        for expiry in [GrantExpiry::Never, GrantExpiry::At(1_800_000_000)] {
+        for expiry in [GrantExpiry::None, GrantExpiry::At(1_800_000_000)] {
             assert_eq!(
                 GrantExpiry::from_grant_text(&expiry.to_grant_text()).unwrap(),
                 expiry
@@ -3137,7 +1632,8 @@ mod tests {
             "tomorrow",
             "2026-01-01",
             "2026-01-01T00:00:00+13:00",
-            "Never",
+            "never",
+            "None",
         ] {
             assert!(GrantExpiry::from_grant_text(text).is_err(), "{text}");
         }
@@ -3234,6 +1730,7 @@ mod tests {
             &digest,
             &granter_fingerprint(),
             "half done",
+            None,
             &fx.node,
         )
         .unwrap();
@@ -3288,17 +1785,21 @@ mod tests {
     fn cascade_revokes_delegates_transitively_and_honours_keep_and_protected() {
         let fx = grant_fixture();
         let issue_for = |seed: u8, granted_by: &str| {
-            let key = SigningKey::from_bytes(&[seed; 32]);
-            let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+            let key = Ed25519SigningKey::from_seed(&[seed; 32]);
+            let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
             create_authorized_key_toml(
                 &fx.auth_dir,
                 &fingerprint,
-                &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
-                &["ryeos.execute.service.vault/list".to_owned()],
-                "delegate",
-                granted_by,
+                &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
+                &crate::grant_body::GrantContent::for_tests(
+                    "delegate",
+                    &["ryeos.execute.service.vault/list".to_owned()],
+                ),
                 "2026-01-01T00:00:00Z",
-                &terms_expiring(2_000_000_000),
+                &GrantTerms {
+                    issued: Issuance::passed_on(crate::grant_body::test_identity(), granted_by),
+                    ..terms_expiring(2_000_000_000)
+                },
                 fx.node.signing_key(),
             )
             .unwrap();
@@ -3344,5 +1845,34 @@ mod tests {
         )
         .unwrap();
         assert_eq!(receipts.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod stop_scope_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_entry_naming_the_stop_holds_it() {
+        let own =
+            |scopes: &[&str]| -> Vec<String> { scopes.iter().map(|s| (*s).to_owned()).collect() };
+        assert!(holds_named_capability(
+            &own(&[OFFLINE_STOP_SCOPE]),
+            OFFLINE_STOP_SCOPE
+        ));
+        assert!(holds_named_capability(
+            &own(&["a", OFFLINE_STOP_SCOPE]),
+            OFFLINE_STOP_SCOPE
+        ));
+        assert!(!holds_named_capability(&own(&["*"]), OFFLINE_STOP_SCOPE));
+        assert!(!holds_named_capability(
+            &own(&["ryeos.execute.service.offline-operations/*"]),
+            OFFLINE_STOP_SCOPE
+        ));
+        assert!(!holds_named_capability(
+            &own(&["ryeos.execute.service.offline-operations/submit"]),
+            OFFLINE_STOP_SCOPE
+        ));
+        assert!(!holds_named_capability(&[], OFFLINE_STOP_SCOPE));
     }
 }

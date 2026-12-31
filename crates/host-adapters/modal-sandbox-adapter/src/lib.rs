@@ -1,4 +1,4 @@
-//! Fail-closed controller-side adapter that runs RyeOS leases as Modal
+//! Fail-closed controller-side adapter that runs ryeos leases as Modal
 //! sandboxes through the signed lease facade. Modal's own client protocol is
 //! not HTTP/1.1, so every provider contact is a JSON POST to one of the
 //! facade's fixed routes; the signed provider spec pins the facade source

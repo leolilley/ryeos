@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use lillux::signature::{compute_fingerprint, strip_signature_lines};
 use ryeos_node_runtime::node_policy::NodePolicyTable;
 use ryeos_node_runtime::node_policy::generation::NodeInitProfile;
@@ -33,7 +33,7 @@ pub struct ProfileSignReport {
 }
 
 /// Sign the init profile at `profile` in place with `signing_key`.
-pub fn profile_sign(profile: &Path, signing_key: &SigningKey) -> Result<ProfileSignReport> {
+pub fn profile_sign(profile: &Path, signing_key: &Ed25519SigningKey) -> Result<ProfileSignReport> {
     let bytes = lillux::read_regular_file_bounded_no_follow(profile, PROFILE_MAX_BYTES)
         .with_context(|| format!("read init profile {}", profile.display()))?;
     let raw = String::from_utf8(bytes)
@@ -43,13 +43,12 @@ pub fn profile_sign(profile: &Path, signing_key: &SigningKey) -> Result<ProfileS
     let parsed: NodeInitProfile = serde_yaml::from_str(&body)
         .with_context(|| format!("parse init profile {}", profile.display()))?;
     parsed.validate(&NodePolicyTable::new(), profile)?;
-    let signer_fingerprint = compute_fingerprint(&signing_key.verifying_key());
-    let signed =
-        lillux::signature::try_sign_content_with_options(&body, signing_key, "#", None, false)?;
-    // Ed25519 is deterministic and the signature covers the body hash only, so
-    // an unchanged body signed by the same key yields the same hash, signature
-    // and fingerprint; keep the existing timestamp rather than churn the file.
-    let unchanged = same_signature(&raw, &signed);
+    let signer_fingerprint = compute_fingerprint(&signing_key.public_key());
+    let signed = sign_unchanged_or_now(&raw, &body, signing_key)?;
+    // The signature covers the signed time, so a body signed again a second
+    // later is a different line. Signing at the time already on the file makes
+    // an unchanged body by the same key come out byte for byte the same.
+    let unchanged = signed == raw;
     if !unchanged {
         lillux::atomic_write(profile, signed.as_bytes())
             .with_context(|| format!("write signed init profile {}", profile.display()))?;
@@ -61,19 +60,35 @@ pub fn profile_sign(profile: &Path, signing_key: &SigningKey) -> Result<ProfileS
     })
 }
 
-/// True when both documents carry the same `hash:signature:fingerprint` on
-/// their first line (the timestamp is envelope metadata, not signed).
-fn same_signature(existing: &str, fresh: &str) -> bool {
-    fn tail(doc: &str) -> Option<(&str, &str, &str)> {
-        let rest = doc.lines().next()?.strip_prefix("# ryeos:signed:")?;
-        // `<timestamp>:<hash>:<sig>:<fp>`; the timestamp has colons of its own.
-        let mut parts = rest.rsplitn(4, ':');
-        let fp = parts.next()?;
-        let sig = parts.next()?;
-        let hash = parts.next()?;
-        Some((hash, sig, fp))
+/// The signed profile for `body`: the file as it is when signing at the time
+/// its first line already carries reproduces it byte for byte (an unchanged
+/// body by the same key), otherwise a fresh signing now.
+fn sign_unchanged_or_now(raw: &str, body: &str, signing_key: &Ed25519SigningKey) -> Result<String> {
+    let existing_time = raw
+        .lines()
+        .next()
+        .and_then(|line| lillux::signature::parse_signature_line(line, "#", None))
+        .map(|header| header.timestamp);
+    if let Some(at) = existing_time {
+        let again = lillux::signature::try_sign_content_at_with_options(
+            body,
+            signing_key,
+            "#",
+            None,
+            &at,
+            false,
+        )?;
+        if again == raw {
+            return Ok(again);
+        }
     }
-    matches!((tail(existing), tail(fresh)), (Some(a), Some(b)) if a == b)
+    Ok(lillux::signature::try_sign_content_with_options(
+        body,
+        signing_key,
+        "#",
+        None,
+        false,
+    )?)
 }
 
 #[cfg(test)]
@@ -82,18 +97,18 @@ mod tests {
     use ryeos_engine::contracts::SignatureEnvelope;
     use ryeos_engine::trust::{SignerContext, SignerScope, TrustStore, TrustedSignerEntry};
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn store_for(key: &SigningKey) -> TrustStore {
+    fn store_for(key: &Ed25519SigningKey) -> TrustStore {
         use base64::Engine as _;
-        let vk = key.verifying_key();
+        let vk = key.public_key();
         TrustStore::from_signer_entries(&[TrustedSignerEntry {
             fingerprint: compute_fingerprint(&vk),
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(vk.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes())
             ),
             label: "test".into(),
             scope: SignerScope::publisher_default(),
@@ -145,7 +160,7 @@ mod tests {
         assert!(report.changed);
         assert_eq!(
             report.signer_fingerprint,
-            compute_fingerprint(&signer.verifying_key())
+            compute_fingerprint(&signer.public_key())
         );
         let signed = std::fs::read_to_string(&path).unwrap();
         assert!(verify(&signed, &store_for(&signer)));
@@ -175,6 +190,42 @@ mod tests {
         assert_eq!(first, std::fs::read_to_string(&path).unwrap());
         // A different key re-signs.
         assert!(profile_sign(&path, &key(9)).unwrap().changed);
+    }
+
+    /// The signature covers the signed time, so a clock that has moved on
+    /// since the first signing must not make the same body look changed.
+    #[test]
+    fn resigning_unchanged_profile_across_a_clock_tick_leaves_file_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = profile_in(tmp.path());
+        let signer = key(7);
+        // Signed a long time ago, so any signing now is at another time.
+        let body = std::fs::read_to_string(&path).unwrap();
+        let old = lillux::signature::try_sign_content_at_with_options(
+            &body,
+            &signer,
+            "#",
+            None,
+            "2020-01-01T00:00:00Z",
+            false,
+        )
+        .unwrap();
+        std::fs::write(&path, &old).unwrap();
+        let report = profile_sign(&path, &signer).unwrap();
+        assert!(
+            !report.changed,
+            "the same body by the same key is unchanged"
+        );
+        assert_eq!(old, std::fs::read_to_string(&path).unwrap());
+        // An edited body is signed again, now: not at the old time.
+        let edited = old.replacen("\n", "\n# an edit\n", 1);
+        std::fs::write(&path, &edited).unwrap();
+        assert!(profile_sign(&path, &signer).unwrap().changed);
+        let after = std::fs::read_to_string(&path).unwrap();
+        let line = after.lines().next().unwrap();
+        let header = lillux::signature::parse_signature_line(line, "#", None).unwrap();
+        assert_ne!(header.timestamp, "2020-01-01T00:00:00Z");
+        assert!(header.timestamp.as_str() > "2026-01-01T00:00:00Z");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:8219137d082aceaa597137f9d98ee1b0325acda0a963b6815477fbda4574eecd:62dGew5J2Q6OIeMqkUypC34igZF+uhym3YnbnmnT++DAh+yaq5NyFM+VVHlykpMTrWDxBNjBss6nwcIWuFQ1CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:8219137d082aceaa597137f9d98ee1b0325acda0a963b6815477fbda4574eecd:ed25519.+MTSTfajbXax8/SRlMM6f1jD/B7ote/RIpbLxBAnILKYy76Tm7d4mj/Dize5hxht7huPz/7avNNE1m+1b/W8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 from __future__ import annotations
 
 import hashlib

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Qualify the exact RyeOS image digest that will be promoted to a release tag.
+# Qualify the exact ryeos image digest that will be promoted to a release tag.
 
 set -euo pipefail
 
@@ -143,14 +143,14 @@ for _ in $(seq 1 120); do
   fi
   if [[ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER")" != true ]]; then
     docker logs "$CONTAINER" >&2
-    echo "container exited before RyeOS became ready" >&2
+    echo "container exited before ryeos became ready" >&2
     exit 1
   fi
   sleep 1
 done
 [[ "$READY" == true ]] || {
   docker logs "$CONTAINER" >&2
-  echo "RyeOS did not become ready" >&2
+  echo "Ryeos did not become ready" >&2
   exit 1
 }
 
@@ -180,7 +180,7 @@ DAEMON_PPID="$(docker exec "$CONTAINER" sh -c "awk '/^PPid:/ {print \$2}' /proc/
 }
 
 # Run the deterministic provider inside the same exact image. It is test
-# infrastructure only; RyeOS still performs a normal authenticated launch.
+# infrastructure only; ryeos still performs a normal authenticated launch.
 docker exec -d "$CONTAINER" python3 /opt/ryeos-test/mock.py
 MOCK_READY=false
 for _ in $(seq 1 50); do
@@ -207,8 +207,8 @@ docker exec \
   .ryeos/directives/container/shutdown.md >/dev/null
 
 RAW_PUBLIC_KEY="$(openssl pkey -in "$KEY_FILE" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
-docker exec "$CONTAINER" ryeos-core-tools authorize-client \
-  --app-root /data/app \
+docker exec --env RYEOS_APP_ROOT=/data/app "$CONTAINER" ryeos authorize-client \
+  --custody file \
   --public-key "$RAW_PUBLIC_KEY" \
   --scopes ryeos.execute.directive.container/context,ryeos.execute.directive.container/shutdown,ryeos.read.project.live,ryeos.write.project.live \
   --label release-image-qualification >/dev/null
@@ -318,7 +318,7 @@ done
       echo "direct ryeosd child pid=$pid exe=$executable cmd=$command" >&2
     done
   ' sh "$DAEMON_PID" >&2 || true
-  echo "long-running RyeOS runtime did not become active before shutdown" >&2
+  echo "long-running ryeos runtime did not become active before shutdown" >&2
   exit 1
 }
 
@@ -334,7 +334,7 @@ EXIT_CODE="$(docker inspect --format '{{.State.ExitCode}}' "$CONTAINER")"
 }
 docker logs "$CONTAINER" 2>&1 | grep -E 'daemon exiting.*signal|reason.?=.?signal.*daemon exiting' >/dev/null || {
   docker logs "$CONTAINER" >&2
-  echo "RyeOS did not record a signal-driven graceful exit" >&2
+  echo "Ryeos did not record a signal-driven graceful exit" >&2
   exit 1
 }
 

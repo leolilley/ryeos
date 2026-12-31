@@ -50,7 +50,6 @@ impl Request {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
     req.validate()?;
     let outcome = push_product(
         &state,
@@ -70,8 +69,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/push-product",
     endpoint: "external-content.push-product",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/push-product"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { handle(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -90,10 +88,6 @@ mod tests {
         )))
         .unwrap();
         assert_eq!(descriptor["endpoint"], DESCRIPTOR.endpoint);
-        assert_eq!(
-            descriptor["required_caps"],
-            serde_json::json!(DESCRIPTOR.required_caps)
-        );
         assert_eq!(
             descriptor["schema"],
             serde_json::json!({
@@ -178,9 +172,5 @@ mod tests {
             "service:external-content/push-product"
         );
         assert_eq!(DESCRIPTOR.endpoint, "external-content.push-product");
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            ["ryeos.execute.service.external-content/push-product"]
-        );
     }
 }

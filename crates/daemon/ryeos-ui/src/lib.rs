@@ -1,4 +1,4 @@
-//! RyeOS UI service layer.
+//! Ryeos UI service layer.
 //!
 //! Browser sessions, `/ui` service handlers, and UI-specific route invokers
 //! live here so `ryeos-api` can remain generic HTTP/route substrate.
@@ -7,19 +7,22 @@
 extern crate self as ryeos_ui;
 pub mod art;
 pub mod assets;
+pub mod binding_principal;
 pub mod browser_session;
 pub mod compiled_binding;
 pub mod handlers;
 pub mod invokers;
 pub mod item_hints;
+pub mod keyless_binding;
 mod phase_timing;
 pub mod seat_auth;
 mod seat_project;
+mod seat_project_field;
 pub mod seat_read_policy;
+mod seat_store;
 mod seat_stream_policy;
 pub mod session_authority;
 pub mod session_bus;
-pub mod session_root_policy;
 pub mod session_surface_policy;
 pub mod state;
 #[cfg(feature = "test-support")]

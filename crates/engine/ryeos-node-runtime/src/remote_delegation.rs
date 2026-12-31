@@ -16,7 +16,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{NodeIdentity, validate_canonical_site_id};
@@ -27,8 +27,10 @@ pub const DELEGATION_SCHEMA: &str = "ryeos.remote_delegation.v1";
 /// Request header carrying the base64 of the signed delegation JSON.
 pub const DELEGATION_HEADER: &str = "x-ryeos-delegation";
 
-/// Longest lifetime node A accepts when it stores a delegation.
-pub const MAX_DELEGATION_LIFETIME_SECS: u64 = 30 * 24 * 60 * 60;
+/// The named role limit that bounds the delegations node A stores: the
+/// longest lifetime, in seconds, of a delegation signed by a holder of the
+/// role. The delegate service is the reader.
+pub const DELEGATION_LIFETIME_LIMIT: &str = "delegation_lifetime_secs";
 
 /// Capability a principal needs on node A to store a delegation.
 pub const DELEGATE_CAP: &str = "ryeos.execute.service.remote/delegate";
@@ -36,6 +38,49 @@ pub const DELEGATE_CAP: &str = "ryeos.execute.service.remote/delegate";
 const SIGNING_DOMAIN: &str = "ryeos-remote-delegation-v1";
 const STORE_SCHEMA_VERSION: u32 = 1;
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
+
+/// The longest delegation a caller may sign, and the role that gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelegationLimit {
+    pub secs: u64,
+    pub role: String,
+}
+
+/// A caller's roles set no delegation limit.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "delegation_lifetime_limit_missing: no role of the caller's grant that gives {DELEGATE_CAP} \
+     declares `{DELEGATION_LIFETIME_LIMIT}`; the node's owner sets it in the role"
+)]
+pub struct DelegationLimitMissing;
+
+/// The delegation limit of the roles that give the caller the delegate
+/// capability at scope any: the largest `delegation_lifetime_secs` among
+/// them, with the role that carries it. A grant's authority is the union of
+/// its roles, so the limit that comes with a capability is that of the role
+/// giving it. A direct grant entry carries no limit.
+pub fn delegation_limit(
+    roles: &[crate::role::Role],
+) -> Result<DelegationLimit, DelegationLimitMissing> {
+    roles
+        .iter()
+        .filter(|role| {
+            role.capabilities.iter().any(|capability| {
+                capability.scope == crate::grant_body::GrantScope::Any
+                    && ryeos_state::capability::grant_matches(&capability.name, DELEGATE_CAP)
+            })
+        })
+        .filter_map(|role| {
+            role.limits
+                .get(DELEGATION_LIFETIME_LIMIT)
+                .map(|secs| DelegationLimit {
+                    secs: *secs,
+                    role: role.name.clone(),
+                })
+        })
+        .max_by_key(|limit| limit.secs)
+        .ok_or(DelegationLimitMissing)
+}
 
 /// A delegation this node will not honour, with the cure each refusal names.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -188,16 +233,23 @@ impl DelegationBody {
 
     /// The delegator's fingerprint without the `fp:` prefix.
     pub fn delegator_fingerprint(&self) -> Result<&str, DelegationError> {
-        fingerprint_of(&self.delegator).ok_or_else(|| {
-            DelegationError::Malformed("delegator is not a canonical `fp:` principal".to_owned())
+        fingerprint_of(&self.delegator).map_err(|error| {
+            DelegationError::Malformed(format!(
+                "delegator is not a canonical `fp:` principal: {error}"
+            ))
         })
     }
 
-    /// Whether the delegation lends a capability that covers `required`.
+    /// Whether the delegation lends a capability that covers `required`,
+    /// judged by the one check over the lent list sealed when the delegation
+    /// was stored.
     pub fn covers(&self, required: &str) -> bool {
-        self.scopes
-            .iter()
-            .any(|scope| ryeos_state::capability::grant_matches(scope, required))
+        ryeos_runtime::authorizer::Authorizer::new()
+            .check_thread(
+                &ryeos_runtime::grant_check::ThreadCaps::from_minted(&self.scopes),
+                &ryeos_runtime::authorizer::AuthorizationPolicy::require(required),
+            )
+            .is_ok()
     }
 
     fn validate_shape(&self) -> Result<(), DelegationError> {
@@ -210,9 +262,9 @@ impl DelegationBody {
             ("delegate_node", &self.delegate_node),
             ("audience_node", &self.audience_node),
         ] {
-            if fingerprint_of(value).is_none() {
+            if let Err(error) = fingerprint_of(value) {
                 return Err(DelegationError::Malformed(format!(
-                    "{label} is not a canonical `fp:` principal"
+                    "{label} is not a canonical `fp:` principal: {error}"
                 )));
             }
         }
@@ -246,10 +298,10 @@ impl DelegationBody {
     }
 }
 
-fn fingerprint_of(principal: &str) -> Option<&str> {
-    principal
-        .strip_prefix("fp:")
-        .filter(|fingerprint| lillux::valid_hash(fingerprint))
+fn fingerprint_of(principal: &str) -> Result<&str, lillux::crypto::key::FingerprintParseError> {
+    let fingerprint = principal.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint)?;
+    Ok(fingerprint)
 }
 
 /// A delegation with the delegator's signature.
@@ -263,11 +315,11 @@ pub struct SignedDelegation {
 
 impl SignedDelegation {
     /// Sign a body with the delegator's own key.
-    pub fn sign(body: DelegationBody, delegator_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: DelegationBody, delegator_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = delegator_key.sign(&body.signing_bytes()?);
         Ok(Self {
             body,
-            signature: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            signature: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         })
     }
 
@@ -285,7 +337,7 @@ impl SignedDelegation {
 
     /// Verify the signature under the delegator's key. The key must be the one
     /// the delegator's fingerprint names.
-    pub fn verify(&self, delegator_key: &VerifyingKey) -> Result<(), DelegationError> {
+    pub fn verify(&self, delegator_key: &PublicKey) -> Result<(), DelegationError> {
         self.body.validate_shape()?;
         let fingerprint = self.body.delegator_fingerprint()?;
         if lillux::signature::compute_fingerprint(delegator_key) != fingerprint {
@@ -297,8 +349,7 @@ impl SignedDelegation {
             .body
             .signing_bytes()
             .map_err(|error| DelegationError::Malformed(format!("{error:#}")))?;
-        lillux::crypto::PublicKey::from_ed25519(*delegator_key)
-            .map_err(|_| DelegationError::BadSignature)?
+        delegator_key
             .verify(&signing_bytes, &signature)
             .map_err(|_| DelegationError::BadSignature)
     }
@@ -419,10 +470,15 @@ pub(crate) fn read_node_signed(
     if lillux::sha256_hex(body.as_bytes()) != header.content_hash {
         bail!("record {name} is tampered");
     }
-    let signature = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
-        .context("record signature is not base64")?;
-    node.verify_hash(&header.content_hash, &signature)?;
+    lillux::signature::envelope::verify_field(
+        node.verifying_key(),
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
+        &header.content_hash,
+        &header.signer_fingerprint,
+        &header.signature_b64,
+    )
+    .map_err(|refusal| anyhow::anyhow!("record signature refused: {}", refusal.code()))?;
     Ok(Some(body))
 }
 
@@ -463,8 +519,8 @@ fn principal_dir(
     fingerprint: &str,
     create: bool,
 ) -> Result<Option<lillux::PinnedDirectory>> {
-    if !lillux::valid_hash(fingerprint) {
-        bail!("delegator fingerprint is not canonical");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+        bail!("delegator fingerprint is not canonical: {error}");
     }
     if create {
         let root = lillux::PinnedDirectory::open_or_create(delegations_dir)?;
@@ -630,8 +686,8 @@ pub fn write_tombstone(
     if !lillux::valid_hash(delegation_digest) {
         bail!("delegation digest is not canonical");
     }
-    if fingerprint_of(delegator).is_none() {
-        bail!("delegator is not a canonical principal");
+    if let Err(error) = fingerprint_of(delegator) {
+        bail!("delegator is not a canonical principal: {error}");
     }
     let directory = lillux::PinnedDirectory::open_or_create(revocations_dir)?;
     let name = format!("{delegation_digest}.toml");
@@ -670,17 +726,70 @@ pub fn is_revoked(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use lillux::crypto::SigningKey;
+    fn role(name: &str, capability: &str, scope: &str, limit: Option<u64>) -> crate::role::Role {
+        let limits = limit
+            .map(|secs| format!("limits:\n  {DELEGATION_LIFETIME_LIMIT}: {secs}\n"))
+            .unwrap_or_default();
+        let body = format!(
+            "capabilities:\n  - name: \"{capability}\"\n    scope: {scope}\n{limits}expiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n"
+        );
+        crate::role::Role::parse(name, &serde_yaml::from_str(&body).unwrap()).unwrap()
+    }
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    #[test]
+    fn the_delegation_limit_is_the_largest_among_the_roles_that_give_the_capability() {
+        let roles = [
+            role("small", DELEGATE_CAP, "any", Some(3_600)),
+            role("large", "*", "any", Some(86_400)),
+            // Gives nothing that meets the capability, so its limit counts for nothing.
+            role(
+                "other",
+                "ryeos.execute.service.threads/list",
+                "any",
+                Some(999_999),
+            ),
+            // Gives it only at scope own.
+            role("own", DELEGATE_CAP, "own", Some(999_999)),
+        ];
+        let limit = delegation_limit(&roles).unwrap();
+        assert_eq!(limit.secs, 86_400);
+        assert_eq!(limit.role, "large");
+    }
+
+    #[test]
+    fn a_role_that_gives_the_capability_but_sets_no_limit_leaves_the_limit_missing() {
+        let roles = [role("silent", DELEGATE_CAP, "any", None)];
+        let refusal = delegation_limit(&roles).unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .starts_with("delegation_lifetime_limit_missing"),
+            "{refusal}"
+        );
+        // No roles at all: a direct grant entry carries no limit.
+        assert_eq!(delegation_limit(&[]).unwrap_err(), DelegationLimitMissing);
+    }
+
+    #[test]
+    fn a_role_naming_a_limit_no_reader_declares_is_refused() {
+        let mut named = role("typo", DELEGATE_CAP, "any", Some(1));
+        assert!(named.refuse_undeclared_limits().is_ok());
+        named.limits.insert("delegation_lifetime".to_owned(), 5);
+        let error = named.refuse_undeclared_limits().unwrap_err();
+        assert_eq!(error.field, "limits.delegation_lifetime");
+    }
+
+    use super::*;
+    use lillux::crypto::Ed25519SigningKey;
+
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
     fn principal(seed: u8) -> String {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key(seed).verifying_key())
+            lillux::signature::compute_fingerprint(&key(seed).public_key())
         )
     }
 
@@ -725,10 +834,28 @@ mod tests {
     }
 
     #[test]
+    fn uppercase_delegator_fingerprint_is_refused() {
+        let upper = "AB".repeat(32);
+        let error = fingerprint_of(&format!("fp:{upper}")).unwrap_err();
+        assert_eq!(error.code(), "fingerprint_malformed");
+        let dir = tempfile::tempdir().unwrap();
+        let error = principal_dir(dir.path(), &upper, false)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("delegator fingerprint is not canonical"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        assert!(fingerprint_of(&format!("fp:{}", "ab".repeat(32))).is_ok());
+    }
+
+    #[test]
     fn delegation_sign_verify_round_trip() {
         let parties = Parties::new();
         let delegation = signed(&parties, 2_000);
-        delegation.verify(&key(5).verifying_key()).unwrap();
+        delegation.verify(&key(5).public_key()).unwrap();
         delegation.validate_at(1_000, parties.view()).unwrap();
         let header = delegation.to_header_value().unwrap();
         let parsed = SignedDelegation::from_header_value(&header).unwrap();
@@ -781,30 +908,35 @@ mod tests {
     }
 
     #[test]
+    fn a_wildcard_lent_name_covers_and_an_empty_list_covers_nothing() {
+        let parties = Parties::new();
+        let mut delegation = signed(&parties, 2_000);
+        delegation.body.scopes = vec!["ryeos.execute.service.remote/*".to_owned()];
+        assert!(delegation.body.covers("ryeos.execute.service.remote/push"));
+        assert!(!delegation.body.covers("ryeos.execute.service.trust/list"));
+        delegation.body.scopes = Vec::new();
+        assert!(!delegation.body.covers("ryeos.execute.service.remote/run"));
+    }
+
+    #[test]
     fn delegation_tamper_detected() {
         let parties = Parties::new();
         let mut delegation = signed(&parties, 2_000);
         delegation.body.not_after = 9_999_999;
         assert_eq!(
-            delegation
-                .verify(&key(5).verifying_key())
-                .unwrap_err()
-                .code(),
+            delegation.verify(&key(5).public_key()).unwrap_err().code(),
             "remote_delegation_bad_signature"
         );
         let mut widened = signed(&parties, 2_000);
         widened.body.scopes = vec!["*".to_owned()];
         assert_eq!(
-            widened.verify(&key(5).verifying_key()).unwrap_err().code(),
+            widened.verify(&key(5).public_key()).unwrap_err().code(),
             "remote_delegation_bad_signature"
         );
         // Another principal's key never verifies it, even with a good signature.
         let delegation = signed(&parties, 2_000);
         assert_eq!(
-            delegation
-                .verify(&key(6).verifying_key())
-                .unwrap_err()
-                .code(),
+            delegation.verify(&key(6).public_key()).unwrap_err().code(),
             "remote_delegation_bad_signature"
         );
     }
@@ -817,10 +949,7 @@ mod tests {
         body.scopes = vec!["b.c".to_owned(), "a.b".to_owned()];
         let delegation = SignedDelegation::sign(body, &key(5)).unwrap();
         assert_eq!(
-            delegation
-                .verify(&key(5).verifying_key())
-                .unwrap_err()
-                .code(),
+            delegation.verify(&key(5).public_key()).unwrap_err().code(),
             "remote_delegation_malformed"
         );
     }

@@ -23,9 +23,9 @@ pub use ryeos_state::project_sync::ProjectSyncScope;
 pub const REMOTE_PIN_SCHEMA: &str = "ryeos/remote-pin/v1";
 
 /// Upper bound on one remote pin record.
-const MAX_REMOTE_PIN_BYTES: u64 = 1024 * 1024;
+pub const MAX_REMOTE_PIN_BYTES: u64 = 1024 * 1024;
 /// Upper bound on the number of remote pin records.
-const MAX_REMOTE_PINS: usize = 1024;
+pub const MAX_REMOTE_PINS: usize = 1024;
 
 /// Validate a remote descriptor that has already been parsed and
 /// signature-checked: its URL must be canonical and its pinned key must match
@@ -196,7 +196,7 @@ impl RemoteConfig {
 
     /// Decode and validate the pinned daemon signing key against the
     /// remote's pinned principal/fingerprint identity.
-    pub fn pinned_signing_key(&self) -> Result<lillux::crypto::VerifyingKey> {
+    pub fn pinned_signing_key(&self) -> Result<lillux::crypto::PublicKey> {
         let key = decode_signing_key(&self.signing_key)?;
         let fingerprint = lillux::crypto::fingerprint(&key);
         let expected_principal = format!("fp:{fingerprint}");
@@ -229,6 +229,12 @@ impl RemoteConfig {
             .with_context(|| format!("remote '{}' site_id is not canonical", self.name))?;
         if self.vault_fingerprint.trim().is_empty() {
             anyhow::bail!("remote '{}' vault_fingerprint must not be empty", self.name);
+        }
+        if !super::descriptor::is_tagged_vault_fingerprint(&self.vault_fingerprint) {
+            anyhow::bail!(
+                "remote '{}' vault_fingerprint must be written sha256:<hex>; this pin was made by an earlier release",
+                self.name
+            );
         }
         for (local_project_path, binding) in &self.project_bindings {
             let canonical = canonical_local_project_path(Path::new(local_project_path))
@@ -470,7 +476,7 @@ fn map_trust_error(error: ryeos_engine::trust::TrustError) -> RemotePinError {
 fn parse_remote_pin(
     path: &Path,
     bytes: &[u8],
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<RemotePinRecord, RemotePinError> {
     let body = ryeos_engine::trust::verify_node_signed_text(path, bytes, node_key)
         .map_err(map_trust_error)?;
@@ -635,7 +641,7 @@ pub fn load_remotes(app_root: &Path) -> Result<HashMap<String, RemoteConfig>> {
 /// admitted the local operator before calling.
 pub fn write_remote_pin(
     app_root: &Path,
-    node_key: &lillux::crypto::SigningKey,
+    node_key: &lillux::crypto::Ed25519SigningKey,
     config: &RemoteConfig,
     pin_source: PinSource,
     request_digest: Option<String>,
@@ -653,7 +659,7 @@ pub fn write_remote_pin(
         .find(|(existing, _)| *existing == path)
     {
         Some((existing, bytes)) => {
-            let verifying = node_key.verifying_key();
+            let verifying = node_key.public_key();
             parse_remote_pin(&existing, &bytes, &verifying)
                 .map(|record| record.pinned_at)
                 .unwrap_or_else(|_| lillux::time::iso8601_now())
@@ -681,7 +687,7 @@ pub fn write_remote_pin(
 /// core behind `ryeos remote pin` and the offline operation `node.remote.pin`.
 pub fn pin_remote(
     app_root: &Path,
-    node_key: &lillux::crypto::SigningKey,
+    node_key: &lillux::crypto::Ed25519SigningKey,
     name: &str,
     descriptor_text: &str,
     request_digest: Option<String>,
@@ -729,7 +735,7 @@ pub fn pin_remote(
 /// pin source and pin time, and re-sign the record.
 pub fn rewrite_project_bindings(
     app_root: &Path,
-    node_key: &lillux::crypto::SigningKey,
+    node_key: &lillux::crypto::Ed25519SigningKey,
     name: &str,
     request_digest: Option<String>,
     mutate: impl FnOnce(&mut HashMap<String, RemoteProjectBinding>),
@@ -987,7 +993,7 @@ pub fn validate_url(url: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn decode_signing_key(input: &str) -> Result<lillux::crypto::VerifyingKey> {
+pub fn decode_signing_key(input: &str) -> Result<lillux::crypto::PublicKey> {
     use crate::signature_check::KeyRefusal;
     let key = crate::signature_check::role_key(input, lillux::crypto::role::REMOTE_NODE).map_err(
         |refusal| match refusal {
@@ -1004,17 +1010,15 @@ pub fn decode_signing_key(input: &str) -> Result<lillux::crypto::VerifyingKey> {
             KeyRefusal::Invalid(detail) => anyhow::anyhow!("invalid signing_key: {detail}"),
         },
     )?;
-    key.as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("signing_key must start with ed25519:"))
+    Ok(key)
 }
 
 #[cfg(test)]
 fn test_signing_key(seed: u8) -> String {
-    let signing_key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+    let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signing_key.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(signing_key.public_key().raw_bytes())
     )
 }
 
@@ -1241,7 +1245,7 @@ mod tests {
         );
     }
 
-    fn node_fixture(app_root: &Path) -> lillux::crypto::SigningKey {
+    fn node_fixture(app_root: &Path) -> lillux::crypto::Ed25519SigningKey {
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
             &ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path(),
         )
@@ -1268,7 +1272,7 @@ mod tests {
         }
     }
 
-    fn signed_raw_record(key: &lillux::crypto::SigningKey, remote: RemoteConfig) -> String {
+    fn signed_raw_record(key: &lillux::crypto::Ed25519SigningKey, remote: RemoteConfig) -> String {
         let record = RemotePinRecord {
             schema: REMOTE_PIN_SCHEMA.to_string(),
             pin_source: PinSource::ExpectedFingerprint,
@@ -1405,7 +1409,7 @@ mod tests {
     fn pin_signed_by_another_key_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         node_fixture(tmp.path());
-        let other = lillux::crypto::SigningKey::from_bytes(&[9; 32]);
+        let other = lillux::crypto::Ed25519SigningKey::from_seed(&[9; 32]);
         let dir = remote_pins_dir(tmp.path());
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -1432,6 +1436,30 @@ mod tests {
         let report = load_remotes_report(tmp.path()).unwrap();
         assert!(report.remotes.is_empty());
         assert_eq!(report.invalid[0].code, "remote_pin_invalid");
+    }
+
+    #[test]
+    fn a_pin_with_a_bare_vault_fingerprint_is_refused_with_the_repin_cure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = node_fixture(tmp.path());
+        let dir = remote_pins_dir(tmp.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut remote = pinned_remote("default", 1);
+        remote.vault_fingerprint = "a".repeat(64);
+        std::fs::write(dir.join("default.yaml"), signed_raw_record(&key, remote)).unwrap();
+        let report = load_remotes_report(tmp.path()).unwrap();
+        assert!(report.remotes.is_empty());
+        assert_eq!(report.invalid[0].code, "remote_pin_invalid");
+        assert!(
+            report.invalid[0].error.contains("sha256:<hex>"),
+            "{}",
+            report.invalid[0].error
+        );
+        assert!(
+            report.invalid[0]
+                .repair_hint
+                .contains("ryeos remote configure default")
+        );
     }
 
     #[test]
@@ -1472,9 +1500,9 @@ mod tests {
 
     #[test]
     fn descriptor_requires_canonical_bound_fields() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
         let mut descriptor = RemoteDescriptor {
-            version: 2,
+            version: 3,
             name: "hosted-prod".into(),
             url: Some("https://node.example.com".into()),
             ingest_ignore: None,
@@ -1487,6 +1515,9 @@ mod tests {
             capabilities: vec![],
             admission: None,
             provider: None,
+            issued_at: 1,
+            protocol_versions: vec![2],
+            serves: vec![],
         };
         let signed = descriptor.render_signed(&key).unwrap();
         let parsed = RemoteDescriptor::parse_signed(&signed).unwrap();
@@ -1496,11 +1527,11 @@ mod tests {
         assert!(RemoteDescriptor::parse_signed(&mismatch).is_err());
     }
 
-    /// A version 2 descriptor of the node whose key is `seed`, signed by that
+    /// A version 3 descriptor of the node whose key is `seed`, signed by that
     /// node key.
     fn signed_descriptor(seed: u8, url: Option<&str>, ingest: bool) -> String {
         RemoteDescriptor {
-            version: 2,
+            version: 3,
             name: "origin".into(),
             url: url.map(str::to_owned),
             ingest_ignore: ingest.then(|| ryeos_app::ignore::IgnoreConfig {
@@ -1515,8 +1546,11 @@ mod tests {
             capabilities: vec![],
             admission: None,
             provider: None,
+            issued_at: 1,
+            protocol_versions: vec![2],
+            serves: vec![],
         }
-        .render_signed(&lillux::crypto::SigningKey::from_bytes(&[seed; 32]))
+        .render_signed(&lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]))
         .unwrap()
     }
 
@@ -1628,7 +1662,7 @@ mod tests {
         // Signed by a key other than the node it pins.
         let forged = RemoteDescriptor::parse_signed(&signed_descriptor(9, None, true))
             .unwrap()
-            .render_signed(&lillux::crypto::SigningKey::from_bytes(&[3; 32]))
+            .render_signed(&lillux::crypto::Ed25519SigningKey::from_seed(&[3; 32]))
             .unwrap();
         let error = pin_remote(tmp.path(), &key, "origin", &forged, None).unwrap_err();
         assert!(

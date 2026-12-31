@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T12:31:32Z:41f6e55ae583437b9c100b67e4246182c64420db00aed6ff6c02b48b4c48eafd:mZ1hbGAaXbJbZY1wAPUpEqTLv1ocgwxKBO+hC5uj1/S/74MHiOkeq8RxuE8QrcRMOBQPjh/bXa/q8aQiL1m+CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-30T23:00:39Z:f64fdd776e0359c1e03b4226eb79c1ddfe36de30832ade9e9eeeac55044af574:ed25519.bsmMwt5aEBjnWdBNjZ1iUo9OhMGFpXcjJW1Fwo/4eaKxkaZOEmYUeJx/qjUhaFwmPGEUXtbIV7LyeeN+g5efDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, scheduler, scheduling]
@@ -8,9 +8,9 @@ description: Scheduler service reference.
 
 # Services: scheduler
 
-Invariant: scheduler services manage one-shot and recurring capsule-producing subprocess Tool specs and fire history in daemon state.
+Invariant: scheduler services manage one-shot and recurring specs for items that produce an admitted launch capsule (directives, graphs and subprocess tools), and their fire history, in daemon state.
 
-Services: `scheduler/register`, `scheduler/list`, `scheduler/deregister`, `scheduler/pause`, `scheduler/resume`, `scheduler/reauthorize`, `scheduler/explain`, `scheduler/explain_fire`, and `scheduler/show_fires`.
+Services: `scheduler/register`, `scheduler/list`, `scheduler/deregister`, `scheduler/pause`, `scheduler/resume`, `scheduler/run_now`, `scheduler/reauthorize`, `scheduler/explain`, `scheduler/explain_fire`, `scheduler/show_fires`, and `scheduler/next_fires` (the next `count` fire times, at most the item's `max_count`).
 
 `scheduler/register` requires an explicit complete schedule contract:
 `schedule_id`, `item_ref`, `schedule_type`, `expression`, object `params`,
@@ -54,6 +54,38 @@ schedules paused for want of authority under `schedule_authority`, each with
 its fix. `scheduler/explain`'s `authority` block also carries `expires_at`,
 the earlier of the pinned grant's expiry and the schedule's own `expires_at`.
 
+`scheduler/run_now` fires one occurrence of a schedule now. Who may ask is
+judged by the service gate alone, as for pause and resume: the caller needs the
+capability at a scope that reaches the schedule's owner. The fire acts as the
+identity that registered the schedule, under that identity's grant read now,
+never as the caller. It takes the path every timed fire takes: the same claim,
+the same live revalidation of the schedule's grant, the same launch refusals. The fire
+is recorded with `trigger_reason` `manual` (`scheduler/explain_fire` reports
+its `path_class` as `manual_run`), and the answer carries its `fire_id` and
+`thread_id`. A manual fire never moves the schedule: the planner, the cursor,
+fire retention's watermark and `max_fires` do not read it, so the next timed
+fire, the boundaries and the spec are as they were; `scheduler/list` counts it
+in `total_fires` and in `manual_fires`. The overlap policy applies as for a
+timed fire. Refusals are typed and claim nothing: `schedule_paused` for a
+paused or disabled schedule, `schedule_overlap_skip` when the policy is `skip`
+and a fire is still running, `run_now_collision` when another manual fire holds
+the same millisecond (press again), and `run_now_runtime_busy` (a retryable
+503) while a runtime mutation holds the scheduler. A manual fire's id is
+`<schedule_id>@manual-<ms>`, so it never equals a timed boundary's
+`<schedule_id>@<ms>`: pressing at the instant a boundary falls due claims
+nothing the boundary needs. A schedule whose authority no longer
+holds is refused before anything is claimed: the answer is the same code a
+timed fire would record (`authority_revoked`, `authority_expired`,
+`authority_changed` or `authority_narrowed`), no fire row is written and the
+schedule is not paused. Pressing Run now never pauses a schedule; only the next
+timed fire does.
+
+Each schedule `scheduler/list` returns carries `node`: `site_id`, the origin
+site its signed execution authority was sealed for (`site:local` on a single
+node), and `owned_by_node`, true for a schedule the node itself owns and false
+for one a person owns. Both read from the sealed authority, not from a live
+lookup. The listing has no node display name, because the node keeps none.
+
 Grant lifecycle and schedules: `identity/renew-key` supersedes the pinned
 generation, so in the same operation it re-seals every schedule pinned to the
 superseded generation whose declared capabilities the renewed grant still
@@ -80,6 +112,6 @@ fire while a later fire receives a fresh observation coordinate.
 
 Scheduler service and command descriptors live in the independently selected
 scheduling bundle, which requires Core service support. This reference stays
-with the current Standard knowledge content owner. In-process service and
+in the `ryeos-docs` bundle. In-process service and
 method dispatch targets are ineligible under the capsule-producing dispatch
 guard; neither selecting scheduling nor this documentation grants authority.

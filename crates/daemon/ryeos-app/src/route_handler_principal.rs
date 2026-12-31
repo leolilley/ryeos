@@ -51,6 +51,14 @@ impl RouteHandlerPrincipal {
     }
 }
 
+/// The capability a handler route's tool holds for one directive its signed
+/// route declared. It names the declaration only: it is not the execute
+/// capability of the directive, so it admits nothing by itself.
+pub fn declared_dispatch_cap(directive_ref: &str) -> String {
+    let (kind, subject) = directive_ref.split_once(':').unwrap_or(("", directive_ref));
+    ryeos_runtime::authorizer::canonical_cap(kind, subject, "dispatch_declared")
+}
+
 /// The handler routes that may receive the node's own secrets, keyed by
 /// (bundle id, route id).
 #[derive(Debug, Default)]
@@ -110,6 +118,14 @@ mod tests {
 
     fn route(bundle: &str, id: &str) -> RouteHandlerPrincipal {
         RouteHandlerPrincipal::for_installed_route(bundle, id)
+    }
+
+    #[test]
+    fn a_declared_directive_has_its_own_capability_name() {
+        assert_eq!(
+            declared_dispatch_cap("directive:mail/triage"),
+            "ryeos.dispatch_declared.directive.mail/triage"
+        );
     }
 
     #[test]

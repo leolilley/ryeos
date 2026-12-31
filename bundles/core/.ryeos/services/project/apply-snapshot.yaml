@@ -1,8 +1,12 @@
-# ryeos:signed:2026-12-01T23:40:11Z:326403a7f58016b877cbf7ff5fe57166c25dc45a885f5938e2c3b248e1009d47:KqTk2DR2DPe6nUV8NXebEmX+/raBAlXurTWT9kwFdiX4jkFECr0srBEbHJ8F+RU9MHKNiuxOAn8A91wHYRKzDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:0ac587138638fdbdba11bed5071be7b62d2617c7ebf315c823b87db142f099ed:ed25519.vK7LbmlGmhb19z4OtgOp+ZVNoObEDYCtJMc7Vx30S4lhvBj4P/GWf5MSvDBR/htIxLHHW54GPRP+nQ50BNteBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: project.apply-snapshot
-class: owner_filtered
+owner:
+  record_kind: project
+  request_field: project_path
+non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.project/apply-snapshot"]
 schema:
   project_path: string

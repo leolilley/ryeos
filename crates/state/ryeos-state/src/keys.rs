@@ -72,12 +72,6 @@ pub(crate) fn untagged_ed25519_key(
         .map_err(|error| parse_refusal(&error, refusals))
 }
 
-/// A trust store's Ed25519 key as the one path's key.
-pub(crate) fn from_trusted(key: &lillux::crypto::VerifyingKey) -> anyhow::Result<PublicKey> {
-    PublicKey::from_ed25519(*key)
-        .map_err(|error| anyhow::anyhow!("trusted key refused: {}: {error}", error.code()))
-}
-
 /// Verify raw signature bytes over `message`.
 pub(crate) fn verify_bytes(
     key: &PublicKey,
@@ -136,10 +130,10 @@ mod tests {
     #[test]
     fn an_ed25519_signer_key_reads_and_keeps_its_fingerprint() {
         let signing = lillux::crypto::signing_key_from_seed(&[9u8; 32]);
-        let verifying = signing.verifying_key();
+        let verifying = signing.public_key();
         let text = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes())
         );
         let key = tagged_signer_key(&text, "signer", &REFUSALS).unwrap();
         assert_eq!(

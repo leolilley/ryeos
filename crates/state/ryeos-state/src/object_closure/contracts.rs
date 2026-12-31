@@ -2121,6 +2121,31 @@ mod tests {
     }
 
     #[test]
+    fn a_launch_capsule_owns_both_snapshot_generations_its_pinned_authority_names() {
+        // A recorded effect keeps its admission capsule, and the capsule keeps
+        // the generations: a managed build's identity reads their content, so
+        // they live exactly as long as the record does.
+        let (base, current) = ("1".repeat(64), "2".repeat(64));
+        let capsule = serde_json::json!({
+            "project_authority": {
+                "kind": "pinned_generation",
+                "base_snapshot_hash": base,
+                "snapshot_hash": current,
+            },
+            "execution_realization_hash": "9".repeat(64),
+            "execution_closure": {"driver":"other"},
+        });
+        let links = links_admitted_launch_capsule(&capsule).unwrap();
+        for hash in [&base, &current] {
+            assert!(
+                links.object_edges.iter().any(|edge| &edge.hash == hash
+                    && edge.expected == ExpectedObject::Kind("project_snapshot")),
+                "{hash} is not an owned edge"
+            );
+        }
+    }
+
+    #[test]
     fn accepted_product_result_owns_only_exact_attestations() {
         use crate::external_content::products::accepted_result::*;
         let result = ProductBuildAcceptedResult {
@@ -2452,6 +2477,8 @@ mod tests {
                 storage,
                 declared_bounds: bounds(),
                 effective_bounds: bounds(),
+                effective_blob_file_bytes: 32 * 1024 * 1024,
+                effective_manifest_bytes: 1024 * 1024,
             })
             .collect(),
             products: Vec::new(),

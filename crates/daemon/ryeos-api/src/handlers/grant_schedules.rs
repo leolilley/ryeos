@@ -347,6 +347,10 @@ mod enabled {
                 spec_hash: digest("22"),
                 registered_at: 0,
                 execution: ScheduleExecution {
+                    owner:
+                        "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                            .parse()
+                            .unwrap(),
                     authority: ScheduleExecutionAuthority::Authenticated {
                         principal_id: format!("fp:{}", digest(OWNER)),
                         principal_class: AuthorizedKeyPrincipalClass::LocalClient,

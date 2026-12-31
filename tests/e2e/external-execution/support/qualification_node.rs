@@ -109,7 +109,7 @@ impl ryeos_state::ExternalLargeContentSink for ScratchSink {
         let bytes = lillux::read_open_regular_file_exact_bounded(
             file,
             expected_size,
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES,
+            ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES,
         )?;
         Ok((self.cas.store_blob(&bytes)?, expected_size))
     }
@@ -126,6 +126,8 @@ pub(super) fn large_capture_policy(
             max_entries: 16,
             max_file_bytes: 512 * 1024 * 1024,
             max_total_bytes: 1024 * 1024 * 1024,
+            max_blob_file_bytes: 32 * 1024 * 1024,
+            max_manifest_bytes: ryeos_state::MAX_CAPTURE_MANIFEST_BYTES,
         },
     )
     .unwrap()
@@ -169,10 +171,11 @@ pub fn install_operator_grant(state: &ryeos_app::state::AppState) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &STANDARD.encode(operator.verifying_key().as_bytes()),
-        &scopes,
-        "synthetic runtime qualification test operator",
-        state.identity.fingerprint(),
+        &STANDARD.encode(operator.verifying_key().raw_bytes()),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "synthetic runtime qualification test operator",
+            &scopes,
+        ),
         "2026-09-22T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -258,12 +261,12 @@ fn live_bundle_engine(
         },
         ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: *identity.verifying_key(),
+            verifying_key: identity.verifying_key().clone(),
             label: Some("synthetic runtime qualification authoring bundle".into()),
         },
     ];
     signers.extend(publisher.cloned());
-    let trust = ryeos_engine::trust::TrustStore::from_signers(signers);
+    let trust = ryeos_engine::trust::TrustStore::from_signers(signers).with_succession_chain(&[]);
     let core = ryeos_engine::test_support::core_bundle_root();
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
     let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
@@ -310,7 +313,8 @@ fn live_bundle_engine(
     )
     .unwrap();
     let protocols =
-        ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged_roots, &trust).unwrap();
+        ryeos_engine::protocols::ProtocolRegistry::load_base(&tagged_roots, &trust, &kinds)
+            .unwrap();
     let launch_preparers = ryeos_engine::launch_preparers::LaunchPreparerRegistry::from_runtimes(
         &runtimes,
         &handlers,
@@ -350,8 +354,8 @@ fn install_bundle_engine(
     publisher: Option<&ryeos_engine::trust::TrustedSigner>,
 ) {
     use ryeos_node_runtime::node_policy::sections::external_content::{
-        ExternalContentImportLimits, ExternalContentImportPolicyRecord, ExternalContentImportRoot,
-        ManagedExternalContentPolicy,
+        ContentTierLimits, ExternalContentImportLimits, ExternalContentImportPolicyRecord,
+        ExternalContentImportRoot, ManagedExternalContentPolicy,
     };
 
     let mut roots = BTreeMap::new();
@@ -390,6 +394,14 @@ fn install_bundle_engine(
             max_total_bytes: 1024 * 1024 * 1024,
             store_budget_bytes: 2 * 1024 * 1024 * 1024,
             minimum_free_bytes: 64 * 1024 * 1024,
+        },
+        content_tier: ContentTierLimits {
+            max_entries: 16,
+            // The production content tier (32 MiB), the bound the fixtures capture with, so a large runtime is the
+            // same large-store object here as on the node under test and both sides digest the same environment.
+            max_file_bytes: 32 * 1024 * 1024,
+            max_total_bytes: 1024 * 1024 * 1024,
+            max_manifest_bytes: 1024 * 1024,
         },
         managed_activation,
     };
@@ -451,7 +463,7 @@ fn install_bundle_engine(
             Arc::new(import_policy),
             Arc::new(
                 ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
-                    schema: 1,
+                    schema: 2,
                     max_roots: 256,
                     max_objects: 32_768,
                     max_blobs: 32_768,
@@ -461,6 +473,7 @@ fn install_bundle_engine(
                     max_total_blob_bytes: 640 * 1024 * 1024,
                     max_response_bytes: 1024 * 1024 * 1024,
                     max_links_per_object: 100_000,
+                    restore_history_walk_limit: 10_000,
                     local_verification: None,
                 },
             ),

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:67606b49a84ba43914c65045c3ef123771eb88cbbf97303ba1c53565ef200112:QPFIAtJ83qHNaSJHMrNZlEApuuaMfqN2f/dxlJHngu3IIGx7tULDfH2HBaP6d8IPemaHhqh4lmF+elcP6QugBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:67606b49a84ba43914c65045c3ef123771eb88cbbf97303ba1c53565ef200112:ed25519./ymPQ2fRCJv9ORwCR5ValBAdb3/teCgzNKXe3Duf1i2l6TVL8u7I8hfKrxhhHuPG8NSCQQz1b6P5yT1W/NNsDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: hosted-oci-runtime

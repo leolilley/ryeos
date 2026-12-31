@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-13T06:47:49Z:e1dd30258dacc25f47883bb6ff69b34ac4c8985c69165bbe6eadf0b1f4d80187:E3dk7gGCFYSFMTMDcPa0LOY6lb63DI4hip0b0AfhtwZ8SMXIAL1HpXnGSabf+f1ATUlPeEgJE/1IU1HEGjf4AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:17Z:e1dd30258dacc25f47883bb6ff69b34ac4c8985c69165bbe6eadf0b1f4d80187:ed25519.gZ62EG3v629Lt6HtbN3s9O6MNfE40MbHQPew3bC6kWbeSmP65pESNl0Ga1iOksHkUwyaoauKJa5YlkF7M8+SDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Check Render's current sandbox response still fits the adapter's strict parser.
 
 External development host tool; it grants no RyeOS authority. One free,

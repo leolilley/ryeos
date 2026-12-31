@@ -305,9 +305,33 @@ impl StateStore {
             .lock()
             .map_err(|_| anyhow!("active in-process-handler registry poisoned"))?;
         let g = self.lock()?;
-        if let Some(chain_root_id) = in_process_chain_member_root_locked(&g, child_thread_id)? {
+        self.record_child_link_locked(
+            &g,
+            &permit,
+            &active,
+            parent_thread_id,
+            child_thread_id,
+            relation,
+            cancel_on_parent_end,
+        )
+    }
+
+    /// The body of [`Self::record_child_link_with_cancel_flag`], run under
+    /// the caller's write permit, in-process registry lock and store lock (in
+    /// that order), so a caller can link inside a larger critical section.
+    pub(super) fn record_child_link_locked(
+        &self,
+        g: &StateStoreGuard<'_>,
+        permit: &StateMutationPermit,
+        active: &HashMap<String, InProcessHandlerControl>,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        relation: &str,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<StopIntent>> {
+        if let Some(chain_root_id) = in_process_chain_member_root_locked(g, child_thread_id)? {
             return replay_in_process_chain_member_link_locked(
-                &g,
+                g,
                 &chain_root_id,
                 parent_thread_id,
                 child_thread_id,
@@ -325,8 +349,7 @@ impl StateStore {
                 .ok_or_else(|| {
                     anyhow!("child runtime row missing before shutdown stop: {child_thread_id}")
                 })?;
-            if let Some(refusal) =
-                in_process_stop_refusal_locked(&active, &runtime, child_thread_id)
+            if let Some(refusal) = in_process_stop_refusal_locked(active, &runtime, child_thread_id)
             {
                 bail!("{}", refusal.message(child_thread_id));
             }
@@ -341,8 +364,8 @@ impl StateStore {
             )?;
             // A node decision: the shutdown closed authoring under this child.
             self.record_merged_stop_locked(
-                &g,
-                Some(&permit),
+                g,
+                Some(permit),
                 child_thread_id,
                 &StopRequest::new(
                     StopIntent::Cancel,
@@ -425,8 +448,7 @@ impl StateStore {
                 .ok_or_else(|| {
                     anyhow!("child runtime row missing before inherited stop: {child_thread_id}")
                 })?;
-            if let Some(refusal) =
-                in_process_stop_refusal_locked(&active, &runtime, child_thread_id)
+            if let Some(refusal) = in_process_stop_refusal_locked(active, &runtime, child_thread_id)
             {
                 bail!("{}", refusal.message(child_thread_id));
             }
@@ -438,6 +460,9 @@ impl StateStore {
             stop_policy,
             cancel_on_parent_end,
         )?;
+        // The link is written. Recording the stop appends events, which take
+        // their own pin on each chain, so the pins held for the link go first.
+        drop(_admissions);
         // A child born under a stopped or ended parent takes its parent's stop
         // here: record it as the parent's, inherited at birth. A replay that
         // changes nothing records nothing.
@@ -445,8 +470,8 @@ impl StateStore {
             && prior_child_stop != Some(intent)
         {
             self.record_merged_stop_locked(
-                &g,
-                Some(&permit),
+                g,
+                Some(permit),
                 child_thread_id,
                 &StopRequest::new(
                     intent,

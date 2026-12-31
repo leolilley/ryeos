@@ -194,6 +194,18 @@ pub fn tempdir() -> Result<tempfile::TempDir> {
     Ok(directory)
 }
 
+/// Hand a tree the test filled in after creating it (a project with planted
+/// items) to the node account, so the node can write beside what the test
+/// wrote. [`tempdir`] hands over only the empty directory. Nothing without the
+/// real mode.
+pub fn hand_over(path: &Path) -> Result<()> {
+    if required() {
+        let (uid, gid) = account()?;
+        chown_tree(&[path.to_path_buf()], uid, gid)?;
+    }
+    Ok(())
+}
+
 /// Provision the delegation and protected binding for the node at
 /// `state_path` and make `owned` (every tree the node reads or writes) belong
 /// to the node account. Called once, before the first start.
@@ -404,6 +416,16 @@ pub fn reclaim_for_test(state_path: &Path) -> Result<()> {
         None => return Ok(()),
     };
     chown_tree(&owned, 0, 0)
+}
+
+/// Hand the node's delegated cgroup directory back to the test process, so a
+/// test running as the administrator can recover the node's retained scopes
+/// after the node stopped: Lillux opens a delegation only when it is owned by
+/// the calling account. The directory keeps its identity, so recorded parent
+/// identities still match. Call it only after the node is stopped.
+pub fn reclaim_delegation_for_test(state_path: &Path) -> Result<()> {
+    let parent = delegation_parent(state_path)?;
+    chown_tree(&[parent], 0, 0)
 }
 
 /// Fail with the cause when the node's own capability report does not show

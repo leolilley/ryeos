@@ -344,6 +344,10 @@ pub(super) struct FollowFanoutDoneOutcome {
     /// Failed items that never launched because the cohort's shared spend
     /// budget was exhausted.
     pub(super) budget_exhausted: usize,
+    /// The outcome of the lowest-index failed member that has a typed failure
+    /// code: what a redirect puts in `state._outcome` and what a failing graph
+    /// carries.
+    pub(super) failed_member: Option<Value>,
     pub(super) collect_key: Option<String>,
     pub(super) collect_threads_key: Option<String>,
     pub(super) item_id: String,
@@ -474,6 +478,10 @@ impl ExpressionFailureEffects {
 
 pub(super) struct FollowSuspendOutcome {
     pub(super) item_id: String,
+    /// Where the node's failure goes: a follow the daemon refuses before it
+    /// suspends the parent is this node's own failure.
+    pub(super) next_on_error: NextOnError,
+    pub(super) elapsed_ms: u64,
     pub(super) ref_bindings: BTreeMap<String, String>,
     pub(super) product_selections: ryeos_runtime::callback::ProductSelectionInputs,
     pub(super) params: Value,
@@ -514,6 +522,12 @@ pub(super) enum StepOutcome {
     /// result was not returned. The walker must exit without committing this
     /// step so native restart re-drives the same operation ID.
     RecoveryRequired {
+        error: String,
+    },
+    /// The daemon parked the run before this node: its owner's grant no
+    /// longer holds what the node's action needs. The walker exits without
+    /// committing the node and cuts a continuation whose first step is it.
+    AuthorityWait {
         error: String,
     },
     ActionOk(Box<ActionOkOutcome>),
@@ -630,6 +644,7 @@ mod history_tests {
             step: 1,
             node: "node".to_string(),
             error: message.into(),
+            code: None,
         }
     }
 

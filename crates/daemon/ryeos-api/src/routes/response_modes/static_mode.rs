@@ -4,11 +4,13 @@ use std::sync::Arc;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+use super::frame_policy;
 use crate::route_error::{RouteConfigError, RouteDispatchError};
 use crate::routes::compile::{
     CompiledResponseMode, CompiledRoute, ResponseMode, RouteDispatchContext,
 };
 use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
+use ryeos_node_runtime::node_policy::sections::ui_browser_sessions::UiBrowserSessionPolicy;
 
 // ── Generic static asset provider trait ────────────────────────────────────
 
@@ -80,6 +82,9 @@ pub struct CompiledStaticMode {
     status: StatusCode,
     content_type: Option<HeaderValue>,
     source: CompiledStaticSource,
+    /// The route declares `response.frame_policy`: its pages carry the frame
+    /// policy of the current `ui_browser_sessions` policy.
+    frame_policy: bool,
 }
 
 /// Security headers applied to all embedded asset responses.
@@ -267,6 +272,14 @@ impl ResponseMode for StaticMode {
         true
     }
 
+    fn reaches_no_service(&self) -> bool {
+        true
+    }
+
+    fn carries_frame_policy(&self) -> bool {
+        true
+    }
+
     fn compile(
         &self,
         raw: &RawRouteSpec,
@@ -400,6 +413,7 @@ impl ResponseMode for StaticMode {
             status,
             content_type,
             source,
+            frame_policy: raw.response.frame_policy,
         }))
     }
 }
@@ -454,6 +468,21 @@ fn harden(headers: &mut axum::http::HeaderMap) {
     );
 }
 
+/// The security headers a `304 Not Modified` carries: a browser that
+/// revalidates a page it holds replaces its stored copy's headers with the ones
+/// the 304 names, so the answer carries the same policy a fresh one would,
+/// including the current frame policy.
+fn not_modified_policy(
+    headers: &mut axum::http::HeaderMap,
+    frame_policy: Option<&UiBrowserSessionPolicy>,
+) -> Result<(), RouteDispatchError> {
+    harden(headers);
+    if let Some(policy) = frame_policy {
+        frame_policy::apply(headers, policy)?;
+    }
+    Ok(())
+}
+
 #[axum::async_trait]
 impl CompiledResponseMode for CompiledStaticMode {
     fn as_any(&self) -> &dyn std::any::Any {
@@ -465,14 +494,20 @@ impl CompiledResponseMode for CompiledStaticMode {
         _compiled: &CompiledRoute,
         ctx: RouteDispatchContext,
     ) -> Result<Response, RouteDispatchError> {
+        let frame_policy = if self.frame_policy {
+            Some(frame_policy::current(&ctx.state)?)
+        } else {
+            None
+        };
         match &self.source {
             CompiledStaticSource::Inline { body, etag } => {
                 if let Some(inm) = ctx.request_parts.headers.get(header::IF_NONE_MATCH)
                     && inm.to_str().is_ok_and(|inm| inm == etag)
                 {
                     let mut resp = StatusCode::NOT_MODIFIED.into_response();
-                    resp.headers_mut()
-                        .insert(header::ETAG, HeaderValue::from_str(etag).expect("hex etag"));
+                    let headers = resp.headers_mut();
+                    headers.insert(header::ETAG, HeaderValue::from_str(etag).expect("hex etag"));
+                    not_modified_policy(headers, frame_policy)?;
                     return Ok(resp);
                 }
                 let mut resp = ranged_response(
@@ -489,6 +524,9 @@ impl CompiledResponseMode for CompiledStaticMode {
                 headers.insert(header::ETAG, HeaderValue::from_str(etag).expect("hex etag"));
                 headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
                 harden(headers);
+                if let Some(policy) = frame_policy {
+                    frame_policy::apply(headers, policy)?;
+                }
                 Ok(resp)
             }
             CompiledStaticSource::EmbeddedAsset {
@@ -510,8 +548,9 @@ impl CompiledResponseMode for CompiledStaticMode {
                     && inm_str == asset.etag
                 {
                     let mut resp = StatusCode::NOT_MODIFIED.into_response();
-                    resp.headers_mut()
-                        .insert(header::ETAG, asset.etag.parse().unwrap());
+                    let headers = resp.headers_mut();
+                    headers.insert(header::ETAG, asset.etag.parse().unwrap());
+                    not_modified_policy(headers, frame_policy)?;
                     return Ok(resp);
                 }
 
@@ -546,6 +585,9 @@ impl CompiledResponseMode for CompiledStaticMode {
                 headers.insert(header::ETAG, etag.parse().unwrap());
                 headers.insert(header::CACHE_CONTROL, cache_control.parse().unwrap());
                 harden(headers);
+                if let Some(policy) = frame_policy {
+                    frame_policy::apply(headers, policy)?;
+                }
                 Ok(resp)
             }
         }
@@ -620,6 +662,7 @@ mod tests {
                 status,
                 content_type: content_type.map(|s| s.to_string()),
                 body_b64: body_b64.map(|s| s.to_string()),
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -627,7 +670,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from("/test/r.yaml"),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         }
     }
 
@@ -653,6 +696,7 @@ mod tests {
                 status,
                 content_type: content_type.map(|s| s.to_string()),
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -660,7 +704,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from("/test/r.yaml"),
             authority: None,
-            public: false,
+            required_caps: Vec::new(),
         }
     }
 

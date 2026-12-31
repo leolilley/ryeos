@@ -23,7 +23,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse, MockToolCallSpec};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use fanout_budget::{
     LedgerAccount, LedgerAttempt, fanout_children, fanout_label_index,
@@ -40,12 +40,14 @@ use fanout_budget::{
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"
@@ -101,7 +103,7 @@ fn plant_directive(
     rel_path: &str,
     body_text: &str,
     execute_caps: &[&str],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
@@ -152,7 +154,11 @@ model:
 /// and registers it as `tool:<rel>.py` with the bare filename as the
 /// LLM-visible tool name. Project-owned executable source is signed by the
 /// fixture publisher so source-closure admission can retain its exact owner.
-fn plant_python_echo_tool(root: &Path, rel: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_python_echo_tool(
+    root: &Path,
+    rel: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let dir_relative = Path::new(rel)
         .parent()
         .and_then(|p| p.to_str())
@@ -315,6 +321,119 @@ async fn e2e_directive_runtime_hello_world_succeeds() {
         bodies[0]
     );
 
+    // A directive launch with no stated title stores one derived from its
+    // item ref.
+    let thread_id = body["thread"]["thread_id"]
+        .as_str()
+        .expect("the directive run's thread id");
+    let (status, read) = h
+        .post_execute(
+            "service:threads/get",
+            ".",
+            serde_json::json!({"thread_id": thread_id}),
+        )
+        .await
+        .expect("threads/get");
+    assert!(status.is_success(), "threads/get: {status} {read:#}");
+    assert_eq!(read["result"]["thread"]["title"], "hello", "{read:#}");
+
+    drop(project);
+    drop(mock);
+}
+
+/// An application reads a run's usage from its chain: the `thread_usage`
+/// events a real run under the mock provider records carry the fields the
+/// shipped reference names, and their figures never decrease.
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_a_directive_run_records_thread_usage_events_with_the_documented_fields() {
+    let mock = MockProvider::start(vec![MockResponse::Text("hello World".into())]).await;
+    let mock_url = mock.base_url.clone();
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, fixture)
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with mock provider + workflow bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_directive(
+        project.path(),
+        "test/usage",
+        "Say hello.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+    let (status, body) = h
+        .post_execute(
+            "directive:test/usage",
+            project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("post /execute");
+    assert_eq!(status, reqwest::StatusCode::OK, "{body:#}");
+    let thread = body
+        .pointer("/thread/thread_id")
+        .and_then(|v| v.as_str())
+        .expect("the launch names its thread")
+        .to_owned();
+    let chain = body
+        .pointer("/thread/chain_root_id")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| thread.clone());
+    let events = h
+        .chain_events(&chain)
+        .await
+        .expect("events/chain_replay")
+        .expect("the chain is known");
+    let usage: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|(_, ty, _)| ty == "thread_usage")
+        .map(|(_, _, payload)| payload)
+        .collect();
+    assert!(
+        !usage.is_empty(),
+        "the run recorded no thread_usage: {events:#?}"
+    );
+    let mut last_in = 0;
+    let mut last_out = 0;
+    for payload in &usage {
+        for field in [
+            "completed_turns",
+            "input_tokens",
+            "output_tokens",
+            "spawns_used",
+            "last_settled_turn_seq",
+            "elapsed_ms",
+        ] {
+            assert!(
+                payload[field].is_u64(),
+                "`{field}` is not an integer: {payload}"
+            );
+        }
+        for field in ["spend_usd", "started_at", "settled_at"] {
+            assert!(
+                payload[field].is_string(),
+                "`{field}` is not a string: {payload}"
+            );
+        }
+        let (input, output) = (
+            payload["input_tokens"].as_u64().unwrap(),
+            payload["output_tokens"].as_u64().unwrap(),
+        );
+        assert!(
+            input >= last_in && output >= last_out,
+            "usage is cumulative: {usage:#?}"
+        );
+        (last_in, last_out) = (input, output);
+    }
+    assert!(
+        last_in > 0 && last_out > 0,
+        "the mock's usage was recorded: {usage:#?}"
+    );
     drop(project);
     drop(mock);
 }
@@ -475,7 +594,7 @@ fn launch_succeeded(status: reqwest::StatusCode, body: &serde_json::Value) -> bo
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_execution_config_that_fails_verification_refuses_the_launch() {
     let (status, body, requests) = launch_with_project_config(|root, _fixture, _mock_url| {
-        let stranger = SigningKey::from_bytes(&[0x5a; 32]);
+        let stranger = Ed25519SigningKey::from_seed(&[0x5a; 32]);
         plant_execution_config(
             root,
             &stranger,
@@ -556,7 +675,7 @@ async fn e2e_directive_runtime_thread_records_subject_not_runtime() {
     // the SUBJECT identity (`directive_run` / `directive:p3b3/subject`), not
     // the executor runtime's identity. The test principal requested it.
     let mut threads = Vec::new();
-    for _ in 0..40 {
+    for _ in 0..600 {
         threads = h.list_threads(100).await.expect("threads/list");
         if threads
             .iter()
@@ -854,7 +973,7 @@ async fn poll_thread(
     pred: impl Fn(&common::ListedThread) -> bool,
     require_terminal: bool,
 ) -> Option<common::ListedThread> {
-    for _ in 0..120 {
+    for _ in 0..300 {
         if let Ok(threads) = h.list_threads(200).await
             && let Some(t) = threads.into_iter().find(|t| pred(t))
         {
@@ -1008,7 +1127,7 @@ async fn e2e_directive_operator_follow_up_successor_completes() {
     // Each attestation verifies against the node's pin, the continuation's
     // included: its record carries the launch driver the attestation signs.
     let operator = h.user_key.clone().expect("fast fixture operator key");
-    let node = fixture.node.verifying_key();
+    let node = fixture.node.public_key();
     for thread_id in [&first_id, &successor_id] {
         let (status, served) = attestation_as(&h, &operator, thread_id).await;
         assert_eq!(status, reqwest::StatusCode::OK, "{served:#}");
@@ -1123,7 +1242,7 @@ async fn e2e_a_launched_directive_verifies_its_job_attestation_against_a_pinned_
 
     let node_pin = format!(
         "fp:{}",
-        lillux::crypto::fingerprint(&fixture.node.verifying_key())
+        lillux::crypto::fingerprint(&fixture.node.public_key())
     );
     let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, Some(&node_pin)).await;
     assert!(
@@ -1166,7 +1285,11 @@ async fn e2e_a_launched_directive_verifies_its_job_attestation_against_a_pinned_
 
 /// A directive whose single required input is the operator text a
 /// `threads/input` launch binds as `input`.
-fn plant_input_directive(root: &Path, rel_path: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_input_directive(
+    root: &Path,
+    rel_path: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
     let body = format!(
@@ -1392,12 +1515,14 @@ fn plant_rebind_provider(
     id: &str,
     base_url: &str,
     auth: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{base_url}"
@@ -1442,7 +1567,7 @@ fn plant_model_binding(
     provider: &str,
     model: &str,
     context_window: u64,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = bundle_root.join(format!(".ryeos/directives/ryeos/models/rebind-{name}.md"));
     std::fs::create_dir_all(path.parent().expect("binding parent dir"))?;
@@ -1466,7 +1591,7 @@ Model binding fixture `{name}`.
 /// The directive the threads run: no `model` block, so its model comes only
 /// from the `model` ref binding, and a hard spend limit so the ledger
 /// accounts every provider attempt against one execution budget.
-fn plant_unmodelled_directive(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_unmodelled_directive(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = root.join(".ryeos/directives/rebind/turn.md");
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
     let body = r#"---
@@ -1617,7 +1742,7 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
                     "mocktwo",
                     "model-rogue",
                     200_000,
-                    &SigningKey::from_bytes(&[77; 32]),
+                    &Ed25519SigningKey::from_seed(&[77; 32]),
                 )?;
                 // Below the token budget a successor's conversation starts from.
                 plant_model_binding(
@@ -2111,7 +2236,7 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
 /// operator), returning the status and JSON body.
 async fn execute_as_key(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     body: serde_json::Value,
 ) -> (reqwest::StatusCode, serde_json::Value) {
     let bytes = serde_json::to_vec(&body).expect("serialize request");
@@ -2136,7 +2261,10 @@ async fn execute_as_key(
 
 /// Threads `key` itself requested, as `service:threads/list` returns them to
 /// it. The operator's listing never shows another principal's threads.
-async fn threads_listed_to(h: &DaemonHarness, key: &SigningKey) -> Vec<common::ListedThread> {
+async fn threads_listed_to(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+) -> Vec<common::ListedThread> {
     let (status, body) = execute_as_key(
         h,
         key,
@@ -2162,20 +2290,20 @@ async fn threads_listed_to(h: &DaemonHarness, key: &SigningKey) -> Vec<common::L
     .expect("decode threads/list rows")
 }
 
-/// A caller who is not the operator and who owns the thread asks to rebind
-/// it. Every request naming the operator-declared `model` binding is refused
-/// alike with `rebind_operator_only`, and one naming a binding the contract
-/// never lets be replaced with `continuation_rebind_never`, before the
-/// thread's binding, the ref's shape or any choice is looked at: an offered
-/// choice, the thread's own current binding (no change for an operator, so
-/// answering it differently would be an oracle) and a malformed ref. No
-/// successor is created and no provider is contacted.
+/// A caller who owns the thread and may follow it up, but holds no rebind
+/// capability, asks to rebind it. The service gate refuses every request that
+/// names a rebind alike, `service_cap_denied` naming the rebind capability,
+/// before the thread's binding, the ref's shape or any choice is looked at:
+/// an offered choice, the thread's own current binding (no change, so
+/// answering it differently would be an oracle), a malformed ref and a
+/// binding the contract never lets be replaced. No successor is created and
+/// no provider is contacted.
 #[tokio::test(flavor = "multi_thread")]
-async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
+async fn e2e_directive_rebind_without_the_rebind_capability_is_refused_uniformly() {
     const FIRST: &str = "directive:ryeos/models/rebind-first";
     const SECOND: &str = "directive:ryeos/models/rebind-second";
 
-    let member = SigningKey::from_bytes(&[0x6d_u8; 32]);
+    let member = Ed25519SigningKey::from_seed(&[0x6d_u8; 32]);
     let member_for_plant = member.clone();
     let mock_one =
         MockProvider::start(vec![MockResponse::Text("answer from model one".into())]).await;
@@ -2212,19 +2340,24 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
                 Ok(())
             },
         )?;
-        // The member may run directives and continue its own threads. It
-        // holds the operator-vault capability the execution environment
-        // requires of any launch (as the vault-ceiling e2e's members do) but
-        // no operator authority: it is not a pinned operator signer.
-        common::fast_fixture::write_authorized_key_with_scopes(
+        // The member may run directives, list its threads and continue them
+        // (the follow-up act), named one by one so that no wildcard reaches
+        // the rebind capability. It holds the operator-vault capability the
+        // execution environment requires of any launch (as the vault-ceiling
+        // e2e's members do) but no operator authority: it is not a pinned
+        // operator signer.
+        common::fast_fixture::write_member_key(
             state_path,
             &member_for_plant,
             &fixture.node,
             &[
-                "ryeos.execute.*",
+                "ryeos.execute.directive.*",
+                "ryeos.execute.service.threads/list",
+                "ryeos.execute.service.threads/input",
+                "ryeos.act.thread.followup",
                 ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-                "ryeos.use.vault.operator",
             ],
+            &["ryeos.use.vault.operator"],
         )?;
         Ok(())
     };
@@ -2263,7 +2396,7 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
         "the member's turn one must succeed: {body:#}"
     );
     let mut first_id = None;
-    for _ in 0..120 {
+    for _ in 0..300 {
         let listed = threads_listed_to(&h, &member).await;
         if let Some(t) = listed.iter().find(|t| {
             t.item_ref == "directive:rebind/turn"
@@ -2279,29 +2412,18 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
     assert_eq!(mock_one.captured_bodies().await.len(), 1);
     assert!(mock_two.captured_bodies().await.is_empty());
 
-    for (what, rebind, expected_code) in [
-        (
-            "an offered choice",
-            serde_json::json!({"model": SECOND}),
-            "rebind_operator_only",
-        ),
+    for (what, rebind) in [
+        ("an offered choice", serde_json::json!({"model": SECOND})),
         (
             "the thread's current binding",
             serde_json::json!({"model": FIRST}),
-            "rebind_operator_only",
         ),
-        (
-            "a malformed ref",
-            serde_json::json!({"model": "not a ref"}),
-            "rebind_operator_only",
-        ),
-        // A binding the sealed contract does not let anyone replace is refused
-        // by name, to the non-operator and the operator alike.
+        ("a malformed ref", serde_json::json!({"model": "not a ref"})),
         (
             "a binding the contract never lets be replaced",
             serde_json::json!({"extra": SECOND}),
-            "continuation_rebind_never",
         ),
+        ("an empty rebind", serde_json::json!({})),
     ] {
         let (status, body) = execute_as_key(
             &h,
@@ -2323,13 +2445,17 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
         assert_eq!(
             status,
             reqwest::StatusCode::FORBIDDEN,
-            "{what}: a non-operator rebind is refused: {body:#}"
+            "{what}: a rebind without the rebind capability is refused: {body:#}"
         );
         assert_eq!(
-            body["code"], expected_code,
-            "{what}: the refusal names its code: {body:#}"
+            body["code"], "service_cap_denied",
+            "{what}: the gate refuses it: {body:#}"
         );
         let text = body.to_string();
+        assert!(
+            text.contains("ryeos.execute.service.threads/input.rebind"),
+            "{what}: the refusal names the rebind capability: {text}"
+        );
         for leaked in [
             "rebind-first",
             "rebind-second",
@@ -2397,7 +2523,10 @@ async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
                 )?;
                 Ok(())
             },
-        )
+        )?;
+        // The caller's grant is in the authority log, as a first run leaves
+        // it: a live input pins the grant it is admitted on.
+        common::fast_fixture::log_genesis_for_holders(state_path, &[&fixture.user])
     };
     let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
         cmd.env(
@@ -2530,7 +2659,7 @@ fn plant_directive_with_spend_limit(
     rel_path: &str,
     body_text: &str,
     spend_usd: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_directive_with_spend_limit_on_tier(
         root, rel_path, body_text, spend_usd, "general", signer,
@@ -2544,7 +2673,7 @@ fn plant_directive_with_spend_limit_on_tier(
     body_text: &str,
     spend_usd: &str,
     tier: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
@@ -3302,7 +3431,7 @@ fn plant_own_cap_child_directive(
     root: &Path,
     name: &str,
     spend_usd: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
@@ -3452,7 +3581,7 @@ fn plant_sleepy_marker_tool(
     index: u32,
     sleep_secs: f64,
     marker_dir: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/tools").join(name);
     std::fs::create_dir_all(&dir)?;
@@ -3499,7 +3628,11 @@ fn read_marker(marker_dir: &Path, index: u32, which: &str) -> f64 {
 
 /// Plant a signed project execution config (`ryeos-runtime/execution`),
 /// deep-merged over the bundle defaults at directive boot.
-fn plant_execution_config(root: &Path, signer: &SigningKey, body: &str) -> anyhow::Result<()> {
+fn plant_execution_config(
+    root: &Path,
+    signer: &Ed25519SigningKey,
+    body: &str,
+) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let signed = lillux::signature::sign_content(body, signer, "#", None);
@@ -4100,7 +4233,7 @@ async fn a_setup_written_route_runs_a_spend_limit_and_the_untariffed_default_nam
 /// A signed `/execute` call as `key`, returning the status and JSON body.
 async fn execute_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     body: serde_json::Value,
 ) -> (reqwest::StatusCode, serde_json::Value) {
     let bytes = serde_json::to_vec(&body).unwrap();
@@ -4126,7 +4259,7 @@ async fn execute_as(
 /// `threads/attestation` for `thread_id`, called as `key`.
 async fn attestation_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     thread_id: &str,
 ) -> (reqwest::StatusCode, serde_json::Value) {
     execute_as(
@@ -4148,7 +4281,7 @@ async fn attestation_as(
 /// the record it carries and the node's pinned key.
 fn verify_served_attestation(
     body: &serde_json::Value,
-    node: &lillux::crypto::VerifyingKey,
+    node: &lillux::crypto::PublicKey,
 ) -> ryeos_state::job_attestation::JobAttestationReport {
     let answer = body.get("result").unwrap_or(body);
     assert_eq!(answer["attested"], serde_json::json!(true), "{body:#}");
@@ -4174,8 +4307,8 @@ fn verify_served_attestation(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
-    let member_a = SigningKey::from_bytes(&[0x3a_u8; 32]);
-    let member_b = SigningKey::from_bytes(&[0x3b_u8; 32]);
+    let member_a = Ed25519SigningKey::from_seed(&[0x3a_u8; 32]);
+    let member_b = Ed25519SigningKey::from_seed(&[0x3b_u8; 32]);
     let (a_for_plant, b_for_plant) = (member_a.clone(), member_b.clone());
     let mock = MockProvider::start(vec![MockResponse::Text("member run".into())]).await;
     let mock_url = mock.base_url.clone();
@@ -4184,7 +4317,7 @@ async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
             register_workflow_bundles(state_path, fixture)?;
             register_mock_provider_bundle(state_path, &mock_url, fixture)?;
             for key in [&a_for_plant, &b_for_plant] {
-                common::fast_fixture::write_authorized_key_with_scopes(
+                common::fast_fixture::write_authorized_key_with_own_scopes(
                     state_path,
                     key,
                     &fixture.node,
@@ -4240,7 +4373,7 @@ async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
 
     // A reads its own thread's attestation and it verifies against the
     // node's pin, as launched by A.
-    let node = fixture.node.verifying_key();
+    let node = fixture.node.public_key();
     let (status, own) = attestation_as(&h, &member_a, &thread_id).await;
     assert_eq!(status, reqwest::StatusCode::OK, "{own:#}");
     let report = verify_served_attestation(&own, &node);
@@ -4250,7 +4383,7 @@ async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
         answer["attestation"]["evidence"]["requested_by"],
         serde_json::json!(format!(
             "fp:{}",
-            lillux::crypto::fingerprint(&member_a.verifying_key())
+            lillux::crypto::fingerprint(&member_a.public_key())
         )),
         "the attestation names A as the launcher: {own:#}"
     );

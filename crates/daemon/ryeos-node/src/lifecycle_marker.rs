@@ -528,6 +528,11 @@ pub struct UncleanExit {
     pub identity: lillux::process_control::ExactProcessIdentity,
     pub started_at: String,
     pub launch_route: Option<LaunchRoute>,
+    /// What the ended incarnation recorded about its own stop (a panic line or
+    /// a fatal signal), or the plain statement that it recorded none. Filled
+    /// by the caller that reads the stop-cause file; the inference leaves it
+    /// `None`.
+    pub cause: Option<String>,
 }
 
 /// A previous run whose end cannot be judged: neither a clean exit nor an
@@ -596,6 +601,7 @@ fn inferred_exit_with(
                 identity: identity.clone(),
                 started_at: started_at.clone(),
                 launch_route: *launch_route,
+                cause: None,
             })),
             RecordedProcess::Running => None,
             RecordedProcess::Indeterminate(reason) => Some(InferredExit::Unknown(UnknownExit {
@@ -1517,6 +1523,7 @@ mod tests {
                 identity: identity_at("00000000-dead-beef-0000-000000000000", u32::MAX - 1, 5),
                 started_at: "2026-01-01T00:00:00Z".into(),
                 launch_route: Some(LaunchRoute::Supervised),
+                cause: None,
             })
         );
         // A previous run that reused this process's pid is still a previous

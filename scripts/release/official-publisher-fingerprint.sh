@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Print the official RyeOS publisher fingerprint compiled into `ryeos init`.
+# Print the official ryeos publisher fingerprint compiled into `ryeos init`.
 # Release scripts use this helper so their trust checks cannot silently drift
 # from the key the installed binary treats as authoritative.
 
