@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-30T00:36:15Z:878c85108a1eff69b2b59ab16a6e85eda71103fff7e6cc934dc0b3744dbd1ca6:ed25519.dTCx+dz4uZ441TAVAjtpWQqvMwc5lZk35JP9Qz8oeIlTYPOwuJAl5sTWA5e2pctMlXoEj1LSM5jn2YroEeHaDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T05:49:59Z:2ed2f8ef8cbb9ecd9705b543782a113f5f2af23fd0114902220286505a61d02b:ed25519.gD9FpgiXvJ441bKeq1YHYQQPyeb9tGm+w4E0dbxLRmzF12gzTGyJurMb4zwXUYklghD/XTuI4dOCD0nU9mO9CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -201,6 +201,11 @@ policies:
     max_node_stages: 64
     max_owner_bytes: 536870912
     max_owner_stages: 16
+  # What every person's own bundles may hold on this node together, in bytes (4 GiB).
+  # One person's count and bytes are limits of the role that gives the install.
+  own_bundles:
+    schema: 1
+    max_node_bytes: 4294967296
   process_scopes:
     schema: 1
     # What a job's process scope is written with. `oom_group_kill: false` lets

@@ -677,6 +677,11 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
     (
+        "bundle/remove-own",
+        "owner",
+        "a pid:v1 identity, parsed strictly and never a path; the handler reaches it through the owner filter of the call, so a holder at scope own naming another identity is told the bundle does not exist and only a holder at scope any removes another person's bundle",
+    ),
+    (
         "sync/jobs/list",
         "project",
         "a pid:v1 project identity, parsed strictly and never a path; the gate judges it at the identity that owns the project (the item declares the owner, and a caller at another owner is told not found), and the handler only selects the moves recorded under exactly that identity",

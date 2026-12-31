@@ -53,8 +53,16 @@ fn the_shipped_full_role_holds_every_capability_for_a_key_outside_a_browser_stor
                 ryeos_node_runtime::issued_grant_lifetime::ISSUED_GRANT_LIFETIME_LIMIT.to_owned(),
                 31_536_000u64
             ),
+            (
+                ryeos_node_runtime::own_bundle_limits::OWN_BUNDLES_MAX_COUNT_LIMIT.to_owned(),
+                8u64
+            ),
+            (
+                ryeos_node_runtime::own_bundle_limits::OWN_BUNDLES_MAX_BYTES_LIMIT.to_owned(),
+                67_108_864u64
+            ),
         ]),
-        "the longest delegation and the longest issued grant of a full-role holder are the role's data"
+        "the longest delegation, the longest issued grant and the own-bundle limits of a full-role holder are the role's data"
     );
     assert_eq!(
         role.lifetime,

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-30T00:36:15Z:ba5bf0b03d30714cc65d50184151670deffcd8dd8a19f7d40c54c8964fab1187:ed25519.a3/pZXSitXWCmVr0+QM7plwE/uE+R+zjBrDvPLrqMxZdvc1fuSBsYIjxKQA2ge2H1GkqyJw2AksDJYrRcM2VAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T05:49:59Z:d0cfb698f2f2da0f83e4270ff711598ed1d4b457d16c25372c8891ac3a795beb:ed25519.hyPKrmZKsBZJcCtYwRU0f3tDy16fmwBVY+CKy5IJxgkzMrbykcSHpIzs2qMDyoz+yb8E4cnnBU8ZwkUI5j9lAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -218,6 +218,11 @@ policies:
     max_node_stages: 64
     max_owner_bytes: 536870912
     max_owner_stages: 16
+  # What every person's own bundles may hold on this node together, in bytes (4 GiB).
+  # One person's count and bytes are limits of the role that gives the install.
+  own_bundles:
+    schema: 1
+    max_node_bytes: 4294967296
   process_scopes:
     schema: 1
     # What a job's process scope is written with. `oom_group_kill: false` lets

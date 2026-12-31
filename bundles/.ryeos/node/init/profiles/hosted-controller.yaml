@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-30T00:36:15Z:05ceca453d8faca2058654c55cbb57e411927d2e7dfb02af5f84d71a0226575a:ed25519.XroF3Z3+mIfIhKAJimUbUWIatvDu5ZZMduwaCEsHMirADPdnNtz6eugeVb/mmuFLlYanCdsl+38eaYh0548xBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T05:49:59Z:3e53dfdc08c8c986a07477fe0efb07f16a9d80038e78c8fce8fcec74dc8c34c2:ed25519.zJIhsDrGuGZ3+hPB8PkmHWyHX3K/IBcEFyp6usygNIz194VW//9x/BSTJj/Q9IhmVzr3gml/sBaZ/FrUrm+NAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -207,6 +207,11 @@ policies:
     max_node_stages: 64
     max_owner_bytes: 536870912
     max_owner_stages: 16
+  # What every person's own bundles may hold on this node together, in bytes (4 GiB).
+  # One person's count and bytes are limits of the role that gives the install.
+  own_bundles:
+    schema: 1
+    max_node_bytes: 4294967296
   process_scopes:
     schema: 1
     # What a job's process scope is written with. `oom_group_kill: false` lets

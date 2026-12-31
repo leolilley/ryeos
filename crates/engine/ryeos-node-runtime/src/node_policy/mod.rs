@@ -120,6 +120,7 @@ impl NodePolicyTable {
             Box::new(sections::maintenance::NodeMaintenancePolicySection),
             Box::new(sections::native_capacity::NodeNativeCapacityPolicySection),
             Box::new(sections::object_closure::NodeObjectClosurePolicySection),
+            Box::new(sections::own_bundles::OwnBundlesPolicySection),
             Box::new(sections::persistent_sessions::PersistentSessionPolicySection),
             Box::new(sections::process_scopes::ProcessScopesPolicySection),
             Box::new(sections::provider_environment::ProviderEnvironmentPolicySection),
@@ -383,6 +384,15 @@ pub fn shipped_bundle_staging_record() -> Arc<dyn ErasedNodePolicy> {
         max_node_stages: 64,
         max_owner_bytes: 512 * 1024 * 1024,
         max_owner_stages: 16,
+    })
+}
+
+/// The shipped `own_bundles` policy record (4 GiB node-wide).
+#[cfg(any(test, feature = "test-support"))]
+pub fn shipped_own_bundles_record() -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::own_bundles::OwnBundlesPolicy {
+        schema: 1,
+        max_node_bytes: 4 * 1024 * 1024 * 1024,
     })
 }
 
