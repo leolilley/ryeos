@@ -296,7 +296,16 @@ async fn scheduler_run_now_fires_by_hand_and_leaves_the_schedule_alone() {
     let before = listed_run_now_schedule(&h).await;
     assert_eq!(before["manual_fires"], 0);
     // The read names the schedule's own node, from its signed authority.
-    assert_eq!(before["node"]["site_id"], "site:local", "{before:#}");
+    assert_eq!(
+        before["node"]["site_id"], before["execution"]["authority"]["effective_origin_site_id"],
+        "{before:#}"
+    );
+    assert!(
+        before["node"]["site_id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("site:")),
+        "{before:#}"
+    );
     assert_eq!(before["node"]["owned_by_node"], false, "{before:#}");
 
     // A paused schedule is refused with its typed code and claims nothing.
