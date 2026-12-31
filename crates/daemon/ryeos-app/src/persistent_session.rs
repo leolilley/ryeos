@@ -21,7 +21,7 @@ use ryeos_state::objects::{PersistentSessionLifecycleContract, PersistentSession
 
 mod park;
 
-pub use park::{ParkedExclusiveSessions, SessionParkRefusal};
+pub use park::{ParkCancel, ParkedExclusiveSessions, SessionParkRefusal, SessionParkStop};
 
 const IO_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const STREAM_BACKLOG_EVENTS: usize = 128;

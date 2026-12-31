@@ -168,3 +168,65 @@ fn a_start_that_never_settles_refuses_with_its_id_and_parks_nothing() {
     assert!(pool.inner.state.lock().unwrap().parked.is_empty());
     drop(reservation);
 }
+
+#[test]
+fn a_cancelled_wait_releases_what_it_parked_and_ends_before_the_bound() {
+    let pool = PersistentSessionPool::new();
+    let (idle_id, idle) = bound_session(&pool, "a");
+    let (busy_id, busy) = bound_session(&pool, "b");
+    busy.leased.store(true, Ordering::Release);
+    let cancel = ParkCancel::new();
+    let stopper = {
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            cancel.cancel();
+        })
+    };
+    let started = std::time::Instant::now();
+    let stop = pool
+        .park_exclusive_sessions_cancellable(Duration::from_secs(30), 2, &cancel)
+        .err()
+        .expect("the wait was cancelled");
+    stopper.join().unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "ended near the cancel, not at the 60 s bound"
+    );
+    assert_eq!(
+        stop,
+        SessionParkStop::Interrupted {
+            released: vec![idle_id.clone()]
+        },
+        "the idle session was parked first and is named as released"
+    );
+    assert!(
+        !idle.leased.load(Ordering::Acquire),
+        "the parked session is released"
+    );
+    assert!(pool.inner.state.lock().unwrap().parked.is_empty());
+    assert!(
+        busy.leased.load(Ordering::Acquire),
+        "the busy turn is untouched"
+    );
+    busy.leased.store(false, Ordering::Release);
+    retire(&pool, &idle_id, &idle);
+    retire(&pool, &busy_id, &busy);
+}
+
+#[test]
+fn a_wait_cancelled_before_it_starts_parks_nothing() {
+    let pool = PersistentSessionPool::new();
+    let (id, process) = bound_session(&pool, "a");
+    process.leased.store(true, Ordering::Release);
+    let cancel = ParkCancel::new();
+    cancel.cancel();
+    let stop = pool
+        .park_exclusive_sessions_cancellable(Duration::from_secs(30), 2, &cancel)
+        .err()
+        .expect("cancelled");
+    assert_eq!(stop, SessionParkStop::Interrupted { released: vec![] });
+    assert!(pool.inner.state.lock().unwrap().parked.is_empty());
+    process.leased.store(false, Ordering::Release);
+    retire(&pool, &id, &process);
+}

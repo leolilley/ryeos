@@ -23,6 +23,7 @@ pub mod bundle_state_transfer;
 pub mod bundle_transaction;
 pub mod callback_token;
 pub mod cascade;
+pub mod client_gone;
 pub mod command_hub;
 pub mod command_invocation;
 pub mod command_service;

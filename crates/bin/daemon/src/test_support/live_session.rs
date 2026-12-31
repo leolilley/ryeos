@@ -275,25 +275,27 @@ fn opt_in_trusted_sessions(state_path: &Path, node: &Ed25519SigningKey) -> Resul
 /// milliseconds, in the node's signed maintenance policy, so a held turn
 /// refuses GC in seconds. The two fields stay required values of that policy;
 /// only their numbers differ from the shipped ones.
-fn shorten_gc_park(state_path: &Path, node: &Ed25519SigningKey) -> Result<()> {
-    fn set(value: &mut Value, found: &mut u32) {
+fn set_gc_park_wait(state_path: &Path, node: &Ed25519SigningKey, wait_millis: u64) -> Result<()> {
+    fn set(value: &mut Value, found: &mut u32, wait_millis: u64) {
         match value {
             Value::Object(map) => {
                 for (key, child) in map.iter_mut() {
                     match key.as_str() {
                         "gc_park_wait_millis" => {
-                            *child = json!(300);
+                            *child = json!(wait_millis);
                             *found += 1;
                         }
                         "gc_park_retries" => {
                             *child = json!(2);
                             *found += 1;
                         }
-                        _ => set(child, found),
+                        _ => set(child, found, wait_millis),
                     }
                 }
             }
-            Value::Array(items) => items.iter_mut().for_each(|item| set(item, found)),
+            Value::Array(items) => items
+                .iter_mut()
+                .for_each(|item| set(item, found, wait_millis)),
             _ => {}
         }
     }
@@ -301,7 +303,7 @@ fn shorten_gc_park(state_path: &Path, node: &Ed25519SigningKey) -> Result<()> {
     let body = lillux::signature::strip_signature_lines(&std::fs::read_to_string(&path)?);
     let mut policy: Value = serde_yaml::from_str(&body)?;
     let mut found = 0;
-    set(&mut policy, &mut found);
+    set(&mut policy, &mut found, wait_millis);
     ensure!(
         found == 2,
         "the maintenance policy names no GC park bound to shorten"
@@ -329,7 +331,13 @@ fn shorten_gc_park(state_path: &Path, node: &Ed25519SigningKey) -> Result<()> {
 pub fn plant_lane(state_path: &Path, fixture: &FastFixture) -> Result<()> {
     fast_fixture::register_workflow_bundles(state_path, fixture)?;
     opt_in_trusted_sessions(state_path, &fixture.node)?;
-    shorten_gc_park(state_path, &fixture.node)
+    set_gc_park_wait(state_path, &fixture.node, 300)
+}
+
+/// Lengthen online GC's park wait after [`plant`], for a test that needs GC
+/// to be still waiting when its client goes away.
+pub fn lengthen_gc_park(state_path: &Path, fixture: &FastFixture, wait_millis: u64) -> Result<()> {
+    set_gc_park_wait(state_path, &fixture.node, wait_millis)
 }
 
 /// Plant the fixture: the session lane, the gated script worker's bundle and

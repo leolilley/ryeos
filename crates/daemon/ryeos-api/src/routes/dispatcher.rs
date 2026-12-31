@@ -368,12 +368,17 @@ async fn dispatch_route(
     // The handler holds the application state, so it runs in the tracker
     // shutdown joins; a daemon that is shutting down refuses it before the
     // handler runs.
-    let task = match tasks.spawn(async move {
+    // The handler outlives a dropped request, but work that only waits for
+    // the caller (GC parking sessions) reads this flag and stops when the
+    // request goes away.
+    let client_gone = ryeos_app::persistent_session::ParkCancel::new();
+    let client_gone_guard = ryeos_app::client_gone::ClientGoneGuard::new(client_gone.clone());
+    let task = match tasks.spawn(ryeos_app::client_gone::scope(client_gone, async move {
         route_ref
             .response_mode
             .handle(&route_ref, route_dispatch_ctx)
             .await
-    }) {
+    })) {
         Ok(task) => task,
         Err(_) => {
             return crate::route_error::RouteDispatchError::ServiceUnavailable {
@@ -391,6 +396,7 @@ async fn dispatch_route(
     // contract instead; accepted execution uses that to return its durable
     // root handoff before the HTTP response can finish.
     let response = await_handler_response(task, limiter.timeout).await;
+    client_gone_guard.answered();
     match public_permit {
         Some(permit) => api_state.public_routes.charge(
             &route.id,
