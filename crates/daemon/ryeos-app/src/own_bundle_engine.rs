@@ -67,6 +67,17 @@ impl From<BuildWaitError> for OwnBundleEngineError {
     }
 }
 
+/// The trust store registrations are read under: the node's own key and no
+/// other, whatever else the node's trust store holds. Registrations are
+/// node-signed and nothing else.
+pub fn node_signer_trust(state: &AppState) -> ryeos_engine::trust::TrustStore {
+    ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+        fingerprint: state.identity.fingerprint().to_owned(),
+        verifying_key: state.identity.verifying_key().clone(),
+        label: Some("node".to_owned()),
+    }])
+}
+
 /// What the launch's judgement decided about a person's own bundles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnBundleOutcome {
@@ -139,14 +150,7 @@ pub fn engine_for_person(
         }
     };
     let owner_text = owner.as_text();
-    // Registrations are node-signed and nothing else: the node's own key is
-    // the only signer read here, whatever else the node's trust store holds.
-    let node_signer =
-        ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-            fingerprint: state.identity.fingerprint().to_owned(),
-            verifying_key: state.identity.verifying_key().clone(),
-            label: Some("node".to_owned()),
-        }]);
+    let node_signer = node_signer_trust(state);
     let registrations = read_own_bundle_registrations(
         &state.config.app_root,
         &owner_text,

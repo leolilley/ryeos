@@ -1851,6 +1851,14 @@ impl Engine {
             .filter(|label| !label.is_empty())
     }
 
+    /// The names of the bundles this engine holds, in registration order.
+    pub fn registered_bundle_names(&self) -> Vec<String> {
+        self.registered_bundle_roots
+            .iter()
+            .map(|bundle| bundle.name.clone())
+            .collect()
+    }
+
     pub fn registered_bundle_root(&self, name: &str) -> Option<&std::path::Path> {
         self.registered_bundle_roots
             .iter()

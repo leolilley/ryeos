@@ -30,6 +30,7 @@ mod node_role_log;
 mod node_secret_recipients;
 mod offline_stop_scope;
 mod operator_key_standing;
+mod own_bundle_install;
 mod own_bundle_role_edit;
 mod pass_on_hops_and_cap;
 mod path_services_admission;
