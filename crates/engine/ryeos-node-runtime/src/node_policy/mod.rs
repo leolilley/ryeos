@@ -120,6 +120,7 @@ impl NodePolicyTable {
             Box::new(sections::maintenance::NodeMaintenancePolicySection),
             Box::new(sections::native_capacity::NodeNativeCapacityPolicySection),
             Box::new(sections::object_closure::NodeObjectClosurePolicySection),
+            Box::new(sections::own_bundles::OwnBundlesPolicySection),
             Box::new(sections::persistent_sessions::PersistentSessionPolicySection),
             Box::new(sections::process_scopes::ProcessScopesPolicySection),
             Box::new(sections::provider_environment::ProviderEnvironmentPolicySection),

@@ -22,6 +22,7 @@ pub mod launch_trust;
 pub mod maintenance;
 pub mod native_capacity;
 pub mod object_closure;
+pub mod own_bundles;
 pub mod persistent_sessions;
 pub mod process_scopes;
 pub mod provider_environment;
