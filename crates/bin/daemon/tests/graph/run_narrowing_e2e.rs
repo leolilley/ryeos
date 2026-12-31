@@ -122,8 +122,11 @@ fn plant_three_step_graph(
         project_dir,
         signer,
         "hold",
-        r#"deadline = time.time() + 90
-while not os.path.exists(params["release"]) and time.time() < deadline:
+        r#"release = params.get("release") or os.path.join(
+    sys.argv[sys.argv.index("--project-path") + 1], "release-step-one"
+)
+deadline = time.time() + 90
+while not os.path.exists(release) and time.time() < deadline:
     time.sleep(0.1)
 print(json.dumps({"step": "one"}))"#,
     )?;
@@ -285,6 +288,37 @@ fn step_started(events: &[(String, String, Value)], node: &str) -> usize {
         .count()
 }
 
+/// The diagnostics of every step thread a failed event names, so one failed
+/// remote run is enough to see why a step's tool failed.
+async fn failed_step_diagnostics(h: &DaemonHarness, events: &[(String, String, Value)]) -> String {
+    const MARK: &str = "diagnostics of thread ";
+    let mut ids: Vec<String> = Vec::new();
+    for (_, _, payload) in events {
+        let text = payload.to_string();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(MARK) {
+            rest = &rest[at + MARK.len()..];
+            let id: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_hexdigit() || *c == '-' || *c == 'T')
+                .collect();
+            if !id.is_empty() && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    let mut report = String::new();
+    for id in ids {
+        let answer = h
+            .post_execute("service:threads/diagnostics", ".", json!({"thread_id": id}))
+            .await
+            .map(|(status, body)| format!("{status} {body:#}"))
+            .unwrap_or_else(|error| format!("diagnostics failed: {error}"));
+        report.push_str(&format!("== {id}\n{answer}\n"));
+    }
+    report
+}
+
 /// Poll every chain the operator can list until `done` holds.
 async fn poll(
     h: &mut DaemonHarness,
@@ -299,9 +333,10 @@ async fn poll(
             return events;
         }
         if Instant::now() >= deadline {
+            let failed = failed_step_diagnostics(h, &events).await;
             let stderr = h.drain_stderr_nonblocking().await;
             panic!(
-                "{what}: not seen in {within:?}\nevents={events:#?}\n--- daemon stderr ---\n{stderr}"
+                "{what}: not seen in {within:?}\nevents={events:#?}\n--- failed steps ---\n{failed}\n--- daemon stderr ---\n{stderr}"
             );
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
