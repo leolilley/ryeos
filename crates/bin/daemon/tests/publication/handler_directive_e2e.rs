@@ -23,6 +23,7 @@ use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::grant_body::{GrantCapability, GrantScope};
 use serde_json::{Value, json};
 
+const REFUSAL: &str = "handler_directive_owner_not_granted";
 const BUNDLE: &str = "a27-fixture";
 const DIRECTIVE: &str = "directive:a27-fixture/check";
 const OTHER_DIRECTIVE: &str = "ryeos.execute.directive.a27-fixture/other";
@@ -175,8 +176,8 @@ fn grant_installer(state: &Path, fixture: &FastFixture, directive_cap: &str) -> 
     )
 }
 
-/// Replace the installer's grant with one holding only `directive_cap`.
-fn narrow_installer(state: &Path, fixture: &FastFixture, directive_cap: &str) {
+/// Remove the installer's grant file.
+fn remove_installer(state: &Path) {
     let fingerprint = lillux::signature::compute_fingerprint(&installer_key().public_key());
     let dir = state.join(".ryeos/node/auth/authorized_keys");
     for entry in std::fs::read_dir(&dir).expect("authorized keys dir") {
@@ -185,6 +186,11 @@ fn narrow_installer(state: &Path, fixture: &FastFixture, directive_cap: &str) {
             std::fs::remove_file(path).expect("remove the old grant");
         }
     }
+}
+
+/// Replace the installer's grant with one holding only `directive_cap`.
+fn narrow_installer(state: &Path, fixture: &FastFixture, directive_cap: &str) {
+    remove_installer(state);
     grant_installer(state, fixture, directive_cap).expect("write the narrowed grant");
 }
 
@@ -288,15 +294,55 @@ async fn a_handlers_directive_runs_as_the_installer_and_stops_when_the_grant_is_
     );
 
     // The grant is narrowed to another directive: the next request starts
-    // nothing.
+    // nothing and the tool is told why.
     narrow_installer(&h.state_path, &fixture, OTHER_DIRECTIVE);
     let response = signed_get(&h, user_key, "/second")
         .send()
         .await
         .expect("send");
-    let (status, body) = (response.status(), response.text().await.unwrap_or_default());
-    eprintln!("second request: {status} {body}");
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        response.status(),
+        reqwest::StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert!(
+        refused_with(&h, REFUSAL).await,
+        "the tool is refused with {REFUSAL} after the grant was narrowed"
+    );
     let after = installer_threads(&h, false).await;
     assert_eq!(after.len(), 1, "no second run started: {after:?}");
+
+    // The grant is removed altogether: the same refusal.
+    remove_installer(&h.state_path);
+    let before = h.stderr_tail(4000).matches(REFUSAL).count();
+    let response = signed_get(&h, user_key, "/second")
+        .send()
+        .await
+        .expect("send");
+    assert_eq!(
+        response.status(),
+        reqwest::StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let mut refused_again = false;
+    for _ in 0..50 {
+        if h.stderr_tail(4000).matches(REFUSAL).count() > before {
+            refused_again = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(
+        refused_again,
+        "the tool is refused with {REFUSAL} after the grant was removed"
+    );
+}
+
+/// Whether the daemon's log shows a tool told `code`, with a bounded wait.
+async fn refused_with(h: &DaemonHarness, code: &str) -> bool {
+    for _ in 0..50 {
+        if h.stderr_tail(4000).contains(code) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    false
 }
