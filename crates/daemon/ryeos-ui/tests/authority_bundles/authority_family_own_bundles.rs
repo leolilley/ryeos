@@ -147,6 +147,13 @@ fn plant() -> Own {
             },
         )
         .unwrap();
+    // The node's own roles are read against its authority log.
+    let engine = engine.with_node_role_record(std::sync::Arc::new(
+        ryeos_node_runtime::authority_log::node_roles::LoggedNodeRoles::new(
+            &state.config.app_root,
+            state.identity.verifying_key().clone(),
+        ),
+    ));
     state.engine = std::sync::Arc::new(engine);
     let (a, b, any) = (key(0xf1), key(0xf2), key(0xf3));
     ryeos_api::test_support::start_authority_log(&state);
