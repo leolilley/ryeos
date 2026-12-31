@@ -120,6 +120,12 @@ impl AppStateTasksReservation {
         F::Output: Send + 'static,
     {
         let member = self.member;
+        // Boxed once, here: the futures spawned through the tracker can be
+        // very large (a resume dispatch holds the whole admission), and every
+        // wrapper below would otherwise move another copy of one by value onto
+        // the spawning thread's stack, which a debug build's daemon main
+        // thread does not have room for. The wrappers hold only the pointer.
+        let future = Box::pin(future);
         let owned = crate::client_gone::carry(async move {
             let _member = member;
             future.await
