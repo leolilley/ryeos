@@ -319,22 +319,36 @@ fn the_child_of_a_declared_directive_is_admitted_with_the_installers_key() {
             &cap.provenance.clone_for_borrowed_child(),
             None,
         );
-        eprintln!("PREFLIGHT_OK {}", preflight.is_ok());
-        if let Err(error) = &preflight {
-            eprintln!("PREFLIGHT_ERR {error:#}");
-        }
-        let judged = ryeos_app::launch_authority::admit_launch_capabilities(
+        let (context, _handler_context, preflight) = preflight.unwrap_or_else(|error| {
+            panic!("the child's preflight refused the swapped caller: {error:#}")
+        });
+        // The child is admitted as the installer's key with exactly the one
+        // directive capability, and the root it resolved is the directive.
+        assert_eq!(context.principal_fingerprint, format!("fp:{key}"));
+        assert_eq!(context.caller_scopes, vec![execute.to_owned()]);
+        assert!(
+            !context.principal_fingerprint.starts_with("route-handler:"),
+            "never the handler route's principal"
+        );
+        assert_eq!(
+            preflight
+                .requested_subject
+                .resolved
+                .canonical_ref
+                .to_string(),
+            DIRECTIVE
+        );
+
+        // The launch judgement the child faces as a child of the handler's
+        // thread admits the installer's key for that capability.
+        ryeos_app::launch_authority::admit_launch_capabilities(
             state,
             &thread_auth.acting_principal,
             None,
             &[THREAD],
             &caps,
             &[],
-        );
-        eprintln!("LAUNCH_JUDGEMENT {judged:?}");
-        eprintln!(
-            "THREAD_OWNER {:?}",
-            state.state_store.thread_owner(THREAD, THREAD)
-        );
+        )
+        .expect("the installer's key is admitted for the directive's capability");
     });
 }
