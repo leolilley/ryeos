@@ -38,6 +38,7 @@ impl ClientGoneGuard {
 impl Drop for ClientGoneGuard {
     fn drop(&mut self) {
         if let Some(flag) = self.0.take() {
+            tracing::info!("request dropped before it was answered; raising the client-gone flag");
             flag.cancel();
         }
     }

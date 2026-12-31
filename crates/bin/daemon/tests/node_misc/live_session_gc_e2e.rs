@@ -388,7 +388,15 @@ async fn a_client_that_goes_away_ends_a_waiting_gc_and_the_log_records_the_reaso
     assert!(
         log.lines()
             .any(|line| line.contains("gc_interrupted") && line.contains("client_gone")),
-        "the daemon's log does not record the interrupted GC and its reason"
+        "the daemon's log does not record the interrupted GC and its reason; log tail:\n{}",
+        log.lines()
+            .rev()
+            .take(40)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     assert!(
         !log.lines().any(names_a_refused_write_permit),

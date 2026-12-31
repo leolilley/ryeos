@@ -153,11 +153,16 @@ pub async fn park_live_sessions(
     let policy = state
         .node_policy
         .require::<ryeos_scheduler_contract::NodeMaintenancePolicy>()?;
+    let request_flag = crate::client_gone::current();
+    tracing::info!(
+        carried = request_flag.is_some(),
+        "online GC parks live sessions"
+    );
     park_for_gc_until(
         Arc::new((*state.persistent_sessions).clone()),
         policy.gc_park_wait_millis,
         policy.gc_park_retries,
-        crate::client_gone::current().unwrap_or_default(),
+        request_flag.unwrap_or_default(),
     )
     .await
 }
