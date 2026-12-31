@@ -9,7 +9,7 @@ use super::own_space::{
 
 /// The live kind registry after the node's boot builders have walked their
 /// directories, which is the state an installing node holds.
-fn kinds_after_boot() -> KindRegistry {
+pub(super) fn kinds_after_boot() -> KindRegistry {
     let kinds = ryeos_engine::test_support::load_live_kind_registry();
     let trust = ryeos_engine::test_support::live_trust_store();
     ryeos_engine::parsers::ParserRegistry::load_base(&[], &trust, &kinds).unwrap();
@@ -21,13 +21,13 @@ fn kinds_after_boot() -> KindRegistry {
     kinds
 }
 
-fn plant(root: &Path, relative: &str) {
+pub(super) fn plant(root: &Path, relative: &str) {
     let path = root.join(ryeos_engine::AI_DIR).join(relative);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, "x").unwrap();
 }
 
-fn directory(kinds: &KindRegistry, kind: &str) -> String {
+pub(super) fn directory(kinds: &KindRegistry, kind: &str) -> String {
     kinds.get(kind).unwrap().directory.clone()
 }
 
