@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T14:13:35Z:1cc23b90b4363c301c6f67ed5c209134c927875950fac3dae5dc4395b49f6467:ed25519.cJKwvK+zMEKmx2Qw3WfFNRlmhawMLkgfSGc27d9BMrD4gny5HJ4g7dDsbpgOXuROFLUd0xw3u1Voa8GYn5V4Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T14:59:51Z:793fc6ca5ed75082239381127d98dd2c70b9f2e354ed9623c5a1020a80e7a24d:ed25519.5VkD7xAIohJlHOY7bfdGbRfiHfAHURdWL+h2TkRR8NQjWq+RhTYar00UIVKLOCiW9uT1VkJmj+7kwbJNDlygDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -130,14 +130,23 @@ config:
     done:
       node_type: return
 YAML
-printf 'name: run-narrowing-proof\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.source.yaml"
-rc=0
-(cd "$project" && RYEOS_APP_ROOT="$app_root" timeout 180 "$ryeos" sign \
-    tool:runstop/hold tool:runstop/two tool:runstop/three graph:runstop_flow --project "$project" \
-    >"$work/sign.out" 2>"$work/sign.err" </dev/null) || rc=$?
-note "ryeos sign (operator key): exit $rc: $(tr -d '\n' <"$work/sign.out" | cut -c1-300) $(tail -c 300 "$work/sign.err")"
-((rc == 0)) || { note "FAIL the operator could not sign the project's items"; exit 1; }
-[[ -f "$project/.ryeos/manifest.yaml" ]] || printf 'name: run-narrowing-proof\n' >"$project/.ryeos/manifest.yaml"
+# Each key runs its own registered copy of the project, under its own name.
+cp -a "$project" "$work/project-b"
+cp -a "$project" "$work/project-c"
+for dir in "$project" "$work/project-b" "$work/project-c"; do
+    case "$dir" in
+        "$project") name=run-narrowing-owner ;;
+        *) name="run-narrowing-${dir##*-}" ;;
+    esac
+    printf 'name: %s\nversion: "0.1.0"\n' "$name" >"$dir/.ryeos/manifest.source.yaml"
+    rc=0
+    (cd "$dir" && RYEOS_APP_ROOT="$app_root" timeout 180 "$ryeos" sign \
+        tool:runstop/hold tool:runstop/two tool:runstop/three graph:runstop_flow --project "$dir" \
+        >"$work/sign.out" 2>"$work/sign.err" </dev/null) || rc=$?
+    note "ryeos sign (operator key) in $name: exit $rc: $(tr -d '\n' <"$work/sign.out" | cut -c1-200) $(tail -c 300 "$work/sign.err")"
+    ((rc == 0)) || { note "FAIL the operator could not sign the project's items"; exit 1; }
+    [[ -f "$dir/.ryeos/manifest.yaml" ]] || printf 'name: %s\n' "$name" >"$dir/.ryeos/manifest.yaml"
+done
 
 services="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list,ryeos.execute.service.events/replay"
 launches="ryeos.execute.graph.runstop_flow,$step_one,$step_two,$step_three,ryeos.read.project.live,ryeos.write.project.live,ryeos.use.vault.operator"
@@ -167,9 +176,6 @@ PY
 }
 b_fp="$(fp_of_key b)"
 c_fp="$(fp_of_key c)"
-# Each key runs its own registered copy of the project.
-cp -a "$project" "$work/project-b"
-cp -a "$project" "$work/project-c"
 register_project() {
     local who dir
     for who in owner b c; do
@@ -177,7 +183,7 @@ register_project() {
             owner) dir="$project" fp="$owner_fp" ;;
             *) dir="$work/project-$who" fp="$(fp_of_key "$who")" ;;
         esac
-        RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" project register "$dir" --name "run-narrowing-$who" \
+        RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" project register "$dir" \
             --owner "$(pid_of "$fp")" --app-root "$app_root" --json \
             >>"$work/register.out" 2>>"$work/register.err" </dev/null || return 1
     done
