@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T17:07:16Z:a3483da29adcebf2f32f5c57d84195845fdcff9e55f38437186254433ea365fd:ed25519.rfLrk//xd60Sv//aHzWRJdlER+r5ml+HC+l92W/m7dib+jha2aEhxlkSuNESrhWE7dstTnUr2tThlwLCv6K2DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T18:15:23Z:2b5f5577cab31eac82c6aa31673a016993dddc23ae872ad74d2b24b9aac3637f:ed25519.cppXc9OJz2BWQokDGki4G14tCrx1dB+BW3WpvV+IZfkXe31tNIzsIXCcjYEeAkkV96Nd+9rIYZZsQHmgNkRzAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -29,7 +29,7 @@
 # not what this proves: a live-root parent whose root was replaced is itself
 # refused first. The restated form is what is checked.
 #
-# Dispatch with ryeosd_extra_features=crash-qualification-test-support (the
+# Dispatch with host_class=hosted and ryeosd_extra_features=crash-qualification-test-support (the
 # workflow builds the second daemon and exports NODE_PROOF_RYEOSD_EXTRA). Reads
 # NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS, NODE_PROOF_LOGS
 # and NODE_PROOF_RYEOSD_EXTRA. Writes its transcript to
@@ -47,9 +47,7 @@ extra="${NODE_PROOF_RYEOSD_EXTRA:?NODE_PROOF_RYEOSD_EXTRA is not set: dispatch w
 [[ -x "$extra" ]] || { printf 'no extra ryeosd binary at %s\n' "$extra" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 transcript="$logs/ih45-detached-birth.txt"
-crash_log="$logs/ih45-extra-daemon.log"
 : >"$transcript"
-: >"$crash_log"
 
 note() { printf '%s\n' "$*" | tee -a "$transcript"; }
 failed=0
@@ -58,9 +56,7 @@ fail_check() { note "FAIL $*"; failed=1; }
 op() { RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos" "$@" </dev/null; }
 
 work="$(mktemp -d)"
-crash_pid=
 cleanup() {
-    [[ -z "$crash_pid" ]] || kill -9 -- "-$crash_pid" 2>/dev/null || kill -9 "$crash_pid" 2>/dev/null || true
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -71,7 +67,7 @@ json_of() { python3 -I -c 'import json,sys; print(json.dumps(dict(zip(sys.argv[1
 node_work="${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}"
 # shellcheck disable=SC1091
 . "$node_work/node-up.state"
-[[ "$mode" != hosted ]] || { note "FAIL this proof runs the extra daemon directly and refuses a hosted node"; exit 2; }
+[[ "$mode" == hosted ]] || { note "FAIL this proof runs on a hosted node (host_class=hosted): the start script refuses a daemon override on a local one"; exit 2; }
 
 note "ih45 detached birth: a refused detached birth is stored and listed for one identity only"
 note "second daemon build (opt-in): $extra, built with the cargo feature crash-qualification-test-support; the cut env RYEOS_DETACHED_BIRTH_TEST_CUT=sealed_unborn is set only on the daemon started from it"
@@ -199,11 +195,10 @@ for who in a b; do
     note "$who's checkout registered to $(pid_of "$who")"
 done
 log_member_role || exit 1
-RYEOS_APP_ROOT="$app_root" RYEOS_DETACHED_BIRTH_TEST_CUT=sealed_unborn \
-    setsid "$extra" --app-root "$app_root" >>"$crash_log" 2>&1 </dev/null &
-crash_pid=$!
-ready || { note "FAIL the extra daemon did not become ready: $(tail -n 20 "$crash_log")"; exit 1; }
-pass "the node runs the extra daemon build (pid $crash_pid) with the detached birth cut set"
+NODE_START_DAEMON="$extra" NODE_START_EXTRA_ENV="RYEOS_DETACHED_BIRTH_TEST_CUT=sealed_unborn" \
+    "$here/../lib/node-start.sh" --work "$node_work" >&2 || { note "FAIL the extra daemon did not start: $(tail -n 20 "$node_work/node.log")"; exit 1; }
+crash_log="$node_work/node.log"
+pass "the hosted node runs the extra daemon build with the detached birth cut set for this start only"
 
 # 1. Both identities launch; both births park at the cut.
 a_rc=0
@@ -230,9 +225,11 @@ else
 fi
 
 # 2. The daemon is killed at the cut; 3. only b's checkout is replaced.
-kill -9 -- "-$crash_pid" 2>/dev/null || kill -9 "$crash_pid" 2>/dev/null || true
-wait "$crash_pid" 2>/dev/null || true
-crash_pid=
+daemon_pids="$(pgrep -f -- "$extra" || true)"
+[[ -n "$daemon_pids" ]] || { fail_check "no running extra daemon to kill"; exit 1; }
+for dpid in $daemon_pids; do sudo -n kill -9 "$dpid" 2>/dev/null || true; done
+sleep 3
+"$here/../lib/node-stop.sh" --work "$node_work" >&2 || { note "FAIL the node enclosure did not clear after the kill"; exit 1; }
 note "the extra daemon was killed at the cut"
 mv "$proj_b" "$work/proj-b.original"
 install -d "$proj_b/.ryeos"
