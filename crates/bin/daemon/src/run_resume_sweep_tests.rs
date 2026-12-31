@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::uds::server::tests::{granted_runner_key, make_create_params, setup_app_state};
-use ryeos_app::run_stop::{StopReason, StoppedStep, stop_at_step, successor_is_parked};
+use ryeos_app::run_stop::{StopReason, StopWhen, StoppedStep, stop_at_step, successor_is_parked};
 
 const ROOT: &str = "T-sweep-root";
 const SUCCESSOR: &str = "T-sweep-successor";
@@ -17,6 +17,7 @@ fn parked(state: &AppState) {
         state,
         StoppedStep {
             thread_id: ROOT,
+            when: StopWhen::BeforeStep,
             item_ref: Some("directive:test/directive"),
             step_capabilities: &[],
             refused_code: "capability_missing",

@@ -2,7 +2,9 @@
 //! grant no longer holds, and resumed there once it does.
 
 use super::*;
-use crate::run_live_authority::tests::{EXECUTE, ITEM, STEP_TWO, grant, running_in_chain, state};
+use crate::run_live_authority::tests::{
+    EXECUTE, ITEM, STEP_TWO, grant, running_in_chain, state, with_narrowing_policy,
+};
 
 const ROOT: &str = "T-stop-root";
 const SUCCESSOR: &str = "T-stop-successor";
@@ -28,6 +30,7 @@ fn stopped(state: &AppState, step_capabilities: &[String]) -> RunAuthorityWait {
         state,
         StoppedStep {
             thread_id: ROOT,
+            when: StopWhen::BeforeStep,
             item_ref: Some(ITEM),
             step_capabilities,
             refused_code: "capability_missing",
@@ -35,6 +38,8 @@ fn stopped(state: &AppState, step_capabilities: &[String]) -> RunAuthorityWait {
         },
         StopReason::OwnerGrantNarrowed,
     )
+    .unwrap()
+    .wait
     .unwrap()
 }
 
@@ -298,4 +303,65 @@ fn a_stopped_threads_successor_is_parked_and_takes_the_wait() {
     assert!(moved.successor_ready);
     assert_eq!(moved.stopped_thread_id, ROOT);
     assert!(successor_is_parked(&state, ROOT, SUCCESSOR).unwrap());
+}
+
+/// Under `at_once`, one pass judges every running thread, not only one key's:
+/// each owner whose grant no longer admits its run is stopped at once (a
+/// `run_stopped` "now", written once, with no parked-run row), and an owner
+/// who still holds it is left running. Under `next_step` nothing is stopped
+/// here; such a run stops at its next step instead.
+#[test]
+fn at_once_stops_every_running_owner_a_change_narrowed_and_no_other() {
+    use ryeos_node_runtime::node_policy::sections::authority_change::RunOnGrantNarrowing;
+    let (_root, _store, mut state) = state();
+    let narrowed_a = grant(&state, 51, &[EXECUTE]);
+    let narrowed_b = grant(&state, 52, &[EXECUTE]);
+    let holds = grant(&state, 53, &[EXECUTE]);
+    for (thread_id, owner) in [
+        ("T-now-a", &narrowed_a),
+        ("T-now-b", &narrowed_b),
+        ("T-now-held", &holds),
+    ] {
+        running_in_chain(&state, thread_id, thread_id, owner);
+        state
+            .state_store
+            .mark_thread_running(thread_id, None)
+            .unwrap();
+    }
+    // One change takes the item from two owners at once.
+    grant(&state, 51, &[STEP_TWO]);
+    grant(&state, 52, &[STEP_TWO]);
+
+    with_narrowing_policy(&mut state, RunOnGrantNarrowing::NextStep);
+    assert!(runs_to_stop_at_once(&state).unwrap().is_empty());
+
+    with_narrowing_policy(&mut state, RunOnGrantNarrowing::AtOnce);
+    let mut stopped = runs_to_stop_at_once(&state)
+        .unwrap()
+        .into_iter()
+        .map(|stop| stop.thread_id)
+        .collect::<Vec<_>>();
+    stopped.sort();
+    assert_eq!(stopped, ["T-now-a", "T-now-b"]);
+    // A pass again (the cancel not yet settled) writes no second stop.
+    assert_eq!(runs_to_stop_at_once(&state).unwrap().len(), 2);
+    for thread_id in ["T-now-a", "T-now-b"] {
+        let wanted = [ryeos_state::event_types::RUN_STOPPED.to_owned()];
+        let stops = state
+            .state_store
+            .replay_events_of_types(thread_id, None, None, 10, 1 << 20, Some(&wanted))
+            .unwrap()
+            .events;
+        assert_eq!(stops.len(), 1, "{thread_id}");
+        assert_eq!(stops[0].payload["when"], "now");
+        assert_eq!(stops[0].payload["reason"], "owner_grant_narrowed");
+        assert!(stops[0].payload.get("seen_log_seq").is_some());
+        assert!(
+            state
+                .state_store
+                .run_authority_wait(thread_id)
+                .unwrap()
+                .is_none()
+        );
+    }
 }

@@ -7412,6 +7412,7 @@ async fn run_periodic_recovery_pass(
 ) -> Result<()> {
     spawn_parent_end_sweep(state);
     log_run_resume_sweep(state);
+    log_run_at_once_sweep(state).await;
     let recovered_project_applies =
         ryeos_api::handlers::project_apply_snapshot::retry_retained_project_snapshot_applies(state)
             .await
@@ -7566,6 +7567,23 @@ async fn run_periodic_recovery_pass(
 /// sweep waits out the stop grace, so it runs on its own host task instead of
 /// holding up the rest of the pass; one sweep runs at a time and the next pass
 /// starts another if work remains. A failure is logged and retried.
+/// Under `at_once`, cancel the running threads their owners' grants no
+/// longer admit. A failure is logged and the next pass retries.
+async fn log_run_at_once_sweep(state: &AppState) {
+    match ryeos_api::handlers::threads_cancel::stop_runs_at_once(Arc::new(state.clone())).await {
+        Ok(report) if report != Default::default() => tracing::info!(
+            cancelled = report.cancelled.len(),
+            failed = report.failed.len(),
+            "stopped at once the runs their owners' grants no longer admit"
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!(
+            error = %format!("{error:#}"),
+            "at-once run sweep failed; the next pass retries"
+        ),
+    }
+}
+
 /// Resume the parked runs whose owners hold their steps again. A failure is
 /// logged and the next pass retries.
 fn log_run_resume_sweep(state: &AppState) {
