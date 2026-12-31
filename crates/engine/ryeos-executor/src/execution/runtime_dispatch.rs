@@ -7,16 +7,17 @@ use ryeos_runtime::authorizer::AuthorizationPolicy;
 use ryeos_app::callback_token::ThreadAuthState;
 use ryeos_app::state::AppState;
 
+/// The wire params of one `runtime.dispatch_action` call.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DispatchActionParams {
-    callback_token: String,
-    thread_id: String,
-    thread_auth_token: String,
+pub struct DispatchActionParams {
+    pub callback_token: String,
+    pub thread_id: String,
+    pub thread_auth_token: String,
     // Use the shared callback wire type directly — no local duplicate — so the
     // action payload (incl. its `call` block) can't drift from the runtime
     // side of the wire.
-    action: ryeos_runtime::callback::ActionPayload,
+    pub action: ryeos_runtime::callback::ActionPayload,
     #[serde(default)]
     hook_dispatch: Option<ryeos_runtime::callback::HookDispatchIdentity>,
     #[serde(default)]
@@ -390,7 +391,7 @@ fn callback_execution_context(
 /// with the execution context it was judged under. Inline and detached calls
 /// are judged by this one function, so a detached child's declared
 /// projections are computed exactly as an inline call's are.
-fn callback_root_preflight(
+pub fn callback_root_preflight(
     params: &DispatchActionParams,
     state: &AppState,
     thread_auth: &ThreadAuthState,
@@ -1585,7 +1586,7 @@ fn validate_hook_identity_authority(
 /// identity's live grant, and is admitted as one of that identity's keys with
 /// exactly the capability to run the directive. Any other callback is
 /// returned as it came.
-fn own_declared_directive_run(
+pub fn own_declared_directive_run(
     state: &AppState,
     item_id: &str,
     root_item_ref: Option<&str>,

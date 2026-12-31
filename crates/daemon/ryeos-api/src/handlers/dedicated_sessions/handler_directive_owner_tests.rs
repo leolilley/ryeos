@@ -77,13 +77,14 @@ fn tool_caps(declared: &[&str]) -> Vec<String> {
     caps
 }
 
-/// Call `handle` as the handler's tool thread, launched by the route-handler
-/// principal with `caps`, asking for `item_id` inline.
-async fn call_as_handler_tool(
-    fixture: &mut Fixture,
-    caps: Vec<String>,
-    item_id: &str,
-) -> anyhow::Result<Value> {
+/// The handler's tool thread, launched by the route-handler principal with
+/// `caps`, and the wire params of its call asking for `item_id` detached.
+struct ToolCall {
+    params: Value,
+    _project: tempfile::TempDir,
+}
+
+fn start_handler_tool(fixture: &mut Fixture, caps: Vec<String>, item_id: &str) -> ToolCall {
     fixture.state.node_policy = Arc::new((*fixture.state.node_policy).clone().with_test_record(
         Arc::new(ryeos_engine::history_policy::ResolvedNodeThreadHistoryPolicy::test_policy()),
     ));
@@ -143,8 +144,8 @@ async fn call_as_handler_tool(
             std::time::Duration::from_secs(300),
         )
         .unwrap();
-    ryeos_executor::execution::runtime_dispatch::handle(
-        &json!({
+    ToolCall {
+        params: json!({
             "callback_token": capability.token,
             "thread_id": THREAD,
             "thread_auth_token": thread_auth.token,
@@ -156,9 +157,12 @@ async fn call_as_handler_tool(
                 "thread": "detached",
             },
         }),
-        state,
-    )
-    .await
+        _project: project,
+    }
+}
+
+async fn handle(fixture: &Fixture, call: &ToolCall) -> anyhow::Result<Value> {
+    ryeos_executor::execution::runtime_dispatch::handle(&call.params, &fixture.state).await
 }
 
 fn refusal_code(error: &anyhow::Error) -> Option<&str> {
@@ -191,24 +195,146 @@ where
         .unwrap();
 }
 
+fn installed_by(fixture: &mut Fixture, seed: u8, capabilities: &[&str]) -> String {
+    let key = grant_key(fixture, seed, capabilities);
+    let installer = fixture
+        .state
+        .engine
+        .trust_store
+        .owner_for(&key)
+        .unwrap()
+        .principal;
+    record_installer(fixture, &installer);
+    key
+}
+
 #[test]
-fn a_declared_directive_is_admitted_as_the_installer_and_never_as_the_route_handler() {
+fn handle_refuses_a_declared_directive_the_installers_grant_no_longer_holds() {
+    ryeos_engine::skip_without_live_bundles!();
+    run_on_worker_stack(|| async {
+        let mut fixture = Fixture::new().unwrap();
+        // The installer's grant was narrowed to another directive.
+        installed_by(
+            &mut fixture,
+            52,
+            &["ryeos.execute.directive.evaluator-fixture/other"],
+        );
+        let call = start_handler_tool(&mut fixture, tool_caps(&[DIRECTIVE]), DIRECTIVE);
+        let error = handle(&fixture, &call).await.unwrap_err();
+        assert_eq!(
+            refusal_code(&error),
+            Some("handler_directive_owner_not_granted"),
+            "{error:#}"
+        );
+    });
+}
+
+#[test]
+fn handle_refuses_a_declared_directive_when_no_record_names_the_installer() {
+    ryeos_engine::skip_without_live_bundles!();
+    run_on_worker_stack(|| async {
+        let mut fixture = Fixture::new().unwrap();
+        grant_key(
+            &fixture,
+            53,
+            &["ryeos.execute.directive.evaluator-fixture/check"],
+        );
+        let call = start_handler_tool(&mut fixture, tool_caps(&[DIRECTIVE]), DIRECTIVE);
+        let error = handle(&fixture, &call).await.unwrap_err();
+        assert_eq!(
+            refusal_code(&error),
+            Some("handler_directive_owner_unrecorded"),
+            "{error:#}"
+        );
+    });
+}
+
+#[test]
+fn handle_leaves_a_directive_the_route_did_not_declare_to_the_capability_check() {
+    ryeos_engine::skip_without_live_bundles!();
+    run_on_worker_stack(|| async {
+        let mut fixture = Fixture::new().unwrap();
+        installed_by(
+            &mut fixture,
+            54,
+            &["ryeos.execute.directive.evaluator-fixture/other"],
+        );
+        // The route declared `check`; the tool asks for `other`.
+        let call = start_handler_tool(&mut fixture, tool_caps(&[DIRECTIVE]), OTHER_DIRECTIVE);
+        let error = handle(&fixture, &call).await.unwrap_err();
+        match error.downcast_ref::<ryeos_executor::dispatch_error::DispatchError>() {
+            Some(ryeos_executor::dispatch_error::DispatchError::MissingCap { required }) => {
+                assert_eq!(required, "ryeos.execute.directive.evaluator-fixture/other");
+            }
+            other => panic!("expected missing_cap, got {other:?} / {error:#}"),
+        }
+    });
+}
+
+#[test]
+fn the_child_of_a_declared_directive_is_admitted_with_the_installers_key() {
     ryeos_engine::skip_without_live_bundles!();
     run_on_worker_stack(|| async {
         let mut fixture = Fixture::new().unwrap();
         let execute = "ryeos.execute.directive.evaluator-fixture/check";
-        let key = grant_key(&fixture, 51, &[execute]);
-        let installer = fixture
-            .state
-            .engine
-            .trust_store
-            .owner_for(&key)
-            .unwrap()
-            .principal;
-        record_installer(&fixture, &installer);
-        let outcome = call_as_handler_tool(&mut fixture, tool_caps(&[DIRECTIVE]), DIRECTIVE).await;
-        let listed = fixture.state.threads.list_threads(50).unwrap();
-        eprintln!("OUTCOME {outcome:#?}");
-        eprintln!("THREADS {listed:#?}");
+        let key = installed_by(&mut fixture, 55, &[execute]);
+        let call = start_handler_tool(&mut fixture, tool_caps(&[DIRECTIVE]), DIRECTIVE);
+        let state = &fixture.state;
+
+        // What `handle` does before it judges the child, with the real token
+        // and thread authentication.
+        let params: ryeos_executor::execution::runtime_dispatch::DispatchActionParams =
+            serde_json::from_value(call.params.clone()).unwrap();
+        let cap = state
+            .callback_tokens
+            .validate_token_and_thread(&params.callback_token, &params.thread_id)
+            .unwrap();
+        let thread_auth = state
+            .thread_auth
+            .validate(&params.thread_auth_token, &params.thread_id)
+            .unwrap();
+        assert_eq!(thread_auth.acting_principal, HANDLER_PRINCIPAL);
+        let (thread_auth, caps) =
+            ryeos_executor::execution::runtime_dispatch::own_declared_directive_run(
+                state,
+                &params.action.item_id,
+                cap.item_ref.as_deref(),
+                thread_auth,
+                cap.effective_caps.clone(),
+            )
+            .unwrap();
+        assert_eq!(thread_auth.acting_principal, format!("fp:{key}"));
+        assert_eq!(caps, vec![execute.to_owned()]);
+
+        // The child's exact preflight, and the launch judgement it would face
+        // as a child of the handler's thread.
+        let site = state.threads.site_id().to_owned();
+        let preflight = ryeos_executor::execution::runtime_dispatch::callback_root_preflight(
+            &params,
+            state,
+            &thread_auth,
+            &caps,
+            &site,
+            &site,
+            &cap.provenance.clone_for_borrowed_child(),
+            None,
+        );
+        eprintln!("PREFLIGHT_OK {}", preflight.is_ok());
+        if let Err(error) = &preflight {
+            eprintln!("PREFLIGHT_ERR {error:#}");
+        }
+        let judged = ryeos_app::launch_authority::admit_launch_capabilities(
+            state,
+            &thread_auth.acting_principal,
+            None,
+            &[THREAD],
+            &caps,
+            &[],
+        );
+        eprintln!("LAUNCH_JUDGEMENT {judged:?}");
+        eprintln!(
+            "THREAD_OWNER {:?}",
+            state.state_store.thread_owner(THREAD, THREAD)
+        );
     });
 }
