@@ -11252,4 +11252,5 @@ pub struct AdmittedChild {
 /// The birth refusal a detached reservation records when its parent could no
 /// longer admit the child (gone, not running, stop-requested, or admission
 /// closed). Nothing was written, and the reservation is never born.
-pub const PARENT_CANNOT_ADMIT_CHILD: &str = "parent_cannot_admit_child";
+pub const PARENT_CANNOT_ADMIT_CHILD: &str =
+    ryeos_state::caller_refusal::PARENT_CANNOT_ADMIT_CHILD.code;

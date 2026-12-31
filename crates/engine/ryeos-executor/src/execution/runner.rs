@@ -10333,7 +10333,8 @@ fn reattach_resumed_workspace_input(
 
 /// Outcome code of a resumed live-root run whose project root is no longer
 /// admitted to the key that launched it.
-pub const RESUME_PROJECT_NOT_ADMITTED: &str = "resume_project_not_admitted";
+pub const RESUME_PROJECT_NOT_ADMITTED: &str =
+    ryeos_engine::caller_refusal::RESUME_PROJECT_NOT_ADMITTED.code;
 
 /// A resumed run's live project root was refused by the same admission a
 /// launch of that path goes through. Carries the code the thread ends with.

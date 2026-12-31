@@ -927,14 +927,28 @@ async fn reach_detached_birth_crash_cut() {
 use ryeos_app::thread_lifecycle::PARENT_CANNOT_ADMIT_CHILD;
 
 /// The answer a detached operation gives when its reservation stored why its
-/// child cannot be born. It leads with the stored code.
+/// child cannot be born: the declared refusal for the stored code, so the
+/// caller gets that code, its class and its fixed text. The child's id goes to
+/// the node log.
 fn detached_birth_refused(code: &str, child_thread_id: &str) -> anyhow::Error {
-    let why = if code == PARENT_CANNOT_ADMIT_CHILD {
-        "its parent could no longer admit a child"
-    } else {
-        "its project root is no longer admitted to the key that launched it"
+    use ryeos_engine::caller_refusal::{
+        PARENT_CANNOT_ADMIT_CHILD as PARENT_REFUSAL, RESUME_PROJECT_NOT_ADMITTED as ROOT_REFUSAL,
     };
-    anyhow::anyhow!("{code}: detached child {child_thread_id} was not born; {why}")
+    tracing::warn!(
+        child_thread_id,
+        code,
+        "detached child was not born; its reservation holds the refusal"
+    );
+    if code == PARENT_REFUSAL.code {
+        PARENT_REFUSAL.into_error()
+    } else if code == ROOT_REFUSAL.code {
+        ROOT_REFUSAL.into_error()
+    } else {
+        // A code this node does not declare (a newer node's, or a damaged
+        // row) is not answered as either refusal: the caller gets an
+        // undeclared failure and the node log has the stored code.
+        anyhow::anyhow!("detached birth refusal with an undeclared stored code")
+    }
 }
 
 #[cfg(test)]
@@ -943,9 +957,25 @@ mod birth_refusal_tests {
 
     #[test]
     fn a_stored_birth_refusal_is_what_the_parents_operation_answers_with() {
-        let error = detached_birth_refused("resume_project_not_admitted", "T-unborn");
-        let text = error.to_string();
-        assert!(text.starts_with("resume_project_not_admitted: "), "{text}");
-        assert!(text.contains("T-unborn"), "{text}");
+        use ryeos_engine::caller_refusal::CallerRefusal;
+        for (stored, declared) in [
+            (
+                "resume_project_not_admitted",
+                ryeos_engine::caller_refusal::RESUME_PROJECT_NOT_ADMITTED,
+            ),
+            (
+                "parent_cannot_admit_child",
+                ryeos_engine::caller_refusal::PARENT_CANNOT_ADMIT_CHILD,
+            ),
+        ] {
+            let error = detached_birth_refused(stored, "T-unborn");
+            let refusal = CallerRefusal::in_chain(&error).expect("a declared refusal");
+            assert_eq!(refusal, &declared);
+            assert_eq!(refusal.code, stored);
+            assert!(!error.to_string().contains("T-unborn"));
+        }
+        let other = detached_birth_refused("a_code_from_a_newer_node", "T-unborn");
+        assert!(CallerRefusal::in_chain(&other).is_none());
+        assert!(!other.to_string().contains("T-unborn"));
     }
 }
