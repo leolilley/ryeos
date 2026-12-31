@@ -450,6 +450,7 @@ async fn one_identitys_refused_birth_is_stored_and_listed_and_the_other_identity
                 &fixture.node,
                 &[
                     "ryeos.execute.*",
+                    "ryeos.execute.directive.refused",
                     "ryeos.read.project.live",
                     "ryeos.write.project.live",
                 ],
