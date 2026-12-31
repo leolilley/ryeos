@@ -16,19 +16,42 @@ tokio::task_local! {
     static CLIENT_GONE: ParkCancel;
 }
 
-/// Raises the flag when dropped. The dispatcher holds it for as long as it
-/// awaits the handler.
-pub struct ClientGoneGuard(ParkCancel);
+/// Raises the flag when dropped before the request was answered. The
+/// dispatcher holds it while it awaits the handler and calls [`answered`] when
+/// a response is ready: a request answered early (a detached launch, a client
+/// timeout) has its work continue server-side and nobody to leave.
+///
+/// [`answered`]: ClientGoneGuard::answered
+pub struct ClientGoneGuard(Option<ParkCancel>);
 
 impl ClientGoneGuard {
     pub fn new(flag: ParkCancel) -> Self {
-        Self(flag)
+        Self(Some(flag))
+    }
+
+    /// The request got its answer; dropping the guard no longer raises the flag.
+    pub fn answered(mut self) {
+        self.0 = None;
     }
 }
 
 impl Drop for ClientGoneGuard {
     fn drop(&mut self) {
-        self.0.cancel();
+        if let Some(flag) = self.0.take() {
+            flag.cancel();
+        }
+    }
+}
+
+/// Run `future` under the current request's flag, if there is one. For a spawn
+/// that carries the request's work onto another task.
+pub fn carry<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    let flag = current();
+    async move {
+        match flag {
+            Some(flag) => CLIENT_GONE.scope(flag, future).await,
+            None => future.await,
+        }
     }
 }
 
@@ -54,6 +77,16 @@ mod tests {
         assert!(!seen.is_cancelled());
         drop(guard);
         assert!(seen.is_cancelled());
+        let answered = ParkCancel::new();
+        ClientGoneGuard::new(answered.clone()).answered();
+        assert!(!answered.is_cancelled());
+        let carried = scope(flag.clone(), async {
+            tokio::spawn(carry(async { current().is_some() }))
+                .await
+                .unwrap()
+        })
+        .await;
+        assert!(carried);
         assert!(current().is_none());
     }
 }

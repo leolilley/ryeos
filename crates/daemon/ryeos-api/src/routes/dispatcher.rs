@@ -372,7 +372,7 @@ async fn dispatch_route(
     // the caller (GC parking sessions) reads this flag and stops when the
     // request goes away.
     let client_gone = ryeos_app::persistent_session::ParkCancel::new();
-    let _client_gone_guard = crate::client_gone::ClientGoneGuard::new(client_gone.clone());
+    let client_gone_guard = crate::client_gone::ClientGoneGuard::new(client_gone.clone());
     let task = match tasks.spawn(crate::client_gone::scope(client_gone, async move {
         route_ref
             .response_mode
@@ -396,6 +396,7 @@ async fn dispatch_route(
     // contract instead; accepted execution uses that to return its durable
     // root handoff before the HTTP response can finish.
     let response = await_handler_response(task, limiter.timeout).await;
+    client_gone_guard.answered();
     match public_permit {
         Some(permit) => api_state.public_routes.charge(
             &route.id,
