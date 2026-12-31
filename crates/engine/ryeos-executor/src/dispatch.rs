@@ -4177,7 +4177,7 @@ fn dispatch_daemon_owned_inner(
         plan_ctx: ctx.plan_ctx.clone(),
         requested_call: ctx.requested_call.clone(),
         disclosure_class: ctx.disclosure_class,
-        handler_dispatch_refs: Vec::new(),
+        handler_dispatch_refs: ctx.handler_dispatch_refs.clone(),
     };
     let state = state.clone();
 
@@ -7063,7 +7063,7 @@ pub fn preflight_root_dispatch_for_provenance_with_remote_consumer(
             .map_err(DispatchError::Internal)?,
         requested_call: ctx.requested_call.clone(),
         disclosure_class: ctx.disclosure_class,
-        handler_dispatch_refs: Vec::new(),
+        handler_dispatch_refs: ctx.handler_dispatch_refs.clone(),
     };
     let mut admitted = preflight_root_dispatch_with_remote_consumer(
         item_ref,
