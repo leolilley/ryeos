@@ -9,6 +9,10 @@ license.workspace = true
 name = "ryeos-chat-stub"
 path = "src/main.rs"
 
+[[bin]]
+name = "ryeos-live-session-worker"
+path = "src/live_session_worker.rs"
+
 [dependencies]
 anyhow = { workspace = true }
 async-stream = { workspace = true }
