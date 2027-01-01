@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-31T15:14:33Z:010cc6c89fbed4a1eede1e49dbc7855bd6d6430bf662c96cf8ae66dbaedbbf98:ed25519.GAfQFzaBBS8tJZ3n5xDT2dShcRWgACULcbIxiQLhd198hRBIhHoqy1P5hZDYbk+BtQudD2wfW3cS1YuAomMNAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T04:56:40Z:2d34f9ce22db51eb56016ae5c3d1cf7ae9b863506a795ad7d908f3816da33dbe:ed25519.WkT1KdF1aWL5DhedYXiEBhUUkpgZPL6U3HvCmU13Suld613FRsCQ+ROXqgHogmV/ZdX3x0xd+3NdHL+RQMgaCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -107,6 +107,35 @@ class NamedBinaryTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("binary_id(=", out)
         self.assertIn("ryeosd::crashy", err)
+
+    IGNORED = {"rust-suites": {"ryeosd::probes": {"testcases": {
+        "a_measurement": {"ignored": True, "filter-match": {"status": "mismatch", "reason": "ignored"}},
+        "another": {"ignored": True, "filter-match": {"status": "mismatch", "reason": "ignored"}},
+    }}}}
+
+    def test_a_binary_whose_every_test_is_ignored_has_nothing_to_run_and_passes(self):
+        self.assertEqual(named(self.IGNORED, ["probes"]), [])
+        self.assertEqual(e2e.ignored_only_binaries(self.IGNORED, ["probes"]), ["ryeosd::probes"])
+
+    def test_a_test_left_out_by_the_filter_is_not_an_ignored_one(self):
+        mixed = {"rust-suites": {"ryeosd::probes": {"testcases": {
+            "a_measurement": {"filter-match": {"status": "mismatch", "reason": "ignored"}},
+            "off": {"filter-match": {"status": "mismatch", "reason": "expression"}},
+        }}}}
+        with self.assertRaises(e2e.Fault):
+            named(mixed, ["probes"])
+
+    def test_a_shard_of_only_ignored_binaries_prints_none_and_says_so(self):
+        code, out, err = self.run_shard(self.IGNORED, ["probes"])
+        self.assertEqual((code, out), (0, "none()"))
+        self.assertIn("#[ignore]d", err)
+
+    def test_an_ignored_only_binary_beside_real_tests_is_noted_and_the_real_ones_are_placed(self):
+        mixed = {"rust-suites": {**self.IGNORED["rust-suites"], **FAMILY["rust-suites"]}}
+        code, out, err = self.run_shard(mixed, ["probes", "a", "b"])
+        self.assertEqual(code, 0)
+        self.assertIn("binary_id(=", out)
+        self.assertIn("ryeosd::probes", err)
 
     def test_the_gate_script_lists_the_crash_binaries_one_a_line(self):
         import subprocess
