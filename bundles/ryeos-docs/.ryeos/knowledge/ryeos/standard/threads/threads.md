@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-31T23:32:03Z:ac369c7595648dd4223d925a2982b17faee2e7afcab18605e5f19c61d958e7e1:ed25519.0MlOc2/tcpz7h5d5oFwSmZA0rke+9hGMHSH8rZKnBUnqArgaJb2MdYKnGziCy7FpqJw3jR/sfVHdLN9zBh1IAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2027-01-01T00:57:22Z:0ae91d04d60bcef961865edf68a6ca3b076e159b3a09ce18e2d2ac0d04111b3c:ed25519.EaIZmNzm/MIB+efUW89PFithL7mtLwN4s/WluKQ6c8UHd7ZFwL3gL8OOMcY7ezv2BT6xD5xCiH0kwvd+TGCrDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -199,7 +199,7 @@ never as one "stopped":
 
 - `thread_stop_requested` — one per request: the intent (`cancel` or `kill`),
   the origin (`explicit`, `cascade`, `inherited`, `parent_end`,
-  `grant_revoked`, `node_action`), who asked (`requested_by`: the
+  `grant_revoked`, `grant_narrowed`, `node_action`), who asked (`requested_by`: the
   authenticated caller's principal, the thread whose stop or end this one
   follows from, or the node) and an optional reason of at most 512 bytes. A
   child born under a parent that was already stopped takes the stop at birth,
@@ -225,6 +225,10 @@ never as one "stopped":
   settled state), `thread_effect_resolved` names it with its outcome; the late
   tool result itself is not written. Remote forwards are not gathered: their
   job records do not name the thread that started them.
+
+Stop facts are not recorded for chain members that run inside the daemon's own
+process: a member born under a stopped parent records no request or fence of
+its own, and the parent's stop still reaches it.
 
 After a stop a runtime may still append exactly one `thread_stop_observed` and
 one `tool_call_result` per tool call it had started and not answered, and only
