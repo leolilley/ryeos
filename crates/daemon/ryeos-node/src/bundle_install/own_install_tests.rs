@@ -331,3 +331,55 @@ fn a_manifest_the_node_cannot_read_is_not_a_refusal_of_the_bundle_and_leaves_not
     assert!(!node.person.join("mine").exists());
     assert!(!node.person.join(".mine.staging").exists());
 }
+
+/// A signed item whose signer the node revoked is refused by the one standing
+/// check every install runs, typed, and nothing is left behind.
+#[test]
+fn a_bundle_signed_by_a_revoked_publisher_is_refused_typed_and_leaves_nothing() {
+    use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus, TrustStore};
+
+    let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
+    let fingerprint = lillux::signature::compute_fingerprint(&publisher.public_key());
+    let record = |status| {
+        SignerRecord::new(
+            &publisher.public_key(),
+            "demo-publisher",
+            SignerRole::Publisher,
+            SignerScope::publisher_default(),
+            status,
+        )
+    };
+    let standing = |status| {
+        TrustStore::from_registry(signing_key().public_key(), vec![record(status)]).unwrap()
+    };
+    let mut node = node();
+    let source = source_with(&node.kinds, "tool");
+    // One item carries the publisher's signature header.
+    let item = source
+        .path()
+        .join(ryeos_engine::AI_DIR)
+        .join(directory(&node.kinds, "tool"))
+        .join("signed.txt");
+    std::fs::write(
+        &item,
+        format!(
+            "# ryeos:signed:2026-01-01T00:00:00Z:{}:c2ln:{fingerprint}\nbody\n",
+            "b".repeat(64)
+        ),
+    )
+    .unwrap();
+    sign_manifest(source.path(), "mine");
+
+    node.trust = standing(SignerStatus::Revoked);
+    let error = install(&node, "mine", source.path(), BIG, &[]).unwrap_err();
+    let refusal = error
+        .downcast_ref::<crate::bundle_staging::apply::ApplyRefusal>()
+        .expect("the typed standing refusal");
+    assert_eq!(
+        refusal.code(),
+        crate::bundle_staging::apply::ApplyRefusalCode::PublisherStandingRefused
+    );
+    assert!(error.to_string().contains("(signer_revoked)"), "{error}");
+    assert!(!node.person.join("mine").exists());
+    assert!(!node.person.join(".mine.staging").exists());
+}

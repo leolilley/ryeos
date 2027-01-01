@@ -120,3 +120,68 @@ async fn init_and_bundle_install_leave_the_same_registration_and_admission_recor
         "the admission record differs between init and bundle install"
     );
 }
+
+/// One revoked publisher, refused by the one standing check on the installed
+/// command route too: the node pins a second publisher, revokes it, and
+/// `bundle install` of a tree that publisher signed is refused with the shared
+/// typed code, naming the revocation, and leaves nothing installed.
+#[tokio::test(flavor = "multi_thread")]
+async fn bundle_install_refuses_a_revoked_publishers_tree_typed_and_installs_nothing() {
+    common::require_bundles_prepared(&["core"]).expect("bundles prepared");
+    let (mut node, _fixture) = DaemonHarness::start_fast_core_only_prepared()
+        .await
+        .expect("start the node once");
+    node.stop_gracefully().await.expect("stop it");
+
+    let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[0x62; 32]);
+    let fingerprint = common::pin_signer(
+        &node.state_path,
+        &publisher.public_key(),
+        ryeos_engine::trust::SignerRole::Publisher,
+        ryeos_engine::trust::SignerScope::everywhere(),
+    );
+    ryeos_engine::test_support::set_signer_status(
+        &node.state_path,
+        &fingerprint,
+        ryeos_engine::trust::SignerStatus::Revoked,
+    );
+
+    let source = tempfile::tempdir().expect("source tree");
+    std::fs::create_dir_all(source.path().join(".ryeos")).unwrap();
+    let manifest = "name: revoked-install-demo\nversion: 1.0.0\ndescription: synthetic\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n";
+    std::fs::write(
+        source.path().join(".ryeos/manifest.yaml"),
+        lillux::signature::sign_content(manifest, &publisher, "#", None),
+    )
+    .unwrap();
+    let refused = std::process::Command::new(common::ryeos_binary())
+        .args([
+            "bundle",
+            "install",
+            "revoked-install-demo",
+            text(source.path()),
+        ])
+        .env("RYEOS_APP_ROOT", &node.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", node.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos");
+    let shown = printed(&refused);
+    assert!(
+        !refused.status.success(),
+        "a revoked publisher's tree installed: {shown}"
+    );
+    assert!(
+        shown.contains("publisher_standing_refused") || shown.contains("signer_revoked"),
+        "the refusal does not name the revocation: {shown}"
+    );
+    assert!(
+        !node
+            .state_path
+            .join(".ryeos/bundles/revoked-install-demo")
+            .exists(),
+        "a bundle was left behind: {shown}"
+    );
+}
