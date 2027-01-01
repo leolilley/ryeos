@@ -7004,6 +7004,10 @@ fn ensure_recovery_targets_classified(state: &AppState, targets: &BTreeSet<Strin
                 .is_follow_resume_successor(upstream_id, thread_id)?,
             None => false,
         };
+        // A successor a parked run waits to launch is owned by the resume
+        // sweep: the parked-run row, not a claim or a process, holds it.
+        let durable_parked_run_owner = status == ryeos_state::objects::ThreadStatus::Created
+            && state.state_store.run_authority_wait(thread_id)?.is_some();
         let durable_remote_adoption_edge = status == ryeos_state::objects::ThreadStatus::Created
             && thread.upstream_thread_id.is_some()
             && state
@@ -7041,6 +7045,7 @@ fn ensure_recovery_targets_classified(state: &AppState, targets: &BTreeSet<Strin
             || thread.runtime.recovery_wait.is_some()
             || durable_follow_owner
             || durable_follow_resume_edge
+            || durable_parked_run_owner
             || durable_remote_adoption_edge
             || durable_source_handoff_owner
             || durable_window_owner
