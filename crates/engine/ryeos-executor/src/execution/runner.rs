@@ -10661,7 +10661,6 @@ fn admit_resumed_live_directory(
 
 fn execution_provenance_from_resume_context(
     state: &AppState,
-    thread_id: &str,
     resume: &ResumeContext,
 ) -> Result<(ExecutionProvenance, ProjectContext)> {
     match decide_resume_provenance(resume) {
@@ -10716,9 +10715,10 @@ fn execution_provenance_from_resume_context(
                 pinned.original_project_path.clone(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
-                super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
-                    source_thread_id: thread_id,
-                },
+                // The resume context here comes from a request that has no run row
+                // yet (a handoff target's preflight), so no record written before
+                // this call proves it: named back, not proven.
+                super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
             )
             .map_err(|e| {
                 anyhow::anyhow!(
@@ -10770,9 +10770,10 @@ fn execution_provenance_from_resume_context(
                 original_path.to_path_buf(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
-                super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
-                    source_thread_id: thread_id,
-                },
+                // The resume context here comes from a request that has no run row
+                // yet (a handoff target's preflight), so no record written before
+                // this call proves it: named back, not proven.
+                super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
             )
             .map_err(|error| {
                 anyhow::anyhow!(
@@ -11151,7 +11152,7 @@ pub fn execution_params_from_sealed_root_request(
         }
         None => match provenance_override {
             Some(provenance) => provenance,
-            None => execution_provenance_from_resume_context(state, thread_id, resume)?.0,
+            None => execution_provenance_from_resume_context(state, resume)?.0,
         },
     };
     if sealed.project_authority() != &resume.project_authority
