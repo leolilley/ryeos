@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2027-01-01T21:13:02Z:d4eafc9c0c3fcb8ec0f3072ed23144fc608382db35c6a7e401d9f06b7caf19aa:ed25519.A7a/fC3lj6pdk190JtA/qstXuHGi/YwUwVfCxQCr4HnM6Q3WabgOJbzgnp2OkvY/C+bdV5prpGkM43Jmy8vNDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T22:11:42Z:41888a4d6d7f769df2f69d4fa15aabdfa13e01683f595637f71f5252270c3c05:ed25519.Y5qTSnOumsIRxslMNWet5LtuGQqaTbfnjmFsBfSv3SDgQ1V6EwmmRuZckbj8bxZrOjSi0Vp1f2+WcZF0W9uJBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -28,7 +28,7 @@
 #      the role as changed with before and after digests equal to the
 #      digests of the role file as 1.0.0 and as 2.0.0 installed it.
 #
-# Reads NODE_PROOF_NODES (at least 2), NODE_PROOF_<n>_APP_ROOT,
+# Reads NODE_PROOF_NODES (at least 2), NODE_PROOF_<n>_APP_ROOT and _WORK,
 # NODE_PROOF_RYEOS and NODE_PROOF_LOGS. Writes its transcript to
 # $NODE_PROOF_LOGS/install-role-change.txt.
 
@@ -73,12 +73,20 @@ on() { # NODE-ROOT ARGS...: the CLI as that node's operator
 }
 on_ok() {
     on "$@"
-    ((rc == 0)) || die "ryeos ${*:2} on ${1##*/} exited $rc: $(tail -c 1500 "$work/err")"
+    ((rc == 0)) || die "ryeos ${*:2} on $(label "$1") exited $rc: $(tail -c 1500 "$work/err")"
 }
-node_bin() { RYEOS_APP_ROOT="$1" timeout 300 "${NODE_PROOF_RYEOS_BIN:-$ryeos}" "${@:2}" >"$work/out" 2>"$work/err" </dev/null; }
-stop_node() { node_bin "$1" stop || die "the node at ${1##*/} did not stop: $(tail -c 800 "$work/err")"; }
+work1="${NODE_PROOF_1_WORK:?NODE_PROOF_1_WORK is not set}"
+work2="${NODE_PROOF_2_WORK:?NODE_PROOF_2_WORK is not set}"
+label() { [[ "$1" == "$root1" ]] && printf 'node 1' || printf 'node 2'; }
+work_of() { [[ "$1" == "$root1" ]] && printf '%s' "$work1" || printf '%s' "$work2"; }
+# The nodes run as node-up.sh brought them up; they stop and start as it does.
+stop_node() {
+    "$here/../lib/node-stop.sh" --work "$(work_of "$1")" >"$work/node.out" 2>&1 \
+        || die "$(label "$1") did not stop: $(tail -c 800 "$work/node.out")"
+}
 start_node() {
-    node_bin "$1" start || die "the node at ${1##*/} did not start: $(tail -c 800 "$work/err")"
+    "$here/../lib/node-start.sh" --work "$(work_of "$1")" >"$work/node.out" 2>&1 \
+        || die "$(label "$1") did not start: $(tail -c 800 "$work/node.out")"
     wait_ready "$1"
 }
 wait_ready() {
@@ -122,7 +130,7 @@ log_entries() {
     local root="$1" rc=0
     RYEOS_APP_ROOT="$root" timeout 120 "$ryeos" execute service:authority-log/read \
         --no-project --no-stream --input '{}' >"$work/log.out" 2>"$work/log.err" </dev/null || rc=$?
-    ((rc == 0)) || die "authority-log/read on ${root##*/} exited $rc: $(tail -c 800 "$work/log.err")"
+    ((rc == 0)) || die "authority-log/read on $(label "$root") exited $rc: $(tail -c 800 "$work/log.err")"
     python3 -I -c '
 import json, sys
 doc = json.load(open(sys.argv[1]))
@@ -191,11 +199,11 @@ installed_role() { printf '%s/.ryeos/bundles/%s/.ryeos/node/roles/%s' "$1" "$bun
 for root in "$root1" "$root2"; do
     stop_node "$root"
     on "$root" bundle install "$bundle" "$v1"
-    ((rc == 0)) || die "${root##*/} refused to install $bundle 1.0.0 (exit $rc): $(tail -c 1500 "$work/err")"
+    ((rc == 0)) || die "$(label "$root") refused to install $bundle 1.0.0 (exit $rc): $(tail -c 1500 "$work/err")"
     start_node "$root"
     [[ "$(digest_of "$(installed_role "$root")")" == "$v1_digest" ]] \
-        && pass "0: ${root##*/} installed 1.0.0 and its role file is the 1.0.0 file" \
-        || fail_check "0: ${root##*/}'s installed role file is not the 1.0.0 file"
+        && pass "0: $(label "$root") installed 1.0.0 and its role file is the 1.0.0 file" \
+        || fail_check "0: $(label "$root")'s installed role file is not the 1.0.0 file"
 done
 
 # ---------------------------------------------------------------------------
