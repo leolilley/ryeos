@@ -1,8 +1,9 @@
 //! Whether a caller can reach a pinned project snapshot.
 //!
 //! A hash alone is never authority to read or run a project snapshot. The
-//! caller must hold the project read capability, and what that capability's
-//! scope covers decides the rest:
+//! caller must hold the capability that admitted the request (the execute
+//! capability of the root item, as the gate resolved it), and what that
+//! capability's scope covers decides the rest:
 //!
 //! - at scope any the caller is not limited by owner, so a snapshot this node
 //!   holds is reachable;
@@ -14,8 +15,8 @@
 //! A snapshot that is not reachable and one that does not exist are refused
 //! with the same typed answer, so the check is not an existence oracle.
 
-use ryeos_app::execution_policy::{LiveAccess, authorize_live_project_access};
 use ryeos_app::state::AppState;
+use ryeos_runtime::authorizer::AuthorizationPolicy;
 use ryeos_runtime::grant_check::{CallerGrant, Target};
 use ryeos_state::retained_snapshot_holders::RetainedSnapshotHolder;
 
@@ -24,7 +25,7 @@ use super::project_source::{ProjectSourceError, snapshot_in_own_head_history};
 /// Stable code of the refusal for a pinned snapshot the caller cannot reach.
 pub const PINNED_SNAPSHOT_NOT_REACHABLE: &str = "pinned_snapshot_not_reachable";
 
-/// How far a caller's project read capability reaches.
+/// How far the capability that admitted a request reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReachScope {
     /// Held at scope any: not limited by owner.
@@ -33,24 +34,19 @@ pub enum ReachScope {
     Own,
 }
 
-/// The scope at which the caller's grant holds the project read capability,
-/// or `None` when it holds it at neither. Scope any is tried first: a target
-/// that names no owner is reached only by an entry at scope any.
+/// The scope at which the caller's grant holds `admitting_capability`, the
+/// capability the request was admitted under, or `None` when it holds it at
+/// neither. Scope any is tried first: a target that names no owner is reached
+/// only by an entry at scope any.
 pub fn reach_scope(
     state: &AppState,
     grant: Option<&CallerGrant>,
     capabilities: &[String],
+    admitting_capability: &str,
 ) -> Option<ReachScope> {
-    let holds = |target: &Target| {
-        authorize_live_project_access(
-            state.authorizer.as_ref(),
-            grant,
-            capabilities,
-            LiveAccess::ReadOnly,
-            target,
-        )
-        .is_ok()
-    };
+    let gate = CallerGrant::at_gate(grant, capabilities);
+    let policy = AuthorizationPolicy::require(admitting_capability);
+    let holds = |target: &Target| state.authorizer.check(&gate, &policy, target).is_ok();
     if holds(&Target::undeclared()) {
         Some(ReachScope::Any)
     } else if holds(&Target::caller_owned(grant)) {
