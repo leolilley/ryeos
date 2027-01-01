@@ -39,6 +39,8 @@ pub(crate) fn admit_install_schedules(
         return Ok(Vec::new());
     }
     ctx.require_verified()?;
+    let with_evidence = with_stored_grant_evidence(ctx, state)?;
+    let ctx = &with_evidence;
     let owner = crate::schedule_admission::registering_owner(ctx, &state.engine.trust_store)?;
     let mut seen = std::collections::BTreeSet::new();
     let mut sources = Vec::new();
@@ -89,6 +91,38 @@ pub(crate) fn admit_install_schedules(
         });
     }
     Ok(sources)
+}
+
+/// The caller with the evidence a schedule's authority pins: its key's class
+/// and the digest of the node-signed grant it holds now. A signed request
+/// brings both from its verification. A stopped-node call arrives unsigned,
+/// as the node's configured operator, so the evidence is read from that
+/// operator's stored grant, the same file a signed request is judged by; a
+/// key with no stored grant registers nothing.
+fn with_stored_grant_evidence(ctx: &HandlerContext, state: &AppState) -> Result<HandlerContext> {
+    let mut ctx = ctx.clone();
+    if ctx.authenticated_grant_authority.is_some() {
+        return Ok(ctx);
+    }
+    let fingerprint = ctx
+        .fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&ctx.fingerprint)
+        .to_owned();
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &fingerprint,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )?
+    .with_context(|| format!("the installer {fingerprint} holds no grant on this node"))?;
+    ctx.authorized_key_class = Some(grant.principal_class);
+    ctx.authenticated_grant_authority = Some(
+        ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
+            principal_grant_hash: grant.source_file_hash,
+            forwarding: None,
+        },
+    );
+    Ok(ctx)
 }
 
 fn conflict(id: &str) -> ryeos_app::handler_error::HandlerError {
