@@ -5251,6 +5251,7 @@ async fn run_production_tls_candidate(
                 project.clone(),
                 "W-external-public-worker",
                 ryeos_executor::execution::project_source::PinnedContextRealization::Cow,
+                ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::CapturedByNode,
             )
             .unwrap();
         let public_engine = public_project.request_engine.clone();
@@ -5271,6 +5272,7 @@ async fn run_production_tls_candidate(
                 project.clone(),
                 "W-external-public-worker",
                 ryeos_executor::execution::project_source::PinnedContextRealization::Cow,
+                ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::CapturedByNode,
             )
             .err()
             .expect("interrupted construction cannot be adopted as a fresh workspace");
