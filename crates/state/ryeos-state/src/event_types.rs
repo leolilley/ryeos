@@ -27,6 +27,33 @@ event_types! {
     THREAD_TIMED_OUT = "thread_timed_out";
     THREAD_CONTINUED = "thread_continued";
 
+    /// Daemon-authored, once per stop request: the intent (`cancel` or
+    /// `kill`), the origin, who asked (from authentication only: the caller's
+    /// principal, the thread whose stop or end this one follows from, or the
+    /// node) and an optional bounded reason. A later request appends another.
+    THREAD_STOP_REQUESTED = "thread_stop_requested";
+    /// Daemon-authored, once per thread, beside its first stop request: the
+    /// time from which the thread admits no new work.
+    THREAD_STOP_FENCED = "thread_stop_fenced";
+    /// Daemon-authored when the stopped thread showed it saw the stop: the
+    /// source (`runtime`, `command_claim` or `session_cancel`) and the time. A
+    /// thread that never shows it has no such event.
+    THREAD_STOP_ACKNOWLEDGED = "thread_stop_acknowledged";
+    /// Daemon-authored when a stopped thread reaches its terminal: the status,
+    /// how its process was stopped and, when one is recorded, the process
+    /// settlement it ended on.
+    THREAD_STOP_TERMINATED = "thread_stop_terminated";
+    /// Daemon-authored at a stopped thread's terminal, one per effect left
+    /// with an unknown outcome: the subsystem, the subsystem's own record id
+    /// and the kind of effect. It names the record and copies none of it.
+    THREAD_EFFECT_UNRESOLVED = "thread_effect_unresolved";
+    /// Daemon-authored when a record named by an unresolved effect later
+    /// settles: the subsystem, the record id and the outcome.
+    THREAD_EFFECT_RESOLVED = "thread_effect_resolved";
+    /// Runtime-asserted, at most once per thread and only between the stop's
+    /// fence and its termination: the runtime saw the stop.
+    THREAD_STOP_OBSERVED = "thread_stop_observed";
+
     EDGE_RECORDED = "edge_recorded";
     CHILD_THREAD_SPAWNED = "child_thread_spawned";
     /// Written to a following parent when a followed child settles: the child,

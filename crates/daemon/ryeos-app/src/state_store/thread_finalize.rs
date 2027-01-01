@@ -901,6 +901,17 @@ impl StateStore {
                 );
             }
         }
+        // A stopped thread's termination and the effects it left unknown are
+        // committed with its terminal, just before the terminal event, so the
+        // terminal event stays the thread's last. While this daemon's kill of
+        // its process is still under way the kill writes them instead.
+        if runtime.stop_intent.is_some() {
+            events_to_append.extend(self.stop_termination_for_finalize_locked(
+                g,
+                thread_id,
+                terminal_status.as_str(),
+            )?);
+        }
         events_to_append.push(NewEventRecord {
             event_type: terminal_event_type(&update.status)?.to_string(),
             storage_class: "indexed".to_string(),
@@ -930,8 +941,12 @@ impl StateStore {
         // finalize; startup reconcile settles whatever this misses.
         let settle = g
             .runtime_db
-            .settle_child_link(thread_id, lillux::time::timestamp_millis())
-            .map(|_| ());
+            .settle_child_link(thread_id, lillux::time::timestamp_millis());
+        // A settled link closes the parent's child-launch effect, if the
+        // parent's stop left it unresolved.
+        if matches!(settle, Ok(true)) {
+            self.resolve_settled_child_launch_locked(g, Some(cas_mutation_guard), thread_id);
+        }
         if let Err(error) = settle {
             tracing::warn!(
                 thread_id = %thread_id,

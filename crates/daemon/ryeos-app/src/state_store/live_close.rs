@@ -2390,6 +2390,7 @@ fn advance_close(
                 selected_invocations,
                 launch_task_abort_handles,
                 active_in_process_handlers,
+                stop_kill_methods: _,
                 workspace_release_tokens: _,
                 service_owners: _,
                 #[cfg(test)]

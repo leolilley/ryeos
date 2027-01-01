@@ -4201,6 +4201,28 @@ impl Engine {
         &self,
         request: &EffectiveItemRequest,
     ) -> Result<crate::resolution::ResolutionOutput, EngineError> {
+        match self.effective_resolution_output_unlapsed(request) {
+            // An item only a lapsed own bundle held is refused as the lapse,
+            // not as an item that never existed.
+            Err(EngineError::EffectiveItemNotFound { canonical_ref })
+                if !self.lapsed_own_bundle_roots.is_empty() =>
+            {
+                match self.lapsed_own_bundle_holding(&request.item_ref) {
+                    Some(bundle) => Err(EngineError::OwnBundleAdmissionLapsed {
+                        bundle,
+                        canonical_ref,
+                    }),
+                    None => Err(EngineError::EffectiveItemNotFound { canonical_ref }),
+                }
+            }
+            other => other,
+        }
+    }
+
+    fn effective_resolution_output_unlapsed(
+        &self,
+        request: &EffectiveItemRequest,
+    ) -> Result<crate::resolution::ResolutionOutput, EngineError> {
         let ref_str = request.item_ref.to_string();
         if let Some(expected) = &request.expected_kind
             && expected != &request.item_ref.kind

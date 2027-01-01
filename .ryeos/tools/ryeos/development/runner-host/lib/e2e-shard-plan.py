@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-31T15:14:33Z:e7cabb145b2ff5633832eb696ea35845cee8436e55a5160220ed26696ff3be60:ed25519.NErX3hwMaPucWga0N1qMHWjh5er2gQ/l4Bt5PN46FHsPIFqN3aqX6K7aALDQYQavNuFCl82jyE/qLaAEcVmGDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T04:56:40Z:7a9eca44b70277904acac6eb087f145f26c7c72ac0c187e7e2fc6ade7281cf69:ed25519.ZuSg56J9l97LkwxwvpBd0zzs+Sr91Ixy3xGDpYwPf89YU+Cb0KlIkxYasJaCxBx5ZALZFKWxm2Re/foHgECjBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -30,8 +30,10 @@ dropped.
            binary the archive lacks is a fault; so is one that has tests of
            which none match the filter. A selected binary the archive
            compiled empty (gated on a feature this build lacks) passes only
-           when another job claims it; the shard says so on stderr, and when
-           every selected binary is such, it prints `none()` and runs nothing.
+           when another job claims it; one whose every test is `#[ignore]`d
+           has nothing to run and passes too. The shard says so on stderr, and
+           when every selected binary is such, it prints `none()` and runs
+           nothing.
   seconds  reads nextest run output and prints the table in the form of
            daemon-e2e-test-seconds.yaml (a unit's seconds summed over its
            tests; several logs add up).
@@ -120,9 +122,31 @@ def empty_binaries(listing: dict, names: list[str], claimed: list[str]) -> list[
                         f"the selected binary {name!r} compiled empty here and no other job of this run claims it, so nothing would run it"
                     )
                 empty.append(binary_id)
-            elif not any((c.get("filter-match") or {}).get("status") == "matches" for c in cases.values()):
+            elif not any(matches(c) for c in cases.values()) and not all(is_ignored(c) for c in cases.values()):
                 raise Fault(f"the selected binary {name!r} has tests but none match the filter")
     return empty
+
+
+def matches(case: dict) -> bool:
+    return (case.get("filter-match") or {}).get("status") == "matches"
+
+
+def is_ignored(case: dict) -> bool:
+    """A test nextest leaves out of a normal run because it is `#[ignore]`d."""
+    match = case.get("filter-match") or {}
+    return match.get("status") == "mismatch" and match.get("reason") == "ignored"
+
+
+def ignored_only_binaries(listing: dict, names: list[str]) -> list[str]:
+    """The named binaries whose every test is `#[ignore]`d: there is nothing in them to run here."""
+    suites = listing.get("rust-suites") or {}
+    out = []
+    for name in names:
+        for binary_id in binary_ids(listing, name):
+            cases = (suites[binary_id].get("testcases") or {}).values()
+            if cases and not any(matches(c) for c in cases) and all(is_ignored(c) for c in cases):
+                out.append(binary_id)
+    return out
 
 
 def load_seconds(path: Path = SECONDS_FILE) -> dict[str, float]:
@@ -175,12 +199,15 @@ def command_shard(args) -> int:
         raise Fault(f"shard {args.shard} is outside 1..{args.shards}")
     names = parse_names(args.binaries, "--binaries")
     empty = empty_binaries(listing, names, parse_names(args.claimed, "--claimed"))
+    ignored = ignored_only_binaries(listing, names)
     if empty:
         print(f"compiled empty here and run by another job: {', '.join(empty)}", file=sys.stderr)
-        if len(empty) == sum(len(binary_ids(listing, n)) for n in names):
-            print(f"e2e shard {args.shard}/{args.shards}: every selected binary is run by another job; nothing to run here", file=sys.stderr)
-            print("none()")
-            return 0
+    if ignored:
+        print(f"every test is #[ignore]d, so nothing runs here: {', '.join(ignored)}", file=sys.stderr)
+    if (empty or ignored) and len(empty) + len(ignored) == sum(len(binary_ids(listing, n)) for n in names):
+        print(f"e2e shard {args.shard}/{args.shards}: every selected binary is run by another job or has only ignored tests; nothing to run here", file=sys.stderr)
+        print("none()")
+        return 0
     units, placed, weight, missing = plan_all(listing, seconds, args.shards)
     total = sum(len(t) for t in units.values())
     mine = sum(len(units[u]) for u in placed[args.shard - 1])

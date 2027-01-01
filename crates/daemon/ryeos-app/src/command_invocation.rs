@@ -65,6 +65,8 @@ pub fn normalize_selected_parameters(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParameterNormalizationError {
     pub message: String,
+    /// The typed code of a refusal that keeps its own status: a signer-standing
+    /// refusal, or the lapse of a person's own bundle.
     pub trust_code: Option<&'static str>,
     /// The status that refusal answers with, taken from the one mapping
     /// (`TrustError::signer_standing_status`); 400 when there is no code.
@@ -90,6 +92,18 @@ impl ParameterNormalizationError {
     }
 
     fn from_resolution(error: &ryeos_engine::error::EngineError) -> Self {
+        // A run of an item only a lapsed own bundle held keeps its typed
+        // refusal: the grant no longer allows the install that joined it.
+        if matches!(
+            error,
+            ryeos_engine::error::EngineError::OwnBundleAdmissionLapsed { .. }
+        ) {
+            return Self {
+                message: format!("resolve command input contract: {error}"),
+                trust_code: Some("own_bundle_admission_lapsed"),
+                trust_status: 403,
+            };
+        }
         let (trust_code, trust_status) = match error.trust_refusal() {
             Some(trust) if trust.is_signer_standing() => {
                 (Some(trust.code()), trust.signer_standing_status())
@@ -1356,6 +1370,20 @@ mod tests {
             (not_standing.trust_code, not_standing.trust_status),
             (None, 400)
         );
+    }
+
+    #[test]
+    fn an_item_only_a_lapsed_own_bundle_held_keeps_its_typed_refusal() {
+        let lapsed = ryeos_engine::error::EngineError::OwnBundleAdmissionLapsed {
+            bundle: "mine".into(),
+            canonical_ref: "tool:np/own-tool".into(),
+        };
+        let error = ParameterNormalizationError::from_resolution(&lapsed);
+        assert_eq!(
+            (error.trust_code, error.trust_status),
+            (Some("own_bundle_admission_lapsed"), 403)
+        );
+        assert!(error.message.contains("own_bundle_admission_lapsed"));
     }
 
     #[test]

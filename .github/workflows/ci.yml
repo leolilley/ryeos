@@ -3120,6 +3120,8 @@ jobs:
             phase: pending-removal
           - label: supervision stop and start cuts
             phase: supervision
+          - label: root resume, revoked grant and run deadline restarts
+            phase: resume
     env:
       RUSTC_WRAPPER: ""
     steps:

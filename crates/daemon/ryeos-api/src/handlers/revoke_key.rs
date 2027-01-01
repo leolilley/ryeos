@@ -265,7 +265,14 @@ async fn cancel_live_work(state: &Arc<AppState>, digests: &[String]) -> HandlerR
             if !live {
                 continue;
             }
-            match super::threads_cancel::cancel_as_node_action(&thread_id, Arc::clone(state)).await
+            let reason = format!("grant {digest} revoked");
+            match super::threads_cancel::cancel_as_node_action(
+                &thread_id,
+                Arc::clone(state),
+                ryeos_app::state_store::StopRequestOrigin::GrantRevoked,
+                reason,
+            )
+            .await
             {
                 Ok(_) => work.cancelled.push(thread_id),
                 Err(error) => work.failed.push(CancelFailure {
