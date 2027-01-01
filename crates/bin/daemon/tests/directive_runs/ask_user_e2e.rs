@@ -12,7 +12,10 @@ use crate::stub_rig;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use stub_rig::{RigOptions, chain_event_list, chain_payloads, launch_on, start_rig, wait_terminal};
+use stub_rig::{
+    Rig, RigOptions, chain_event_list, chain_payloads, event_histogram, launch_on, start_rig,
+    status_of, wait_terminal,
+};
 
 const MAX_WAIT: Duration = Duration::from_secs(180);
 
@@ -33,7 +36,30 @@ fn offers(body: &Value, tool: &str) -> bool {
         .is_some_and(|tools| tools.iter().any(|entry| entry.to_string().contains(tool)))
 }
 
-async fn until<T, F, Fut>(what: &str, mut probe: F) -> T
+/// What the rig shows of a run that did not do what the test waited for.
+async fn describe(rig: &Rig, id: &str) -> String {
+    let requests = rig.stub.requests().await;
+    let last = requests
+        .last()
+        .map(|request| request.body.to_string())
+        .unwrap_or_default();
+    let tail: String = last
+        .chars()
+        .rev()
+        .take(1500)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!(
+        "status={} chain={} model_requests={} last_request_tail={tail}",
+        status_of(&rig.h, id).await,
+        event_histogram(&rig.h, id).await,
+        requests.len(),
+    )
+}
+
+async fn until<T, F, Fut>(rig: &Rig, id: &str, what: &str, mut probe: F) -> T
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Option<T>>,
@@ -43,7 +69,9 @@ where
         if let Some(found) = probe().await {
             return found;
         }
-        assert!(start.elapsed() < MAX_WAIT, "timed out waiting for {what}");
+        if start.elapsed() >= MAX_WAIT {
+            panic!("timed out waiting for {what}: {}", describe(rig, id).await);
+        }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
@@ -63,7 +91,7 @@ async fn a_directive_asks_waits_across_a_restart_and_carries_on_with_the_answer(
 
     // The run asks and parks: the request is on its chain, and the model has
     // been sampled once.
-    let requested = until("the request", || async {
+    let requested = until(&rig, &id, "the request", || async {
         chain_payloads(&rig.h, &id, "thread_input_requested")
             .await
             .into_iter()
@@ -72,7 +100,7 @@ async fn a_directive_asks_waits_across_a_restart_and_carries_on_with_the_answer(
     .await;
     assert_eq!(requested["source"], "directive");
     let ask_id = requested["ask_id"].as_str().expect("ask id").to_owned();
-    until("the run to stop awaiting input", || async {
+    until(&rig, &id, "the run to stop awaiting input", || async {
         chain_payloads(&rig.h, &id, "run_stopped")
             .await
             .into_iter()
@@ -109,7 +137,7 @@ async fn a_directive_asks_waits_across_a_restart_and_carries_on_with_the_answer(
         .expect("answer");
     assert!(status.is_success(), "answer refused: {status} {body}");
 
-    let finished = until("the resumed run to finish", || async {
+    let finished = until(&rig, &id, "the resumed run to finish", || async {
         let events = chain_event_list(&rig.h, &id).await;
         let successor = events
             .iter()
