@@ -88,14 +88,14 @@ const SITES: &[(&str, usize)] = &[
     ("daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs", 0),
     ("engine/ryeos-executor/src/execution/project_source.rs", 3),
     ("engine/ryeos-executor/src/execution/runner.rs", 0),
-    ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 1),
+    ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 0),
     (
         "engine/ryeos-executor/src/execution/spawn_detached_child.rs",
-        1,
+        0,
     ),
     (
         "engine/ryeos-executor/src/execution/spawn_follow_child.rs",
-        2,
+        0,
     ),
 ];
 
@@ -174,16 +174,10 @@ fn node_derived_namings_are_built_only_in_their_own_source_arms() {
     let root = crates_root();
     let mut files = Vec::new();
     sources(&root, &mut files);
-    for (variant, arm) in [
-        (
-            "PinnedSnapshotNaming::CurrentHeadOfCaller",
-            "ProjectSource::PushedHead",
-        ),
-        (
-            "PinnedSnapshotNaming::CapturedByNode",
-            "ProjectSource::CaptureLiveFullProject",
-        ),
-    ] {
+    for (variant, arm) in [(
+        "PinnedSnapshotNaming::CurrentHeadOfCaller",
+        "ProjectSource::PushedHead",
+    )] {
         let mut found = Vec::new();
         for file in &files {
             let relative = file
@@ -255,5 +249,63 @@ fn derived_from_thread_is_built_only_at_the_listed_sites() {
             .find(|(listed, _)| *listed == relative)
             .map_or(0, |(_, count)| *count);
         assert_eq!(built, expected, "{relative}: DerivedFromThread literals");
+    }
+}
+
+/// `CapturedByNode` marks a hash the node's own capture or seal returned in the
+/// same call, handed straight to the chokepoint. It is built only where the
+/// capture happens: the capture arm of `resolve_project_context`, the
+/// workspace-input capture, and `spawn_naming`, which the two spawn files call
+/// with the hashes their own capture or seal calls returned.
+#[test]
+fn captured_by_node_is_built_only_where_the_node_captures() {
+    let root = crates_root();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    for file in files {
+        let relative = file
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = squeezed(&file);
+        let text = production(&text);
+        let built = text.matches("PinnedSnapshotNaming::CapturedByNode").count();
+        let expected = match relative.as_str() {
+            "engine/ryeos-executor/src/execution/project_source.rs" => 1,
+            "engine/ryeos-executor/src/execution/runtime_dispatch.rs" => 1,
+            // its own match arm and `spawn_naming`
+            "engine/ryeos-executor/src/execution/snapshot_reach/mod.rs" => 2,
+            _ => 0,
+        };
+        if relative.contains("snapshot_reach/tests") || relative.contains("/tests/") {
+            continue;
+        }
+        assert_eq!(built, expected, "{relative}: CapturedByNode literals");
+    }
+    let dispatch = squeezed(&root.join("engine/ryeos-executor/src/execution/runtime_dispatch.rs"));
+    let capture = dispatch
+        .find("capture_runtime_workspace_input_generation(")
+        .expect("workspace-input capture call");
+    let named = dispatch
+        .find("PinnedSnapshotNaming::CapturedByNode")
+        .expect("workspace-input naming");
+    assert!(capture < named, "the naming sits after the capture call");
+    for (file, calls) in [
+        (
+            "engine/ryeos-executor/src/execution/spawn_follow_child.rs",
+            2,
+        ),
+        (
+            "engine/ryeos-executor/src/execution/spawn_detached_child.rs",
+            1,
+        ),
+    ] {
+        let text = squeezed(&root.join(file));
+        assert_eq!(
+            text.matches("snapshot_reach::spawn_naming(").count(),
+            calls,
+            "{file}: spawn_naming calls"
+        );
     }
 }

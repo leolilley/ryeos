@@ -351,6 +351,16 @@ pub(crate) async fn spawn_detached_child(
     } else {
         None
     };
+    // Hashes this call got straight back from the node's own capture or seal.
+    let node_captured: Vec<String> = inherited_generation
+        .iter()
+        .map(|generation| generation.snapshot_hash().to_string())
+        .chain(
+            explicit_child_generation
+                .iter()
+                .map(|generation| generation.snapshot_hash().to_string()),
+        )
+        .collect();
     let inherited_snapshot_hash = inherited_generation
         .as_ref()
         .map(|generation| generation.snapshot_hash().to_string())
@@ -396,6 +406,9 @@ pub(crate) async fn spawn_detached_child(
         let capture_snapshot_hash = snapshot_hash.to_owned();
         let capture_original_path = cap.provenance.original_project_path().to_path_buf();
         let capture_child_thread_id = child_thread_id.clone();
+        let capture_node_captured = node_captured.clone();
+        let capture_parent_thread_id = parent_thread_id.clone();
+        let capture_parent_snapshot = launch_snapshot_hash.clone();
         let child_context = crate::execution::run_bounded_project_capture(move || {
             crate::execution::project_source::resolve_pinned_snapshot_context(
                 &capture_state,
@@ -403,7 +416,12 @@ pub(crate) async fn spawn_detached_child(
                 capture_original_path,
                 &capture_child_thread_id,
                 realization,
-                crate::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+                crate::execution::snapshot_reach::spawn_naming(
+                    &capture_snapshot_hash,
+                    &capture_node_captured,
+                    &capture_parent_thread_id,
+                    capture_parent_snapshot.as_deref(),
+                ),
             )
         })
         .await?;

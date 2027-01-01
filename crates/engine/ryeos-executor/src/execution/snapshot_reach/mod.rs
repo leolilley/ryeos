@@ -230,6 +230,30 @@ pub fn enforce_naming(
     }
 }
 
+/// How a child spawn names the snapshot it resolves. `node_captured` holds the
+/// hashes this very spawn call got back from the node's own capture or seal
+/// functions, taken straight from their return values and never read back
+/// from a record, a spec or a parameter. A hash that is not one of those is
+/// the parent's own recorded snapshot (`DerivedFromThread`), or else was read
+/// back from an earlier call of the spawn, which is named `Pending` until a
+/// record written before this call can prove it.
+pub fn spawn_naming<'a>(
+    snapshot_hash: &str,
+    node_captured: &[String],
+    parent_thread_id: &'a str,
+    parent_snapshot_hash: Option<&str>,
+) -> PinnedSnapshotNaming<'a> {
+    if node_captured.iter().any(|hash| hash == snapshot_hash) {
+        PinnedSnapshotNaming::CapturedByNode
+    } else if parent_snapshot_hash == Some(snapshot_hash) {
+        PinnedSnapshotNaming::DerivedFromThread {
+            source_thread_id: parent_thread_id,
+        }
+    } else {
+        PinnedSnapshotNaming::Pending { piece: 2 }
+    }
+}
+
 /// The snapshots a run's own record names: its base, its result and the
 /// operational snapshot of its project authority.
 pub fn thread_recorded_snapshots(row: &ryeos_state::queries::ThreadRow) -> Vec<&str> {

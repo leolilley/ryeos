@@ -2257,9 +2257,7 @@ async fn handle_execute(
                         materialize_original_path,
                         &materialize_checkout_id,
                         crate::execution::project_source::PinnedContextRealization::ReadOnly,
-                        crate::execution::snapshot_reach::PinnedSnapshotNaming::Pending {
-                            piece: 2,
-                        },
+                        crate::execution::snapshot_reach::PinnedSnapshotNaming::CapturedByNode,
                     )
                 })
                 .await;
