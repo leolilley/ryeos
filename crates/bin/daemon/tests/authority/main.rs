@@ -20,6 +20,7 @@ mod node_locality_e2e;
 mod offline_operation_delivery_e2e;
 mod operator_rotation_owner_e2e;
 mod operator_service_graph_caller_e2e;
+mod pinned_snapshot_reach_e2e;
 mod product_transport_large_content_e2e;
 mod qualification_testimony_transport_e2e;
 mod remote_cli_e2e;

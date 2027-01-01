@@ -489,6 +489,9 @@ authority = true
 [tests.operator_service_graph_caller_e2e]
 authority = true
 
+[tests.pinned_snapshot_reach_e2e]
+authority = true
+
 [tests.overlay_seal_unrepresentable_e2e]
 
 [tests.outcome_events_e2e]
