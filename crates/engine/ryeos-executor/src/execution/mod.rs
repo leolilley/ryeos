@@ -49,6 +49,7 @@ pub use selected_invocation_root::{
     SelectedInvocationCompositionBarrier, SelectedRootAdmissionFence,
     abandoned_selected_compositions,
 };
+pub mod snapshot_reach;
 pub(crate) mod source_closure;
 pub mod spawn_detached_child;
 pub mod spawn_follow_child;
