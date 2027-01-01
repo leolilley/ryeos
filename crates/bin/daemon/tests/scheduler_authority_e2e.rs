@@ -1388,7 +1388,7 @@ async fn a_schedule_cannot_register_a_snapshot_its_registrant_cannot_reach() {
         .await;
     assert!(!status.is_success(), "no schedule was written");
 
-    let any = SecondPrincipal::new();
+    let any = SecondPrincipal::from_seed(0x7d);
     any.grant(&h, OWNER_SCOPES).await;
     h.register_checkout_for_key(&any.key, &project, "authority-schedule-project-any")
         .expect("register the second checkout");
