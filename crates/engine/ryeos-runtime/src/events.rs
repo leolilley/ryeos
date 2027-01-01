@@ -729,6 +729,8 @@ pub enum RuntimeEventType {
     /// Daemon-authored: a parked run's stop and its resume.
     RunStopped,
     RunResumed,
+    /// Daemon-authored: a run asked a person for input.
+    ThreadInputRequested,
 }
 
 impl RuntimeEventType {
@@ -806,6 +808,7 @@ impl RuntimeEventType {
             Self::ActOutcome => wire::ACT_OUTCOME,
             Self::RunStopped => wire::RUN_STOPPED,
             Self::RunResumed => wire::RUN_RESUMED,
+            Self::ThreadInputRequested => wire::THREAD_INPUT_REQUESTED,
         }
     }
 
@@ -885,6 +888,7 @@ impl RuntimeEventType {
             wire::ACT_OUTCOME => Ok(Self::ActOutcome),
             wire::RUN_STOPPED => Ok(Self::RunStopped),
             wire::RUN_RESUMED => Ok(Self::RunResumed),
+            wire::THREAD_INPUT_REQUESTED => Ok(Self::ThreadInputRequested),
             other if other.trim().is_empty() => bail!("event_type must not be empty"),
             other => bail!("invalid event_type: {other}"),
         }
@@ -1006,7 +1010,8 @@ impl RuntimeEventType {
             | Self::ActQueued
             | Self::ActOutcome
             | Self::RunStopped
-            | Self::RunResumed => false,
+            | Self::RunResumed
+            | Self::ThreadInputRequested => false,
         }
     }
 
@@ -1098,7 +1103,8 @@ impl RuntimeEventType {
             | Self::ActQueued
             | Self::ActOutcome
             | Self::RunStopped
-            | Self::RunResumed => StorageClass::Indexed,
+            | Self::RunResumed
+            | Self::ThreadInputRequested => StorageClass::Indexed,
         }
     }
 }

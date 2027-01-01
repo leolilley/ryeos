@@ -72,6 +72,7 @@ pub mod host_id_map_tool_record;
 pub mod hosted_candidate_result;
 pub mod hosted_operation;
 pub mod ignore;
+pub mod input_request;
 #[path = "io/mod.rs"]
 pub mod io;
 pub mod item_revised;

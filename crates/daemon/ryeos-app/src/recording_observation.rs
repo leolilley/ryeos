@@ -109,6 +109,7 @@ pub const EXCLUDED_EVENT_TYPES: &[(&str, &str)] = &[
     ("act_outcome", RECORD),
     ("run_stopped", RECORD),
     ("run_resumed", RECORD),
+    ("thread_input_requested", RECORD),
     ("thread_stop_requested", RECORD),
     ("thread_stop_fenced", RECORD),
     ("thread_stop_acknowledged", RECORD),

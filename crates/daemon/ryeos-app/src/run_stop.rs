@@ -26,12 +26,15 @@ const SCHEMA: &str = "ryeos.run_stop.v1";
 pub enum StopReason {
     /// The owner's grant no longer holds what the step needs.
     OwnerGrantNarrowed,
+    /// The run asked a person for input and waits for the answer.
+    AwaitingInput,
 }
 
 impl StopReason {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::OwnerGrantNarrowed => "owner_grant_narrowed",
+            Self::AwaitingInput => "awaiting_input",
         }
     }
 }
@@ -91,12 +94,44 @@ pub fn stop_at_step(
     step: StoppedStep<'_>,
     reason: StopReason,
 ) -> Result<Stopped, LaunchRefusal> {
-    stop(state, step, reason).map_err(|error| {
+    stop(state, step, reason, None).map_err(|error| {
         LaunchRefusal::Unavailable(format!("record the stop of {}: {error:#}", step.thread_id))
     })
 }
 
-fn stop(state: &AppState, step: StoppedStep<'_>, reason: StopReason) -> Result<Stopped> {
+/// The refused code of a parked run that waits for an answer, not for a
+/// capability: the resume sweep leaves it until the answer has resumed it.
+pub const AWAITING_INPUT_CODE: &str = "awaiting_input";
+
+/// Stop `thread_id` before its next step to wait for the answer to ask
+/// `ask_id`: the one stop of [`stop_at_step`], with reason
+/// [`StopReason::AwaitingInput`], the ask named on `run_stopped`, and a
+/// parked-run row that resumes when the answer is recorded.
+pub fn stop_awaiting_input(
+    state: &AppState,
+    thread_id: &str,
+    item_ref: Option<&str>,
+    ask_id: &str,
+) -> Result<Stopped, LaunchRefusal> {
+    let step = StoppedStep {
+        thread_id,
+        when: StopWhen::BeforeStep,
+        item_ref,
+        step_capabilities: &[],
+        refused_code: AWAITING_INPUT_CODE,
+        message: "the run waits for an answer to its request for input",
+    };
+    stop(state, step, StopReason::AwaitingInput, Some(ask_id)).map_err(|error| {
+        LaunchRefusal::Unavailable(format!("record the stop of {thread_id}: {error:#}"))
+    })
+}
+
+fn stop(
+    state: &AppState,
+    step: StoppedStep<'_>,
+    reason: StopReason,
+    ask_id: Option<&str>,
+) -> Result<Stopped> {
     let store = &state.state_store;
     match step.when {
         StopWhen::BeforeStep => {
@@ -120,7 +155,7 @@ fn stop(state: &AppState, step: StoppedStep<'_>, reason: StopReason) -> Result<S
         .get_thread(step.thread_id)?
         .ok_or_else(|| anyhow!("thread {} is not recorded", step.thread_id))?;
     let (seen_log_seq, seen_log_hash) = seen_log_head(state)?;
-    let payload = json!({
+    let mut payload = json!({
         "schema": SCHEMA,
         "reason": reason.as_str(),
         "when": step.when.as_str(),
@@ -132,6 +167,9 @@ fn stop(state: &AppState, step: StoppedStep<'_>, reason: StopReason) -> Result<S
         "seen_log_seq": seen_log_seq,
         "seen_log_hash": seen_log_hash,
     });
+    if let (Some(ask_id), Some(map)) = (ask_id, payload.as_object_mut()) {
+        map.insert("ask_id".to_owned(), json!(ask_id));
+    }
     let stopped_event_chain_seq = append_one(
         state,
         &thread.chain_root_id,
@@ -285,6 +323,16 @@ pub fn resume_ready(state: &AppState, wait: &RunAuthorityWait) -> Result<ResumeO
             "the parked run holds a stop".to_owned(),
         ));
     }
+    // A run that waits for an answer resumes when the answer has been
+    // recorded (`run_resumed` written by the answer), not when a capability
+    // holds: the sweep never writes that resume itself.
+    if wait.refused_code == AWAITING_INPUT_CODE {
+        return Ok(if resume_recorded(state, wait)? {
+            ResumeOutcome::Resumed
+        } else {
+            ResumeOutcome::StillWaiting("awaiting an answer".to_owned())
+        });
+    }
     match judge_running_thread(
         state,
         &wait.thread_id,
@@ -304,29 +352,45 @@ pub fn resume_ready(state: &AppState, wait: &RunAuthorityWait) -> Result<ResumeO
     if resume_recorded(state, wait)? {
         return Ok(ResumeOutcome::Resumed);
     }
+    write_resumed(state, wait, None)?;
+    Ok(ResumeOutcome::Resumed)
+}
+
+/// Write the `run_resumed` that ends `wait`'s stop. `cause` is the typed
+/// reason it resumes, for a stop whose resume is not a capability held again
+/// (an answered request for input); a capability resume carries none.
+pub(crate) fn write_resumed(
+    state: &AppState,
+    wait: &RunAuthorityWait,
+    cause: Option<Value>,
+) -> Result<()> {
     let (seen_log_seq, seen_log_hash) = seen_log_head(state)?;
+    let mut payload = json!({
+        "schema": SCHEMA,
+        "stopped_thread_id": wait.stopped_thread_id,
+        "stopped_event_chain_seq": wait.stopped_event_chain_seq,
+        "capability": wait.step_capabilities.first().or(wait.item_ref.as_ref()),
+        "step_capabilities": wait.step_capabilities,
+        "seen_log_seq": seen_log_seq,
+        "seen_log_hash": seen_log_hash,
+    });
+    if let (Some(cause), Some(map)) = (cause, payload.as_object_mut()) {
+        map.insert("cause".to_owned(), cause);
+    }
     append_one(
         state,
         &wait.chain_root_id,
         &wait.thread_id,
         ryeos_state::event_types::RUN_RESUMED,
-        json!({
-            "schema": SCHEMA,
-            "stopped_thread_id": wait.stopped_thread_id,
-            "stopped_event_chain_seq": wait.stopped_event_chain_seq,
-            "capability": wait.step_capabilities.first().or(wait.item_ref.as_ref()),
-            "step_capabilities": wait.step_capabilities,
-            "seen_log_seq": seen_log_seq,
-            "seen_log_hash": seen_log_hash,
-        }),
+        payload,
     )?;
-    Ok(ResumeOutcome::Resumed)
+    Ok(())
 }
 
 /// Whether the successor `wait` names already holds the `run_resumed` that
 /// ends its stop: a pass that wrote it and then could not launch is retried
 /// without writing it twice.
-fn resume_recorded(state: &AppState, wait: &RunAuthorityWait) -> Result<bool> {
+pub(crate) fn resume_recorded(state: &AppState, wait: &RunAuthorityWait) -> Result<bool> {
     let wanted = [ryeos_state::event_types::RUN_RESUMED.to_owned()];
     let page = state
         .state_store
@@ -457,7 +521,7 @@ fn seen_log_head(state: &AppState) -> Result<(Option<i64>, Option<String>)> {
     })
 }
 
-fn append_one(
+pub(crate) fn append_one(
     state: &AppState,
     chain_root_id: &str,
     thread_id: &str,

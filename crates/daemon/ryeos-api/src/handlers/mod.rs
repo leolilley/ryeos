@@ -187,6 +187,7 @@ pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
 pub mod sync_table;
 pub mod system_routes;
+pub mod threads_answer;
 pub mod threads_attestation;
 pub mod threads_cancel;
 pub mod threads_chain;
@@ -321,6 +322,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     threads_receipts::DESCRIPTOR,
     threads_tail::DESCRIPTOR,
     threads_timeline::DESCRIPTOR,
+    threads_answer::DESCRIPTOR,
     threads_cancel::DESCRIPTOR,
     threads_children::DESCRIPTOR,
     threads_diagnostics::DESCRIPTOR,

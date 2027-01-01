@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-31T05:49:59Z:b72372bbc7c777761b538953bb3bb2d3bced37e907e4a5a100412cbf83bc2599:ed25519.uAQzcXvRMMXbkWT5Mw1KPfGkmjEGX3uMJeFjm6WCN08ZGLiqADKD6avYxzdDE42V0s5hHpq8nxpyrueUWYEMDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T05:26:12Z:43aa4bfd302b074d67f1c4e4cbe1c5194b294dccc7a79b0f1ee4cd8f521c0d5d:ed25519.7oQ0b0alW0z0ZEC+QaORYIoC9zRn3T4xFHqt0NhBt4CTbAfRLDD6TF8e7qSQYEH+hNzUD+Fy3Y1FtkXCXtiaAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - central-auth
@@ -214,6 +214,12 @@ policies:
     default_retention: durable
     item_authored_retention: allow
     minimum_terminal_for: null
+  input_request:
+    schema: 1
+    # The most bytes of prompt text, and the most options, one request for
+    # input from a person may carry.
+    max_prompt_bytes: 4096
+    max_options: 16
   approval_ceiling:
     schema: 1
     # Which classes of worker approval request an owner may accept on this node.

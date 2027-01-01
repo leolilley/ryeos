@@ -28,7 +28,11 @@
 
 # [readers]: a change to a shared test fixture (`fixture_globs`: a crate's
 # test_support) selects every workspace package that depends on the crate
-# owning it. The readers of shipped data and the workspace source guards are
+# owning it. A registry another package's test asserts over counts as such a
+# fixture: `event_types.rs` lists every event type, and ryeos-timeline's
+# event_coverage test (a dev-dependency of ryeos-state) fails for a type the
+# shipped timeline definition does not declare. The readers of shipped data
+# and the workspace source guards are
 # not listed here: the classifier finds them from their source (a test that
 # names a path under bundles/ or .ryeos/; a guard test that reads the
 # workspace) on each run.
@@ -36,6 +40,7 @@
 fixture_globs = [
     "crates/**/src/test_support.rs",
     "crates/**/src/test_support/**",
+    "crates/state/ryeos-state/src/event_types.rs",
 ]
 
 
