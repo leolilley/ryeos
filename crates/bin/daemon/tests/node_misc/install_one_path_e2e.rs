@@ -241,13 +241,14 @@ async fn a_node_wide_install_needs_the_capability_at_scope_any() {
         !refused.status.success(),
         "scope own installed a bundle node-wide: {shown}"
     );
+    // The refusal is the gate's typed `scope_outside`: it names the capability
+    // and the scope the caller holds it at, which does not reach a node-wide
+    // install (no owner).
     assert!(
-        shown.contains("missing_required_capability") && shown.contains(install_capability),
-        "the refusal does not name the missing capability: {shown}"
-    );
-    assert!(
-        shown.contains("any"),
-        "the refusal does not name scope any: {shown}"
+        shown.contains("scope_outside")
+            && shown.contains(install_capability)
+            && shown.contains("at scope own"),
+        "the refusal does not name the capability and the scope it is held at: {shown}"
     );
     assert!(
         !registration.exists() && !node.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
