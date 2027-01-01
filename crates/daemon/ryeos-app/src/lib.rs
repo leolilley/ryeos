@@ -156,6 +156,7 @@ pub mod secret_floor;
 mod selected_invocation_bookkeeping;
 pub mod stale_publication_report;
 pub mod stranded_job_scopes_report;
+pub mod thread_stop;
 pub use selected_invocation_bookkeeping::{
     SelectedBorrowReturn, SelectedBorrowTicket, SelectedGeneration, SelectedTicket,
 };

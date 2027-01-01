@@ -765,7 +765,9 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
         "runtime.get_facets" => handle_get_facets(&clean_params, state),
         "runtime.get_thread" => handle_get(&clean_params, state),
         "runtime.get_delegate" => handle_get_delegate(&clean_params, state, callback_cap.as_ref()),
-        "runtime.submit_command" => handle_submit_command(&clean_params, state).await,
+        "runtime.submit_command" => {
+            handle_submit_command(&clean_params, state, callback_cap.as_ref()).await
+        }
         "runtime.claim_commands" => handle_claim_commands(&clean_params, state),
         "runtime.complete_command" => handle_complete_command(&clean_params, state),
         "runtime.get_thread_events" => handle_replay_events(&clean_params, state),
@@ -1031,14 +1033,68 @@ fn enforce_runtime_callback_admission(
         .ok_or_else(|| anyhow!("missing thread_id on {method}"))?;
 
     if is_running_runtime_mutation(method) || is_sensitive_runtime_read_method(method) {
-        state
+        let admitted = state
             .state_store
-            .ensure_running_runtime_mutation_allowed(thread_id)?;
-        return Ok(());
+            .ensure_running_runtime_mutation_allowed(thread_id);
+        // A stopped runtime may still say it saw the stop and return the
+        // results of tool calls it had started. Such an append is let through
+        // to the event store, which admits only those records, each bounded,
+        // and only inside the stop's window. It passes only when the append is
+        // made entirely of those two record types, the stop window is open
+        // (fenced, not terminated) and the callback token is the thread's own;
+        // anything else keeps the refusal.
+        if admitted.is_err()
+            && appends_only_stop_window_records(method, params)
+            && callback_token_is_the_threads_own(state, params, thread_id)
+            && state.state_store.stop_window_is_open(thread_id)?
+        {
+            return Ok(());
+        }
+        return admitted;
     }
     state
         .state_store
         .ensure_runtime_callback_mutation_allowed(thread_id, is_stop_completion_method(method))
+}
+
+/// Whether the request's callback token is live and was minted for
+/// `thread_id` itself.
+fn callback_token_is_the_threads_own(
+    state: &AppState,
+    params: &serde_json::Value,
+    thread_id: &str,
+) -> bool {
+    params
+        .get("callback_token")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|token| {
+            state
+                .callback_tokens
+                .validate_token_and_thread(token, thread_id)
+                .is_ok()
+        })
+}
+
+/// Whether an append names only the record types a stopped runtime may still
+/// append: `thread_stop_observed` and `tool_call_result`.
+fn appends_only_stop_window_records(method: &str, params: &serde_json::Value) -> bool {
+    let exempt = |event: &serde_json::Value| {
+        matches!(
+            event.get("event_type").and_then(serde_json::Value::as_str),
+            Some(
+                ryeos_state::event_types::THREAD_STOP_OBSERVED
+                    | ryeos_state::event_types::TOOL_CALL_RESULT
+            )
+        )
+    };
+    match method {
+        "runtime.append_event" => params.get("event").is_some_and(exempt),
+        "runtime.append_events" => params
+            .get("events")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|events| !events.is_empty() && events.iter().all(exempt)),
+        _ => false,
+    }
 }
 
 fn is_running_runtime_mutation(method: &str) -> bool {
@@ -1255,11 +1311,19 @@ async fn handle_attach_process(
     {
         let stop_state = state.clone();
         let stop_thread_id = attached.thread_id.clone();
+        // The launch window was cancelled before this attach: the node carries
+        // that cancellation to the late process.
+        let request = ryeos_app::state_store::StopRequest::new(
+            ryeos_app::state_store::StopIntent::Cancel,
+            ryeos_app::state_store::StopRequestOrigin::NodeAction,
+            ryeos_app::state_store::StopRequester::Node(state.identity.principal_id()),
+        );
         let report = tokio::task::spawn_blocking(move || {
             ryeos_app::cascade::signal_thread(
                 &stop_state,
                 &stop_thread_id,
                 ryeos_app::cascade::CascadeMode::Graceful,
+                &request,
             )
         })
         .await
@@ -2410,7 +2474,10 @@ fn handle_runtime_project_snapshot(
 async fn handle_submit_command(
     params: &serde_json::Value,
     state: &AppState,
+    cap: Option<&ryeos_app::callback_token::CallbackCapability>,
 ) -> Result<serde_json::Value> {
+    let cap =
+        cap.ok_or_else(|| anyhow!("runtime.submit_command requires a callback capability"))?;
     let params: CommandSubmitParams =
         serde_json::from_value(params.clone()).context("invalid commands.submit params")?;
     let thread_id = params.thread_id.clone();
@@ -2422,15 +2489,33 @@ async fn handle_submit_command(
     // live descendants, so both entry points behave identically. Logged, not
     // raised — the command is already enqueued.
     let stop_mode = match command_type.as_str() {
-        "kill" => Some(ryeos_app::cascade::CascadeMode::Hard),
-        "cancel" => Some(ryeos_app::cascade::CascadeMode::Graceful),
+        "kill" => Some((
+            ryeos_app::cascade::CascadeMode::Hard,
+            ryeos_app::state_store::StopIntent::Kill,
+        )),
+        "cancel" => Some((
+            ryeos_app::cascade::CascadeMode::Graceful,
+            ryeos_app::state_store::StopIntent::Cancel,
+        )),
         _ => None,
     };
-    if let Some(mode) = stop_mode {
+    if let Some((mode, intent)) = stop_mode {
+        // The requester is the thread whose callback capability made the
+        // call, never anything the parameters state.
+        let request = ryeos_app::state_store::StopRequest::new(
+            intent,
+            ryeos_app::state_store::StopRequestOrigin::Explicit,
+            ryeos_app::state_store::StopRequester::Thread(cap.thread_id.clone()),
+        );
         let stop_state = state.clone();
         let stop_thread_id = thread_id.clone();
         let stop_result = tokio::task::spawn_blocking(move || {
-            ryeos_app::cascade::stop_thread_and_descendants(&stop_state, &stop_thread_id, mode)
+            ryeos_app::cascade::stop_thread_and_descendants(
+                &stop_state,
+                &stop_thread_id,
+                mode,
+                &request,
+            )
         })
         .await;
         match stop_result {
@@ -6963,6 +7048,169 @@ pub(crate) mod tests {
         assert_eq!(live.event_type, "stream_opened");
         assert_eq!(live.thread_id, "T-stream-1");
         assert_eq!(live.payload, json!({"turn": 1}));
+    }
+
+    /// A running thread with a recorded stop, and a callback token of its own.
+    fn stopped_thread_with_token(state: &AppState, thread_id: &str) -> String {
+        create_running_test_thread(state, thread_id);
+        let token = generate_test_callback(
+            state,
+            thread_id,
+            std::path::PathBuf::from("/test"),
+            std::time::Duration::from_secs(300),
+            Vec::new(),
+            test_provenance(state, "/test"),
+            "0".repeat(64),
+        )
+        .token;
+        state
+            .state_store
+            .request_thread_stop(
+                thread_id,
+                &ryeos_app::state_store::StopRequest::new(
+                    ryeos_app::state_store::StopIntent::Cancel,
+                    ryeos_app::state_store::StopRequestOrigin::Explicit,
+                    ryeos_app::state_store::StopRequester::Principal("fp:owner".into()),
+                ),
+            )
+            .unwrap();
+        token
+    }
+
+    fn stop_observed_append(token: &str, thread_id: &str) -> RpcRequest {
+        rpc(
+            "runtime.append_event",
+            json!({
+                "callback_token": token,
+                "thread_id": thread_id,
+                "event": {"event_type": "thread_stop_observed", "payload": {"via": "sigterm"}},
+            }),
+        )
+    }
+
+    fn thread_event_types(state: &AppState, thread_id: &str) -> Vec<String> {
+        state
+            .state_store
+            .replay_events(thread_id, Some(thread_id), None, 256, 1024 * 1024)
+            .unwrap()
+            .events
+            .into_iter()
+            .map(|event| event.event_type)
+            .collect()
+    }
+
+    #[test]
+    fn a_mixed_append_after_the_fence_is_refused_whole() {
+        on_daemon_worker_stack(a_mixed_append_after_the_fence_is_refused_whole_body);
+    }
+
+    async fn a_mixed_append_after_the_fence_is_refused_whole_body() {
+        let (_tmp, _state_owner, state) = setup_app_state();
+        let token = stopped_thread_with_token(&state, "T-stop-mixed");
+        let mixed = dispatch(
+            rpc(
+                "runtime.append_events",
+                json!({
+                    "callback_token": token,
+                    "thread_id": "T-stop-mixed",
+                    "events": [
+                        {"event_type": "thread_stop_observed", "payload": {"via": "sigterm"}},
+                        {"event_type": "stream_opened", "payload": {"turn": 1}},
+                    ],
+                }),
+            ),
+            &state,
+        )
+        .await;
+        assert!(mixed.error.is_some(), "a mixed append must be refused");
+        let types = thread_event_types(&state, "T-stop-mixed");
+        assert!(!types.iter().any(|kind| kind == "thread_stop_observed"));
+        assert!(!types.iter().any(|kind| kind == "stream_opened"));
+        // The same record alone passes and is acknowledged.
+        let alone = dispatch(stop_observed_append(&token, "T-stop-mixed"), &state).await;
+        assert!(alone.error.is_none(), "{:?}", alone.error);
+        let types = thread_event_types(&state, "T-stop-mixed");
+        assert!(types.iter().any(|kind| kind == "thread_stop_observed"));
+        assert!(types.iter().any(|kind| kind == "thread_stop_acknowledged"));
+    }
+
+    #[test]
+    fn another_threads_token_cannot_use_the_stop_window() {
+        on_daemon_worker_stack(another_threads_token_cannot_use_the_stop_window_body);
+    }
+
+    async fn another_threads_token_cannot_use_the_stop_window_body() {
+        let (_tmp, _state_owner, state) = setup_app_state();
+        let _own = stopped_thread_with_token(&state, "T-stop-own");
+        let other = stopped_thread_with_token(&state, "T-stop-other");
+        let params = json!({
+            "callback_token": other,
+            "thread_id": "T-stop-own",
+            "event": {"event_type": "thread_stop_observed", "payload": {}},
+        });
+        assert!(!callback_token_is_the_threads_own(
+            &state,
+            &params,
+            "T-stop-own"
+        ));
+        assert!(
+            enforce_runtime_callback_admission("runtime.append_event", &params, &state).is_err()
+        );
+        let response = dispatch(stop_observed_append(&other, "T-stop-own"), &state).await;
+        assert!(response.error.is_some(), "a foreign token must be refused");
+        assert!(
+            !thread_event_types(&state, "T-stop-own")
+                .iter()
+                .any(|kind| kind == "thread_stop_observed")
+        );
+    }
+
+    #[test]
+    fn an_append_after_terminated_is_refused_at_uds() {
+        on_daemon_worker_stack(an_append_after_terminated_is_refused_at_uds_body);
+    }
+
+    async fn an_append_after_terminated_is_refused_at_uds_body() {
+        let (_tmp, _state_owner, state) = setup_app_state();
+        let token = stopped_thread_with_token(&state, "T-stop-ended");
+        state
+            .threads
+            .finalize_thread(&ThreadFinalizeParams {
+                thread_id: "T-stop-ended".to_string(),
+                status: "cancelled".to_string(),
+                outcome_code: Some("cancelled".to_string()),
+                result: None,
+                error: Some(json!({"reason": "cancelled_by_request"})),
+                metadata: None,
+                artifacts: Vec::new(),
+                final_cost: None,
+                summary_json: None,
+            })
+            .unwrap();
+        assert!(
+            thread_event_types(&state, "T-stop-ended")
+                .iter()
+                .any(|kind| kind == "thread_stop_terminated")
+        );
+        assert!(
+            !state
+                .state_store
+                .stop_window_is_open("T-stop-ended")
+                .unwrap()
+        );
+        let params = json!({
+            "callback_token": token,
+            "thread_id": "T-stop-ended",
+            "event": {"event_type": "thread_stop_observed", "payload": {}},
+        });
+        assert!(
+            enforce_runtime_callback_admission("runtime.append_event", &params, &state).is_err()
+        );
+        let response = dispatch(stop_observed_append(&token, "T-stop-ended"), &state).await;
+        assert!(
+            response.error.is_some(),
+            "an append after termination must be refused"
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-19T12:37:06Z:8b29d1e9cfb52b3f5b7122cf366515169b1ea64895054ac37cc0c72f5e66747b:ed25519.R3Wgt1TIthWbhrVo+jZVTrmN28diRzKENyWDbQ3up2zY50Y5fCXSPehfeEwlq3PDH9yr32KstKCi2aDQoEYJCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2027-01-01T00:57:22Z:0ae91d04d60bcef961865edf68a6ca3b076e159b3a09ce18e2d2ac0d04111b3c:ed25519.EaIZmNzm/MIB+efUW89PFithL7mtLwN4s/WluKQ6c8UHd7ZFwL3gL8OOMcY7ezv2BT6xD5xCiH0kwvd+TGCrDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -191,6 +191,48 @@ Threads can be cancelled via `ryeos commands submit <id> cancel` or the HTTP
 Cancellation mode is configurable in `config/execution/execution.yaml`:
 - `graceful` — SIGTERM → grace period → SIGKILL
 - `immediate` — SIGKILL immediately
+
+### What a stop records
+
+A stop is recorded on the stopped thread as separate daemon-authored events,
+never as one "stopped":
+
+- `thread_stop_requested` — one per request: the intent (`cancel` or `kill`),
+  the origin (`explicit`, `cascade`, `inherited`, `parent_end`,
+  `grant_revoked`, `grant_narrowed`, `node_action`), who asked (`requested_by`: the
+  authenticated caller's principal, the thread whose stop or end this one
+  follows from, or the node) and an optional reason of at most 512 bytes. A
+  child born under a parent that was already stopped takes the stop at birth,
+  recorded as `inherited` and asked by the parent; a stop the node writes at
+  shutdown or in recovery is `node_action`. A kill after a cancel appends a
+  second request.
+- `thread_stop_fenced` — once, with the first request: the time from which the
+  thread admits no new work.
+- `thread_stop_acknowledged` — when the run showed it saw the stop: `runtime`
+  (the runtime appended `thread_stop_observed`; the directive runtime does on
+  SIGTERM), `command_claim` (the graph runtime claimed the stop command) or
+  `session_cancel` (a persistent-session worker answered the cancel frame of
+  the thread's request). A run that never shows it has no such event.
+- `thread_stop_terminated` — how it ended: the status, the kill method and,
+  when one is recorded, the process settlement. A SIGKILL whose process group
+  was not yet gone is terminated only once recovery settles it.
+- `thread_effect_unresolved` — one per effect left with an unknown outcome
+  (an open tool call, an unsettled child launch, an unresolved external
+  allocation, an unsettled approval delivery, a hosted session send of unknown
+  outcome), naming the subsystem's record by id. When the record later
+  settles (a tool result arriving after the thread ended, a child's link
+  settling, an allocation, approval delivery or session send reaching a
+  settled state), `thread_effect_resolved` names it with its outcome; the late
+  tool result itself is not written. Remote forwards are not gathered: their
+  job records do not name the thread that started them.
+
+Stop facts are not recorded for chain members that run inside the daemon's own
+process: a member born under a stopped parent records no request or fence of
+its own, and the parent's stop still reaches it.
+
+After a stop a runtime may still append exactly one `thread_stop_observed` and
+one `tool_call_result` per tool call it had started and not answered, and only
+until `thread_stop_terminated`; everything else it appends is dropped.
 
 ## Remote thread inspection
 

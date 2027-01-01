@@ -784,6 +784,7 @@ impl StateStore {
             ),
             launch_task_abort_handles: Mutex::new(HashMap::new()),
             active_in_process_handlers: Mutex::new(HashMap::new()),
+            stop_kill_methods: Mutex::new(HashMap::new()),
             #[cfg(test)]
             settle_clock_override: Mutex::new(None),
         })
@@ -836,6 +837,7 @@ impl StateStore {
             selected_invocations,
             launch_task_abort_handles,
             active_in_process_handlers,
+            stop_kill_methods: _,
             workspace_release_tokens: _,
             service_owners: _,
             #[cfg(test)]

@@ -193,6 +193,8 @@ fn stopped_now(state: &AppState, thread_id: &str) -> Result<Option<i64>> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoppedNow {
     pub thread_id: String,
+    /// The chain sequence of the thread's `run_stopped` this stop follows.
+    pub stopped_event_chain_seq: i64,
     pub refused_code: String,
 }
 
@@ -228,7 +230,7 @@ pub fn runs_to_stop_at_once(state: &AppState) -> Result<Vec<StoppedNow>> {
                 Ok(()) | Err(LaunchRefusal::Unavailable(_)) => continue,
                 Err(LaunchRefusal::Refused { code, message }) => (code, message),
             };
-        stop_at_step(
+        let recorded = stop_at_step(
             state,
             StoppedStep {
                 thread_id: &thread.thread_id,
@@ -243,6 +245,7 @@ pub fn runs_to_stop_at_once(state: &AppState) -> Result<Vec<StoppedNow>> {
         .map_err(|refusal| anyhow!("{refusal}"))?;
         stopped.push(StoppedNow {
             thread_id: thread.thread_id,
+            stopped_event_chain_seq: recorded.stopped_event_chain_seq,
             refused_code: refusal.0.to_owned(),
         });
     }
@@ -270,6 +273,17 @@ pub enum ResumeOutcome {
 pub fn resume_ready(state: &AppState, wait: &RunAuthorityWait) -> Result<ResumeOutcome> {
     if !stop_recorded(state, wait)? {
         return Ok(ResumeOutcome::StopRecordMissing);
+    }
+    // A stop recorded on the parked run closes its fence: nothing resumes or
+    // launches under it.
+    if state
+        .state_store
+        .thread_stop_origin(&wait.thread_id)?
+        .is_some()
+    {
+        return Ok(ResumeOutcome::StillWaiting(
+            "the parked run holds a stop".to_owned(),
+        ));
     }
     match judge_running_thread(
         state,

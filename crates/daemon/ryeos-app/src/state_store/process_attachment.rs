@@ -365,41 +365,20 @@ impl StateStore {
         Ok(())
     }
 
-    /// Atomically tombstone a stop against process attachment and return the
-    /// identity (if any) that won the attach race before the stop. The first
-    /// writer's origin is kept; see [`runtime_db::StopOrigin`].
-    pub fn request_thread_stop(
-        &self,
-        thread_id: &str,
-        intent: runtime_db::StopIntent,
-        origin: runtime_db::StopOrigin,
-    ) -> Result<RuntimeInfo> {
-        let active = self
-            .active_in_process_handlers
-            .lock()
-            .map_err(|_| anyhow!("active in-process-handler registry poisoned"))?;
-        let g = self.lock()?;
-        let runtime = g
-            .runtime_db
-            .get_runtime_info(thread_id)?
-            .ok_or_else(|| anyhow!("runtime row missing before stop request: {thread_id}"))?;
-        if let Some(refusal) = in_process_stop_refusal_locked(&active, &runtime, thread_id) {
-            bail!("{}", refusal.message(thread_id));
-        }
-        g.runtime_db.request_thread_stop(thread_id, intent, origin)
-    }
-
     /// Request a stop only if ordinary execution ownership is still open.
     ///
     /// The gate check and tombstone share the StateStore lock with shutdown's
     /// gate close. Cancellation cleanup therefore either wins before shutdown
     /// and owns the durable stop, or observes the closed gate and leaves the row
-    /// untouched for the shutdown coordinator.
+    /// untouched for the shutdown coordinator. A stop it writes is recorded as
+    /// [`Self::request_thread_stop`] records one.
     pub fn request_thread_stop_if_admission_open(
         &self,
         thread_id: &str,
-        intent: runtime_db::StopIntent,
+        request: &StopRequest,
     ) -> Result<StopIfAdmissionOpenOutcome> {
+        request.validate()?;
+        let permit = self.acquire_write_permit()?;
         let active = self
             .active_in_process_handlers
             .lock()
@@ -437,9 +416,20 @@ impl StateStore {
         {
             return Ok(StopIfAdmissionOpenOutcome::PreservedForShutdown);
         }
-        g.runtime_db
-            .request_thread_stop(thread_id, intent, runtime_db::StopOrigin::Explicit)
-            .map(|runtime| StopIfAdmissionOpenOutcome::Requested(Box::new(runtime)))
+        let stopped =
+            g.runtime_db
+                .request_thread_stop(thread_id, request.intent, request.origin.stored())?;
+        self.record_stop_request_locked(
+            &g,
+            permit.cas_guard(),
+            thread_id,
+            request,
+            stopped.stop_requested_at_ms,
+        )
+        .with_context(|| {
+            format!("the stop of {thread_id} is durable, but its request was not recorded")
+        })?;
+        Ok(StopIfAdmissionOpenOutcome::Requested(Box::new(stopped)))
     }
 
     pub fn clear_thread_process_if_matches(
