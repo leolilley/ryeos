@@ -642,6 +642,8 @@ authority = true
 
 [tests.install_role_change_e2e]
 
+[tests.install_schedules_e2e]
+
 [tests.set_aside_commands_e2e]
 authority = true
 

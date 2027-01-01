@@ -34,6 +34,14 @@ pub fn install_with_checks(
     // the install, naming the capability, and nothing is laid down.
     validate_name(&req.name)?;
     let admission = &authority.admission;
+    let schedules = match admission.schedules {
+        Some(schedules) => schedules,
+        None if req.schedules.is_empty() => &[],
+        None => bail!(
+            "bundle_install_schedules_not_judged: this install path registers no schedules; \
+             send them with bundle/install on the stopped node"
+        ),
+    };
     ryeos_node_runtime::bundle_admission::judge_installer(
         admission.policy,
         admission.installer,
@@ -183,6 +191,7 @@ pub fn install_with_checks(
         &req.name,
         &installed_root,
         &role_changes.borrow(),
+        schedules,
     )
     .map_err(|refusal| match refusal {
         ryeos_node_runtime::act_applier::ActRefusal::Failed(error) => error,
@@ -192,6 +201,14 @@ pub fn install_with_checks(
         report.insert(
             ryeos_node_runtime::bundle_admission::ROLES_FIELD.to_owned(),
             serde_json::to_value(&*role_changes.borrow()).context("list role changes")?,
+        );
+        let ids: Vec<&str> = schedules
+            .iter()
+            .map(|schedule| schedule.id.as_str())
+            .collect();
+        report.insert(
+            ryeos_node_runtime::bundle_admission::SCHEDULES_FIELD.to_owned(),
+            serde_json::json!(ids),
         );
     }
     Ok(installed)

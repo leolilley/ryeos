@@ -81,6 +81,8 @@ impl<'a> OfflineInstaller<'a> {
                 scope: &self.scope,
                 local_socket: self.ctx.arrived_local,
             },
+            // A signed replace carries no schedules.
+            schedules: None,
         }
     }
 }

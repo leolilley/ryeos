@@ -45,6 +45,13 @@ pub struct Request {
     /// does not strand is refused with `invalidated_binding_not_stranded`.
     #[serde(default)]
     pub invalidate_bindings: Vec<ryeos_app::node_config::coherence::BindingRef>,
+    /// Schedules the install registers under the installer, each a
+    /// `scheduler/register` request. The service handler judges every one
+    /// before the install starts and hands the signed sources to the install
+    /// as [`InstallAdmission::schedules`]; they are never read from the
+    /// bundle's own files.
+    #[serde(default)]
+    pub schedules: Vec<serde_json::Value>,
 }
 
 pub fn validate_name(name: &str) -> Result<()> {
@@ -77,6 +84,10 @@ pub struct InstallAdmission<'a> {
     /// How the act is admitted: by the service gate already, or by the
     /// grant of the signer of a stopped-node operation.
     pub admission: AdmissionMode<'a>,
+    /// The schedule sources the request's `schedules` judged to, written by
+    /// the install's act with its record. `None` when no handler judged
+    /// them: an install whose request carries schedules then refuses.
+    pub schedules: Option<&'a [ryeos_node_runtime::bundle_admission::ScheduleSource]>,
 }
 
 /// How the installer's act is admitted by the act applier.
