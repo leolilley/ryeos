@@ -260,6 +260,10 @@ const ROLE_DIRECTORY_MENTIONS: &[(&str, &str)] = &[
         "defines the directory and reads the node-signed role files a head records",
     ),
     (
+        "crates/engine/ryeos-node-runtime/src/bundle_admission/roles.rs",
+        "names a bundle's own role directory to list the role files an install changes; reads only",
+    ),
+    (
         "crates/engine/ryeos-node-runtime/src/role.rs",
         "names the directory roles are read from; reads only",
     ),
