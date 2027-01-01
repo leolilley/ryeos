@@ -452,7 +452,8 @@ enum DelegateFinish {
 
 /// Whether one assistant message's tool-call batch carries the
 /// `directive_return` lifecycle signal or a delegation call. Such batches
-/// must run through the strict serial dispatch path: a delegate takes a spawn
+/// must run through the strict serial dispatch path (so must an `ask_user`,
+/// which can stop the run before its own result): a delegate takes a spawn
 /// and an operation id in call order, and its handle must be recorded before
 /// the next call runs. Only plain batches are eligible for the bounded
 /// concurrent window.
@@ -462,6 +463,7 @@ fn batch_is_lifecycle_bearing(calls: &[ToolOccurrence]) -> bool {
         name == DIRECTIVE_RETURN_TOOL
             || name == crate::directive::DELEGATE_TOOL
             || name == crate::directive::DELEGATE_STATUS_TOOL
+            || name == crate::directive::ASK_USER_TOOL
     })
 }
 
@@ -9084,6 +9086,10 @@ mod tests {
         assert!(batch_is_lifecycle_bearing(&[tool_call(
             crate::directive::DELEGATE_STATUS_TOOL
         )]));
+        assert!(batch_is_lifecycle_bearing(&[
+            tool_call("plain"),
+            tool_call(crate::directive::ASK_USER_TOOL),
+        ]));
     }
 
     fn spill_settled(text: String) -> crate::tool_images::Settled {
