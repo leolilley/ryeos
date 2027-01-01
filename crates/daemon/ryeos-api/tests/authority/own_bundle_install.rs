@@ -67,6 +67,19 @@ fn plant_stage(
     key: &Ed25519SigningKey,
     files: &[(&str, &[u8])],
 ) -> String {
+    // A run reads the bundle's signed manifest, which names the bundle.
+    let manifest = lillux::signature::sign_content(
+        &format!(
+            "name: {name}\nversion: \"1.0.0\"\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n"
+        ),
+        state.identity.signing_key(),
+        "#",
+        None,
+    );
+    let manifest_path = format!("{}/manifest.yaml", ryeos_engine::AI_DIR);
+    let mut files: Vec<(&str, &[u8])> = files.to_vec();
+    files.push((manifest_path.as_str(), manifest.as_bytes()));
+    let files = files.as_slice();
     let identity = state
         .engine
         .trust_store
