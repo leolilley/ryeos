@@ -65,7 +65,7 @@ gate_fail() {
 # sits above the custody scan so `--list-crash-binaries` can print it without
 # any work: the CI e2e shard planner asks for it to learn which binaries the
 # crash chain runs, instead of parsing this file.
-crash_phases="directive compaction handoff schedule-deploy reset-scheduler child-lineage pending-removal supervision"
+crash_phases="directive compaction handoff schedule-deploy reset-scheduler child-lineage pending-removal supervision resume"
 crash_phase_test() {
     case "$1" in
         directive) echo directive_crash_recovery_e2e ;;
@@ -76,6 +76,7 @@ crash_phase_test() {
         child-lineage) echo child_lineage_crash_e2e detached_birth_refusal_e2e ;;
         pending-removal) echo pending_removal_crash_e2e ;;
         supervision) echo supervision ;;
+        resume) echo live_root_resume_e2e resume_grant_revoked_e2e run_deadline_restart_e2e ;;
         *) return 1 ;;
     esac
 }
