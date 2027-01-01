@@ -6170,9 +6170,13 @@ impl Runner {
                         && tool_name == crate::directive::ASK_USER_TOOL
                         && self.ask_user_offered()
                     {
-                        match self
-                            .ask_user(&operation_id, &raw_args, malformed.as_ref())
-                            .await
+                        match crate::ask_user::ask(
+                            &self.callback,
+                            &operation_id,
+                            &raw_args,
+                            malformed.as_ref(),
+                        )
+                        .await
                         {
                             crate::ask_user::AskUser::Answered(answer) => {
                                 local_report = Some(Ok(answer))
