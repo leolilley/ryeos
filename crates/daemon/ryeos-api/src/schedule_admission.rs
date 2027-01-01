@@ -196,3 +196,7 @@ pub(crate) fn detached_for_retention(
         ..state.clone()
     }
 }
+
+#[cfg(test)]
+#[path = "schedule_admission_tests.rs"]
+mod tests;

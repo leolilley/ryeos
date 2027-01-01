@@ -405,3 +405,42 @@ fn every_schedule_writing_path_checks_the_pinned_snapshot() {
         "project deploy checks the snapshot wherever it checks the authority"
     );
 }
+
+/// The write-time snapshot check runs on a node-state copy with no extension
+/// table (a retained deploy session keeps it). Nothing the check reads may
+/// reach into that table, so it stays true if one of them ever does.
+#[test]
+fn the_snapshot_check_never_reads_the_extension_table() {
+    let root = crates_root();
+    for file in [
+        "engine/ryeos-executor/src/execution/snapshot_reach/mod.rs",
+        "engine/ryeos-executor/src/execution/mod.rs",
+        "daemon/ryeos-app/src/project_owner.rs",
+        "daemon/ryeos-app/src/scheduled_execution_authority.rs",
+        "daemon/ryeos-app/src/launch_authority.rs",
+        "daemon/ryeos-api/src/schedule_admission.rs",
+    ] {
+        let text = squeezed(&root.join(file));
+        let text = production(&text);
+        // The one place the copy is made names the field to leave it empty.
+        let text = text.replace("extensions:std::sync::Arc::new(", "");
+        assert!(
+            !text.contains("extensions"),
+            "{file} reads the extension table, which the deploy check's node-state copy leaves empty"
+        );
+    }
+    let project_source =
+        squeezed(&root.join("engine/ryeos-executor/src/execution/project_source.rs"));
+    let start = project_source
+        .find("pubfnsnapshot_in_own_head_history(")
+        .or_else(|| project_source.find("fnsnapshot_in_own_head_history("))
+        .expect("the own-head history check is in project_source.rs");
+    let body = &project_source[start..];
+    let end = body[10..]
+        .find("pubfn")
+        .map_or(body.len().min(6000), |at| at + 10);
+    assert!(
+        !body[..end].contains("extensions"),
+        "snapshot_in_own_head_history reads the extension table"
+    );
+}
