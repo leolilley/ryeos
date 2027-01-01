@@ -413,6 +413,7 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
             | "runtime.consumer_verification_settle"
             | "runtime.consumer_verification_start"
             | "runtime.author_item"
+            | "runtime.request_input"
             | "runtime.project_snapshot"
             | "runtime.provider_attempt_prepare"
             | "runtime.provider_attempt_mark_issued"
@@ -663,6 +664,9 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
         }
         "runtime.vault_list" => {
             handle_runtime_vault_list(&clean_params, state, callback_cap.as_ref())
+        }
+        "runtime.request_input" => {
+            handle_runtime_request_input(&clean_params, state, callback_cap.as_ref())
         }
         "runtime.author_item" => handle_runtime_author_item(
             &clean_params,
@@ -951,6 +955,7 @@ fn enforce_aggregate_work_deadline_at_ms(
         method,
         "runtime.dispatch_action"
             | "runtime.spawn_follow_child"
+            | "runtime.request_input"
             | "runtime.append_event"
             | "runtime.append_events"
             | "runtime.bundle_events_append"
@@ -1109,6 +1114,7 @@ fn is_running_runtime_mutation(method: &str) -> bool {
             | ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD
             | "runtime.spawn_follow_child"
             | "runtime.request_continuation"
+            | "runtime.request_input"
             | "runtime.author_item"
             | "runtime.project_snapshot"
             | "runtime.start_dedicated_session"
@@ -2414,6 +2420,30 @@ fn handle_runtime_vault_list(
         params,
     )?)
     .context("failed to encode vault.list result")
+}
+
+fn handle_runtime_request_input(
+    params: &serde_json::Value,
+    state: &AppState,
+    cap: Option<&ryeos_app::callback_token::CallbackCapability>,
+) -> Result<serde_json::Value> {
+    let cap = cap.ok_or_else(|| anyhow::anyhow!("missing callback capability"))?;
+    ryeos_app::input_request_callback::request_input(state, cap, params).map_err(|refusal| {
+        match refusal {
+            ryeos_app::input_request::InputRefusal::Refused { code, message } => {
+                anyhow::Error::new(
+                    ryeos_executor::dispatch_error::DispatchError::LaunchPolicyForbidden {
+                        code: code.to_owned(),
+                        message,
+                        binding: None,
+                    },
+                )
+            }
+            ryeos_app::input_request::InputRefusal::Unavailable(reason) => {
+                anyhow!("input request unavailable: {reason}")
+            }
+        }
+    })
 }
 
 fn handle_runtime_author_item(

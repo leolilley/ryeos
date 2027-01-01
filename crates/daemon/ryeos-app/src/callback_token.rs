@@ -854,6 +854,7 @@ pub fn authorize_thread_ceiling_launch_effect(
 /// | submit_command                                                | acts on a thread                        | refused |
 /// | vault_put / vault_get / vault_delete / vault_list             | secret access                           | refused |
 /// | author_item / project_snapshot                                | durable project writes                  | refused |
+/// | request_input                                                 | parks the run for a person's answer     | refused |
 /// | publish_artifact / publish_state_anchor / publish_project_observation | durable publication              | refused |
 /// | bundle_events_append / read_chain / scan / materialize_attachment | bundle-scoped event authority       | refused |
 /// | consumer_verification_* / scoped_child_*                      | qualification producers and verifiers   | refused |
@@ -902,6 +903,7 @@ pub const THREAD_CEILING_REFUSED_RUNTIME_METHODS: &[&str] = &[
     "runtime.vault_delete",
     "runtime.vault_list",
     "runtime.author_item",
+    "runtime.request_input",
     "runtime.project_snapshot",
     "runtime.publish_artifact",
     "runtime.publish_state_anchor",

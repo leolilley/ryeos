@@ -73,6 +73,7 @@ pub mod hosted_candidate_result;
 pub mod hosted_operation;
 pub mod ignore;
 pub mod input_request;
+pub mod input_request_callback;
 #[path = "io/mod.rs"]
 pub mod io;
 pub mod item_revised;

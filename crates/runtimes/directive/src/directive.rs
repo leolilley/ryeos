@@ -20,6 +20,9 @@ pub(crate) const PLAN_TOOL: &str = "plan";
 /// The built-in tool that starts a delegate run. Present only when the
 /// directive's signed header declares `delegates`.
 pub(crate) const DELEGATE_TOOL: &str = "delegate";
+/// The built-in tool that asks a person a question and waits for the answer.
+/// Present only when the run holds the capability to ask.
+pub(crate) const ASK_USER_TOOL: &str = "ask_user";
 /// The built-in tool that reads a delegate run's state. Present only when the
 /// directive's signed header declares `delegates`.
 pub(crate) const DELEGATE_STATUS_TOOL: &str = "delegate_status";

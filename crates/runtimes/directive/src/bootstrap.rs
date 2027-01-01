@@ -394,6 +394,7 @@ fn project_tool_inventory(
             || tool.name == crate::directive::PLAN_TOOL
             || tool.name == crate::directive::DELEGATE_TOOL
             || tool.name == crate::directive::DELEGATE_STATUS_TOOL
+            || tool.name == crate::directive::ASK_USER_TOOL
     }) {
         anyhow::bail!(
             "tool `{}` uses the name `{}`, which the directive runtime reserves for its \

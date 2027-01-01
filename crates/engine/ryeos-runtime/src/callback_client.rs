@@ -839,6 +839,21 @@ impl CallbackClient {
         crate::DelegateRead::from_response(value).map_err(|reason| anyhow::anyhow!("{reason}"))
     }
 
+    /// Ask a person for input and park this run until it is answered. The
+    /// refusal keeps its code, so a caller can tell a run that may not ask
+    /// from one that could not reach the daemon.
+    pub async fn request_input(
+        &self,
+        request: Value,
+    ) -> Result<Value, crate::callback::CallbackError> {
+        let client = self.inner.as_ref().ok_or_else(|| {
+            crate::callback::CallbackError::Transport(anyhow::anyhow!(
+                "callback request_input called without an inner UDS client (socket missing)"
+            ))
+        })?;
+        client.request_input(&self.thread_id, request).await
+    }
+
     pub async fn bundle_events_append(&self, request: Value) -> Result<Value> {
         let client = self.inner.as_ref().ok_or_else(|| {
             anyhow::anyhow!(

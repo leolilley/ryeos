@@ -638,6 +638,21 @@ impl RuntimeCallbackAPI for UdsRuntimeClient {
             .map_err(Self::map_rpc_error)
     }
 
+    async fn request_input(&self, thread_id: &str, request: Value) -> Result<Value, CallbackError> {
+        let mut params = request;
+        if !params.is_object() {
+            return Err(CallbackError::Transport(anyhow::anyhow!(
+                "runtime.request_input request must be a JSON object"
+            )));
+        }
+        params["thread_id"] = json!(thread_id);
+        self.inject_callback_token(&mut params);
+        self.rpc
+            .request("runtime.request_input", params)
+            .await
+            .map_err(Self::map_rpc_error)
+    }
+
     async fn request_continuation(
         &self,
         thread_id: &str,

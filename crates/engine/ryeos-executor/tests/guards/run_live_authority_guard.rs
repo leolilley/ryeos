@@ -60,6 +60,10 @@ fn expected() -> BTreeMap<&'static str, (usize, Site)> {
             ),
         ),
         (
+            "crates/daemon/ryeos-app/src/input_request_callback.rs",
+            (1, Site::Run(&["runtime.request_input"])),
+        ),
+        (
             "crates/daemon/ryeos-app/src/runtime_item_author_service.rs",
             (2, Site::Run(&["runtime.author_item"])),
         ),

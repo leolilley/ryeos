@@ -31,6 +31,7 @@ pub const OWNER_JUDGED_RUNTIME_METHODS: &[&str] = &[
     "runtime.dedicated_session_command",
     "runtime.dispatch_action",
     "runtime.project_snapshot",
+    "runtime.request_input",
     "runtime.spawn_follow_child",
     "runtime.start_dedicated_session",
     "runtime.terminate_dedicated_session",

@@ -12,7 +12,7 @@
 //! Who may answer is the gate's check of [`ANSWER_CAPABILITY`] on the thread,
 //! made before [`answer`] is called; nothing here decides it again.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::launch_authority::LaunchRefusal;
@@ -31,7 +31,8 @@ pub const ANSWER_CAPABILITY: &str = "ryeos.act.thread.answer";
 pub const MAX_ID_BYTES: usize = 128;
 
 /// One option a request offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InputOption {
     pub option_id: String,
     pub label: String,
@@ -368,7 +369,7 @@ fn pending_wait(
 }
 
 /// The answer already recorded for `ask_id`: the `option_id` its resume carries.
-fn recorded_answer(
+pub(crate) fn recorded_answer(
     state: &AppState,
     chain_root_id: &str,
     ask_id: &str,

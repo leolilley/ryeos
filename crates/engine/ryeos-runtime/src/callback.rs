@@ -1125,6 +1125,25 @@ pub trait RuntimeCallbackAPI: Send + Sync {
         })
     }
 
+    /// Ask a person a question and park the run until it is answered
+    /// (`runtime.request_input`). `request` carries `call_id`, `prompt` and
+    /// `options`; the daemon derives the ask's id, judges the run's right to
+    /// ask, and answers `{"state": "answered", "option_id"}` when the ask is
+    /// already answered or `{"state": "parked", "ask_id"}` when the run is now
+    /// stopped awaiting the answer. The default is a refusal, so a client that
+    /// does not speak to the daemon never parks a run.
+    async fn request_input(
+        &self,
+        _thread_id: &str,
+        _request: Value,
+    ) -> Result<Value, CallbackError> {
+        Err(CallbackError::ActionFailed {
+            code: "request_input_unsupported".to_string(),
+            message: "this callback client cannot ask for input".to_string(),
+            retryable: false,
+        })
+    }
+
     /// Machine continuation handoff: the running source was cut off by a limit
     /// mid-task and asks the daemon to spawn + launch a chain-fold successor.
     /// Autonomous by construction — carries no reason/gate/mode, only an

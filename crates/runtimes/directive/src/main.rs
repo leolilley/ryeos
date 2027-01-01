@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use serde_json::json;
 
 mod adapter;
+mod ask_user;
 mod bootstrap;
 mod budget;
 mod compaction;
