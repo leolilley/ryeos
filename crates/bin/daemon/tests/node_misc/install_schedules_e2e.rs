@@ -268,10 +268,24 @@ async fn an_install_registers_its_schedules_under_the_installer_in_its_own_act()
             .join("fires.jsonl"),
     )
     .expect("the fire journal");
-    let first: Value =
-        serde_json::from_str(fires.lines().next().expect("a fire")).expect("a fire record");
+    // Boundaries passed while the node was stopped are skipped as misfires;
+    // the first fire the node makes is judged by the narrowed grant.
+    let records: Vec<Value> = fires
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a fire record"))
+        .collect();
+    let first = records
+        .iter()
+        .find(|record| record["trigger_reason"] == "normal" && !record["outcome"].is_null())
+        .expect("a fire the node made");
     assert!(
         refusals.iter().any(|refusal| first["outcome"] == *refusal),
         "the first fire is judged by the narrowed grant and refused: {fires}"
+    );
+    assert!(
+        records
+            .iter()
+            .all(|record| record["dispatched_at"].is_null()),
+        "no fire ran under the narrowed grant: {fires}"
     );
 }
