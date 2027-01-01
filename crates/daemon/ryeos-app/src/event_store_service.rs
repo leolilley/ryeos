@@ -408,6 +408,28 @@ impl EventStoreService {
         // self-finalized process could keep its token and append ordinary braid
         // content after the authoritative terminal snapshot.
         if crate::state_store::is_terminal_status(&thread.status) {
+            // The append stays refused. A tool result arriving here closes a
+            // tool call the thread's stop left open: the daemon records that
+            // call as resolved, and the result itself is not written.
+            let late: Vec<(String, serde_json::Value)> = params
+                .events
+                .iter()
+                .filter(|event| event.event_type == ryeos_state::event_types::TOOL_CALL_RESULT)
+                .map(|event| (event.event_type.clone(), event.payload.clone()))
+                .collect();
+            if !late.is_empty()
+                && let Err(error) = self.state_store.record_late_tool_results(
+                    &thread.chain_root_id,
+                    &thread.thread_id,
+                    &late,
+                )
+            {
+                tracing::warn!(
+                    thread_id = %thread.thread_id,
+                    error = %format!("{error:#}"),
+                    "failed to record a late tool result against its unresolved effect"
+                );
+            }
             bail!(
                 "event append refused: thread '{}' is already terminal ('{}')",
                 thread.thread_id,
@@ -745,6 +767,15 @@ pub const DAEMON_AUTHORED_EVENT_TYPES: &[&str] = &[
     ryeos_state::event_types::THREAD_KILLED,
     ryeos_state::event_types::THREAD_CANCELLED,
     ryeos_state::event_types::THREAD_TIMED_OUT,
+    // Stop facts: written by the daemon's stop, admission, finalization and
+    // settlement paths. A runtime's own word that it saw a stop is
+    // `thread_stop_observed`, which the daemon answers with an acknowledgement.
+    ryeos_state::event_types::THREAD_STOP_REQUESTED,
+    ryeos_state::event_types::THREAD_STOP_FENCED,
+    ryeos_state::event_types::THREAD_STOP_ACKNOWLEDGED,
+    ryeos_state::event_types::THREAD_STOP_TERMINATED,
+    ryeos_state::event_types::THREAD_EFFECT_UNRESOLVED,
+    ryeos_state::event_types::THREAD_EFFECT_RESOLVED,
     // Lineage and continuation edges the daemon authors.
     ryeos_state::event_types::THREAD_CONTINUED,
     ryeos_state::event_types::CHILD_THREAD_SPAWNED,
@@ -1173,6 +1204,12 @@ mod tests {
             ryeos_state::event_types::RUN_RESUMED,
             ryeos_state::event_types::LAUNCH_BINDING_REBOUND,
             ryeos_state::event_types::LIVE_ROOT_IDENTITY_UNCHECKED,
+            ryeos_state::event_types::THREAD_STOP_REQUESTED,
+            ryeos_state::event_types::THREAD_STOP_FENCED,
+            ryeos_state::event_types::THREAD_STOP_ACKNOWLEDGED,
+            ryeos_state::event_types::THREAD_STOP_TERMINATED,
+            ryeos_state::event_types::THREAD_EFFECT_UNRESOLVED,
+            ryeos_state::event_types::THREAD_EFFECT_RESOLVED,
             ryeos_state::event_types::JOB_ATTESTED,
         ] {
             let error = validate_event_type(event_type).unwrap_err();
@@ -1229,6 +1266,7 @@ mod tests {
         "cost_untracked",
         "thread_usage",
         "milestone",
+        "thread_stop_observed",
     ];
 
     #[test]
@@ -1283,6 +1321,12 @@ mod tests {
             "thread_killed",
             "thread_cancelled",
             "thread_timed_out",
+            "thread_stop_requested",
+            "thread_stop_fenced",
+            "thread_stop_acknowledged",
+            "thread_stop_terminated",
+            "thread_effect_unresolved",
+            "thread_effect_resolved",
             "thread_continued",
             "child_thread_spawned",
             "child_thread_settled",

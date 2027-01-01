@@ -400,7 +400,11 @@ impl StateStore {
     ) -> Result<()> {
         self.lock()?
             .runtime_db
-            .settle_external_no_occurrence(placement, evidence)
+            .settle_external_no_occurrence(placement, evidence)?;
+        // An allocation whose contact was unknown at the placement's stop now
+        // has its outcome.
+        self.resolve_settled_effects(placement);
+        Ok(())
     }
 
     /// An operator's statement that one unknown allocation outcome left no
@@ -420,6 +424,7 @@ impl StateStore {
                 evidence: evidence.to_owned(),
             },
         )?;
+        self.resolve_settled_effects(placement);
         Ok(format!("{phase:?}"))
     }
 
@@ -689,7 +694,10 @@ impl StateStore {
         self.verify_external_q_fixture_custody_admitted(&guard, placement)?;
         self.lock()?
             .runtime_db
-            .settle_external_terminal(placement, observation)
+            .settle_external_terminal(placement, observation)?;
+        drop(guard);
+        self.resolve_settled_effects(placement);
+        Ok(())
     }
 
     pub(crate) fn ensure_external_qualification_normal_terminal(

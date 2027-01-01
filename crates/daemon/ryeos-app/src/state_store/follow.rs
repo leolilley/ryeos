@@ -872,6 +872,7 @@ impl StateStore {
         };
         let inherited_stop = self.record_child_link_locked(
             &g,
+            &permit,
             &active,
             parent_thread_id,
             child_thread_id,

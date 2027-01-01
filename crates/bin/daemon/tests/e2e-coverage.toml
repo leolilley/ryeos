@@ -152,6 +152,8 @@ isolation = "process_scope"
 
 [tests.cancel_follow_e2e]
 
+[tests.cancel_five_facts_e2e]
+
 [tests.cancel_running_tool_e2e]
 
 [tests.capability_provider_e2e]

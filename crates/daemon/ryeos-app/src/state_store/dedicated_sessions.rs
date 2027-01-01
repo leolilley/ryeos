@@ -450,6 +450,7 @@ impl StateStore {
         succeeded: bool,
         result: &Value,
     ) -> Result<()> {
+        let permit = self.acquire_write_permit().ok();
         let g = self.lock()?;
         g.runtime_db.settle_dedicated_command(
             placement_thread_id,
@@ -457,7 +458,13 @@ impl StateStore {
             worker_boot_epoch,
             succeeded,
             result,
-        )
+        )?;
+        self.resolve_settled_effects_locked(
+            &g,
+            permit.as_ref().map(StateMutationPermit::cas_guard),
+            placement_thread_id,
+        );
+        Ok(())
     }
 
     pub fn settle_recovered_dedicated_command(
@@ -468,6 +475,7 @@ impl StateStore {
         succeeded: bool,
         result: &Value,
     ) -> Result<()> {
+        let permit = self.acquire_write_permit().ok();
         let g = self.lock()?;
         g.runtime_db.settle_recovered_dedicated_command(
             placement_thread_id,
@@ -475,7 +483,13 @@ impl StateStore {
             worker_boot_epoch,
             succeeded,
             result,
-        )
+        )?;
+        self.resolve_settled_effects_locked(
+            &g,
+            permit.as_ref().map(StateMutationPermit::cas_guard),
+            placement_thread_id,
+        );
+        Ok(())
     }
 
     pub fn settle_terminal_recovered_dedicated_command(
@@ -486,6 +500,7 @@ impl StateStore {
         succeeded: bool,
         result: &Value,
     ) -> Result<()> {
+        let permit = self.acquire_write_permit().ok();
         let g = self.lock()?;
         g.runtime_db.settle_terminal_recovered_dedicated_command(
             placement_thread_id,
@@ -493,7 +508,13 @@ impl StateStore {
             worker_boot_epoch,
             succeeded,
             result,
-        )
+        )?;
+        self.resolve_settled_effects_locked(
+            &g,
+            permit.as_ref().map(StateMutationPermit::cas_guard),
+            placement_thread_id,
+        );
+        Ok(())
     }
 
     pub fn mark_dedicated_command_outcome_unknown(
@@ -999,6 +1020,7 @@ impl StateStore {
         reservation_token: &str,
         decision_digest: &str,
     ) -> Result<()> {
+        let permit = self.acquire_write_permit().ok();
         let g = self.lock()?;
         g.runtime_db.settle_dedicated_approval_delivery(
             placement_thread_id,
@@ -1006,7 +1028,13 @@ impl StateStore {
             worker_boot_epoch,
             reservation_token,
             decision_digest,
-        )
+        )?;
+        self.resolve_settled_effects_locked(
+            &g,
+            permit.as_ref().map(StateMutationPermit::cas_guard),
+            placement_thread_id,
+        );
+        Ok(())
     }
 
     pub fn settle_recovered_dedicated_approval_delivery(
@@ -1017,6 +1045,7 @@ impl StateStore {
         reservation_token: &str,
         decision_digest: &str,
     ) -> Result<()> {
+        let permit = self.acquire_write_permit().ok();
         let g = self.lock()?;
         g.runtime_db.settle_recovered_dedicated_approval_delivery(
             placement_thread_id,
@@ -1024,7 +1053,13 @@ impl StateStore {
             worker_boot_epoch,
             reservation_token,
             decision_digest,
-        )
+        )?;
+        self.resolve_settled_effects_locked(
+            &g,
+            permit.as_ref().map(StateMutationPermit::cas_guard),
+            placement_thread_id,
+        );
+        Ok(())
     }
 
     pub fn mark_dedicated_approval_delivery_unknown(

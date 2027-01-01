@@ -577,9 +577,22 @@ impl StateStore {
         &self,
         reservation: &runtime_db::ThreadProcessScopeReservationRecord,
     ) -> Result<()> {
+        let permit = self.acquire_write_permit().ok();
         let g = self.lock()?;
         g.runtime_db
-            .fence_thread_process_scope_recovery(reservation)
+            .fence_thread_process_scope_recovery(reservation)?;
+        // Recovery kills a launch it cannot relaunch: a node decision.
+        self.record_merged_stop_locked(
+            &g,
+            permit.as_ref(),
+            &reservation.thread_id,
+            &StopRequest::new(
+                StopIntent::Kill,
+                StopRequestOrigin::NodeAction,
+                stop_facts::node_requester(&g),
+            ),
+        );
+        Ok(())
     }
 
     pub fn clear_thread_process_scope_reservation(

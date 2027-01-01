@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-30T22:54:26Z:1d06aa81c7275155542e18117f0503477b3d303d43e5718e9f5c04dd7183fd9c:ed25519.58TcC49WFXzYgNKlMP0zyIjVuS17p2CUQueFBWq653VKGSq+oERta+Yt1jDnmTFYpkalmc4W6brCZjrKOrtdBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T23:32:03Z:71f6e3f9e7d3d9726cdbef39dd1f3b9c163e5bebdfd7e931aa9a8336e92878bf:ed25519.NqejkliJ/ae1Qu/LY8aR4dt4xwnHCghcrTQ0xwJjKVc1mIUl5V3Y6os4s07ysNlTVBqM01Ujk/CU0WWoWD9iAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -262,6 +262,62 @@ events:
         - type: marker
           tone: [{default: warn}]
           project: {headline: {join: [{path: payload.reason, prefix: "project directory not re-checked: "}]}}
+
+  # A stop is drawn as its separate facts, never as one "stopped": who asked
+  # and why, when the thread stopped admitting new work, whether it showed it
+  # saw the stop, how it ended, and each effect left with an unknown outcome.
+  # A later request (a kill after a cancel) draws its own marker.
+  thread_stop_requested:
+    - emit:
+        - type: marker
+          tone: [{default: warn}]
+          project:
+            headline:
+              join:
+                - {path: payload.intent, prefix: "stop requested: "}
+                - {path: payload.requested_by.id, prefix: "by "}
+            detail: {join: [{path: payload.origin, prefix: "origin: "}]}
+            reason: payload.reason
+  thread_stop_fenced:
+    - emit:
+        - type: marker
+          project: {headline: {join: [{path: payload.fenced_at, prefix: "no new work admitted from "}]}}
+  thread_stop_acknowledged:
+    - emit:
+        - type: marker
+          project: {headline: {join: [{path: payload.source, prefix: "stop seen by "}]}}
+  thread_stop_terminated:
+    - emit:
+        - type: marker
+          tone: [{default: warn}]
+          project:
+            headline: {join: [{path: payload.status, prefix: "stopped: "}]}
+            detail: {join: [{path: payload.kill_method, prefix: "how: "}]}
+  thread_effect_unresolved:
+    - emit:
+        - type: marker
+          key: [payload.subsystem, payload.record_id]
+          tone: [{default: danger}]
+          project:
+            headline:
+              join:
+                - {path: payload.subsystem, prefix: "outcome unknown: "}
+                - payload.kind
+            detail: payload.record_id
+  thread_effect_resolved:
+    - emit:
+        - type: marker
+          key: [payload.subsystem, payload.record_id]
+          tone: [{default: good}]
+          project:
+            headline:
+              join:
+                - {path: payload.subsystem, prefix: "outcome settled: "}
+                - payload.outcome
+            detail: payload.record_id
+  # The runtime's own word that it saw the stop; the daemon's acknowledgement
+  # draws it.
+  thread_stop_observed: [{drop: true}]
 
   run_stopped:
     - emit:
