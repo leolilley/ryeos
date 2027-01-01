@@ -1088,6 +1088,30 @@ fn a_child_born_under_a_stopped_parent_records_an_inherited_request() {
 }
 
 #[test]
+fn a_stop_that_left_nothing_unknown_records_no_unresolved_fact() {
+    let store = new_store();
+    running(&store, "T-nothing-open");
+    store
+        .request_thread_stop("T-nothing-open", &request(StopIntent::Cancel))
+        .unwrap();
+    store
+        .finalize_thread("T-nothing-open", &cancelled())
+        .unwrap();
+    let story = stop_story(&store, "T-nothing-open");
+    assert!(
+        story
+            .iter()
+            .all(|(kind, _)| kind != "thread_effect_unresolved"),
+        "{story:?}"
+    );
+    assert!(
+        story
+            .iter()
+            .any(|(kind, _)| kind == "thread_stop_terminated")
+    );
+}
+
+#[test]
 fn a_settled_child_launch_resolves_its_unresolved_effect() {
     let store = new_store();
     running(&store, "T-launch-parent");
