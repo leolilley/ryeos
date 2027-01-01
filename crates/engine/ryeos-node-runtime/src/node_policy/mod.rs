@@ -114,6 +114,7 @@ impl NodePolicyTable {
             Box::new(sections::host_resources::HostResourcesPolicySection),
             Box::new(sections::hosted::HostedNodePolicySection),
             Box::new(sections::ingest_ignore::IngestIgnorePolicySection),
+            Box::new(sections::input_request::InputRequestPolicySection),
             Box::new(sections::isolation::IsolationPolicySection),
             Box::new(sections::key_custody::KeyCustodyPolicySection),
             Box::new(sections::launch_trust::NodeLaunchTrustPolicySection),
@@ -364,6 +365,13 @@ pub fn shipped_event_storage_record() -> Arc<dyn ErasedNodePolicy> {
 #[cfg(any(test, feature = "test-support"))]
 pub fn shipped_approval_ceiling_record() -> Arc<dyn ErasedNodePolicy> {
     Arc::new(sections::approval_ceiling::ApprovalCeilingPolicy::as_shipped())
+}
+
+/// The shipped `input_request` policy record. Test snapshots include it
+/// wherever a request for input is judged.
+#[cfg(any(test, feature = "test-support"))]
+pub fn shipped_input_request_record() -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::input_request::InputRequestPolicy::as_shipped())
 }
 
 /// The shipped `candidate_integration` policy record: no capability listed, so

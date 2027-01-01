@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-31T05:49:59Z:53074024291ecaacfcbfc530cf34b976f6ca636f4b7b703ea16807179ca80756:ed25519.8ykCQb64j0/RMOIqNyAS521CM0/NjsdC8qw//IClBMEJyO2d0NPuXDOOYPZ4qgfMLVTkRHl2hmsZ50dsGfO3Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T05:26:12Z:dca86bdb740b6a6696e0911f8877fae1a41a9d4a5fe9193f23a6a88f9ef3c27a:ed25519.p0X2jtQhgxn1nx0+Z0T/KvTvz2FH1TyjlTELJc/gTtHfRT2Pa45mIlYN6RMxrFiVc7Tk59KafokY513sKFa/Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -211,6 +211,12 @@ policies:
     default_retention: durable
     item_authored_retention: allow
     minimum_terminal_for: null
+  input_request:
+    schema: 1
+    # The most bytes of prompt text, and the most options, one request for
+    # input from a person may carry.
+    max_prompt_bytes: 4096
+    max_options: 16
   approval_ceiling:
     schema: 1
     # Which classes of worker approval request an owner may accept on this node.
