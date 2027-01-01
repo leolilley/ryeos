@@ -3,7 +3,7 @@
 //!
 //! One stopped node, one publisher pinned for a synthetic bundle carrying one
 //! role. The operator's grant is rewritten between installs: with the
-//! role-change capability (kept) the first install
+//! role-change capability (kept, on the node's own machine) the first install
 //! adds the role; without it an update that rewrites the role is refused,
 //! typed, and leaves the role file and the log as they were; with it again the
 //! same update installs, and its `bundle_install` act holds the before and
@@ -144,9 +144,13 @@ async fn a_role_changing_install_needs_the_role_change_capability_and_logs_both_
     let grant = |role_change: bool| {
         let mut capabilities = vec![GrantCapability::any("ryeos.execute.service.bundle/install")];
         if role_change {
-            // A stopped-node call carries no arrival fact, so the entry
-            // holds no socket condition here.
-            capabilities.push(GrantCapability::any(role_change_capability()).kept());
+            // The first holder's shipped shape: kept, and counted only on
+            // this node's own machine, which a stopped-node call is.
+            capabilities.push(
+                GrantCapability::any(role_change_capability())
+                    .kept()
+                    .when(ryeos_node_runtime::condition::Condition::LocalSocket {}),
+            );
         }
         common::fast_fixture::write_authorized_key_with_capabilities(
             &node.state_path,
