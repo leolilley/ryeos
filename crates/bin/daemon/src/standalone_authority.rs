@@ -35,11 +35,17 @@ impl StoppedNodeCaller {
     }
 }
 
+/// A stopped-node call is made on this node's own machine: the fact is the
+/// call path's, never an input's.
+const STOPPED_NODE_CALL_IS_LOCAL: bool = true;
+
 /// The local operator `operator_fingerprint` (bare hex) as the gate judges
 /// it, from its stored grant under `authorized_keys_dir`.
 ///
-/// No signed request arrives, so the call carries no arrival fact. It carries
-/// the key's algorithm and, when the grant or a role it names has a custody
+/// The call can only be made on this node's own machine, by a process that
+/// holds the node's volume, so it carries the `local_socket` fact: the call
+/// path sets it, and nothing in the request, its arguments or the environment
+/// can set or clear it. It carries the key's algorithm and, when the grant or a role it names has a custody
 /// condition, where the operator's key is held, worked out by the same rule
 /// as at the live gate (the node finds the operator's key file on its volume
 /// under `app_root`; no private key is read). A grant condition this call
@@ -108,6 +114,7 @@ pub(crate) fn operator_caller(
             })
             .flatten(),
         algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
+        local_socket: STOPPED_NODE_CALL_IS_LOCAL,
         ..RequestFacts::default()
     };
     judge_all(&effective.conditions, &facts)

@@ -16,8 +16,9 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::act_applier::{ActRefusal, Admission, Applier};
 use ryeos_node_runtime::bundle_admission::{
-    CommandRegistrationPolicy, Installer, admit_installed_bundle_noting, installer_for_key,
-    judge_installer, scan_installed_bundles, unreadable_installer_roles,
+    CommandRegistrationPolicy, Installer, RoleChange, admit_installed_bundle_noting,
+    installer_for_key, judge_installer, judge_role_changes, role_changes, scan_installed_bundles,
+    unreadable_installer_roles,
 };
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::state_lock::StateLock;
@@ -98,6 +99,40 @@ fn refusal(error: ActRefusal) -> anyhow::Error {
     }
 }
 
+/// The role files each bundle an init installs changes, computed once per
+/// bundle before its copy, against the copy installed then: a first phase
+/// installed before genesis has no judge yet, so its changes are kept here and
+/// judged when its act is written, as every later bundle's are judged before
+/// its copy and again at its act. The act logs the same list.
+#[derive(Debug, Default)]
+pub(super) struct RoleChanges(
+    std::cell::RefCell<std::collections::BTreeMap<String, Vec<RoleChange>>>,
+);
+
+impl RoleChanges {
+    /// The changes the bundle `name`, about to be copied from `source` over
+    /// `installed` (absent for a first install), makes: computed the first
+    /// time and kept, so a second read before the copy gives the same list.
+    pub(super) fn note(
+        &self,
+        name: &str,
+        installed: &Path,
+        source: &Path,
+    ) -> Result<Vec<RoleChange>> {
+        if let Some(noted) = self.0.borrow().get(name) {
+            return Ok(noted.clone());
+        }
+        let changes = role_changes(installed.is_dir().then_some(installed), source)
+            .with_context(|| format!("read the role files of bundle `{name}`"))?;
+        self.0.borrow_mut().insert(name.to_owned(), changes.clone());
+        Ok(changes)
+    }
+
+    fn of(&self, name: &str) -> Vec<RoleChange> {
+        self.0.borrow().get(name).cloned().unwrap_or_default()
+    }
+}
+
 /// What judges and admits a bundle: the first holder's installer, the policy
 /// the node will carry and the node's own signing key.
 pub(super) struct Judge<'a> {
@@ -108,6 +143,7 @@ pub(super) struct Judge<'a> {
     holder_key: &'a str,
     installer: Installer,
     policy: CommandRegistrationPolicy,
+    roles: std::rc::Rc<RoleChanges>,
 }
 
 impl<'a> Judge<'a> {
@@ -118,6 +154,7 @@ impl<'a> Judge<'a> {
         node: NodeIdentity,
         holder_key: &'a str,
         policy: CommandRegistrationPolicy,
+        roles: std::rc::Rc<RoleChanges>,
     ) -> Result<Self> {
         let installer = installer_for_key(app_root, &node, holder_key, true)
             .context("the first holder's key cannot install bundles")?;
@@ -129,7 +166,18 @@ impl<'a> Judge<'a> {
             holder_key,
             installer,
             policy,
+            roles,
         })
+    }
+
+    /// Judge the role files the bundle `name` changes, from `source` over the
+    /// copy `installed` now, before anything is copied: any change needs the
+    /// role-change capability at scope any.
+    pub(super) fn judge_roles(&self, name: &str, installed: &Path, source: &Path) -> Result<()> {
+        let changes = self.roles.note(name, installed, source)?;
+        judge_role_changes(&self.installer, &changes)
+            .map_err(refusal)
+            .with_context(|| format!("judge the roles of bundle `{name}`"))
     }
 
     /// Judge the bundle at `source` before anything is copied: a command
@@ -175,10 +223,18 @@ impl<'a> Judge<'a> {
             );
         }
         let applier = applier(self.app_root, self.state_lock, self.node_key);
-        let mut admit = scan.would_admit;
+        let mut admit: BTreeSet<String> = scan.would_admit.into_iter().collect();
         if note.is_some() {
             admit.extend(scan.current);
         }
+        // A bundle that changed a role is logged whether or not it carries a
+        // command: the act is where the change is judged and recorded.
+        admit.extend(
+            names
+                .iter()
+                .filter(|name| !self.roles.of(name).is_empty())
+                .cloned(),
+        );
         for name in admit {
             let root = self
                 .app_root
@@ -192,6 +248,7 @@ impl<'a> Judge<'a> {
                 &self.policy,
                 &name,
                 &root,
+                &self.roles.of(&name),
                 note,
             )
             .map_err(refusal)

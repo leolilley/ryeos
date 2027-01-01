@@ -175,6 +175,7 @@ mod install {
                 &policy(),
                 "core",
                 bundle,
+                &[],
             )
         }
 

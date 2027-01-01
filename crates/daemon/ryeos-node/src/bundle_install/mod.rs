@@ -19,6 +19,8 @@ mod own_space_tests;
 pub mod plan;
 pub mod replace;
 pub mod request;
+#[cfg(test)]
+mod role_change_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 

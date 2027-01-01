@@ -47,8 +47,27 @@ pub fn install_with_checks(
     // stands now, whatever the source: a key revoked since a stage, or one
     // that signed a local tree, refuses the manifest and each item by its own
     // content hash.
+    // The role files the install changes are computed once, on the
+    // install's own copy against the bundle installed now, and judged there,
+    // before anything is activated; the admission act logs this same list.
+    let installed_root = authority
+        .app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("bundles")
+        .join(&req.name);
+    let role_changes = std::cell::RefCell::new(Vec::new());
     let staged_with_standing = |copy: &Path| -> Result<()> {
         refuse_signers_without_standing(authority.node_trust_store, copy)?;
+        let changes = ryeos_node_runtime::bundle_admission::role_changes(
+            installed_root.is_dir().then_some(installed_root.as_path()),
+            copy,
+        )?;
+        ryeos_node_runtime::bundle_admission::judge_role_changes(admission.installer, &changes)
+            .map_err(|refusal| match refusal {
+                ryeos_node_runtime::act_applier::ActRefusal::Failed(error) => error,
+                other => anyhow::anyhow!("{other}"),
+            })?;
+        *role_changes.borrow_mut() = changes;
         (checks.staged)(copy)
     };
     let checks = &InstallChecks {
@@ -132,7 +151,7 @@ pub fn install_with_checks(
         )
         .context("commit bundle registration into initialized state")
     };
-    let installed = install_core(
+    let mut installed = install_core(
         req,
         &InstallEnv {
             app_root: authority.app_root,
@@ -162,16 +181,19 @@ pub fn install_with_checks(
         admission.installer,
         admission.policy,
         &req.name,
-        &authority
-            .app_root
-            .join(ryeos_engine::AI_DIR)
-            .join("bundles")
-            .join(&req.name),
+        &installed_root,
+        &role_changes.borrow(),
     )
     .map_err(|refusal| match refusal {
         ryeos_node_runtime::act_applier::ActRefusal::Failed(error) => error,
         other => anyhow::anyhow!("{other}"),
     })?;
+    if let Some(report) = installed.as_object_mut() {
+        report.insert(
+            ryeos_node_runtime::bundle_admission::ROLES_FIELD.to_owned(),
+            serde_json::to_value(&*role_changes.borrow()).context("list role changes")?,
+        );
+    }
     Ok(installed)
 }
 
