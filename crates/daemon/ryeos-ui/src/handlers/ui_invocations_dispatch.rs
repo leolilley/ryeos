@@ -1803,7 +1803,7 @@ pub(crate) fn prepare_item_ref(
         &ctx.fingerprint,
         &checkout_id,
         None,
-        ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 2 },
+        ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
     )
     .map_err(|e| HandlerError::Internal(format!("resolve project context: {e}")))?;
 

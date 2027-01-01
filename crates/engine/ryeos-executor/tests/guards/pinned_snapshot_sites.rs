@@ -68,7 +68,7 @@ const SITES: &[(&str, usize)] = &[
         "daemon/ryeos-api/src/handlers/remote_worker_workflows.rs",
         1,
     ),
-    ("daemon/ryeos-api/src/handlers/threads_input.rs", 1),
+    ("daemon/ryeos-api/src/handlers/threads_input.rs", 0),
     (
         "daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs",
         0,
@@ -85,7 +85,7 @@ const SITES: &[(&str, usize)] = &[
         "daemon/ryeos-api/src/routes/response_modes/execute_mode.rs",
         0,
     ),
-    ("daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs", 1),
+    ("daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs", 0),
     ("engine/ryeos-executor/src/execution/project_source.rs", 3),
     ("engine/ryeos-executor/src/execution/runner.rs", 0),
     ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 2),
