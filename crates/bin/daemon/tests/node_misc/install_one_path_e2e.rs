@@ -212,7 +212,10 @@ async fn a_node_wide_install_needs_the_capability_at_scope_any() {
                 ..GrantCapability::any(install_capability)
             }],
         )
-        .expect("rewrite the operator's grant")
+        .expect("rewrite the operator's grant");
+        // The node judges only a grant its authority log holds.
+        common::fast_fixture::log_grant_as_it_stands(&node.state_path, &operator, &node_key)
+            .expect("log the operator's grant");
     };
     let source = common::workspace_root().join("bundles").join(BUNDLE);
     let install = || {
