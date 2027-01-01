@@ -2867,7 +2867,20 @@ fn carry_into_successor(
     {
         messages.remove(0);
     }
-    check_well_formed(&messages, &[])?;
+    // A run that stopped to ask a person leaves its `ask_user` call open at
+    // the end: the successor re-drives it, so it is not a broken record.
+    let open_asks: Vec<String> = messages
+        .last()
+        .filter(|message| message.role() == "assistant")
+        .map(|message| {
+            message
+                .tool_calls()
+                .filter(|call| call.name == crate::directive::ASK_USER_TOOL)
+                .map(|call| call.call_id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    check_well_formed(&messages, &open_asks)?;
     Ok(messages)
 }
 
