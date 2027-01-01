@@ -122,7 +122,7 @@ async fn resolve_release_source_generation(
                     ryeos_executor::execution::project_source::PinnedContextRealization::ReadOnly,
                 ),
                 normalization: crate::routes::response_modes::execute_mode::ProjectRootNormalization::CanonicalizeLive,
-                launch_timings: None,
+                launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
             },
         )
         .await

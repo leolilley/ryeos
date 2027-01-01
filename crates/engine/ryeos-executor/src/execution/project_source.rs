@@ -259,7 +259,9 @@ pub fn resolve_project_context(
     principal_id: &str,
     checkout_id: &str,
     pinned_realization: Option<PinnedContextRealization>,
+    reach: super::snapshot_reach::ReachInput,
 ) -> Result<ResolvedProjectContext, ProjectSourceError> {
+    use super::snapshot_reach::{PinnedSnapshotNaming, ReachInput};
     let original_path = project_path.to_path_buf();
     let pinned_realization = match (source, pinned_realization) {
         (ProjectSource::LiveFs, None) => None,
@@ -333,6 +335,7 @@ pub fn resolve_project_context(
                     source: source.clone(),
                     captured_generation: None,
                     realization: pinned_realization.expect("validated pinned realization"),
+                    naming: PinnedSnapshotNaming::CurrentHeadOfCaller,
                 })?;
             context.current_head_destination = Some(ResolvedCurrentHeadDestination {
                 head,
@@ -353,6 +356,18 @@ pub fn resolve_project_context(
                 source: source.clone(),
                 captured_generation: None,
                 realization: pinned_realization.expect("validated pinned realization"),
+                naming: match reach {
+                    ReachInput::Judged(scope) => PinnedSnapshotNaming::RequestNamed {
+                        principal_id,
+                        scope,
+                    },
+                    ReachInput::Pending { piece } => PinnedSnapshotNaming::Pending { piece },
+                    ReachInput::NotNamed => {
+                        return Err(ProjectSourceError::Other(
+                            "a request-named pinned snapshot must state its reach".to_string(),
+                        ));
+                    }
+                },
             })?
         }
         ProjectSource::CaptureLiveFullProject => {
@@ -375,6 +390,7 @@ pub fn resolve_project_context(
                 source: source.clone(),
                 captured_generation: Some(captured),
                 realization: pinned_realization.expect("validated pinned realization"),
+                naming: PinnedSnapshotNaming::CapturedByNode,
             })?
         }
     };
@@ -420,6 +436,7 @@ pub fn resolve_pinned_snapshot_context(
     original_path: PathBuf,
     checkout_id: &str,
     realization: PinnedContextRealization,
+    naming: super::snapshot_reach::PinnedSnapshotNaming<'_>,
 ) -> Result<ResolvedProjectContext, ProjectSourceError> {
     let authority = crate::execution::pinned_state_authority(state)?;
     let cas_mutation_guard = authority.acquire_shared_guard()?;
@@ -438,6 +455,7 @@ pub fn resolve_pinned_snapshot_context(
         },
         captured_generation: None,
         realization,
+        naming,
     })
 }
 
@@ -573,6 +591,7 @@ pub fn prepare_pinned_project_external_consumer(
         project_path,
         checkout_id,
         PinnedContextRealization::ReadOnly,
+        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
     )?;
     prepare_external_consumer_context(
         state,
@@ -634,6 +653,7 @@ pub fn prepare_external_product_consumer(
                 },
                 captured_generation: None,
                 realization: PinnedContextRealization::ReadOnly,
+                naming: super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
             },
         )?)
     } else {
@@ -991,6 +1011,7 @@ struct PinnedSnapshotContextParams<'a> {
     source: ProjectSource,
     captured_generation: Option<super::CapturedProjectGeneration>,
     realization: PinnedContextRealization,
+    naming: super::snapshot_reach::PinnedSnapshotNaming<'a>,
 }
 
 /// Refuse an `ai_only` base for a mutable (copy-on-write) realization.
@@ -1022,8 +1043,12 @@ fn resolve_pinned_snapshot_context_admitted(
         source,
         captured_generation,
         realization,
+        naming,
     } = params;
     authority.ensure_guard(cas_mutation_guard)?;
+    // Before any workspace, reservation or thread row: a snapshot the caller
+    // cannot reach is refused here, whatever named it.
+    super::snapshot_reach::enforce_naming(state, naming, snapshot_hash)?;
     let cas = authority.cas_store()?;
 
     tracing::debug!(
@@ -1207,6 +1232,7 @@ pub fn resolve_read_only_snapshot_context(
     snapshot_hash: &str,
     original_path: PathBuf,
     checkout_id: &str,
+    naming: super::snapshot_reach::PinnedSnapshotNaming<'_>,
 ) -> Result<ResolvedProjectContext, ProjectSourceError> {
     let authority = state
         .state_store
@@ -1227,6 +1253,7 @@ pub fn resolve_read_only_snapshot_context(
         },
         captured_generation: None,
         realization: PinnedContextRealization::ReadOnly,
+        naming,
     })
 }
 
@@ -1262,6 +1289,7 @@ impl ryeos_app::external_content::product_qualification::QualificationProjectCon
             snapshot_hash,
             display_path.to_path_buf(),
             operation_id,
+            super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
         )
         .map_err(|error| {
             anyhow::anyhow!("resolve exact qualification verifier project snapshot: {error}")

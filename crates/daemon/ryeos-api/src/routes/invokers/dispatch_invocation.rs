@@ -427,6 +427,7 @@ impl CompiledDispatchInvoker {
             &principal_id,
             &format!("dispatch-{}", ryeos_app::thread_lifecycle::new_thread_id()),
             None,
+            ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
         )
         .map_err(|error| {
             RouteDispatchError::BadRequest(format!("capture dispatch project: {error}"))

@@ -10705,6 +10705,7 @@ fn execution_provenance_from_resume_context(
                 pinned.original_project_path.clone(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
+                super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
             )
             .map_err(|e| {
                 anyhow::anyhow!(
@@ -10755,7 +10756,7 @@ fn execution_provenance_from_resume_context(
                 snapshot_hash,
                 original_path.to_path_buf(),
                 &checkout_id,
-                super::project_source::pinned_context_realization(&resume.project_authority)?,
+                super::project_source::pinned_context_realization(&resume.project_authority)?, super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
             )
             .map_err(|error| {
                 anyhow::anyhow!(
@@ -10999,6 +11000,7 @@ pub(crate) fn retained_workspace_provenance_for_native_resume(
         original_project_path.clone(),
         "retained-native-resume-resolution",
         super::project_source::PinnedContextRealization::ReadOnly,
+        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     tracing::debug!(
@@ -11324,6 +11326,7 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
         original_project_path.clone(),
         &base_checkout_id,
         super::project_source::PinnedContextRealization::ReadOnly,
+        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let base_lifeline = base.temp_dir.clone().ok_or_else(|| {
@@ -11424,6 +11427,7 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
         original_project_path.clone(),
         &candidate_checkout_id,
         super::project_source::pinned_context_realization(&resume.project_authority)?,
+        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let candidate_lifeline = candidate.temp_dir.clone().ok_or_else(|| {

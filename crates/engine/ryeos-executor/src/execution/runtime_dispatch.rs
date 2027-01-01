@@ -1356,6 +1356,7 @@ async fn prepare_awaited_product_root(
             original_path,
             &checkout_id,
             crate::execution::project_source::PinnedContextRealization::Cow,
+            crate::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
         )
     })
     .await?;
@@ -2253,6 +2254,9 @@ async fn handle_execute(
                         materialize_original_path,
                         &materialize_checkout_id,
                         crate::execution::project_source::PinnedContextRealization::ReadOnly,
+                        crate::execution::snapshot_reach::PinnedSnapshotNaming::Pending {
+                            piece: 2,
+                        },
                     )
                 })
                 .await;
