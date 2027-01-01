@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-31T22:16:11Z:03457836d0042cfce73f7b7489a4c6c75ccaa33cc9209de64abbc03fd4686cf0:ed25519.REK5zyq1cYLE00GtIg6msjsR382IwgBJLGhq93hby5QbZ0CfLdI1kWrHg2/7rPGJdBziQEw5x3Q6teVhDyceBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T00:23:16Z:644d640c38bce8e7aee18b4a7311a6aa998dde761302f2358618d8e6ac84508a:ed25519.WWi8yZe+TA5+UmUK3qsSvGeiBHcx8rr63rO3MKPIAGMpqt0WORTbqVMfG4k+SeqTSXBMJjRsBJitYi+OvJ+DBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -143,6 +143,14 @@ print(match.group(1) + " " + match.group(2).strip()) if match else print("exit" 
 ' "$rc" "$err"
     fi
 }
+# The operator's read of a failed launch's thread, for the transcript.
+diagnose() { # LINE
+    local thread
+    thread="$(printf '%s' "$1" | grep -o 'T-[0-9a-f-]*' | head -1)"
+    [[ -n "$thread" ]] || return 0
+    note "diagnostics of $thread: $(as_key operator threads/get "{\"thread_id\":\"$thread\"}" | cut -c1-1500)"
+}
+no_such_item() { [[ "$1" == 4* && "$1" == *"not found"* ]]; }
 ran_marker() { [[ "$1" == 200* && "$1" == *np-own-marker* ]]; }
 
 note "own bundles: a person's own install is theirs alone, bounded by the role, and lapses with it"
@@ -228,9 +236,9 @@ expect_status "1: A installs np-own as mine" 200 "$line"
 # 2. Only A's run resolves the tool.
 # ---------------------------------------------------------------------------
 line="$(run_tool a)"
-ran_marker "$line" && pass "2: A's run of the tool prints the marker (${line:0:120})" || fail_check "2: A's run answered '${line:0:300}'"
+ran_marker "$line" && pass "2: A's run of the tool prints the marker (${line:0:120})" || { fail_check "2: A's run answered '${line:0:300}'"; diagnose "$line"; }
 line="$(run_tool b)"
-[[ "$line" == 404* ]] && pass "2: B's run of the tool is refused as no such item (${line:0:160})" || fail_check "2: B's run answered '${line:0:300}'"
+no_such_item "$line" && pass "2: B's run of the tool is refused as no such item (${line:0:160})" || fail_check "2: B's run answered '${line:0:300}'"
 as_operator_line="$(RYEOS_APP_ROOT="$root1" timeout 120 "$ryeos" execute "tool:np/own-tool" --no-project --no-stream 2>&1 </dev/null | tail -c 300 || true)"
 [[ "$as_operator_line" != *np-own-marker* ]] \
     && pass "2: the operator's run of the tool does not resolve it (nothing joined the node's bundles)" \
@@ -266,7 +274,7 @@ else
     fail_check "4: A's run answered '${line:0:300}', want a 4xx own_bundle_admission_lapsed"
 fi
 line="$(run_tool b)"
-[[ "$line" == 404* ]] && pass "4: B's run is still refused as no such item" || fail_check "4: B's run answered '${line:0:300}'"
+no_such_item "$line" && pass "4: B's run is still refused as no such item" || fail_check "4: B's run answered '${line:0:300}'"
 full_role
 stopped true || die "node 1 did not restart with the role restored"
 wait_ready "$root1"
@@ -284,7 +292,7 @@ expect_status "5: A removes mine" 200 "$line"
 line="$(as_key a bundle/remove-own '{"name":"second"}')"
 expect_status "5: A removes second" 200 "$line"
 line="$(run_tool a)"
-[[ "$line" == 404* ]] && pass "5: A's next run is refused as no such item (${line:0:160})" || fail_check "5: A's run answered '${line:0:300}' after the removal"
+no_such_item "$line" && pass "5: A's next run is refused as no such item (${line:0:160})" || fail_check "5: A's run answered '${line:0:300}' after the removal"
 
 # ---------------------------------------------------------------------------
 # 6. Last: the operator applies np-own node-wide through a staged plan.
