@@ -349,6 +349,7 @@ async fn handle_source(
                 ),
                 normalization: ProjectRootNormalization::Preserve,
                 launch_timings: None,
+                reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
             })
             .await
             .map_err(|error| {
@@ -419,6 +420,7 @@ async fn handle_source(
                 pinned_realization: None,
                 normalization: ProjectRootNormalization::Preserve,
                 launch_timings: None,
+                reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
             })
             .await
             .map_err(|error| {
@@ -1300,6 +1302,7 @@ mod tests {
             ),
             normalization: ProjectRootNormalization::Preserve,
             launch_timings: None,
+            reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
         })
         .await
         .unwrap();

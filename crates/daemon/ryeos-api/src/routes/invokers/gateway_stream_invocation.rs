@@ -552,6 +552,12 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                 pinned_realization,
                 normalization,
                 launch_timings: ctx.launch_timings.clone(),
+                reach: crate::routes::response_modes::execute_mode::snapshot_reach_for_item(
+                    &ctx.state,
+                    &req.item_ref,
+                    principal_grant.as_ref(),
+                    &principal_scopes,
+                ),
             })
             .await;
         drop(project_context_timer);

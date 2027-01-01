@@ -72,6 +72,7 @@ fn read_head(state: &AppState, binding: &ProjectBinding, snapshot: &str) -> Head
             snapshot,
             PathBuf::new(),
             &checkout,
+            ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
         ) {
             Ok(context) => context,
             Err(error) => {

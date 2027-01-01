@@ -403,6 +403,7 @@ pub(crate) async fn spawn_detached_child(
                 capture_original_path,
                 &capture_child_thread_id,
                 realization,
+                crate::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
             )
         })
         .await?;

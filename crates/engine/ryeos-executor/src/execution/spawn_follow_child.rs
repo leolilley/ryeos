@@ -392,6 +392,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
                     capture_original_path,
                     &capture_checkout_id,
                     crate::execution::project_source::PinnedContextRealization::ReadOnly,
+                    crate::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
                 )
             })
             .await?,
@@ -1505,6 +1506,7 @@ async fn prepare_follow_children(
                     capture_original_path,
                     &capture_child_thread_id,
                     realization,
+                    crate::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
                 )
             })
             .await?;

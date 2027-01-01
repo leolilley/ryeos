@@ -1007,6 +1007,26 @@ pub struct ResolveProjectContextRequest {
     pub pinned_realization: Option<project_source::PinnedContextRealization>,
     pub normalization: ProjectRootNormalization,
     pub launch_timings: Option<ryeos_app::launch_stage_timings::LaunchStageTimings>,
+    /// How the snapshot this source names stands to the reach check.
+    pub reach: ryeos_executor::execution::snapshot_reach::ReachInput,
+}
+
+/// The reach input for a request that names a pinned snapshot: the scope at
+/// which the caller's grant holds the execute capability of `item_ref`, the
+/// capability the request is admitted under. A ref that does not parse reaches
+/// nothing.
+pub fn snapshot_reach_for_item(
+    state: &ryeos_app::state::AppState,
+    item_ref: &str,
+    caller_grant: Option<&CallerGrant>,
+    caller_scopes: &[String],
+) -> ryeos_executor::execution::snapshot_reach::ReachInput {
+    use ryeos_executor::execution::snapshot_reach::{ReachInput, reach_scope};
+    let Some((kind, subject)) = item_ref.split_once(':') else {
+        return ReachInput::Judged(None);
+    };
+    let admitting = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
+    ReachInput::Judged(reach_scope(state, caller_grant, caller_scopes, &admitting))
 }
 
 pub async fn resolve_project_context_off_thread(
@@ -1021,6 +1041,7 @@ pub async fn resolve_project_context_off_thread(
         pinned_realization,
         normalization,
         launch_timings,
+        reach,
     } = request;
     let bounded_capture = !matches!(source, ProjectSource::LiveFs);
     let operation = move || {
@@ -1041,6 +1062,7 @@ pub async fn resolve_project_context_off_thread(
             &principal_id,
             &checkout_id,
             pinned_realization,
+            reach,
         )
     };
     if bounded_capture {
@@ -2274,6 +2296,12 @@ async fn admit_execution_with_publication(
         pinned_realization,
         normalization: ProjectRootNormalization::Preserve,
         launch_timings: None,
+        reach: snapshot_reach_for_item(
+            &state,
+            &request.item_ref,
+            caller_grant.as_ref(),
+            &caller_scopes,
+        ),
     })
     .await
     {

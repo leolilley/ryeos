@@ -11,5 +11,6 @@ mod caller_error_text_guard;
 mod inline_kinds_declare_no_caps_guard;
 mod launch_gate_guard;
 mod own_bundle_engine_guard;
+mod pinned_snapshot_sites;
 mod recording_depth_gate_guard;
 mod run_live_authority_guard;
