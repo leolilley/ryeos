@@ -406,6 +406,86 @@ fn a_schedules_snapshot_reach_follows_its_live_grant_at_every_fire() {
     );
 }
 
+/// A schedule's registrant holding the capability at scope own reaches what
+/// its own identity owns and not what another owner's identity does; a
+/// node-owned schedule whose node key holds no permission reaches nothing.
+#[test]
+fn a_schedules_scope_own_reach_is_its_own_and_a_node_owned_one_needs_a_node_grant() {
+    use ryeos_runtime::grant_check::Owner;
+    use ryeos_scheduler_contract::{ScheduleExecution, ScheduleExecutionAuthority};
+    let (_root, _store, state) = state();
+    let execution_for =
+        |principal: String, owner: ryeos_state::principal_id::PrincipalId| ScheduleExecution {
+            owner,
+            authority: ScheduleExecutionAuthority::Authenticated {
+                principal_id: principal,
+                principal_class:
+                    ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass::LocalClient,
+                effective_origin_site_id: "site:test".to_owned(),
+                grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
+                    principal_grant_hash: "00".repeat(32),
+                    forwarding: None,
+                },
+                registration_request_hash: "88".repeat(32),
+            },
+            capabilities: vec![CAPABILITY.to_owned()],
+            policy: ryeos_engine::execution_contract::ExecutionPolicy::projectless(
+                ryeos_engine::execution_contract::ExecutionResponse::Accepted,
+            ),
+            limits: None,
+            max_fires: None,
+            expires_at: None,
+            sealed_project: None,
+        };
+    let mut own = direct(&[]);
+    own.capabilities
+        .push(ryeos_node_runtime::grant_body::GrantCapability {
+            scope: ryeos_node_runtime::grant_body::GrantScope::Own,
+            ..ryeos_node_runtime::grant_body::GrantCapability::any(CAPABILITY)
+        });
+    let holder = grant(&state, 31, &own, &GrantTerms::for_tests());
+    let stranger = grant(&state, 32, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let owner_of = |key: &str| {
+        state
+            .engine
+            .trust_store
+            .owner_for(&format!("fp:{key}"))
+            .expect("the key has an owner")
+            .principal
+    };
+    let parts = crate::scheduled_execution_authority::ScheduleAuthorityParts::from_state(&state);
+    let execution = execution_for(format!("fp:{holder}"), owner_of(&holder));
+    let holds = |owner: Owner| {
+        crate::scheduled_execution_authority::live_grant_holds(
+            &parts, &execution, CAPABILITY, owner,
+        )
+    };
+    assert!(
+        holds(Owner::Known(owner_of(&holder))),
+        "a scope-own registrant reaches its own snapshots"
+    );
+    assert!(
+        !holds(Owner::Known(owner_of(&stranger))),
+        "a scope-own registrant does not reach another owner's snapshots"
+    );
+    assert!(
+        !holds(Owner::NoneDeclared),
+        "a scope-own registrant does not reach what no identity owns"
+    );
+
+    let node = state.identity.fingerprint().to_owned();
+    let node_execution = execution_for(format!("fp:{node}"), owner_of(&node));
+    assert!(
+        !crate::scheduled_execution_authority::live_grant_holds(
+            &parts,
+            &node_execution,
+            CAPABILITY,
+            Owner::NoneDeclared
+        ),
+        "a node-owned schedule with no node permission reaches nothing"
+    );
+}
+
 fn job_record(thread_id: &str, acting: &str) -> crate::state_store::NewThreadRecord {
     crate::state_store::NewThreadRecord {
         thread_id: thread_id.to_owned(),
