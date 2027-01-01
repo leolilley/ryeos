@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2027-01-01T00:23:16Z:644d640c38bce8e7aee18b4a7311a6aa998dde761302f2358618d8e6ac84508a:ed25519.WWi8yZe+TA5+UmUK3qsSvGeiBHcx8rr63rO3MKPIAGMpqt0WORTbqVMfG4k+SeqTSXBMJjRsBJitYi+OvJ+DBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T01:19:38Z:373ff430b584e1307bbddfca3812775a49b180a768071fceebff17b83e973820:ed25519.sACCjLnbBtsiXgLrT83UF0qo0SiOpnpb///4qONjaYMEQpyoDydRzB21U2PkWG0McJemAgW3QBCfhR4kdophDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -148,7 +148,7 @@ diagnose() { # LINE
     local thread
     thread="$(printf '%s' "$1" | grep -o 'T-[0-9a-f-]*' | head -1)"
     [[ -n "$thread" ]] || return 0
-    note "diagnostics of $thread: $(as_key operator threads/get "{\"thread_id\":\"$thread\"}" | cut -c1-1500)"
+    note "diagnostics of $thread: $(as_key operator threads/diagnostics "{\"thread_id\":\"$thread\"}" | cut -c1-1500)"
 }
 no_such_item() { [[ "$1" == 4* && "$1" == *"not found"* ]]; }
 ran_marker() { [[ "$1" == 200* && "$1" == *np-own-marker* ]]; }
@@ -279,7 +279,7 @@ full_role
 stopped true || die "node 1 did not restart with the role restored"
 wait_ready "$root1"
 line="$(run_tool a)"
-ran_marker "$line" && pass "4: with the capability back, A's run prints the marker again" || fail_check "4: A's run answered '${line:0:300}'"
+ran_marker "$line" && pass "4: with the capability back, A's run prints the marker again" || { fail_check "4: A's run answered '${line:0:300}'"; diagnose "$line"; }
 
 # ---------------------------------------------------------------------------
 # 5. B cannot remove A's bundle; A removes it.
