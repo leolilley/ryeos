@@ -102,3 +102,73 @@ pub(crate) fn refuse_authority_that_cannot_hold_at_fire(
         }
     })
 }
+
+/// How far the registrant's live grant reaches for the snapshot a schedule
+/// names: the scope at which it holds the execute capability of the
+/// schedule's root item. A node-owned schedule is judged the same way under
+/// the node's own grant, so it reaches only what the node's own role holds; an
+/// item ref that does not parse reaches nothing.
+pub fn schedule_reach_scope(
+    state: &ryeos_app::state::AppState,
+    execution: &ryeos_scheduler_contract::ScheduleExecution,
+    item_ref: &str,
+) -> Option<ryeos_executor::execution::snapshot_reach::ReachScope> {
+    use ryeos_executor::execution::snapshot_reach::ReachScope;
+    use ryeos_runtime::grant_check::Owner;
+    let (kind, subject) = item_ref.split_once(':')?;
+    let admitting = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
+    let parts = ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(state);
+    let holds = |owner: Owner| {
+        ryeos_app::scheduled_execution_authority::live_grant_holds(
+            &parts, execution, &admitting, owner,
+        )
+    };
+    if holds(Owner::NoneDeclared) {
+        Some(ReachScope::Any)
+    } else {
+        let own =
+            ryeos_app::project_owner::owner_principal(state, execution.principal_id()).ok()?;
+        holds(Owner::Known(own)).then_some(ReachScope::Own)
+    }
+}
+
+/// Refuse, when a schedule is written, one pinned to a snapshot its registrant
+/// cannot reach, with the one typed code and before anything is stored. A
+/// missing snapshot and another owner's refuse alike. The same judgement is
+/// made again at every fire.
+pub(crate) async fn refuse_unreachable_pinned_snapshot(
+    state: &ryeos_app::state::AppState,
+    execution: &ryeos_scheduler_contract::ScheduleExecution,
+    item_ref: &str,
+) -> Result<()> {
+    use ryeos_engine::execution_contract::{PinnedSource, ProjectExecutionPolicy};
+    let ProjectExecutionPolicy::Pinned {
+        source: PinnedSource::Snapshot { hash },
+        ..
+    } = &execution.policy.project
+    else {
+        return Ok(());
+    };
+    let hash = hash.clone();
+    let principal = execution.principal_id().to_owned();
+    let scope = schedule_reach_scope(state, execution, item_ref);
+    let state = state.clone();
+    let reachable = tokio::task::spawn_blocking(move || {
+        ryeos_executor::execution::snapshot_reach::require_snapshot_reachable(
+            &state, scope, &principal, &hash,
+        )
+    })
+    .await?;
+    match reachable {
+        Ok(()) => Ok(()),
+        Err(ryeos_executor::execution::project_source::ProjectSourceError::PinnedSnapshotNotReachable) => {
+            Err(structured_refusal(
+                403,
+                ryeos_executor::execution::snapshot_reach::PINNED_SNAPSHOT_NOT_REACHABLE,
+                "the pinned snapshot is not reachable from the caller's own authority".to_owned(),
+                Value::Null,
+            ))
+        }
+        Err(error) => Err(anyhow::anyhow!(error.to_string())),
+    }
+}

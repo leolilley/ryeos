@@ -333,16 +333,18 @@ fn spawn_naming_is_the_one_runtime_pending_source_and_warns() {
     );
 }
 
-/// The scheduler judges a schedule's pinned snapshot at bind and at every fire
-/// through the registrant's live grant (or the node's own, for a node-owned
-/// schedule).
+/// A schedule's pinned snapshot is judged when it is written (register and
+/// reauthorize), at bind and at every fire, through the registrant's live grant
+/// (or the node's own, for a node-owned schedule).
 #[test]
-fn the_scheduler_judges_reach_at_bind_and_at_every_fire() {
+fn the_scheduler_judges_reach_at_write_bind_and_every_fire() {
     let root = crates_root();
     let text = squeezed(&root.join("bin/daemon/src/scheduler_impl.rs"));
     assert!(
-        text.matches("schedule_reach_scope(").count() >= 3,
-        "bind (node-owned) and fire both use schedule_reach_scope, beside its definition"
+        text.matches("schedule_admission::schedule_reach_scope(")
+            .count()
+            >= 2,
+        "bind (node-owned) and fire both judge through schedule_reach_scope"
     );
     assert!(
         text.contains("PinnedSnapshotNaming::RequestNamed{"),
@@ -352,4 +354,13 @@ fn the_scheduler_judges_reach_at_bind_and_at_every_fire() {
         text.contains("snapshot_reach_for_item("),
         "the bind judges the registering caller"
     );
+    for file in [
+        "daemon/ryeos-api/src/handlers/scheduler_register.rs",
+        "daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs",
+    ] {
+        assert!(
+            squeezed(&root.join(file)).contains("refuse_unreachable_pinned_snapshot("),
+            "{file} refuses an unreachable snapshot before a schedule is written"
+        );
+    }
 }

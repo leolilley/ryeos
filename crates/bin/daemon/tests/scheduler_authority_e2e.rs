@@ -1331,71 +1331,79 @@ async fn run_now_judges_the_registering_identitys_grant_as_it_stands() {
     assert_eq!(explained["enabled"], true, "{explained:#}");
 }
 
-/// A member whose schedule capabilities are held at scope own cannot launch a
-/// schedule pinned to a snapshot no head or retained run of its own reaches:
-/// the fire is refused at bind and nothing is dispatched.
+/// Registration refuses a schedule pinned to a snapshot its registrant cannot
+/// reach, with the one typed code and before any schedule is written. A
+/// registrant holding its capabilities at scope own cannot reach a hash no head
+/// or retained run of its own holds; a registrant at scope any cannot reach a
+/// hash this node does not hold. Both refuse alike.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_schedule_cannot_bind_a_snapshot_its_registrant_cannot_reach() {
+async fn a_schedule_cannot_register_a_snapshot_its_registrant_cannot_reach() {
     let (h, fixture) = DaemonHarness::start_fast_core_scheduling()
         .await
         .expect("start Core+Scheduling daemon");
-    let owner = SecondPrincipal::new();
+    let project = doctor_project(&h);
+    let pinned = |h: &DaemonHarness, id: &str| {
+        let mut registration = doctor_registration(h, id, &project);
+        registration["execution_policy"]["project"] = serde_json::to_value(
+            ryeos_engine::execution_contract::ProjectExecutionPolicy::Pinned {
+                source: ryeos_engine::execution_contract::PinnedSource::Snapshot {
+                    hash: "a".repeat(64),
+                },
+                realization: ryeos_engine::execution_contract::PinnedRealization::ReadOnly,
+                child_policy: ryeos_engine::execution_contract::ChildProjectPolicy::Inherit,
+            },
+        )
+        .expect("encode the pinned project policy");
+        registration
+    };
+
+    let own = SecondPrincipal::new();
     common::fast_fixture::write_member_key(
         &h.state_path,
-        &owner.key,
+        &own.key,
         &fixture.node,
         OWNER_SCOPES,
         &[],
     )
-    .expect("admit the owner with its scopes held at scope own");
-    let project = doctor_project(&h);
-    h.register_checkout_for_key(&owner.key, &project, "authority-schedule-project")
-        .expect("register the owner's checkout");
-
-    let mut registration = doctor_registration(&h, "unreachable-snapshot", &project);
-    registration["execution_policy"]["project"] = serde_json::to_value(
-        ryeos_engine::execution_contract::ProjectExecutionPolicy::Pinned {
-            source: ryeos_engine::execution_contract::PinnedSource::Snapshot {
-                hash: "a".repeat(64),
-            },
-            realization: ryeos_engine::execution_contract::PinnedRealization::ReadOnly,
-            child_policy: ryeos_engine::execution_contract::ChildProjectPolicy::Inherit,
-        },
-    )
-    .expect("encode the pinned project policy");
-    let (status, body) = owner
-        .exec(&h, "service:scheduler/register", registration)
+    .expect("admit a member with its scopes held at scope own");
+    h.register_checkout_for_key(&own.key, &project, "authority-schedule-project")
+        .expect("register the member's checkout");
+    let (status, body) = own
+        .exec(
+            &h,
+            "service:scheduler/register",
+            pinned(&h, "unreachable-snapshot"),
+        )
         .await;
-    result(status, &body, "the owner registers the schedule");
-
-    // The snapshot is judged when the fire binds it, under the registrant's
-    // live grant: the fire is refused before any launch and none is
-    // dispatched.
-    let deadline = settled_by(Duration::from_secs(30));
-    let fires = loop {
-        let (status, body) = owner
-            .exec(
-                &h,
-                "service:scheduler/show_fires",
-                json!({"schedule_id": "unreachable-snapshot"}),
-            )
-            .await;
-        let shown = result(status, &body, "owner reads fire history");
-        let fires = shown["fires"].as_array().cloned().unwrap_or_default();
-        if fires.iter().any(|fire| fire["status"] == "failed") {
-            break fires;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "no fire of the unreachable-snapshot schedule was refused: {fires:#?}"
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    };
     assert!(
-        fires.iter().all(|fire| {
-            !matches!(fire["status"].as_str(), Some("dispatched" | "completed"))
-                && fire["admitted_capsule_hash"].is_null()
-        }),
-        "an unreachable snapshot is never launched: {fires:#?}"
+        !status.is_success() && body.to_string().contains("pinned_snapshot_not_reachable"),
+        "a scope-own registrant must be refused with the typed code: {status}: {body:#}"
+    );
+    let (status, _) = own
+        .exec(
+            &h,
+            "service:scheduler/explain",
+            json!({"schedule_id": "unreachable-snapshot"}),
+        )
+        .await;
+    assert!(!status.is_success(), "no schedule was written");
+
+    let any = SecondPrincipal::new();
+    any.grant(&h, OWNER_SCOPES).await;
+    h.register_checkout_for_key(&any.key, &project, "authority-schedule-project-any")
+        .expect("register the second checkout");
+    let (missing_status, missing_body) = any
+        .exec(
+            &h,
+            "service:scheduler/register",
+            pinned(&h, "missing-snapshot"),
+        )
+        .await;
+    assert!(
+        !missing_status.is_success()
+            && missing_body
+                .to_string()
+                .contains("pinned_snapshot_not_reachable"),
+        "a snapshot this node does not hold is refused alike: {missing_status}: {missing_body:#}"
     );
 }
