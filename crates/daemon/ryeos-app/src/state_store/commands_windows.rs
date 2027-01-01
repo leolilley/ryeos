@@ -370,7 +370,7 @@ impl StateStore {
                 &StopRequest::new(
                     StopIntent::Cancel,
                     StopRequestOrigin::NodeAction,
-                    stop_facts::node_requester(&g),
+                    stop_facts::node_requester(g),
                 ),
             );
             if let Err(error) = g.runtime_db.record_child_link_with_options(
