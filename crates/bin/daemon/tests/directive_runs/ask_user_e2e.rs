@@ -51,8 +51,15 @@ async fn describe(rig: &Rig, id: &str) -> String {
         .into_iter()
         .rev()
         .collect();
+    let results = chain_payloads(&rig.h, id, "tool_call_result").await;
+    let results: String = results
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let results: String = results.chars().take(1500).collect();
     format!(
-        "status={} chain={} model_requests={} last_request_tail={tail}",
+        "status={} chain={} model_requests={} tool_results={results} last_request_tail={tail}",
         status_of(&rig.h, id).await,
         event_histogram(&rig.h, id).await,
         requests.len(),
