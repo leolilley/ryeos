@@ -263,6 +263,8 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
 
     let mut captured_live_generation = None;
     let mut sealed_cow_generation = None;
+    // Hashes this call got straight back from the node's own capture or seal.
+    let mut node_captured: Vec<String> = Vec::new();
     let child_project_authority = if let Some(authority) = waiter.child_project_authority.clone() {
         authority
     } else {
@@ -287,6 +289,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
                     })
                     .await?;
                     let snapshot_hash = generation.snapshot_hash().to_string();
+                    node_captured.push(snapshot_hash.clone());
                     captured_live_generation = Some(generation);
                     snapshot_hash
                 };
@@ -350,6 +353,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
                     )?,
                 None => selected.transition_operational_generation(transition)?,
             };
+            node_captured.push(generation.snapshot_hash().to_string());
             sealed_cow_generation = Some(generation);
         }
 
@@ -384,6 +388,9 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         let capture_snapshot_hash = snapshot_hash.to_owned();
         let capture_original_path = cap.provenance.original_project_path().to_path_buf();
         let capture_checkout_id = format!("follow-admission-{parent_thread_id}");
+        let capture_node_captured = node_captured.clone();
+        let capture_parent_thread_id = parent_thread_id.clone();
+        let capture_parent_snapshot = parent_snapshot_hash.clone();
         Some(
             crate::execution::run_bounded_project_capture(move || {
                 crate::execution::project_source::resolve_pinned_snapshot_context(
@@ -392,7 +399,12 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
                     capture_original_path,
                     &capture_checkout_id,
                     crate::execution::project_source::PinnedContextRealization::ReadOnly,
-                    crate::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+                    crate::execution::snapshot_reach::spawn_naming(
+                        &capture_snapshot_hash,
+                        &capture_node_captured,
+                        &capture_parent_thread_id,
+                        capture_parent_snapshot.as_deref(),
+                    ),
                 )
             })
             .await?,
@@ -631,6 +643,8 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         &admitted_children,
         &reserved_child_ids,
         child_snapshot_hash.as_deref(),
+        &node_captured,
+        parent_snapshot_hash.as_deref(),
         &child_project_authority,
         &child_project_context,
         &expected_parent_context,
@@ -1335,6 +1349,8 @@ async fn prepare_follow_children(
     admitted_children: &[AdmittedFollowChildRequest],
     reserved_child_ids: &std::collections::BTreeMap<usize, String>,
     child_snapshot_hash: Option<&str>,
+    node_captured: &[String],
+    parent_snapshot_hash: Option<&str>,
     child_project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
     child_project_context: &ProjectContext,
     persisted_parent_context: &PersistedParentExecutionContext,
@@ -1499,6 +1515,9 @@ async fn prepare_follow_children(
             let capture_snapshot_hash = snapshot_hash.to_owned();
             let capture_original_path = cap.provenance.original_project_path().to_path_buf();
             let capture_child_thread_id = child_thread_id.clone();
+            let capture_node_captured = node_captured.to_vec();
+            let capture_parent_thread_id = parent_thread_id.to_owned();
+            let capture_parent_snapshot = parent_snapshot_hash.map(str::to_owned);
             let child_context = crate::execution::run_bounded_project_capture(move || {
                 crate::execution::project_source::resolve_pinned_snapshot_context(
                     &capture_state,
@@ -1506,7 +1525,12 @@ async fn prepare_follow_children(
                     capture_original_path,
                     &capture_child_thread_id,
                     realization,
-                    crate::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+                    crate::execution::snapshot_reach::spawn_naming(
+                        &capture_snapshot_hash,
+                        &capture_node_captured,
+                        &capture_parent_thread_id,
+                        capture_parent_snapshot.as_deref(),
+                    ),
                 )
             })
             .await?;

@@ -10715,6 +10715,9 @@ fn execution_provenance_from_resume_context(
                 pinned.original_project_path.clone(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
+                // The resume context here comes from a request that has no run row
+                // yet (a handoff target's preflight), so no record written before
+                // this call proves it: named back, not proven.
                 super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
             )
             .map_err(|e| {
@@ -10767,6 +10770,9 @@ fn execution_provenance_from_resume_context(
                 original_path.to_path_buf(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
+                // The resume context here comes from a request that has no run row
+                // yet (a handoff target's preflight), so no record written before
+                // this call proves it: named back, not proven.
                 super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
             )
             .map_err(|error| {
@@ -11011,7 +11017,9 @@ pub(crate) fn retained_workspace_provenance_for_native_resume(
         original_project_path.clone(),
         "retained-native-resume-resolution",
         super::project_source::PinnedContextRealization::ReadOnly,
-        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+        super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+            source_thread_id: thread_id,
+        },
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     tracing::debug!(
@@ -11135,6 +11143,7 @@ pub fn execution_params_from_sealed_root_request(
         Some(authority) => {
             candidate_evaluation_provenance_from_resume_context(
                 state,
+                thread_id,
                 resume,
                 authority,
                 provenance_override,
@@ -11245,6 +11254,7 @@ pub fn execution_params_from_sealed_root_request(
 /// rebuilt from the live project or current HEAD.
 pub(crate) fn candidate_evaluation_provenance_from_resume_context(
     state: &AppState,
+    thread_id: &str,
     resume: &ResumeContext,
     authority: &ryeos_app::thread_lifecycle::CandidateEvaluationAuthority,
     retained_candidate_provenance: Option<ExecutionProvenance>,
@@ -11337,7 +11347,9 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
         original_project_path.clone(),
         &base_checkout_id,
         super::project_source::PinnedContextRealization::ReadOnly,
-        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+        super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+            source_thread_id: thread_id,
+        },
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let base_lifeline = base.temp_dir.clone().ok_or_else(|| {
@@ -11438,7 +11450,9 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
         original_project_path.clone(),
         &candidate_checkout_id,
         super::project_source::pinned_context_realization(&resume.project_authority)?,
-        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+        super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+            source_thread_id: thread_id,
+        },
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let candidate_lifeline = candidate.temp_dir.clone().ok_or_else(|| {

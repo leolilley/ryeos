@@ -87,6 +87,14 @@ pub enum PinnedSnapshotNaming<'a> {
     /// The node captured the snapshot itself just now, from the live tree the
     /// caller was admitted to.
     CapturedByNode,
+    /// The node derived the snapshot from a run it recorded. `source_thread_id`
+    /// comes from the node's own context (the authenticated callback's thread,
+    /// the run being resumed, or a node-written action intent), never from a
+    /// request or a child spec. The chokepoint passes only when the hash is
+    /// that run's recorded base, result or operational snapshot. That the new
+    /// run descends from the source run is the site's own proof: the spawning
+    /// call's parent, or the resumed row itself.
+    DerivedFromThread { source_thread_id: &'a str },
     /// A site not yet moved to the check: exactly today's behaviour. The guard
     /// lists every one, and the variant is deleted when the last moves.
     Pending { piece: u8 },
@@ -213,10 +221,90 @@ pub fn enforce_naming(
             principal_id,
             scope,
         } => require_snapshot_reachable(state, scope, principal_id, snapshot_hash),
+        PinnedSnapshotNaming::DerivedFromThread { source_thread_id } => {
+            require_recorded_by_thread(state, source_thread_id, snapshot_hash)
+        }
         PinnedSnapshotNaming::CurrentHeadOfCaller
         | PinnedSnapshotNaming::CapturedByNode
         | PinnedSnapshotNaming::Pending { .. } => Ok(()),
     }
+}
+
+/// How a child spawn names the snapshot it resolves. `node_captured` holds the
+/// hashes this very spawn call got back from the node's own capture or seal
+/// functions, taken straight from their return values and never read back
+/// from a record, a spec or a parameter. A hash that is not one of those is
+/// the parent's own recorded snapshot (`DerivedFromThread`), or else was read
+/// back from an earlier call of the spawn, which is named `Pending` until a
+/// record written before this call can prove it.
+pub fn spawn_naming<'a>(
+    snapshot_hash: &str,
+    node_captured: &[String],
+    parent_thread_id: &'a str,
+    parent_snapshot_hash: Option<&str>,
+) -> PinnedSnapshotNaming<'a> {
+    if node_captured.iter().any(|hash| hash == snapshot_hash) {
+        PinnedSnapshotNaming::CapturedByNode
+    } else if parent_snapshot_hash == Some(snapshot_hash) {
+        PinnedSnapshotNaming::DerivedFromThread {
+            source_thread_id: parent_thread_id,
+        }
+    } else {
+        // The one place a `Pending` is chosen at run time: the authority was
+        // bound by an earlier call of the spawn, and no record written before
+        // this call proves it yet. Today's behaviour is kept, and every time
+        // it is taken is visible. It is resolved before `Pending` is deleted.
+        tracing::warn!(
+            parent_thread_id,
+            "a spawned child's pinned snapshot was bound by an earlier call and is not yet \
+             proven against a record"
+        );
+        PinnedSnapshotNaming::Pending { piece: 2 }
+    }
+}
+
+/// The snapshots a run's own record names: its base, its result and the
+/// operational snapshot of its project authority.
+pub fn thread_recorded_snapshots(row: &ryeos_state::queries::ThreadRow) -> Vec<&str> {
+    [
+        row.base_project_snapshot_hash.as_deref(),
+        row.result_project_snapshot_hash.as_deref(),
+        row.project_authority.operational_snapshot_projection(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Whether `snapshot_hash` is one of the snapshots `row` records. Exact
+/// equality only.
+pub fn thread_records_snapshot(
+    row: Option<&ryeos_state::queries::ThreadRow>,
+    snapshot_hash: &str,
+) -> bool {
+    row.is_some_and(|row| thread_recorded_snapshots(row).contains(&snapshot_hash))
+}
+
+/// Refuse unless `source_thread_id`'s own row records `snapshot_hash`. A
+/// mismatch at a node-derived site is a node fault, not a caller's, so it is
+/// logged at error level; the caller sees the one typed refusal.
+fn require_recorded_by_thread(
+    state: &AppState,
+    source_thread_id: &str,
+    snapshot_hash: &str,
+) -> Result<(), ProjectSourceError> {
+    let row = state
+        .state_store
+        .with_state_db(|db| db.get_thread(source_thread_id))
+        .map_err(|error| ProjectSourceError::Other(format!("{error:#}")))?;
+    if thread_records_snapshot(row.as_ref(), snapshot_hash) {
+        return Ok(());
+    }
+    tracing::error!(
+        source_thread_id,
+        "a node-derived pinned snapshot is not recorded by its source run"
+    );
+    Err(ProjectSourceError::PinnedSnapshotNotReachable)
 }
 
 #[cfg(test)]

@@ -1074,8 +1074,10 @@ pub async fn resolve_project_context_off_thread(
     }
 }
 
-/// Stable code of the refusal for a `worker_execution` root named on a
-/// snapshot that is not in the caller's own head history.
+/// Stable code of the scheduler's refusal for a `worker_execution` root named
+/// on a snapshot that is not in the registrant's own head history. The
+/// schedule sites move to the reach check in the scheduler piece, which
+/// retires this code with them.
 pub const WORKER_SESSION_SNAPSHOT_NOT_REACHABLE: &str = "worker_session_snapshot_not_reachable";
 
 /// The refusal for a `worker_execution` root whose pinned source names a
@@ -1122,44 +1124,6 @@ pub fn worker_execution_snapshot_refusal(
             binding: None,
         },
     )
-}
-
-/// [`worker_execution_snapshot_refusal`] off the async executor.
-async fn refuse_worker_execution_snapshot_outside_own_history(
-    state: &ryeos_app::state::AppState,
-    root: &ryeos_engine::canonical_ref::CanonicalRef,
-    project: &ProjectExecutionPolicy,
-    caller_principal_id: &str,
-) -> Option<ryeos_executor::dispatch_error::DispatchError> {
-    if root.kind != ryeos_runtime::envelope::WORKER_EXECUTION_ITEM_KIND
-        || !matches!(
-            project,
-            ProjectExecutionPolicy::Pinned {
-                source: PinnedSource::Snapshot { .. },
-                ..
-            }
-        )
-    {
-        return None;
-    }
-    let task_state = state.clone();
-    let root_kind = root.kind.clone();
-    let task_project = project.clone();
-    let principal = caller_principal_id.to_owned();
-    match tokio::task::spawn_blocking(move || {
-        worker_execution_snapshot_refusal(&task_state, &root_kind, &task_project, &principal)
-    })
-    .await
-    {
-        Ok(refusal) => refusal,
-        Err(error) => Some(
-            ryeos_executor::dispatch_error::DispatchError::LaunchPolicyForbidden {
-                code: WORKER_SESSION_SNAPSHOT_NOT_REACHABLE.to_owned(),
-                message: format!("snapshot reachability check stopped: {error}"),
-                binding: None,
-            },
-        ),
-    }
 }
 
 pub(crate) fn map_project_source_error(
@@ -1982,20 +1946,6 @@ async fn admit_execution_with_publication(
     ) {
         return Err(operator_vault_route_error(&error)
             .unwrap_or_else(|| RouteDispatchError::BadRequest(error.to_string())));
-    }
-
-    // A worker execution root on an explicitly named snapshot runs only on a
-    // generation in the caller's own head history. Judged before the launch
-    // coordinate is reserved and before any workspace is materialised.
-    if let Some(refusal) = refuse_worker_execution_snapshot_outside_own_history(
-        &state,
-        &root_canonical,
-        &request.execution_policy.project,
-        &caller_principal_id,
-    )
-    .await
-    {
-        return Ok(dispatch_error_response(refusal));
     }
 
     // This authenticated read-side control returns before project realization,

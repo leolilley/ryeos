@@ -74,7 +74,7 @@ const URL_VALUE: &str = "http://127.0.0.1:9";
 const PROJECT_NAME: &str = "pushed-head-demo";
 const PROMPT: &str = "Summarise the project in one short line.";
 
-const WORKER_SESSION_SNAPSHOT_NOT_REACHABLE: &str = "worker_session_snapshot_not_reachable";
+const PINNED_SNAPSHOT_NOT_REACHABLE: &str = "pinned_snapshot_not_reachable";
 const NOT_ROOT_EXECUTABLE: &str = "not_root_executable";
 const PROJECT_SOURCE_PUSH_FIRST: &str = "project_source_push_first";
 
@@ -82,8 +82,9 @@ fn principal_of_fingerprint(fingerprint: &str) -> String {
     format!("fp:{fingerprint}")
 }
 
-/// The second real key admitted on the node, with every scope: what refuses
-/// it is whose head it names, never a missing capability.
+/// The second real key admitted on the node, holding every capability at scope
+/// own: what refuses it is whose head it names, never a missing capability,
+/// and a scope-any key would pass by scope instead.
 fn other_key() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[0x5a; 32])
 }
@@ -218,10 +219,12 @@ async fn start_node() -> Result<(DaemonHarness, FastFixture)> {
         |state_path: &Path, _user: &Path, fixture: &FastFixture| {
             plant_claude_code(state_path, fixture)?;
             plant_stub_environment(state_path, fixture)?;
-            common::fast_fixture::write_authorized_key_signed_by(
+            common::fast_fixture::write_member_key(
                 state_path,
                 &other_key(),
                 &fixture.node,
+                &["*"],
+                &[],
             )
         },
         |_| {},
@@ -577,7 +580,7 @@ async fn another_principals_snapshot_hash_is_refused_before_materialisation() ->
         &turn_launch_body(project.path(), &policy),
     )
     .await?;
-    assert_refused_with(&mut daemon, &refused, WORKER_SESSION_SNAPSHOT_NOT_REACHABLE).await;
+    assert_refused_with(&mut daemon, &refused, PINNED_SNAPSHOT_NOT_REACHABLE).await;
     assert_eq!(
         materialised_workspaces(&daemon)?,
         before,
@@ -651,6 +654,54 @@ async fn wait_for_workspaces(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_principals_hash_and_a_missing_hash_are_refused_alike() -> Result<()> {
+    let (mut daemon, _fixture) = start_node().await?;
+    let project = plant_project()?;
+    let head = push_head(&daemon, project.path()).await?;
+    let before = materialised_workspaces(&daemon)?;
+
+    let mut refusals = Vec::new();
+    for hash in [head.clone(), "a".repeat(64)] {
+        let policy = other_key_policy(PinnedSource::Snapshot { hash: hash.clone() })?;
+        let refused = post_json_as(
+            &daemon,
+            &other_key(),
+            "/execute/launch",
+            &turn_launch_body(project.path(), &policy),
+        )
+        .await?;
+        assert_refused_with(&mut daemon, &refused, PINNED_SNAPSHOT_NOT_REACHABLE).await;
+        assert!(
+            !refused.1.to_string().contains(&hash),
+            "a refusal must not echo the hash it was given: {:#}",
+            refused.1
+        );
+        refusals.push(refused);
+    }
+    assert_eq!(refusals[0].0, refusals[1].0, "one status for both refusals");
+    let stable = |body: &Value| {
+        let mut body = body.clone();
+        if let Some(object) = body.as_object_mut() {
+            for key in ["request_id", "trace_id", "launch_id"] {
+                object.remove(key);
+            }
+        }
+        body
+    };
+    assert_eq!(
+        stable(&refusals[0].1),
+        stable(&refusals[1].1),
+        "one body for both refusals"
+    );
+    assert_eq!(
+        materialised_workspaces(&daemon)?,
+        before,
+        "a refused launch materialises no workspace"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn n_refused_pinned_requests_leave_no_workspace() -> Result<()> {
     let node_started = std::time::Instant::now();
     let (mut daemon, _fixture) = start_node().await?;
@@ -672,7 +723,7 @@ async fn n_refused_pinned_requests_leave_no_workspace() -> Result<()> {
             &turn_launch_body(project.path(), &policy),
         )
         .await?;
-        assert_refused_with(&mut daemon, &refused, WORKER_SESSION_SNAPSHOT_NOT_REACHABLE).await;
+        assert_refused_with(&mut daemon, &refused, PINNED_SNAPSHOT_NOT_REACHABLE).await;
 
         wait_for_workspaces(&daemon, &before, &format!("round {round}"), node_started).await?;
     }
