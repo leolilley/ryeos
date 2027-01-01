@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-31T05:49:59Z:95e743fc83ed6e69c5fe20b5c7b9302a8226d01f2d837692c7ae480f45dc1ea8:ed25519.IF7qpYAK1z5O9S2vJ06gr3mkIYwQtFbS7D7BloYSCcHxBk+OT6Oxdg5/ayRv1Yow2gHJ/0r+9NRuQfWqo9TpBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T05:26:12Z:991b29380dbee0eef2fe4a21dfdca0583798b3ad6b2b32f6e1c7127d9ac01058:ed25519.THEzDwCDMpJn5kHkxNO4NHABQpMY6PwJjsfo5YZ9tIQYOZtVRvWsbiKlqrtuLHeA3UTqAHOtAf7OEzin2YVHCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -212,6 +212,12 @@ policies:
     default_retention: durable
     item_authored_retention: allow
     minimum_terminal_for: null
+  input_request:
+    schema: 1
+    # The most bytes of prompt text, and the most options, one request for
+    # input from a person may carry.
+    max_prompt_bytes: 4096
+    max_options: 16
   approval_ceiling:
     schema: 1
     # Which classes of worker approval request an owner may accept on this node.

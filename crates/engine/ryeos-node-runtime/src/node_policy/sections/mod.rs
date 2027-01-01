@@ -16,6 +16,7 @@ pub mod host_access;
 pub mod host_resources;
 pub mod hosted;
 pub mod ingest_ignore;
+pub mod input_request;
 pub mod isolation;
 pub mod key_custody;
 pub mod launch_trust;

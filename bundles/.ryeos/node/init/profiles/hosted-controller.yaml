@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-31T05:49:59Z:3e53dfdc08c8c986a07477fe0efb07f16a9d80038e78c8fce8fcec74dc8c34c2:ed25519.zJIhsDrGuGZ3+hPB8PkmHWyHX3K/IBcEFyp6usygNIz194VW//9x/BSTJj/Q9IhmVzr3gml/sBaZ/FrUrm+NAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T05:26:12Z:09bf2fc15b62a9550efc2141212f8e54784fc96d22f4965559fd690d4c098061:ed25519.t5w6P0cBmf21C+m9BwLjzi/YNKfFgru6c7wc4F1jxXPIajJ01ysa2nzeGzuyMPX+9IX4D1+VRrW/0KnHTsYfBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -231,6 +231,12 @@ policies:
     default_retention: durable
     item_authored_retention: allow
     minimum_terminal_for: null
+  input_request:
+    schema: 1
+    # The most bytes of prompt text, and the most options, one request for
+    # input from a person may carry.
+    max_prompt_bytes: 4096
+    max_options: 16
   approval_ceiling:
     schema: 1
     # Which classes of worker approval request an owner may accept on this node.

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-31T05:49:59Z:d0cfb698f2f2da0f83e4270ff711598ed1d4b457d16c25372c8891ac3a795beb:ed25519.hyPKrmZKsBZJcCtYwRU0f3tDy16fmwBVY+CKy5IJxgkzMrbykcSHpIzs2qMDyoz+yb8E4cnnBU8ZwkUI5j9lAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T05:26:12Z:e72a34af9798b7201ef56ced1815a9f6c546042c42ea6d0c8f4894ed3be1bced:ed25519.q579VyCaLYh0m46y3ZpUfnTs/o5ZSqyJ3/NDqyCuSJ9AHnWTAoZl5bRWKgBf/OjbHD1AOJDT8xXaCUNF/G56Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -242,6 +242,12 @@ policies:
     default_retention: durable
     item_authored_retention: allow
     minimum_terminal_for: null
+  input_request:
+    schema: 1
+    # The most bytes of prompt text, and the most options, one request for
+    # input from a person may carry.
+    max_prompt_bytes: 4096
+    max_options: 16
   approval_ceiling:
     schema: 1
     # Which classes of worker approval request an owner may accept on this node.
