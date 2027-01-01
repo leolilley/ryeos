@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-27T22:31:17Z:ef41020bfd8a62e4d5cb25d3ebb3df281acf0e54d0537d6736d9459ed0037656:ed25519.shXji1J/Y2u9eCpAoogK1XTqA7McZeNSFzAgHrK+l1GA7PVx/fRXG/+XS0vJFTAG564WJG3EFaYGz//sjFafCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T00:00:14Z:ea1f9f254fbdc865919f28a4c9a92dda8619f220d1ef6fc64c72ba8ffb8328d1:ed25519.w/K8qqJmI1nUZTaPlDVa8v7p8uMCaE6J35LaaCWcJHiGSS5BVc570J1YqgYHwKwrymRCp5TnO+EPpK+bZnKuBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -757,6 +757,19 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
 
 
 FULL_CI_SUITES = ("process_scope", "crash", "init")
+
+
+def crash_chain_binaries(root: Path) -> set[str]:
+    """The test binaries the crash qualification phases run, as scripts/gate.sh lists them."""
+    if not (root / "scripts/gate.sh").is_file():
+        return set()  # no gate script, no crash chain to run anything
+    done = subprocess.run(
+        ["bash", str(root / "scripts/gate.sh"), "--list-crash-binaries"],
+        capture_output=True, text=True,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"scripts/gate.sh --list-crash-binaries failed: {done.stderr.strip()}")
+    return set(done.stdout.split())
 
 
 def known_bundle_sets(root: Path) -> set[str]:
@@ -1787,6 +1800,12 @@ def selection(
         if not paths and reason != "no changed paths":
             raise RuntimeError(reason)
         suites = select_full_ci_suites(root, paths)
+        # A selected e2e binary the crash chain runs compiles empty in the ordinary shards, so
+        # selecting it without the chain would run it nowhere: the chain follows the selection.
+        chain_binaries = crash_chain_binaries(Path(root).resolve())
+        picked = sorted(set(json.loads(e2e_binaries) if e2e_binaries != "ERROR" else []) & chain_binaries)
+        if picked and not suites["crash"][0]:
+            suites["crash"] = (True, "the e2e selection names binaries the crash chain runs: " + ", ".join(picked))
         suite_values = {n: ("true" if on else "false") for n, (on, _) in suites.items()}
         suite_reasons = {n: why for n, (_, why) in suites.items()}
     except BaseException as error:  # a fault must not read as "the suite is not needed"
