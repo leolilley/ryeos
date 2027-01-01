@@ -522,7 +522,8 @@ impl SchedulerContext for AppSchedulerContext {
                         &project_root,
                         execution.principal_id(),
                         &checkout_id,
-                        Some(PinnedContextRealization::ReadOnly), ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 3 },
+                        Some(PinnedContextRealization::ReadOnly),
+                        ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 3 },
                     )
                     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
                     let authority = ryeos_api::routes::response_modes::execute_mode::resolve_execution_project_authority(

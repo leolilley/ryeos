@@ -10756,7 +10756,8 @@ fn execution_provenance_from_resume_context(
                 snapshot_hash,
                 original_path.to_path_buf(),
                 &checkout_id,
-                super::project_source::pinned_context_realization(&resume.project_authority)?, super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+                super::project_source::pinned_context_realization(&resume.project_authority)?,
+                super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
             )
             .map_err(|error| {
                 anyhow::anyhow!(

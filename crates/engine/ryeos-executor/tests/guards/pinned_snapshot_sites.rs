@@ -166,3 +166,60 @@ fn the_execute_route_and_the_gateway_judge_the_caller() {
         );
     }
 }
+
+/// The two variants that name a node-derived snapshot are constructed only in
+/// their own arm of `resolve_project_context`, so no other site can take one.
+#[test]
+fn node_derived_namings_are_built_only_in_their_own_source_arms() {
+    let root = crates_root();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    for (variant, arm) in [
+        (
+            "PinnedSnapshotNaming::CurrentHeadOfCaller",
+            "ProjectSource::PushedHead",
+        ),
+        (
+            "PinnedSnapshotNaming::CapturedByNode",
+            "ProjectSource::CaptureLiveFullProject",
+        ),
+    ] {
+        let mut found = Vec::new();
+        for file in &files {
+            let relative = file
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if relative.contains("snapshot_reach") {
+                continue;
+            }
+            let text = squeezed(file);
+            let text = production(&text);
+            for (at, _) in text.match_indices(variant) {
+                found.push((relative.clone(), text[..at].to_string()));
+            }
+        }
+        assert_eq!(found.len(), 1, "{variant} built {} times", found.len());
+        let (file, before) = &found[0];
+        assert_eq!(
+            file, "engine/ryeos-executor/src/execution/project_source.rs",
+            "{variant} built outside project_source.rs"
+        );
+        // The arm it belongs to is the last source arm opened before it.
+        let last_arm = [
+            "ProjectSource::PushedHead{",
+            "ProjectSource::Snapshot{hash}=>",
+            "ProjectSource::CaptureLiveFullProject=>",
+        ]
+        .iter()
+        .filter_map(|arm| before.rfind(arm).map(|at| (at, *arm)))
+        .max()
+        .map(|(_, arm)| arm)
+        .unwrap();
+        assert!(
+            last_arm.starts_with(arm),
+            "{variant} is built in the arm `{last_arm}`, not `{arm}`"
+        );
+    }
+}
