@@ -338,6 +338,74 @@ fn a_schedule_reaches_every_owner_only_while_its_live_grant_is_scope_any() {
     );
 }
 
+/// The grant a schedule fire judges a pinned snapshot's reach under is read
+/// live: a registrant holding the capability at scope any reaches every owner's
+/// snapshots, narrowing it to scope own withdraws that at the next fire, and
+/// removing it leaves nothing.
+#[test]
+fn a_schedules_snapshot_reach_follows_its_live_grant_at_every_fire() {
+    use ryeos_runtime::grant_check::Owner;
+    use ryeos_scheduler_contract::{ScheduleExecution, ScheduleExecutionAuthority};
+    let (_root, _store, state) = state();
+    let holder = grant(&state, 22, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let execution = ScheduleExecution {
+        owner: ryeos_node_runtime::grant_body::test_identity(),
+        authority: ScheduleExecutionAuthority::Authenticated {
+            principal_id: format!("fp:{holder}"),
+            principal_class:
+                ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass::LocalClient,
+            effective_origin_site_id: "site:test".to_owned(),
+            grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
+                principal_grant_hash: "00".repeat(32),
+                forwarding: None,
+            },
+            registration_request_hash: "88".repeat(32),
+        },
+        capabilities: vec![CAPABILITY.to_owned()],
+        policy: ryeos_engine::execution_contract::ExecutionPolicy::projectless(
+            ryeos_engine::execution_contract::ExecutionResponse::Accepted,
+        ),
+        limits: None,
+        max_fires: None,
+        expires_at: None,
+        sealed_project: None,
+    };
+    let parts = crate::scheduled_execution_authority::ScheduleAuthorityParts::from_state(&state);
+    let holds = |owner: Owner| {
+        crate::scheduled_execution_authority::live_grant_holds(
+            &parts, &execution, CAPABILITY, owner,
+        )
+    };
+    assert!(holds(Owner::NoneDeclared), "scope any reaches every owner");
+
+    let grant_file = state
+        .config
+        .authorized_keys_dir
+        .join(format!("{holder}.toml"));
+    std::fs::remove_file(&grant_file).unwrap();
+    let mut narrowed = direct(&[]);
+    narrowed
+        .capabilities
+        .push(ryeos_node_runtime::grant_body::GrantCapability {
+            scope: ryeos_node_runtime::grant_body::GrantScope::Own,
+            ..ryeos_node_runtime::grant_body::GrantCapability::any(CAPABILITY)
+        });
+    assert_eq!(
+        grant(&state, 22, &narrowed, &GrantTerms::for_tests()),
+        holder
+    );
+    assert!(
+        !holds(Owner::NoneDeclared),
+        "narrowed to scope own, the next fire no longer reaches every owner"
+    );
+
+    std::fs::remove_file(&grant_file).unwrap();
+    assert!(
+        !holds(Owner::NoneDeclared),
+        "a removed grant reaches nothing"
+    );
+}
+
 fn job_record(thread_id: &str, acting: &str) -> crate::state_store::NewThreadRecord {
     crate::state_store::NewThreadRecord {
         thread_id: thread_id.to_owned(),

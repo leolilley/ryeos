@@ -332,3 +332,24 @@ fn spawn_naming_is_the_one_runtime_pending_source_and_warns() {
         "the warning comes before the Pending it reports"
     );
 }
+
+/// The scheduler judges a schedule's pinned snapshot at bind and at every fire
+/// through the registrant's live grant (or the node's own, for a node-owned
+/// schedule).
+#[test]
+fn the_scheduler_judges_reach_at_bind_and_at_every_fire() {
+    let root = crates_root();
+    let text = squeezed(&root.join("bin/daemon/src/scheduler_impl.rs"));
+    assert!(
+        text.matches("schedule_reach_scope(").count() >= 3,
+        "bind (node-owned) and fire both use schedule_reach_scope, beside its definition"
+    );
+    assert!(
+        text.contains("PinnedSnapshotNaming::RequestNamed{"),
+        "the fire judges the named snapshot"
+    );
+    assert!(
+        text.contains("snapshot_reach_for_item("),
+        "the bind judges the registering caller"
+    );
+}
