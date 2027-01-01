@@ -508,6 +508,18 @@ impl SchedulerContext for AppSchedulerContext {
                 // This does not reserve the operational COW workspace; the
                 // signed realization is still applied exactly once at dispatch.
                 let reach = match source {
+                    // A node-owned schedule is judged under the node's own
+                    // grant, never the capability list it declares for itself.
+                    PinnedSource::Snapshot { .. }
+                        if matches!(
+                            spec.execution.authority,
+                            ryeos_scheduler_contract::ScheduleExecutionAuthority::Node { .. }
+                        ) =>
+                    {
+                        ryeos_executor::execution::snapshot_reach::ReachInput::Judged(
+                            schedule_reach_scope(&state, &spec.execution, &spec.item_ref),
+                        )
+                    }
                     PinnedSource::Snapshot { .. } => {
                         ryeos_api::routes::response_modes::execute_mode::snapshot_reach_for_item(
                             &state,
