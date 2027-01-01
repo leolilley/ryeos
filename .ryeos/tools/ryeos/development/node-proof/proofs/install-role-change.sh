@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2027-01-01T22:11:42Z:41888a4d6d7f769df2f69d4fa15aabdfa13e01683f595637f71f5252270c3c05:ed25519.Y5qTSnOumsIRxslMNWet5LtuGQqaTbfnjmFsBfSv3SDgQ1V6EwmmRuZckbj8bxZrOjSi0Vp1f2+WcZF0W9uJBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T22:52:39Z:20836c0c37cfa92cf846c6dc35526bcb0d1965db62116088264a4ee88a9d56be:ed25519.OXW9fkgd0wmCMuhb/xq3zN17o+2l3Ar369qIxX4iwekQQiUcstQqRNfu+9DumN8kaliKrRQuRmQ8lGKT188bBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -17,13 +17,16 @@
 #      hold ryeos.offline.node.role-change.
 #   1. Node 2's operator grant is rewritten without ryeos.offline.node.role-change,
 #      node-signed with node 2's own key. No product act narrows an operator's
-#      own grant today, and a start does not log a grant file, so the proof
+#      own grant today, so the proof
 #      prints the grant's digest before and after and that node 2's authority
 #      log holds no entry recording the rewrite.
-#   2. On node 2 the update to np-role 2.0.0, which changes the role, is
-#      refused bundle_role_change_not_authorized, naming the role file and
-#      ryeos.offline.node.role-change. Node 2's installed role file is
-#      unchanged and its log has no bundle_install entry for the update.
+#   2. On stopped node 2, under the rewritten grant, the update to np-role
+#      2.0.0, which changes the role, is refused
+#      bundle_role_change_not_authorized, naming the role file and
+#      ryeos.offline.node.role-change. A start refuses an operator grant the
+#      log does not hold, so the grant as the log holds it is put back before
+#      node 2 starts again. Node 2's installed role file is unchanged and its
+#      log has no bundle_install entry for the update.
 #   3. On node 1 the same update installs, and its bundle_install entry lists
 #      the role as changed with before and after digests equal to the
 #      digests of the role file as 1.0.0 and as 2.0.0 installed it.
@@ -211,6 +214,7 @@ done
 # ---------------------------------------------------------------------------
 grant2="$root2/.ryeos/node/auth/authorized_keys/$op2.toml"
 before_entries="$(log_entries "$root2" | wc -l)"
+acts_before="$(install_acts "$root2" | wc -l)"
 grant_before="$(digest_of "$grant2")"
 stop_node "$root2"
 node_pem="$root2/.ryeos/node/identity/private_key.pem"
@@ -270,26 +274,31 @@ PY
 rm -f "$work/node2.pem" "$work/node2-v1.pem"
 write_root "$work/grant2.new.toml" "$grant2"
 grant_after="$(digest_of "$grant2")"
-start_node "$root2"
 note "node 2 operator grant digest before $grant_before, after $grant_after"
 grep -q "$role_change" <(read_root "$grant2") \
     && fail_check "1: node 2's operator grant still names $role_change" \
     || pass "1: node 2's operator grant no longer names $role_change"
+
+# ---------------------------------------------------------------------------
+# 2. Still stopped, node 2 refuses the role-changing update, and nothing changes.
+# A start refuses an operator grant the log does not hold (node_upgrade_required),
+# and recording the rewrite would be a logged act, so the update is tried on the
+# stopped node under the rewritten grant, and the grant as the log holds it is
+# put back before the node starts again.
+# ---------------------------------------------------------------------------
+on "$root2" bundle install "$bundle" "$v2" --replace
+refusal="$(cat "$work/out" "$work/err")"
+write_root "$work/grant2.toml" "$grant2"
+restored="$(digest_of "$grant2")"
+start_node "$root2"
+note "node 2 operator grant restored before the start: digest $restored"
+[[ "$restored" == "$grant_before" ]] || fail_check "2: node 2's restored grant is not the grant the log holds"
 after_entries="$(log_entries "$root2" | wc -l)"
 if log_entries "$root2" | grep -q -e "$grant_after"; then
     fail_check "1: node 2's log records the rewritten grant"
 else
-    pass "1: node 2's log holds no entry recording the rewrite (no product act narrows an operator's own grant; entries $before_entries before, $after_entries after the start)"
+    pass "1: node 2's log holds no entry recording the rewrite (no product act narrows an operator's own grant; entries $before_entries before, $after_entries after)"
 fi
-
-# ---------------------------------------------------------------------------
-# 2. Node 2 refuses the role-changing update, and nothing changes.
-# ---------------------------------------------------------------------------
-acts_before="$(install_acts "$root2" | wc -l)"
-stop_node "$root2"
-on "$root2" bundle install "$bundle" "$v2" --replace
-refusal="$(cat "$work/out" "$work/err")"
-start_node "$root2"
 if ((rc != 0)) && [[ "$refusal" == *bundle_role_change_not_authorized* ]]; then
     pass "2: node 2 refuses the update bundle_role_change_not_authorized"
 else
