@@ -12222,6 +12222,7 @@ async fn launch_claimed_native_resume_inner(
                 let (provenance, _) =
                     crate::execution::runner::candidate_evaluation_provenance_from_resume_context(
                         state,
+                        &thread_id,
                         &resume,
                         authority,
                         Some(provenance),

@@ -222,7 +222,7 @@ fn node_derived_namings_are_built_only_in_their_own_source_arms() {
 /// takes its source run from the node's own context, and is counted here so a
 /// new one is a visible change.
 const DERIVED_FROM_THREAD_SITES: &[(&str, usize)] = &[
-    ("engine/ryeos-executor/src/execution/runner.rs", 1),
+    ("engine/ryeos-executor/src/execution/runner.rs", 5),
     ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 1),
 ];
 

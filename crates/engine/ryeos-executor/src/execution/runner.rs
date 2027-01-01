@@ -10651,6 +10651,7 @@ fn admit_resumed_live_directory(
 
 fn execution_provenance_from_resume_context(
     state: &AppState,
+    thread_id: &str,
     resume: &ResumeContext,
 ) -> Result<(ExecutionProvenance, ProjectContext)> {
     match decide_resume_provenance(resume) {
@@ -10705,7 +10706,9 @@ fn execution_provenance_from_resume_context(
                 pinned.original_project_path.clone(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
-                super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+                super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+                    source_thread_id: thread_id,
+                },
             )
             .map_err(|e| {
                 anyhow::anyhow!(
@@ -10757,7 +10760,9 @@ fn execution_provenance_from_resume_context(
                 original_path.to_path_buf(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
-                super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+                super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+                    source_thread_id: thread_id,
+                },
             )
             .map_err(|error| {
                 anyhow::anyhow!(
@@ -11127,6 +11132,7 @@ pub fn execution_params_from_sealed_root_request(
         Some(authority) => {
             candidate_evaluation_provenance_from_resume_context(
                 state,
+                thread_id,
                 resume,
                 authority,
                 provenance_override,
@@ -11135,7 +11141,7 @@ pub fn execution_params_from_sealed_root_request(
         }
         None => match provenance_override {
             Some(provenance) => provenance,
-            None => execution_provenance_from_resume_context(state, resume)?.0,
+            None => execution_provenance_from_resume_context(state, thread_id, resume)?.0,
         },
     };
     if sealed.project_authority() != &resume.project_authority
@@ -11237,6 +11243,7 @@ pub fn execution_params_from_sealed_root_request(
 /// rebuilt from the live project or current HEAD.
 pub(crate) fn candidate_evaluation_provenance_from_resume_context(
     state: &AppState,
+    thread_id: &str,
     resume: &ResumeContext,
     authority: &ryeos_app::thread_lifecycle::CandidateEvaluationAuthority,
     retained_candidate_provenance: Option<ExecutionProvenance>,
@@ -11329,7 +11336,9 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
         original_project_path.clone(),
         &base_checkout_id,
         super::project_source::PinnedContextRealization::ReadOnly,
-        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+        super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+            source_thread_id: thread_id,
+        },
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let base_lifeline = base.temp_dir.clone().ok_or_else(|| {
@@ -11430,7 +11439,9 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
         original_project_path.clone(),
         &candidate_checkout_id,
         super::project_source::pinned_context_realization(&resume.project_authority)?,
-        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+        super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+            source_thread_id: thread_id,
+        },
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let candidate_lifeline = candidate.temp_dir.clone().ok_or_else(|| {
