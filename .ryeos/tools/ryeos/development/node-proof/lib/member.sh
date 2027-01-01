@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-28T12:29:54Z:335c5db29577371bdd0113c08a3d8d6054980087b80ab258c33a2c9314d88e94:ed25519.iwpEd44RJCXLqXQzvAkF+WDX68x3/J2Zy+JnzyCoXNMKteGBlvjksXUHzdv/O8eEvdXp/lT2BV6avpcaHSaTBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-31T21:41:52Z:df8d5627c80480ff0747c48f9f99a2c98926f5e80ba30571f38da1347a579629:ed25519.shmdtsv6bN3faRvQfwmF5EQ1XpUrZrimIHcjqMB+eNKVOkhzs67MKhKybiAfB61jBMXYPWmefIYCU+Ey9fYkAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -17,7 +17,8 @@
 # and may mint a token for the role. An entry that launches (a tool,
 # directive or graph, or a wildcard reaching them) also asks that the node's
 # host class enforce a member's tool limits, unless MEMBER_ROLE_NO_HOST_LIMITS
-# is set (a proof on a local node whose point is not the tool limits). The node reads the role at each
+# is set (a proof on a local node whose point is not the tool limits).
+# MEMBER_ROLE_LIMITS ("name=value,...") adds role limits under `limits:`. The node reads the role at each
 # check, so no restart is needed. A start does judge the file: a role file the
 # node's authority log does not record is refused with node_space_role_not_logged
 # unless it carries a holder's edit line, so `stopped` (below) signs the file with
@@ -47,7 +48,10 @@ def entry(scope):
 # leaver role: a member of this proof's node gets no notice, no data period
 # and no leaver role. A grant made under it through a token takes its end
 # from the role's lifetime: an hour, longer than any proof.
-body = ("capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\nlifetime_secs: 3600\n"
+# MEMBER_ROLE_LIMITS ("name=value,...") adds role limits, each a whole number.
+limits = [pair.split("=", 1) for pair in os.environ.get("MEMBER_ROLE_LIMITS", "").split(",") if pair]
+limit_lines = ("limits:\n" + "".join(f"  {name}: {int(value)}\n" for name, value in limits)) if limits else ""
+body = ("capabilities:\n" + "".join(entry(scope) for scope in scopes) + limit_lines + "expiry_required: false\nlifetime_secs: 3600\n"
         "notice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n")
 text = open(node_pem).read()
 der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))

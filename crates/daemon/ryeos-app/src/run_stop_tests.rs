@@ -168,6 +168,43 @@ fn run_narrowing_a_withdrawn_grant_keeps_the_run_parked() {
     assert_eq!(resume_ready(&state, &wait).unwrap(), ResumeOutcome::Resumed);
 }
 
+/// A stop recorded on the parked successor closes the fence: the owner
+/// holding the step again resumes nothing and writes no `run_resumed`.
+#[test]
+fn a_parked_successor_that_holds_a_stop_is_never_resumed() {
+    let (_root, _store, state) = state();
+    let owner = grant(&state, 44, &[EXECUTE, STEP_TWO]);
+    running_in_chain(&state, ROOT, ROOT, &owner);
+    stopped(&state, &step_two());
+    running_in_chain(&state, ROOT, SUCCESSOR, &owner);
+    state
+        .state_store
+        .move_run_authority_wait(ROOT, SUCCESSOR)
+        .unwrap();
+    let wait = state
+        .state_store
+        .run_authority_wait(SUCCESSOR)
+        .unwrap()
+        .unwrap();
+    state
+        .state_store
+        .request_thread_stop(
+            SUCCESSOR,
+            &crate::state_store::StopRequest::new(
+                crate::runtime_db::StopIntent::Cancel,
+                crate::state_store::StopRequestOrigin::Explicit,
+                crate::state_store::StopRequester::Node("test".to_owned()),
+            ),
+        )
+        .unwrap();
+
+    assert!(matches!(
+        resume_ready(&state, &wait).unwrap(),
+        ResumeOutcome::StillWaiting(_)
+    ));
+    assert!(events_of(&state, ryeos_state::event_types::RUN_RESUMED).is_empty());
+}
+
 /// A row whose `run_stopped` its chain does not hold is reported, never
 /// resumed, even when the owner holds the step.
 #[test]

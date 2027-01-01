@@ -143,9 +143,15 @@ mod commands_windows;
 mod events;
 mod follow;
 mod runtime_actions;
+mod stop_facts;
 pub use runtime_actions::{
     ABANDONED_DETACHED_INTENT_AGE_DEFAULT, ABANDONED_DETACHED_INTENT_AGE_MAX,
     AbandonedDetachedIntents, abandoned_detached_intent_age,
+};
+pub use stop_facts::{
+    MAX_STOP_EFFECTS, MAX_STOP_REASON_BYTES, STOP_EFFECT_APPROVAL_DELIVERY, STOP_EFFECT_PAGE,
+    STOP_EFFECT_TOOL_CALL, STOP_KILL_NO_PROCESS, STOP_KILL_UNOBSERVED, StopAckSource,
+    StopKillState, StopRequest, StopRequestOrigin, StopRequester,
 };
 
 use projection_access::committed_value;
@@ -529,6 +535,11 @@ pub struct StateStore {
     /// proves current ownership and gives cancellation/shutdown one exact task
     /// control instead of terminalizing a row while its handler keeps running.
     active_in_process_handlers: Mutex<HashMap<String, InProcessHandlerControl>>,
+    /// How this daemon stopped each stopped thread's process, kept from the
+    /// stop until the thread's termination fact is written. Process-local:
+    /// the termination fact is the record, and a stop this daemon did not
+    /// carry out is terminated as unobserved.
+    stop_kill_methods: Mutex<HashMap<String, StopKillState>>,
     /// The one instant a test pins for terminal settlement, so a thread's
     /// elapsed time is exact arithmetic. Production reads the clock.
     #[cfg(test)]
@@ -1231,6 +1242,10 @@ mod qualification_transcript_publication_tests;
 #[cfg(test)]
 #[path = "state_store/seat_cut_tests.rs"]
 mod seat_cut_tests;
+
+#[cfg(test)]
+#[path = "state_store/stop_facts_tests.rs"]
+mod stop_facts_tests;
 
 /// The durable standing of a placement's local connector, read by the Q
 /// runner between the Worker's turn and its retirement.

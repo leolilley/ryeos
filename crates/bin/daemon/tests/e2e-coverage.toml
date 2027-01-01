@@ -152,6 +152,8 @@ isolation = "process_scope"
 
 [tests.cancel_follow_e2e]
 
+[tests.cancel_five_facts_e2e]
+
 [tests.cancel_running_tool_e2e]
 
 [tests.capability_provider_e2e]
@@ -705,6 +707,9 @@ paths = [
     "crates/bin/daemon/tests/child_lineage_crash_e2e.rs",
     "crates/bin/daemon/tests/detached_birth_refusal_e2e.rs",
     "crates/bin/daemon/tests/pending_removal_crash_e2e.rs",
+    "crates/bin/daemon/tests/live_root_resume_e2e.rs",
+    "crates/bin/daemon/tests/resume_grant_revoked_e2e.rs",
+    "crates/bin/daemon/tests/run_deadline_restart_e2e.rs",
     "crates/bin/daemon/tests/project_schedule_deploy_e2e.rs",
     "crates/bin/daemon/tests/supervision/**",
     "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",

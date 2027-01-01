@@ -53,7 +53,10 @@ pub async fn handle(
             // machine under the proof this call's own gate made, without
             // requiring a second `threads.cancel` capability.
             crate::handlers::threads_cancel::handle(
-                crate::handlers::threads_cancel::Request { thread_id },
+                crate::handlers::threads_cancel::Request {
+                    thread_id,
+                    reason: None,
+                },
                 ctx,
                 proof,
                 state,

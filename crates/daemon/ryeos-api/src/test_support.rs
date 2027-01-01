@@ -75,7 +75,11 @@ pub fn build_test_state_with_bundles() -> (tempfile::TempDir, TestStateStore, Ap
             identity.verifying_key(),
             "test-support: node",
             ryeos_engine::trust::SignerScope {
-                spaces: vec![ryeos_engine::trust::SignerSpace::Node],
+                spaces: vec![
+                    ryeos_engine::trust::SignerSpace::Node,
+                    // The node signs the test bundles' manifests too.
+                    ryeos_engine::trust::SignerSpace::Bundle,
+                ],
                 kinds: vec!["*".to_string()],
                 projects: Vec::new(),
             },
