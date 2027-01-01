@@ -81,6 +81,8 @@ pub mod graph_replay_report;
 pub mod health_status;
 pub mod identity_public_key;
 pub mod ingest_ignore;
+#[cfg(feature = "scheduling")]
+pub mod install_schedules;
 pub mod items_effective;
 pub mod items_list;
 pub mod items_revised;

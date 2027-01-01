@@ -176,6 +176,7 @@ mod install {
                 "core",
                 bundle,
                 &[],
+                &[],
             )
         }
 
