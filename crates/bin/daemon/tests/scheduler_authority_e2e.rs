@@ -1331,9 +1331,9 @@ async fn run_now_judges_the_registering_identitys_grant_as_it_stands() {
     assert_eq!(explained["enabled"], true, "{explained:#}");
 }
 
-/// A member whose schedule capabilities are held at scope own cannot bind a
-/// schedule to a snapshot no head or retained run of its own reaches. The
-/// refusal is the one typed code, and no fire is recorded.
+/// A member whose schedule capabilities are held at scope own cannot launch a
+/// schedule pinned to a snapshot no head or retained run of its own reaches:
+/// the fire is refused at bind and nothing is dispatched.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_schedule_cannot_bind_a_snapshot_its_registrant_cannot_reach() {
     let (h, fixture) = DaemonHarness::start_fast_core_scheduling()
@@ -1366,9 +1366,36 @@ async fn a_schedule_cannot_bind_a_snapshot_its_registrant_cannot_reach() {
     let (status, body) = owner
         .exec(&h, "service:scheduler/register", registration)
         .await;
+    result(status, &body, "the owner registers the schedule");
+
+    // The snapshot is judged when the fire binds it, under the registrant's
+    // live grant: the fire is refused before any launch and none is
+    // dispatched.
+    let deadline = settled_by(Duration::from_secs(30));
+    let fires = loop {
+        let (status, body) = owner
+            .exec(
+                &h,
+                "service:scheduler/show_fires",
+                json!({"schedule_id": "unreachable-snapshot"}),
+            )
+            .await;
+        let shown = result(status, &body, "owner reads fire history");
+        let fires = shown["fires"].as_array().cloned().unwrap_or_default();
+        if fires.iter().any(|fire| fire["status"] == "failed") {
+            break fires;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no fire of the unreachable-snapshot schedule was refused: {fires:#?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
     assert!(
-        !status.is_success() && body.to_string().contains("pinned_snapshot_not_reachable"),
-        "binding an unreachable snapshot must be refused with the typed code: {status}: {body:#}"
+        fires.iter().all(|fire| {
+            !matches!(fire["status"].as_str(), Some("dispatched" | "completed"))
+                && fire["admitted_capsule_hash"].is_null()
+        }),
+        "an unreachable snapshot is never launched: {fires:#?}"
     );
-    assert_eq!(fire_count(&h, &owner, "unreachable-snapshot").await, 0);
 }
