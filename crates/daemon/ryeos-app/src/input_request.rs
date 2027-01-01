@@ -389,8 +389,16 @@ fn recorded_answer(
         }))
 }
 
+/// Held from reading whether an ask is answered to writing its answer, so two
+/// answers that arrive together cannot both be recorded: the second finds the
+/// first and is a replay or a typed refusal.
+static ANSWER_SECTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Record `answer` and resume the run: see the module words.
 pub fn answer(state: &AppState, answer: &Answer<'_>) -> Result<Answered, InputRefusal> {
+    let _one_answer_at_a_time = ANSWER_SECTION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let thread = state
         .state_store
         .get_thread(answer.thread_id)

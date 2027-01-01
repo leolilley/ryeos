@@ -277,3 +277,47 @@ fn a_stop_after_the_answer_keeps_the_sweep_from_resuming_the_run() {
         ResumeOutcome::StillWaiting(_)
     ));
 }
+
+#[test]
+fn two_answers_arriving_together_record_exactly_one() {
+    let (_root, _store, state, raised) = asking();
+    parked_on_successor(&state);
+    let results: Vec<Result<Answered, InputRefusal>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|index| {
+                let state = &state;
+                let raised = &raised;
+                scope.spawn(move || {
+                    let option = if index % 2 == 0 { "yes" } else { "no" };
+                    answer(state, &answer_for(raised, option))
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect()
+    });
+    let resumed = results
+        .iter()
+        .filter(|result| matches!(result, Ok(Answered::Resumed)))
+        .count();
+    assert_eq!(resumed, 1, "{results:?}");
+    let recorded = events_of(&state, ryeos_state::event_types::RUN_RESUMED);
+    assert_eq!(recorded.len(), 1);
+    // Every other answer is a replay of the winner's option or refused as
+    // another answer to an answered ask.
+    let winner = recorded[0]["cause"]["option_id"].as_str().unwrap();
+    for (index, result) in results.iter().enumerate() {
+        let option = if index % 2 == 0 { "yes" } else { "no" };
+        match result {
+            Ok(Answered::Resumed) => assert_eq!(option, winner),
+            Ok(Answered::Replay) => assert_eq!(option, winner),
+            Err(InputRefusal::Refused { code, .. }) => {
+                assert_eq!(*code, ASK_ALREADY_ANSWERED);
+                assert_ne!(option, winner);
+            }
+            other => panic!("unexpected answer {other:?}"),
+        }
+    }
+}
