@@ -17,12 +17,35 @@ struct Node {
     kinds: ryeos_engine::kind_registry::KindRegistry,
 }
 
+fn signing_key() -> lillux::crypto::Ed25519SigningKey {
+    lillux::crypto::Ed25519SigningKey::from_seed(&[9u8; 32])
+}
+
+/// The signed manifest a run reads, naming the bundle `name`.
+fn sign_manifest(source: &Path, name: &str) -> u64 {
+    let body = format!(
+        "name: {name}\nversion: \"1.0.0\"\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n"
+    );
+    let signed = lillux::signature::sign_content(&body, &signing_key(), "#", None);
+    let dir = source.join(ryeos_engine::AI_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("manifest.yaml"), &signed).unwrap();
+    signed.len() as u64
+}
+
 fn node() -> Node {
+    let verifying = signing_key().public_key();
     let root = tempfile::tempdir().unwrap();
     let people = root.path().join("own-bundles");
     let person = people.join("pid-v1-aaaa");
     Node {
-        trust: ryeos_engine::trust::TrustStore::from_signers(Vec::new()),
+        trust: ryeos_engine::trust::TrustStore::from_signers(vec![
+            ryeos_engine::trust::TrustedSigner {
+                fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying),
+                verifying_key: verifying,
+                label: None,
+            },
+        ]),
         kinds: kinds_after_boot(),
         _root: root,
         people,
@@ -56,6 +79,7 @@ fn install<'a>(
                 .collect()
         })
         .unwrap_or_default();
+    sign_manifest(source, name);
     stage_own_bundle(&OwnInstall {
         name,
         source,
@@ -152,7 +176,8 @@ fn the_byte_limits_hold_at_their_edge() {
             .join("item.txt"),
     )
     .unwrap()
-    .len();
+    .len()
+        + sign_manifest(source.path(), "a");
     let exact = OwnInstallLimits {
         max_bytes: size,
         ..BIG
@@ -209,6 +234,7 @@ fn what_an_unfinished_install_left_behind_is_swept_before_the_next() {
     std::fs::create_dir_all(&orphan).unwrap();
     std::fs::write(orphan.join("x"), vec![0u8; 100]).unwrap();
     std::fs::write(node.person.join("stray-file"), "x").unwrap();
+    sign_manifest(source.path(), "mine");
     let staged = stage_own_bundle(&OwnInstall {
         name: "mine",
         source: source.path(),
@@ -246,4 +272,26 @@ fn an_io_failure_is_not_a_refusal_of_the_bundle_and_leaves_nothing() {
         "the I/O error stays in the chain, so the handler answers 5xx: {error:#}"
     );
     assert!(std::fs::metadata(&node.people).unwrap().is_file());
+}
+
+#[test]
+fn a_manifest_that_does_not_name_the_bundle_is_refused_and_leaves_nothing() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    sign_manifest(source.path(), "other");
+    let error = stage_own_bundle(&OwnInstall {
+        name: "mine",
+        source: source.path(),
+        person_dir: &node.person,
+        all_people_dir: &node.people,
+        node_bundle_names: &[],
+        registered_names: &[],
+        limits: BIG,
+        node_trust: &node.trust,
+        kinds: &node.kinds,
+    })
+    .unwrap_err();
+    assert_eq!(code(&error), OWN_BUNDLE_MANIFEST_REFUSED);
+    assert!(!node.person.join("mine").exists());
+    assert!(!node.person.join(".mine.staging").exists());
 }

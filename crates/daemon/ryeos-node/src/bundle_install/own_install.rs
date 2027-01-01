@@ -33,6 +33,9 @@ pub const OWN_BUNDLES_NODE_TOTAL_LIMIT: &str = "own_bundles_node_total_limit";
 /// The refusal code for a bundle name a node bundle or one of the person's own
 /// already holds.
 pub const OWN_BUNDLE_NAME_TAKEN: &str = "own_bundle_shadowed";
+/// The bundle's signed manifest is missing, unverified, or names another bundle
+/// than the one being installed: a run would refuse it, so the install does.
+pub const OWN_BUNDLE_MANIFEST_REFUSED: &str = "own_bundle_manifest_refused";
 /// The refusal code for a source that carries a symbolic link.
 pub const OWN_BUNDLE_SOURCE_HAS_LINK: &str = "own_bundle_source_has_link";
 
@@ -220,7 +223,9 @@ pub fn stage_own_bundle(install: &OwnInstall<'_>) -> Result<StagedOwnBundle> {
     }
     let checked = copy_tree(install.source, &staging)
         .and_then(|()| refuse_signers_without_standing(install.node_trust, &staging))
-        .and_then(|()| refuse_items_a_run_does_not_resolve(&staging, install.kinds));
+        .and_then(|()| refuse_manifest_a_run_would_refuse(&staging, install));
+    let checked =
+        checked.and_then(|()| refuse_items_a_run_does_not_resolve(&staging, install.kinds));
     if let Err(error) = checked {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
@@ -233,6 +238,25 @@ pub fn stage_own_bundle(install: &OwnInstall<'_>) -> Result<StagedOwnBundle> {
     Ok(StagedOwnBundle {
         path: target,
         bytes: incoming,
+    })
+}
+
+fn refuse_manifest_a_run_would_refuse(staging: &Path, install: &OwnInstall<'_>) -> Result<()> {
+    ryeos_bundle::manifest::load_verified_manifest(
+        &staging.join(ryeos_engine::AI_DIR),
+        install.name,
+        install.node_trust,
+    )
+    .map(|_| ())
+    .map_err(|error| {
+        refusal(
+            OWN_BUNDLE_MANIFEST_REFUSED,
+            422,
+            format!(
+                "the manifest of this bundle does not verify as `{}`: {error:#}",
+                install.name
+            ),
+        )
     })
 }
 

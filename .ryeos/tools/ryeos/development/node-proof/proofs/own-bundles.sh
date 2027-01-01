@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2027-01-01T01:19:38Z:373ff430b584e1307bbddfca3812775a49b180a768071fceebff17b83e973820:ed25519.sACCjLnbBtsiXgLrT83UF0qo0SiOpnpb///4qONjaYMEQpyoDydRzB21U2PkWG0McJemAgW3QBCfhR4kdophDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T02:26:45Z:843d4f1d86f155eb39e285784df069182ece45008a9655cd0453edc7fdd296e2:ed25519.kSb+BYA1xxWGGLkeE0i15z+hf91beURj568Z9Pib+AJ7scs5w5fMG6iXajeo9AyDEUShSSdhZn4X98WtQUNOAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -16,11 +16,11 @@
 # resolves the tool, so any step after it could not tell an own bundle from the
 # node's.
 #
-#   1. A pulls np-own (staged) and installs it as `mine`: registered.
+#   1. A pulls np-own (staged) and installs it (under another name the install is refused): registered.
 #   2. A's run of the tool prints the marker; B's run and the operator's run of
 #      the same tool are refused as no such item.
 #   3. A installing the name again is refused (own_bundle_shadowed); the count
-#      limit of the role (two) holds on the third install; B installing A's
+#      limit of the role (one) holds on the second install; B installing A's
 #      stage is refused as a stage that does not exist.
 #   4. The role loses the install capability: A's next run is refused with the
 #      typed own_bundle_admission_lapsed (4xx), B's is still no such item;
@@ -205,7 +205,7 @@ make_key b
 tool_cap="ryeos.execute.tool.np/own-tool"
 pull="$(cap bundle/pull),$(cap bundle/pull.internal)"
 export MEMBER_ROLE_NO_HOST_LIMITS=1
-export MEMBER_ROLE_LIMITS="own_bundles_max_count=2,own_bundles_max_bytes=1048576"
+export MEMBER_ROLE_LIMITS="own_bundles_max_count=1,own_bundles_max_bytes=1048576"
 full_role() { member_role "$pull,$(cap bundle/install-own)@own,$(cap bundle/remove-own)@own,$tool_cap"; }
 full_role
 note "role member installed: pull, own install and removal at scope own, the tool, limits 2 bundles and 1 MiB"
@@ -228,7 +228,11 @@ pull_stage() { # NAME: NAME pulls np-own; prints the stage's tree digest
 # ---------------------------------------------------------------------------
 digest_a="$(pull_stage a)"
 line="$(as_key a bundle/install-own "{\"name\":\"mine\",\"staged_digest\":\"$digest_a\"}")"
-expect_status "1: A installs np-own as mine" 200 "$line"
+expect_status "1: A installing np-own under another name is refused" 422 "$line"
+[[ "$line" == *own_bundle_manifest_refused* ]] && pass "1: the refusal is own_bundle_manifest_refused (the manifest names np-own)" || fail_check "1: the refusal is not own_bundle_manifest_refused: ${line:0:300}"
+digest_a="$(pull_stage a)"
+line="$(as_key a bundle/install-own "{\"name\":\"np-own\",\"staged_digest\":\"$digest_a\"}")"
+expect_status "1: A installs np-own" 200 "$line"
 [[ "$(body_field registered "$line")" == true || "$line" == *'"registered":true'* ]] \
     && pass "1: the install answers registered" || fail_check "1: the install does not answer registered: ${line:0:300}"
 
@@ -248,15 +252,13 @@ as_operator_line="$(RYEOS_APP_ROOT="$root1" timeout 120 "$ryeos" execute "tool:n
 # 3. The name is taken; the count limit holds; B cannot install A's stage.
 # ---------------------------------------------------------------------------
 digest_a2="$(pull_stage a)"
-line="$(as_key a bundle/install-own "{\"name\":\"mine\",\"staged_digest\":\"$digest_a2\"}")"
+line="$(as_key a bundle/install-own "{\"name\":\"np-own\",\"staged_digest\":\"$digest_a2\"}")"
 expect_status "3: A installing the name again is refused" 409 "$line"
 [[ "$(body_field error_code "$line")" == own_bundle_shadowed || "$line" == *own_bundle_shadowed* ]] \
     && pass "3: the refusal is own_bundle_shadowed" || fail_check "3: the refusal is not own_bundle_shadowed: ${line:0:300}"
-line="$(as_key a bundle/install-own "{\"name\":\"second\",\"staged_digest\":\"$digest_a2\"}")"
-expect_status "3: A's second own bundle installs (limit 2)" 200 "$line"
 digest_a3="$(pull_stage a)"
-line="$(as_key a bundle/install-own "{\"name\":\"third\",\"staged_digest\":\"$digest_a3\"}")"
-expect_status "3: A's third own bundle is refused" 422 "$line"
+line="$(as_key a bundle/install-own "{\"name\":\"second\",\"staged_digest\":\"$digest_a3\"}")"
+expect_status "3: A's second own bundle is refused (limit 1)" 422 "$line"
 [[ "$line" == *own_bundle_count_limit* ]] && pass "3: the refusal is own_bundle_count_limit" || fail_check "3: the refusal is not own_bundle_count_limit: ${line:0:300}"
 line="$(as_key b bundle/install-own "{\"name\":\"stolen\",\"staged_digest\":\"$digest_a3\"}")"
 expect_status "3: B installing A's stage is refused as a stage that does not exist" 404 "$line"
@@ -284,13 +286,11 @@ ran_marker "$line" && pass "4: with the capability back, A's run prints the mark
 # ---------------------------------------------------------------------------
 # 5. B cannot remove A's bundle; A removes it.
 # ---------------------------------------------------------------------------
-line="$(as_key b bundle/remove-own '{"name":"mine"}')"
-expect_status "5: B removing mine is refused as one that does not exist" 404 "$line"
+line="$(as_key b bundle/remove-own '{"name":"np-own"}')"
+expect_status "5: B removing np-own is refused as one that does not exist" 404 "$line"
 ran_marker "$(run_tool a)" && pass "5: A's bundle stays after B's refused removal" || fail_check "5: A's run no longer prints the marker after B's refused removal"
-line="$(as_key a bundle/remove-own '{"name":"mine"}')"
-expect_status "5: A removes mine" 200 "$line"
-line="$(as_key a bundle/remove-own '{"name":"second"}')"
-expect_status "5: A removes second" 200 "$line"
+line="$(as_key a bundle/remove-own '{"name":"np-own"}')"
+expect_status "5: A removes np-own" 200 "$line"
 line="$(run_tool a)"
 no_such_item "$line" && pass "5: A's next run is refused as no such item (${line:0:160})" || fail_check "5: A's run answered '${line:0:300}' after the removal"
 

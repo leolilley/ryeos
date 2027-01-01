@@ -55,14 +55,32 @@ fn plant_stage(
         .expect("the staging key's identity")
         .principal;
     let area = StagingArea::open(&state.config.app_root).expect("the staging area");
+    // A run reads the bundle's signed manifest, which names the bundle.
+    let manifest = lillux::signature::sign_content(
+        &format!(
+            "name: {name}\nversion: \"1.0.0\"\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n"
+        ),
+        state.identity.signing_key(),
+        "#",
+        None,
+    );
+    let manifest_path = format!("{}/manifest.yaml", ryeos_engine::AI_DIR);
     let digest = tree_digest(
         name,
-        &[TreeFile {
-            path: "README.txt".into(),
-            hash: lillux::sha256_hex(b"x"),
-            size: 1,
-            mode: 0o644,
-        }],
+        &[
+            TreeFile {
+                path: manifest_path.clone(),
+                hash: lillux::sha256_hex(manifest.as_bytes()),
+                size: manifest.len() as u64,
+                mode: 0o644,
+            },
+            TreeFile {
+                path: "README.txt".into(),
+                hash: lillux::sha256_hex(b"x"),
+                size: 1,
+                mode: 0o644,
+            },
+        ],
     )
     .expect("a tree digest");
     let record = StagingRecord {
@@ -81,13 +99,15 @@ fn plant_stage(
         requested_by_identity: Some(identity.to_string()),
         policy_generation: "4".repeat(64),
         declared: DeclaredFacets::default(),
-        file_count: 1,
-        total_bytes: 1,
+        file_count: 2,
+        total_bytes: 1 + manifest.len() as u64,
         evidence: Default::default(),
         staged_at: "2026-11-27T00:00:00Z".to_owned(),
     };
     let temp = area.begin().expect("a temporary stage");
     std::fs::write(temp.tree().join("README.txt"), b"x").expect("the stage's file");
+    std::fs::create_dir_all(temp.tree().join(ryeos_engine::AI_DIR)).unwrap();
+    std::fs::write(temp.tree().join(&manifest_path), manifest.as_bytes()).expect("the manifest");
     let caps = StagingCaps {
         max_node_bytes: 1 << 20,
         max_node_stages: 64,
