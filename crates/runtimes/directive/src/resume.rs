@@ -319,6 +319,15 @@ pub async fn load_resume_state(
                     "resume: unresolved tool batch belongs to predecessor thread {pending_source}, not native-resume thread {previous_thread_id}"
                 );
             }
+            // A run that stopped to ask a person leaves its `ask_user` call
+            // unanswered by design: the successor re-drives the call, and the
+            // daemon hands it the recorded answer. Any other open call in a
+            // continuation predecessor is a record defect.
+            ResumeMode::Continuation
+                if recovered_tools
+                    .pending
+                    .iter()
+                    .all(|occurrence| occurrence.call.name == crate::directive::ASK_USER_TOOL) => {}
             ResumeMode::Continuation => {
                 return Err(ResumeFoldError::UnsettledToolBatch {
                     detail: "continuation predecessor contains an unresolved tool batch"
