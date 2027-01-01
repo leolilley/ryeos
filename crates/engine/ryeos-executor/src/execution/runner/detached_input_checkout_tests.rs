@@ -9,26 +9,6 @@ use crate::execution::pinned_child_authority_tests::store_test_snapshot;
 use ryeos_app::launch_metadata::OriginalPushedHeadRef;
 use ryeos_state::objects::WorkspaceGenerationPair;
 
-const THREAD: &str = "T-detached-input-resume";
-
-/// The run being resumed, as the node recorded it: its row carries the
-/// resumed authority, so its pinned snapshot is one the run records.
-fn seed_resumed_thread(state: &AppState, thread_id: &str, resume: &ResumeContext) {
-    let mut record =
-        crate::augmentations::compose_context_positions::tests::augmentation_child_record(
-            thread_id,
-        );
-    record.project_authority = resume.project_authority.clone();
-    if let ProjectContext::LocalPath { path } = &resume.project_context {
-        record.project_root = Some(path.clone());
-    }
-    record.base_project_snapshot_hash = resume
-        .project_authority
-        .operational_snapshot_projection()
-        .map(str::to_owned);
-    state.state_store.create_thread_for_test(&record).unwrap();
-}
-
 #[test]
 fn a_resumed_detached_child_checks_out_its_pinned_base_and_re_attaches_its_input() {
     let (_temp, _store_owner, state) =
@@ -55,9 +35,7 @@ fn a_resumed_detached_child_checks_out_its_pinned_base_and_re_attaches_its_input
     };
     resume.workspace_input = Some(pair.clone());
 
-    seed_resumed_thread(&state, THREAD, &resume);
-    let (provenance, context) =
-        execution_provenance_from_resume_context(&state, THREAD, &resume).unwrap();
+    let (provenance, context) = execution_provenance_from_resume_context(&state, &resume).unwrap();
     assert_eq!(
         provenance.immutable_workspace_input_generation(),
         Some(pair),
@@ -75,7 +53,7 @@ fn a_resumed_detached_child_checks_out_its_pinned_base_and_re_attaches_its_input
     // Positive control: the same record without an input re-attaches none.
     resume.workspace_input = None;
     let (plain, _plain_context) =
-        execution_provenance_from_resume_context(&state, THREAD, &resume).unwrap();
+        execution_provenance_from_resume_context(&state, &resume).unwrap();
     assert_eq!(plain.immutable_workspace_input_generation(), None);
 }
 
@@ -134,9 +112,7 @@ fn the_process_of_a_detached_child_sees_its_input_in_a_private_root_not_its_own_
         snapshot_hash: input,
         output_capture_hash: None,
     });
-    seed_resumed_thread(&state, THREAD, &resume);
-    let (provenance, context) =
-        execution_provenance_from_resume_context(&state, THREAD, &resume).unwrap();
+    let (provenance, context) = execution_provenance_from_resume_context(&state, &resume).unwrap();
     let ProjectContext::LocalPath { path: checkout } = context else {
         panic!("a pinned resume rebuilds a checkout path");
     };
@@ -234,10 +210,8 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
             snapshot_hash: input.to_owned(),
             output_capture_hash: None,
         });
-        let resumed = format!("{thread_id}-resumed");
-        seed_resumed_thread(&state, &resumed, &resume);
         let (provenance, context) =
-            execution_provenance_from_resume_context(&state, &resumed, &resume).unwrap();
+            execution_provenance_from_resume_context(&state, &resume).unwrap();
         let ProjectContext::LocalPath { path: checkout } = context else {
             panic!("a pinned resume rebuilds a checkout path");
         };
