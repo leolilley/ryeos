@@ -193,7 +193,7 @@ pub fn raise(state: &AppState, request: &InputRequest) -> Result<Raised, InputRe
         .node_policy
         .require::<InputRequestPolicy>()
         .map_err(|error| unavailable("read the input_request policy", error))?;
-    validate(request, &policy)?;
+    validate(request, policy)?;
     let floor = crate::secret_floor::SecretFloor::for_node(state)
         .map_err(|error| unavailable("read the secret floor", error))?;
     let texts =
