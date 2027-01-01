@@ -11001,7 +11001,9 @@ pub(crate) fn retained_workspace_provenance_for_native_resume(
         original_project_path.clone(),
         "retained-native-resume-resolution",
         super::project_source::PinnedContextRealization::ReadOnly,
-        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+        super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+            source_thread_id: thread_id,
+        },
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     tracing::debug!(

@@ -1349,6 +1349,7 @@ async fn prepare_awaited_product_root(
     let snapshot_hash = source_snapshot.to_owned();
     let original_path = parent_provenance.original_project_path().to_path_buf();
     let checkout_id = child_thread_id.to_owned();
+    let source_thread_id = retained.first_caller_thread_id.clone();
     let context = crate::execution::run_bounded_project_capture(move || {
         crate::execution::project_source::resolve_pinned_snapshot_context(
             &capture_state,
@@ -1356,7 +1357,9 @@ async fn prepare_awaited_product_root(
             original_path,
             &checkout_id,
             crate::execution::project_source::PinnedContextRealization::Cow,
-            crate::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+            crate::execution::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+                source_thread_id: &source_thread_id,
+            },
         )
     })
     .await?;

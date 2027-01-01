@@ -88,7 +88,7 @@ const SITES: &[(&str, usize)] = &[
     ("daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs", 0),
     ("engine/ryeos-executor/src/execution/project_source.rs", 3),
     ("engine/ryeos-executor/src/execution/runner.rs", 0),
-    ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 2),
+    ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 1),
     (
         "engine/ryeos-executor/src/execution/spawn_detached_child.rs",
         1,
@@ -221,5 +221,39 @@ fn node_derived_namings_are_built_only_in_their_own_source_arms() {
             last_arm.starts_with(arm),
             "{variant} is built in the arm `{last_arm}`, not `{arm}`"
         );
+    }
+}
+
+/// Sites that name a snapshot the node derived from a run it recorded. Each
+/// takes its source run from the node's own context, and is counted here so a
+/// new one is a visible change.
+const DERIVED_FROM_THREAD_SITES: &[(&str, usize)] = &[
+    ("engine/ryeos-executor/src/execution/runner.rs", 1),
+    ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 1),
+];
+
+#[test]
+fn derived_from_thread_is_built_only_at_the_listed_sites() {
+    let root = crates_root();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    for file in files {
+        let relative = file
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if relative.contains("snapshot_reach") {
+            continue;
+        }
+        let text = squeezed(&file);
+        let built = text
+            .matches("PinnedSnapshotNaming::DerivedFromThread{source_thread_id:")
+            .count();
+        let expected = DERIVED_FROM_THREAD_SITES
+            .iter()
+            .find(|(listed, _)| *listed == relative)
+            .map_or(0, |(_, count)| *count);
+        assert_eq!(built, expected, "{relative}: DerivedFromThread literals");
     }
 }
