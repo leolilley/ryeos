@@ -309,3 +309,26 @@ fn captured_by_node_is_built_only_where_the_node_captures() {
         );
     }
 }
+
+/// `spawn_naming` is the one place a `Pending` is chosen at run time. It must
+/// stay the only such source, and taking that arm must log a warning naming
+/// the parent, so gates show how often it happens.
+#[test]
+fn spawn_naming_is_the_one_runtime_pending_source_and_warns() {
+    let root = crates_root();
+    let text = squeezed(&root.join("engine/ryeos-executor/src/execution/snapshot_reach/mod.rs"));
+    let text = production(&text);
+    assert_eq!(
+        text.matches("PinnedSnapshotNaming::Pending{piece:").count(),
+        1,
+        "snapshot_reach builds Pending only in spawn_naming"
+    );
+    let warn = text
+        .find("tracing::warn!(parent_thread_id")
+        .expect("a warn line");
+    let pending = text.find("PinnedSnapshotNaming::Pending{piece:").unwrap();
+    assert!(
+        warn < pending,
+        "the warning comes before the Pending it reports"
+    );
+}

@@ -1054,7 +1054,7 @@ fn compile_workflow(
         snapshot_hash,
         original_project_path.to_owned(),
         &format!("workflow-config-{}", &snapshot_hash[..16]),
-        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
     )?;
     let authority = context
         .pinned_materialization

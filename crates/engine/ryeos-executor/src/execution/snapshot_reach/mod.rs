@@ -250,6 +250,15 @@ pub fn spawn_naming<'a>(
             source_thread_id: parent_thread_id,
         }
     } else {
+        // The one place a `Pending` is chosen at run time: the authority was
+        // bound by an earlier call of the spawn, and no record written before
+        // this call proves it yet. Today's behaviour is kept, and every time
+        // it is taken is visible. It is resolved before `Pending` is deleted.
+        tracing::warn!(
+            parent_thread_id,
+            "a spawned child's pinned snapshot was bound by an earlier call and is not yet \
+             proven against a record"
+        );
         PinnedSnapshotNaming::Pending { piece: 2 }
     }
 }
