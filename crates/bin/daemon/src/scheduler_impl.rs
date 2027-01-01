@@ -888,6 +888,35 @@ fn scheduled_launch_refusal(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
+/// How far the registrant's live grant reaches for the snapshot a schedule
+/// names: the scope at which it holds the execute capability of the
+/// schedule's root item. A node-owned schedule is judged the same way under
+/// the node's own grant, so it reaches only what the node's own role holds; an
+/// item ref that does not parse reaches nothing.
+fn schedule_reach_scope(
+    state: &AppState,
+    execution: &ryeos_scheduler_contract::ScheduleExecution,
+    item_ref: &str,
+) -> Option<ryeos_executor::execution::snapshot_reach::ReachScope> {
+    use ryeos_executor::execution::snapshot_reach::ReachScope;
+    use ryeos_runtime::grant_check::Owner;
+    let (kind, subject) = item_ref.split_once(':')?;
+    let admitting = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
+    let parts = ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(state);
+    let holds = |owner: Owner| {
+        ryeos_app::scheduled_execution_authority::live_grant_holds(
+            &parts, execution, &admitting, owner,
+        )
+    };
+    if holds(Owner::NoneDeclared) {
+        Some(ReachScope::Any)
+    } else {
+        let own =
+            ryeos_app::project_owner::owner_principal(state, execution.principal_id()).ok()?;
+        holds(Owner::Known(own)).then_some(ReachScope::Own)
+    }
+}
+
 #[cfg(test)]
 mod scheduled_title_tests {
     use super::*;
@@ -922,34 +951,5 @@ mod scheduled_title_tests {
         let title = &facets[ryeos_app::thread_lifecycle::TITLE_FACET_KEY];
         assert_eq!(title.chars().count(), SCHEDULED_TITLE_MAX_SCALARS);
         assert!(scheduled_title("  ").is_empty());
-    }
-}
-
-/// How far the registrant's live grant reaches for the snapshot a schedule
-/// names: the scope at which it holds the execute capability of the
-/// schedule's root item. A node-owned schedule is judged the same way under
-/// the node's own grant, so it reaches only what the node's own role holds; an
-/// item ref that does not parse reaches nothing.
-fn schedule_reach_scope(
-    state: &AppState,
-    execution: &ryeos_scheduler_contract::ScheduleExecution,
-    item_ref: &str,
-) -> Option<ryeos_executor::execution::snapshot_reach::ReachScope> {
-    use ryeos_executor::execution::snapshot_reach::ReachScope;
-    use ryeos_runtime::grant_check::Owner;
-    let (kind, subject) = item_ref.split_once(':')?;
-    let admitting = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
-    let parts = ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(state);
-    let holds = |owner: Owner| {
-        ryeos_app::scheduled_execution_authority::live_grant_holds(
-            &parts, execution, &admitting, owner,
-        )
-    };
-    if holds(Owner::NoneDeclared) {
-        Some(ReachScope::Any)
-    } else {
-        let own =
-            ryeos_app::project_owner::owner_principal(state, execution.principal_id()).ok()?;
-        holds(Owner::Known(own)).then_some(ReachScope::Own)
     }
 }
