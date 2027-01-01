@@ -190,21 +190,17 @@ pub fn live_grant_reaches_every_owner(
 }
 
 /// Whether an authenticated schedule's registrant key, by the one check on
-/// its live grant, holds `capability` at `owner`. A node-owned schedule has no
-/// registrant grant and holds nothing here. The schedule's own capability
-/// list is not consulted: the caller names the one capability it asks about.
+/// its live grant, holds `capability` at `owner`. A node-owned schedule is
+/// judged the same way under the node's own key, so it holds what the node's
+/// own grant holds and nothing else; a node key with no grant holds nothing.
+/// The schedule's own capability list is not consulted: the caller names the
+/// one capability it asks about.
 pub fn live_grant_holds(
     parts: &ScheduleAuthorityParts,
     execution: &ScheduleExecution,
     capability: &str,
     owner: ryeos_runtime::grant_check::Owner,
 ) -> bool {
-    if !matches!(
-        execution.authority,
-        ScheduleExecutionAuthority::Authenticated { .. }
-    ) {
-        return false;
-    }
     let reader = crate::launch_authority::GrantReader {
         authorized_keys_dir: &parts.authorized_keys_dir,
         node: &parts.identity,

@@ -915,8 +915,9 @@ mod scheduled_title_tests {
 
 /// How far the registrant's live grant reaches for the snapshot a schedule
 /// names: the scope at which it holds the execute capability of the
-/// schedule's root item. A node-owned schedule acts as the node itself and
-/// reaches every owner; an item ref that does not parse reaches nothing.
+/// schedule's root item. A node-owned schedule is judged the same way under
+/// the node's own grant, so it reaches only what the node's own role holds; an
+/// item ref that does not parse reaches nothing.
 fn schedule_reach_scope(
     state: &AppState,
     execution: &ryeos_scheduler_contract::ScheduleExecution,
@@ -926,12 +927,6 @@ fn schedule_reach_scope(
     use ryeos_runtime::grant_check::Owner;
     let (kind, subject) = item_ref.split_once(':')?;
     let admitting = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
-    if matches!(
-        execution.authority,
-        ryeos_scheduler_contract::ScheduleExecutionAuthority::Node { .. }
-    ) {
-        return Some(ReachScope::Any);
-    }
     let parts = ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(state);
     let holds = |owner: Owner| {
         ryeos_app::scheduled_execution_authority::live_grant_holds(
