@@ -50,8 +50,8 @@ pub enum StopRequester {
     Principal(String),
     /// The thread whose stop or end this stop follows from.
     Thread(String),
-    /// The node itself: an operator action it carries out, a recovery path or
-    /// a request whose owner went away.
+    /// The node itself, for its own acts: a grant revoke or narrowing it
+    /// carries out, a recovery path or a request whose owner went away.
     Node(String),
 }
 
