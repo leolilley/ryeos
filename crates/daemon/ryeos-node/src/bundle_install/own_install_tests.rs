@@ -295,3 +295,39 @@ fn a_manifest_that_does_not_name_the_bundle_is_refused_and_leaves_nothing() {
     assert!(!node.person.join("mine").exists());
     assert!(!node.person.join(".mine.staging").exists());
 }
+
+#[test]
+fn a_manifest_the_node_cannot_read_is_not_a_refusal_of_the_bundle_and_leaves_nothing() {
+    let node = node();
+    let source = source_with(&node.kinds, "tool");
+    // A file stands where the bundle's `.ryeos` directory would: the stat of
+    // the manifest fails with an I/O error, not with "missing".
+    let other = tempfile::tempdir().unwrap();
+    std::fs::write(other.path().join(ryeos_engine::AI_DIR), b"not a directory").unwrap();
+    let error = stage_own_bundle(&OwnInstall {
+        name: "mine",
+        source: other.path(),
+        person_dir: &node.person,
+        all_people_dir: &node.people,
+        node_bundle_names: &[],
+        registered_names: &[],
+        limits: BIG,
+        node_trust: &node.trust,
+        kinds: &node.kinds,
+    })
+    .unwrap_err();
+    drop(source);
+    assert!(
+        error
+            .downcast_ref::<ryeos_app::handler_error::HandlerError>()
+            .is_none(),
+        "an I/O fault must not be a typed refusal: {error:#}"
+    );
+    assert!(
+        error
+            .chain()
+            .any(|c| c.downcast_ref::<std::io::Error>().is_some())
+    );
+    assert!(!node.person.join("mine").exists());
+    assert!(!node.person.join(".mine.staging").exists());
+}

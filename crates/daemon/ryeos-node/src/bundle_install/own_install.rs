@@ -249,6 +249,14 @@ fn refuse_manifest_a_run_would_refuse(staging: &Path, install: &OwnInstall<'_>) 
     )
     .map(|_| ())
     .map_err(|error| {
+        // The node's own stat or read fault is not a refusal of the bundle: it
+        // keeps its I/O error and answers as an internal error.
+        if error
+            .chain()
+            .any(|cause| cause.downcast_ref::<std::io::Error>().is_some())
+        {
+            return error.context("read the bundle manifest");
+        }
         refusal(
             OWN_BUNDLE_MANIFEST_REFUSED,
             422,
