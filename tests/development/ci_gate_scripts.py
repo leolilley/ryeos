@@ -653,6 +653,19 @@ class E2ESelection(unittest.TestCase):
         self.assertIn("process_scope=true", out)
         self.assertIn("crash=false", out)
 
+    def classify_crash(self, chain_binaries: str) -> list[str]:
+        gate = f'#!/usr/bin/env bash\nif [[ "$1" == "--list-crash-binaries" ]]; then printf "%s\\n" {chain_binaries}; fi\n'
+        root, _ = self.repo({"crates/bin/daemon/tests/common/mod.rs": "// changed\n", "scripts/gate.sh": gate})
+        return subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root], capture_output=True, text=True).stdout.splitlines()
+
+    def test_a_selection_naming_a_crash_chain_binary_turns_the_chain_on(self):
+        out = self.classify_crash("one_e2e")
+        self.assertIn("crash=true", out)
+        self.assertIn("e2e_binaries=" + json.dumps(["one_e2e", "two_e2e"], separators=(",", ":")), out)
+
+    def test_a_selection_naming_no_crash_chain_binary_leaves_the_chain_off(self):
+        self.assertIn("crash=false", self.classify_crash("not_selected_e2e"))
+
     def test_shard_count_steps(self):
         self.assertEqual([classify_mod.e2e_shard_count(n) for n in (1, 8, 9, 30, 31, 200)], [1, 1, 2, 2, 4, 4])
 
