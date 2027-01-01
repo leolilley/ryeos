@@ -653,6 +653,39 @@ class E2ESelection(unittest.TestCase):
         self.assertIn("process_scope=true", out)
         self.assertIn("crash=false", out)
 
+    def test_every_test_binary_gated_on_the_crash_feature_is_run_by_the_crash_chain(self):
+        # A cfg naming the feature, on a whole file or on one item, in a top-level test file or
+        # anywhere under a test directory (its binary is the directory), empties those tests in
+        # the ordinary archive; only a crash phase builds them with the feature. tests/common/
+        # is shared support and is not a binary.
+        tests = TOP / "crates/bin/daemon/tests"
+        cfg = re.compile(r'cfg\([^\n]*crash-qualification-test-support')
+        gated = set()
+        for f in tests.rglob("*.rs"):
+            relative = f.relative_to(tests)
+            if relative.parts[0] == "common":
+                continue
+            if cfg.search(f.read_text()):
+                gated.add(relative.parts[0] if len(relative.parts) > 1 else f.stem)
+        chain = classify_mod.crash_chain_binaries(TOP)
+        self.assertIn("live_root_resume_e2e", gated)
+        self.assertIn("handoff_crash_recovery_e2e", gated)
+        self.assertEqual(sorted(n for n in gated if n not in chain), [],
+                         "a test binary that compiles empty without the crash feature runs nowhere unless a crash phase names it")
+
+    def classify_crash(self, chain_binaries: str) -> list[str]:
+        gate = f'#!/usr/bin/env bash\nif [[ "$1" == "--list-crash-binaries" ]]; then printf "%s\\n" {chain_binaries}; fi\n'
+        root, _ = self.repo({"crates/bin/daemon/tests/common/mod.rs": "// changed\n", "scripts/gate.sh": gate})
+        return subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root], capture_output=True, text=True).stdout.splitlines()
+
+    def test_a_selection_naming_a_crash_chain_binary_turns_the_chain_on(self):
+        out = self.classify_crash("one_e2e")
+        self.assertIn("crash=true", out)
+        self.assertIn("e2e_binaries=" + json.dumps(["one_e2e", "two_e2e"], separators=(",", ":")), out)
+
+    def test_a_selection_naming_no_crash_chain_binary_leaves_the_chain_off(self):
+        self.assertIn("crash=false", self.classify_crash("not_selected_e2e"))
+
     def test_shard_count_steps(self):
         self.assertEqual([classify_mod.e2e_shard_count(n) for n in (1, 8, 9, 30, 31, 200)], [1, 1, 2, 2, 4, 4])
 
