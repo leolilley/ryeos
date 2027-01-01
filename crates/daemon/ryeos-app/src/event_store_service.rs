@@ -1322,6 +1322,7 @@ mod tests {
             "thread_killed",
             "thread_cancelled",
             "thread_timed_out",
+            "thread_input_requested",
             "thread_stop_requested",
             "thread_stop_fenced",
             "thread_stop_acknowledged",

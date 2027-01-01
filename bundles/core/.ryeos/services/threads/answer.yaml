@@ -1,0 +1,24 @@
+# ryeos:signed:2027-01-01T09:08:34Z:8591ce39574cf0e596f42d4820a6945ed921eed9a7347db20cb4e6468ff3bdda:ed25519.R+1DgccfVRsvdz1AaIUVKvoGiFzBEOLl/uuCLQHLNJ/rxbdeY2u+hptQOH5QxMcxP4IDCT8Kk7XR9GgmG67FCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "answer"
+kind: service
+endpoint: threads.answer
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.threads/answer", "ryeos.act.thread.answer"]
+schema:
+  thread_id: string
+  ask_id: string
+  request_digest: string
+  option_set_digest: string
+  option_id: string
+description: "Answer a running thread's request for input with one of its options"
+disclosure:
+  principal:
+    - "/thread_id"
+    - "/ask_id"
+    - "/outcome"
