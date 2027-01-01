@@ -753,6 +753,7 @@ pub const DAEMON_AUTHORED_EVENT_TYPES: &[&str] = &[
     ryeos_state::event_types::ACT_OUTCOME,
     ryeos_state::event_types::RUN_STOPPED,
     ryeos_state::event_types::RUN_RESUMED,
+    ryeos_state::event_types::THREAD_INPUT_REQUESTED,
     ryeos_state::event_types::LAUNCH_BINDING_REBOUND,
     ryeos_state::event_types::LIVE_ROOT_IDENTITY_UNCHECKED,
     ryeos_state::event_types::JOB_ATTESTED,

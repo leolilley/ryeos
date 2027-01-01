@@ -168,6 +168,11 @@ event_types! {
     /// resumes: the `run_stopped` it ends, the successor launched and the
     /// authority-log head the daemon saw when it judged the step again.
     RUN_RESUMED = "run_resumed";
+    /// Daemon-authored on the asking thread's chain when a run asks a person
+    /// for input: the ask id, the prompt, the options (ids and labels), the
+    /// source, and the two digests an answer must echo. The answer is not an
+    /// event of its own: it is the cause the `run_resumed` that follows carries.
+    THREAD_INPUT_REQUESTED = "thread_input_requested";
 
     /// Generic domain-event channel: one engine event carrying a namespaced
     /// `kind` plus a free `payload`, emitted by the runtime on behalf of a
