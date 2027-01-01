@@ -58,6 +58,7 @@ pub mod reachability;
 pub mod rebuild;
 pub mod recovery;
 pub mod refs;
+pub mod retained_snapshot_holders;
 pub mod signer;
 pub mod source_verification;
 pub mod sqlite_schema;

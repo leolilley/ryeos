@@ -63,6 +63,8 @@ CREATE INDEX IF NOT EXISTS idx_threads_created_at ON threads(created_at);
 CREATE INDEX IF NOT EXISTS idx_threads_updated_at ON threads(updated_at);
 CREATE INDEX IF NOT EXISTS idx_threads_project_root ON threads(project_root);
 CREATE INDEX IF NOT EXISTS idx_threads_owner ON threads(owner, created_at, thread_id);
+CREATE INDEX IF NOT EXISTS idx_threads_base_snapshot ON threads(base_project_snapshot_hash);
+CREATE INDEX IF NOT EXISTS idx_threads_result_snapshot ON threads(result_project_snapshot_hash);
 
 CREATE TABLE IF NOT EXISTS chain_retention (
     chain_root_id TEXT PRIMARY KEY,
@@ -1657,6 +1659,18 @@ pub(super) fn projection_schema_spec() -> sqlite_schema::SchemaSpec {
                 name: "idx_threads_owner",
                 table: "threads",
                 columns: &["owner", "created_at", "thread_id"],
+                unique: false,
+            },
+            sqlite_schema::IndexSpec {
+                name: "idx_threads_base_snapshot",
+                table: "threads",
+                columns: &["base_project_snapshot_hash"],
+                unique: false,
+            },
+            sqlite_schema::IndexSpec {
+                name: "idx_threads_result_snapshot",
+                table: "threads",
+                columns: &["result_project_snapshot_hash"],
                 unique: false,
             },
             sqlite_schema::IndexSpec {
