@@ -64,7 +64,7 @@ fn install_blocking(req: Request, ctx: HandlerContext, state: &Arc<AppState>) ->
     // Every schedule the request carries is judged before the install
     // starts; one refusal installs and registers nothing.
     #[cfg(feature = "scheduling")]
-    let schedules = super::install_schedules::admit_install_schedules(&req.schedules, &ctx, state)?;
+    let schedules = schedules::admit_install_schedules(&req.schedules, &ctx, state)?;
     #[cfg(not(feature = "scheduling"))]
     let schedules: Vec<ryeos_node_runtime::bundle_admission::ScheduleSource> = {
         if !req.schedules.is_empty() {
@@ -530,5 +530,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     },
 };
 
+#[cfg(feature = "scheduling")]
+mod schedules;
 #[cfg(test)]
 mod tests;

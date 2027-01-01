@@ -11,7 +11,7 @@
 
 use anyhow::{Context, Result, bail};
 
-use super::scheduler_register::{
+use super::super::scheduler_register::{
     Request, build_source_record, is_project_managed_schedule, validate_request_fields,
     validate_schedule_id,
 };
