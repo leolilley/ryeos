@@ -48,21 +48,35 @@ pub async fn handle(
 ) -> Result<Value, HandlerError> {
     // The service gate judged the caller's scope at the thread's owner.
     crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &req.thread_id)?;
-    let answer = Answer {
-        thread_id: &req.thread_id,
-        ask_id: &req.ask_id,
-        request_digest: &req.request_digest,
-        option_set_digest: &req.option_set_digest,
-        option_id: &req.option_id,
-        answered_by: &ctx.fingerprint,
-    };
-    let outcome =
-        ryeos_app::input_request::answer(&state, &answer).map_err(|refusal| match refusal {
-            InputRefusal::Refused { code, message } => {
-                typed_refusal(code, status_of(code), message)
-            }
-            InputRefusal::Unavailable(detail) => HandlerError::Internal(detail),
-        })?;
+    let work_state = Arc::clone(&state);
+    let (thread_id, ask_id) = (req.thread_id.clone(), req.ask_id.clone());
+    let (request_digest, option_set_digest, option_id) = (
+        req.request_digest.clone(),
+        req.option_set_digest.clone(),
+        req.option_id.clone(),
+    );
+    let answered_by = ctx.fingerprint.clone();
+    // The answer holds a lock and reads the store, so it runs on a blocking
+    // thread, not on one of the server's workers.
+    let outcome = tokio::task::spawn_blocking(move || {
+        ryeos_app::input_request::answer(
+            &work_state,
+            &Answer {
+                thread_id: &thread_id,
+                ask_id: &ask_id,
+                request_digest: &request_digest,
+                option_set_digest: &option_set_digest,
+                option_id: &option_id,
+                answered_by: &answered_by,
+            },
+        )
+    })
+    .await
+    .map_err(|error| HandlerError::Internal(format!("the answer task failed: {error}")))?
+    .map_err(|refusal| match refusal {
+        InputRefusal::Refused { code, message } => typed_refusal(code, status_of(code), message),
+        InputRefusal::Unavailable(detail) => HandlerError::Internal(detail),
+    })?;
     Ok(json!({
         "thread_id": req.thread_id,
         "ask_id": req.ask_id,
