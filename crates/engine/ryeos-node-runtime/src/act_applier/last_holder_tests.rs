@@ -236,6 +236,20 @@ fn last_holder_a_wildcard_and_a_role_hold_the_powers() {
 }
 
 #[test]
+fn last_holder_a_wildcard_does_not_hold_role_change_and_the_exact_entry_does() {
+    let node = node();
+    node.plant(Grant::direct(1, &["*"]));
+    node.plant(Grant::under_role(3, "everything"));
+    let exact = node.plant(Grant::direct(2, &[ROLE_CHANGE]));
+    let roles = [("everything", role(&["\"*\"", "\"ryeos.offline.*\""]))];
+    assert_eq!(
+        node.powers(&[node.remove(&exact)], &roles),
+        vec![Power::ChangeRoles],
+        "a wildcard, direct or through a role, still holds issuing but not role change"
+    );
+}
+
+#[test]
 fn last_holder_losing_either_power_alone_is_named() {
     let node = node();
     node.plant(Grant::direct(1, &[ISSUE]));

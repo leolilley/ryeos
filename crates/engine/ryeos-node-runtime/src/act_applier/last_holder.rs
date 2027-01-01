@@ -4,7 +4,8 @@
 //!
 //! A power is held by a grant that, with each role it names read as the act
 //! leaves it, holds at scope any, unnarrowed, a capability that reaches one
-//! an operation that makes the power's acts requires: each service in
+//! an operation that makes the power's acts requires (role change only by an
+//! entry naming its scope exactly): each service in
 //! [`GRANT_ISSUING_SERVICES`] by the capability its signed item declares,
 //! and each stopped-node act by its offline scope. A grant counts while it is
 //! signed by this node, not revoked, not past its expiry at the act's time,
@@ -79,6 +80,17 @@ impl Power {
         match self {
             Power::IssueGrants => "issue_grants",
             Power::ChangeRoles => "change_roles",
+        }
+    }
+
+    /// Whether the entry `held` holds the capability `wanted` for this power.
+    /// Role change is held only by an entry naming it exactly: a wildcard
+    /// would void the conditions the first holder's entry carries (kept, from
+    /// this node's own machine), so it never reaches the power.
+    fn met_by(self, held: &str, wanted: &str) -> bool {
+        match self {
+            Power::IssueGrants => cap_matches(held, wanted),
+            Power::ChangeRoles => held == wanted,
         }
     }
 }
@@ -326,7 +338,7 @@ impl Holdings {
             }
             if held
                 .iter()
-                .any(|held| wanted.iter().any(|wanted| cap_matches(held, wanted)))
+                .any(|held| wanted.iter().any(|wanted| power.met_by(held, wanted)))
             {
                 standing.holders.push(name.clone());
             } else if let Some(cause) = unread {

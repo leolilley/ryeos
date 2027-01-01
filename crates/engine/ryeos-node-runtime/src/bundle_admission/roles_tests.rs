@@ -118,6 +118,10 @@ fn a_role_change_needs_the_role_change_capability_at_scope_any() {
     for lacking in [
         installer_holding(&[]),
         installer_holding(&[(&capability, Scope::Own)]),
+        // A wildcard never meets role change, however wide.
+        installer_holding(&[("*", Scope::Any)]),
+        installer_holding(&[("ryeos.offline.*", Scope::Any)]),
+        installer_holding(&[("ryeos.offline.node.*", Scope::Any)]),
     ] {
         let ActRefusal::Refused { code, detail } =
             judge_role_changes(&lacking, &changes).unwrap_err()
