@@ -132,11 +132,10 @@ pub fn schedule_reach_scope(
     }
 }
 
-/// Refuse, when a schedule is written, one pinned to a snapshot its registrant
-/// cannot reach, with the one typed code and before anything is stored. A
-/// missing snapshot and another owner's refuse alike. The same judgement is
-/// made again at every fire.
-pub(crate) async fn refuse_unreachable_pinned_snapshot(
+/// Refuse one pinned to a snapshot its registrant cannot reach, with the one
+/// typed code. A missing snapshot and another owner's refuse alike. Reads the
+/// content store, so it runs on a blocking thread.
+pub(crate) fn refuse_unreachable_pinned_snapshot_blocking(
     state: &ryeos_app::state::AppState,
     execution: &ryeos_scheduler_contract::ScheduleExecution,
     item_ref: &str,
@@ -149,26 +148,51 @@ pub(crate) async fn refuse_unreachable_pinned_snapshot(
     else {
         return Ok(());
     };
-    let hash = hash.clone();
-    let principal = execution.principal_id().to_owned();
     let scope = schedule_reach_scope(state, execution, item_ref);
-    let state = state.clone();
-    let reachable = tokio::task::spawn_blocking(move || {
-        ryeos_executor::execution::snapshot_reach::require_snapshot_reachable(
-            &state, scope, &principal, &hash,
-        )
-    })
-    .await?;
-    match reachable {
+    match ryeos_executor::execution::snapshot_reach::require_snapshot_reachable(
+        state,
+        scope,
+        execution.principal_id(),
+        hash,
+    ) {
         Ok(()) => Ok(()),
-        Err(ryeos_executor::execution::project_source::ProjectSourceError::PinnedSnapshotNotReachable) => {
-            Err(structured_refusal(
-                403,
-                ryeos_executor::execution::snapshot_reach::PINNED_SNAPSHOT_NOT_REACHABLE,
-                "the pinned snapshot is not reachable from the caller's own authority".to_owned(),
-                Value::Null,
-            ))
-        }
+        Err(
+            ryeos_executor::execution::project_source::ProjectSourceError::PinnedSnapshotNotReachable,
+        ) => Err(structured_refusal(
+            403,
+            ryeos_executor::execution::snapshot_reach::PINNED_SNAPSHOT_NOT_REACHABLE,
+            "the pinned snapshot is not reachable from the caller's own authority".to_owned(),
+            Value::Null,
+        )),
         Err(error) => Err(anyhow::anyhow!(error.to_string())),
+    }
+}
+
+/// Refuse, when a schedule is written, one pinned to a snapshot its registrant
+/// cannot reach, with the one typed code and before anything is stored. The
+/// same judgement is made again at every fire.
+pub(crate) async fn refuse_unreachable_pinned_snapshot(
+    state: &ryeos_app::state::AppState,
+    execution: &ryeos_scheduler_contract::ScheduleExecution,
+    item_ref: &str,
+) -> Result<()> {
+    let state = state.clone();
+    let execution = execution.clone();
+    let item_ref = item_ref.to_owned();
+    tokio::task::spawn_blocking(move || {
+        refuse_unreachable_pinned_snapshot_blocking(&state, &execution, &item_ref)
+    })
+    .await?
+}
+
+/// A copy of `state` for a check a retained project deploy session carries. It
+/// shares the stores but not the extension table, so a session kept in that
+/// table can never hold a path back to itself.
+pub(crate) fn detached_for_retention(
+    state: &ryeos_app::state::AppState,
+) -> ryeos_app::state::AppState {
+    ryeos_app::state::AppState {
+        extensions: std::sync::Arc::new(ryeos_app::extension_state::ExtensionState::default()),
+        ..state.clone()
     }
 }

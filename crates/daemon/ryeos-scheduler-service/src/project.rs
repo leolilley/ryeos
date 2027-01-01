@@ -1106,6 +1106,9 @@ fn write_reconciled_schedule(
     ctx.request
         .caller
         .require_execution_admissible(&execution)?;
+    ctx.request
+        .caller
+        .require_snapshot_reachable(&execution, &schedule.item_ref)?;
     let execution = serde_json::to_value(execution)?;
     let body = serde_json::json!({
         "spec_version": ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION,
@@ -1747,6 +1750,14 @@ mod deploy_recovery_tests {
         fn require_execution_admissible(
             &self,
             _: &ryeos_scheduler_contract::ScheduleExecution,
+        ) -> Result<()> {
+            Ok(())
+        }
+
+        fn require_snapshot_reachable(
+            &self,
+            _: &ryeos_scheduler_contract::ScheduleExecution,
+            _: &str,
         ) -> Result<()> {
             Ok(())
         }
@@ -2845,6 +2856,62 @@ mod deploy_recovery_tests {
         ) -> Result<()> {
             self.0.require_execution_admissible(execution)
         }
+
+        fn require_snapshot_reachable(
+            &self,
+            execution: &ryeos_scheduler_contract::ScheduleExecution,
+            item_ref: &str,
+        ) -> Result<()> {
+            self.0.require_snapshot_reachable(execution, item_ref)
+        }
+    }
+
+    /// A caller whose registrant cannot reach the snapshot a schedule is
+    /// pinned to.
+    struct UnreachableSnapshotCaller(GrantedCaller);
+
+    impl ProjectScheduleCaller for UnreachableSnapshotCaller {
+        fn require_registration(&self) -> Result<()> {
+            self.0.require_registration()
+        }
+
+        fn require_owner(
+            &self,
+            id: &str,
+            owner: &ryeos_state::principal_id::PrincipalId,
+        ) -> Result<()> {
+            self.0.require_owner(id, owner)
+        }
+
+        fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
+            self.0.owner_identity()
+        }
+
+        fn require_capability(&self, capability: &str) -> Result<()> {
+            self.0.require_capability(capability)
+        }
+
+        fn authenticated_execution_authority(
+            &self,
+            owner: String,
+        ) -> Result<ScheduleExecutionAuthority> {
+            self.0.authenticated_execution_authority(owner)
+        }
+
+        fn require_execution_admissible(
+            &self,
+            execution: &ryeos_scheduler_contract::ScheduleExecution,
+        ) -> Result<()> {
+            self.0.require_execution_admissible(execution)
+        }
+
+        fn require_snapshot_reachable(
+            &self,
+            _: &ryeos_scheduler_contract::ScheduleExecution,
+            _: &str,
+        ) -> Result<()> {
+            anyhow::bail!("pinned_snapshot_not_reachable")
+        }
     }
 
     /// `run_owner_identity`: a schedule a project snapshot declares takes its
@@ -2863,6 +2930,34 @@ mod deploy_recovery_tests {
         let mut session = node.service.acquire_project_schedules().await.unwrap();
         let refusal = format!("{:#}", session.plan(request).expect_err("a refused plan"));
         assert!(refusal.contains("no registration authority"), "{refusal}");
+        drop(session);
+        assert_eq!(fixture.observe(&node.db)[ALPHA], (None, None));
+        fixture.close(&host, node);
+    }
+
+    /// A schedule a project snapshot declares is checked for the snapshot its
+    /// registrant can reach before it is written: a caller that cannot reach
+    /// it creates nothing.
+    #[tokio::test]
+    async fn a_declared_schedule_cannot_pin_a_snapshot_its_deployer_cannot_reach() {
+        let host = TestSchedulerHost::acquire();
+        let fixture = Fixture::new();
+        let node = fixture.open(&host);
+        let mut request = fixture.request(fixture.stage("declared", &[(ALPHA, 60)]), "one");
+        request.caller = Arc::new(UnreachableSnapshotCaller(GrantedCaller {
+            identity: Arc::clone(&fixture.identity),
+        }));
+        let mut session = node.service.acquire_project_schedules().await.unwrap();
+        session.plan(request).unwrap();
+        session.prepare_recovery().await.unwrap();
+        let refusal = format!(
+            "{:#}",
+            session.prepare().expect_err("a refused preparation")
+        );
+        assert!(
+            refusal.contains("pinned_snapshot_not_reachable"),
+            "{refusal}"
+        );
         drop(session);
         assert_eq!(fixture.observe(&node.db)[ALPHA], (None, None));
         fixture.close(&host, node);

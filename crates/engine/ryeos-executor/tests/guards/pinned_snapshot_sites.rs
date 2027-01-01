@@ -364,3 +364,44 @@ fn the_scheduler_judges_reach_at_write_bind_and_every_fire() {
         );
     }
 }
+
+/// No path that writes a schedule skips the snapshot check: each handler that
+/// runs the write-time authority check also runs the snapshot check, and the
+/// project deploy path asks for both wherever it asks for the first.
+#[test]
+fn every_schedule_writing_path_checks_the_pinned_snapshot() {
+    let root = crates_root();
+    let handlers = root.join("daemon/ryeos-api/src/handlers");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&handlers).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let text = squeezed(&path);
+        if !text.contains("refuse_authority_that_cannot_hold_at_fire(") {
+            continue;
+        }
+        // A manual fire judges the snapshot at the fire, not at a write.
+        if name == "scheduler_run_now.rs" {
+            continue;
+        }
+        checked += 1;
+        assert!(
+            text.contains("refuse_unreachable_pinned_snapshot("),
+            "{name} writes a schedule without the snapshot check"
+        );
+    }
+    assert!(
+        checked >= 2,
+        "the register and reauthorize handlers are checked"
+    );
+    let deploy_file = squeezed(&root.join("daemon/ryeos-scheduler-service/src/project.rs"));
+    let deploy = production(&deploy_file);
+    assert_eq!(
+        deploy.matches(".require_execution_admissible(").count(),
+        deploy.matches(".require_snapshot_reachable(").count(),
+        "project deploy checks the snapshot wherever it checks the authority"
+    );
+}
