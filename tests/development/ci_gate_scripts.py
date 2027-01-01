@@ -673,6 +673,10 @@ class E2ESelection(unittest.TestCase):
         self.assertEqual(sorted(n for n in gated if n not in chain), [],
                          "a test binary that compiles empty without the crash feature runs nowhere unless a crash phase names it")
 
+    def test_a_change_to_the_event_type_registry_selects_the_timeline_coverage_test(self):
+        packages = classify_mod.add_reader_packages(str(TOP), ["crates/state/ryeos-state/src/event_types.rs"], [])
+        self.assertIn("ryeos-timeline", {p["package"] for p in packages})
+
     def classify_crash(self, chain_binaries: str) -> list[str]:
         gate = f'#!/usr/bin/env bash\nif [[ "$1" == "--list-crash-binaries" ]]; then printf "%s\\n" {chain_binaries}; fi\n'
         root, _ = self.repo({"crates/bin/daemon/tests/common/mod.rs": "// changed\n", "scripts/gate.sh": gate})
