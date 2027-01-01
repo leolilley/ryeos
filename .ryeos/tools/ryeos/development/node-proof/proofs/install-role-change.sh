@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2027-01-01T22:52:39Z:20836c0c37cfa92cf846c6dc35526bcb0d1965db62116088264a4ee88a9d56be:ed25519.OXW9fkgd0wmCMuhb/xq3zN17o+2l3Ar369qIxX4iwekQQiUcstQqRNfu+9DumN8kaliKrRQuRmQ8lGKT188bBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-01T22:55:24Z:a08bc41a4180b0e6ae139fa9b2b478d32ce0f5ede0ad093a502a7cfed56a80c9:ed25519.bbCzLnYe6kpXnvjp30rJpvO+h2YRXISgpzLhcmQs74/ruMuLxKjo7lNDL8Ahh6PnZQKfv90u6Hq/KIl2owQpAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -286,13 +286,31 @@ grep -q "$role_change" <(read_root "$grant2") \
 # stopped node under the rewritten grant, and the grant as the log holds it is
 # put back before the node starts again.
 # ---------------------------------------------------------------------------
+status2="$(timeout 30 "$ryeos" node status --json --app-root "$root2" 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    doc = json.loads(sys.stdin.read())
+except Exception:
+    print("unreadable")
+    sys.exit(0)
+print(next(iter(doc)) if isinstance(doc, dict) and len(doc) == 1 else "unknown")
+' || true)"
+[[ "$(digest_of "$grant2")" == "$grant_after" ]] || die "node 2's grant file is not the rewritten grant before the update"
 on "$root2" bundle install "$bundle" "$v2" --replace
 refusal="$(cat "$work/out" "$work/err")"
+if [[ "$status2" != Running ]]; then
+    note "node 2 is stopped (status $status2): the update is judged by the stopped-node service gate (standalone_authority), which read the rewritten grant file on disk, digest $grant_after"
+else
+    fail_check "2: node 2 was running when the update was tried, so the refusal is not the stopped-node service gate's"
+fi
 write_root "$work/grant2.toml" "$grant2"
 restored="$(digest_of "$grant2")"
 start_node "$root2"
-note "node 2 operator grant restored before the start: digest $restored"
-[[ "$restored" == "$grant_before" ]] || fail_check "2: node 2's restored grant is not the grant the log holds"
+if [[ "$restored" == "$grant_before" ]]; then
+    pass "2: the grant put back before the start, digest $restored, equals the logged grant, digest $grant_before"
+else
+    fail_check "2: the grant put back, digest $restored, is not the logged grant, digest $grant_before"
+fi
 after_entries="$(log_entries "$root2" | wc -l)"
 if log_entries "$root2" | grep -q -e "$grant_after"; then
     fail_check "1: node 2's log records the rewritten grant"
