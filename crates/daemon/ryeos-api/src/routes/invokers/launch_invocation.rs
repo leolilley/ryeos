@@ -158,6 +158,7 @@ impl CompiledRouteInvocation for CompiledLaunchInvocation {
             &principal_id,
             &format!("route-{thread_id}"),
             None,
+            ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
         )
         .map_err(|error| RouteDispatchError::BadRequest(format!("capture project: {error}")))?;
         let effective_project = crate::routes::abs_path::AbsolutePathBuf::try_from_str(

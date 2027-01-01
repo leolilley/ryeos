@@ -44,9 +44,24 @@ pub fn reach_scope(
     capabilities: &[String],
     admitting_capability: &str,
 ) -> Option<ReachScope> {
+    reach_scope_with(
+        state.authorizer.as_ref(),
+        grant,
+        capabilities,
+        admitting_capability,
+    )
+}
+
+/// [`reach_scope`] over the authorizer alone.
+pub fn reach_scope_with(
+    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    grant: Option<&CallerGrant>,
+    capabilities: &[String],
+    admitting_capability: &str,
+) -> Option<ReachScope> {
     let gate = CallerGrant::at_gate(grant, capabilities);
     let policy = AuthorizationPolicy::require(admitting_capability);
-    let holds = |target: &Target| state.authorizer.check(&gate, &policy, target).is_ok();
+    let holds = |target: &Target| authorizer.check(&gate, &policy, target).is_ok();
     if holds(&Target::undeclared()) {
         Some(ReachScope::Any)
     } else if holds(&Target::caller_owned(grant)) {
@@ -54,6 +69,40 @@ pub fn reach_scope(
     } else {
         None
     }
+}
+
+/// How a site that resolves a pinned snapshot stands to the reach check. Every
+/// caller of the chokepoint states one, and the site guard lists each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinnedSnapshotNaming<'a> {
+    /// The caller named the hash. `scope` is how far the capability the
+    /// request was admitted under reaches for `principal_id`.
+    RequestNamed {
+        principal_id: &'a str,
+        scope: Option<ReachScope>,
+    },
+    /// The hash is the head the caller's own key reads for the project path it
+    /// states, so it names no one else's content.
+    CurrentHeadOfCaller,
+    /// The node captured the snapshot itself just now, from the live tree the
+    /// caller was admitted to.
+    CapturedByNode,
+    /// A site not yet moved to the check: exactly today's behaviour. The guard
+    /// lists every one, and the variant is deleted when the last moves.
+    Pending { piece: u8 },
+}
+
+/// What a caller of `resolve_project_context` states about the snapshot its
+/// source names. Only a snapshot the request names is judged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReachInput {
+    /// The request names a snapshot; `scope` is the caller's reach.
+    Judged(Option<ReachScope>),
+    /// The source names no snapshot (a live root, or a head or capture the
+    /// node resolves itself).
+    NotNamed,
+    /// A site not yet moved to the check.
+    Pending { piece: u8 },
 }
 
 /// The facts [`judge`] needs, each read only when the scope asks for it.
@@ -150,6 +199,23 @@ pub fn require_snapshot_reachable(
         Ok(())
     } else {
         Err(ProjectSourceError::PinnedSnapshotNotReachable)
+    }
+}
+
+/// Apply `naming` to `snapshot_hash`: only a request-named snapshot is judged.
+pub fn enforce_naming(
+    state: &AppState,
+    naming: PinnedSnapshotNaming<'_>,
+    snapshot_hash: &str,
+) -> Result<(), ProjectSourceError> {
+    match naming {
+        PinnedSnapshotNaming::RequestNamed {
+            principal_id,
+            scope,
+        } => require_snapshot_reachable(state, scope, principal_id, snapshot_hash),
+        PinnedSnapshotNaming::CurrentHeadOfCaller
+        | PinnedSnapshotNaming::CapturedByNode
+        | PinnedSnapshotNaming::Pending { .. } => Ok(()),
     }
 }
 

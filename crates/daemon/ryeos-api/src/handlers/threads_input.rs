@@ -693,6 +693,7 @@ pub async fn handle(
                     &ctx.fingerprint,
                     &format!("thread-input-{thread_id}"),
                     None,
+                    ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 2 },
                 )
                 .map_err(|error| {
                     HandlerError::BadRequest(format!("capture fresh thread project: {error}"))

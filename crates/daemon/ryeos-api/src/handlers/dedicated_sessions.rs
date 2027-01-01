@@ -8946,6 +8946,7 @@ async fn start_candidate_operation(
             normalization:
                 crate::routes::response_modes::execute_mode::ProjectRootNormalization::Preserve,
             launch_timings: None,
+            reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
         },
     )
     .await
@@ -8969,7 +8970,7 @@ async fn start_candidate_operation(
                     }
                 }),
                 normalization: crate::routes::response_modes::execute_mode::ProjectRootNormalization::Preserve,
-                launch_timings: None,
+                launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
             },
         )
         .await

@@ -110,3 +110,79 @@ fn the_refusal_is_one_fixed_answer_with_no_hash_in_it() {
         "pinned_snapshot_not_reachable"
     );
 }
+
+mod scope_lookup {
+    use ryeos_runtime::authorizer::Authorizer;
+    use ryeos_runtime::grant_check::{CallerGrant, EntrySource, GrantEntry, Judged, Scope};
+
+    use super::super::{ReachScope, reach_scope_with};
+
+    const CAP: &str = "ryeos.execute.graph.demo/run";
+
+    fn pid(digit: char) -> ryeos_state::principal_id::PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse()
+            .unwrap()
+    }
+
+    fn held_at(scope: Scope, identity: char) -> CallerGrant {
+        CallerGrant {
+            identity: Some(pid(identity)),
+            entries: vec![GrantEntry {
+                capability: CAP.to_owned(),
+                scope,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        }
+    }
+
+    fn lookup(grant: Option<&CallerGrant>, capability: &str) -> Option<ReachScope> {
+        reach_scope_with(&Authorizer::new(), grant, &[], capability)
+    }
+
+    #[test]
+    fn a_capability_carried_at_scope_any_reaches_any_for_a_key_with_a_grant() {
+        // The scope-any part of a gate is the carried scope list; a grant entry
+        // at scope any adds nothing to it.
+        let grant = held_at(Scope::Own, 'a');
+        let scopes = vec![CAP.to_owned()];
+        assert_eq!(
+            reach_scope_with(&Authorizer::new(), Some(&grant), &scopes, CAP),
+            Some(ReachScope::Any)
+        );
+    }
+
+    #[test]
+    fn a_capability_held_at_scope_own_reaches_own() {
+        let grant = held_at(Scope::Own, 'a');
+        assert_eq!(lookup(Some(&grant), CAP), Some(ReachScope::Own));
+    }
+
+    #[test]
+    fn a_capability_named_for_other_owners_reaches_nothing() {
+        let grant = held_at(Scope::NamedOwners(vec![pid('b')]), 'a');
+        assert_eq!(lookup(Some(&grant), CAP), None);
+    }
+
+    #[test]
+    fn a_different_capability_reaches_nothing() {
+        let grant = held_at(Scope::Own, 'a');
+        assert_eq!(lookup(Some(&grant), "ryeos.execute.graph.other/run"), None);
+    }
+
+    #[test]
+    fn no_grant_and_no_scopes_reaches_nothing() {
+        assert_eq!(lookup(None, CAP), None);
+    }
+
+    #[test]
+    fn a_carried_scope_name_reaches_any() {
+        let scopes = vec![CAP.to_owned()];
+        assert_eq!(
+            reach_scope_with(&Authorizer::new(), None, &scopes, CAP),
+            Some(ReachScope::Any)
+        );
+    }
+}

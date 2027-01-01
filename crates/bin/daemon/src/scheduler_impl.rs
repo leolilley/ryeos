@@ -243,7 +243,7 @@ impl AppSchedulerContext {
                         checkout_id,
                         pinned_realization: None,
                         normalization: ryeos_api::routes::response_modes::execute_mode::ProjectRootNormalization::CanonicalizeLive,
-                        launch_timings: None,
+                        launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 3 },
                     },
                 )
                 .await
@@ -274,6 +274,9 @@ impl AppSchedulerContext {
                         original_path,
                         &checkout_id,
                         realization,
+                        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::Pending {
+                            piece: 3,
+                        },
                     )
                 })
                 .await
@@ -526,6 +529,7 @@ impl SchedulerContext for AppSchedulerContext {
                         execution.principal_id(),
                         &checkout_id,
                         Some(PinnedContextRealization::ReadOnly),
+                        ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 3 },
                     )
                     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
                     let authority = ryeos_api::routes::response_modes::execute_mode::resolve_execution_project_authority(
