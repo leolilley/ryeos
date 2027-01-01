@@ -316,7 +316,13 @@ async fn continuations_share_one_deadline() {
     // crosses the 2,000-token window's continuation threshold within a few
     // turns even when load stretches each turn.
     // (Tool results are de-duplicated by the result guard and would not grow.)
-    // The reserve is generous (20 s of the 60 s run) because the last segment
+    // The run is 120 s, not 60: a turn costs the script's 2 s delay plus the noop
+    // tool's dispatch, which on a loaded runner took 13 to 15 s a turn (the runtime's
+    // own part stayed near 3 s), so 40 s of turns reached three replies and never
+    // the continuation threshold (0.9 of the window, about four replies). The
+    // window the turns have is now 100 s, enough for the threshold at a fifth of
+    // the unloaded pace; the proof does not depend on how many turns fit.
+    // The reserve is generous (20 s of the run) because the last segment
     // must start, notice its hard stop and settle itself over the callback
     // before the daemon's kill at the deadline; on a loaded shared machine a
     // 5 s window is sometimes missed, and the daemon's kill then records a
@@ -338,7 +344,7 @@ async fn continuations_share_one_deadline() {
     .await
     .expect("start rig");
     let launched = Instant::now();
-    let id = launch_on_with(&rig, json!({"run_timeout": 60}))
+    let id = launch_on_with(&rig, json!({"run_timeout": 120}))
         .await
         .expect("launch");
     let mut chain;
@@ -350,7 +356,7 @@ async fn continuations_share_one_deadline() {
         // way.
         let ended = chain.iter().all(|(_, s)| TERMINAL.contains(&s.as_str()))
             && chain.iter().any(|(_, s)| s != "continued");
-        if ended || launched.elapsed() > Duration::from_secs(120) {
+        if ended || launched.elapsed() > Duration::from_secs(200) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
