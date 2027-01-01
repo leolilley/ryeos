@@ -64,6 +64,10 @@ pub struct PlannedStageEntry {
     pub replace: bool,
     /// Whether a bundle of this name is installed now.
     pub installed: bool,
+    /// The role files the stage adds, rewrites or removes against the copy
+    /// installed now, by the install path's own computation: the list the
+    /// apply judges and its act logs. Empty for a stage the plan refuses.
+    pub roles: Vec<ryeos_node_runtime::bundle_admission::RoleChange>,
 }
 
 /// A refusal the apply would make before it copies a byte.
@@ -140,6 +144,7 @@ pub fn plan_staged_apply(
     let expected_bundle_set = expected_bundle_set(&installed, stages)?;
     let area = open_area(app_root)?;
     let mut refusal = None;
+    let mut roles = std::collections::BTreeMap::new();
     for stage in stages {
         let outcome = match &area {
             None => Err(ApplyRefusal::new(
@@ -150,7 +155,7 @@ pub fn plan_staged_apply(
                 .read_for_apply(&stage.staged_digest, node_key)
                 .and_then(|verified| {
                     if verified.record.bundle_name == stage.name {
-                        Ok(())
+                        Ok(verified.tree())
                     } else {
                         Err(ApplyRefusal::new(
                             ApplyRefusalCode::StageNameMismatch,
@@ -162,13 +167,26 @@ pub fn plan_staged_apply(
                     }
                 }),
         };
-        if let Err(error) = outcome {
-            refusal = Some(PlanRefusal {
-                code: error.code().as_str(),
-                detail: error.detail().to_owned(),
-                staged_digest: stage.staged_digest.clone(),
-            });
-            break;
+        match outcome {
+            Ok(tree) => {
+                let installed_root = app_root
+                    .join(ryeos_engine::AI_DIR)
+                    .join("bundles")
+                    .join(&stage.name);
+                let changes = ryeos_node_runtime::bundle_admission::role_changes(
+                    installed_root.is_dir().then_some(installed_root.as_path()),
+                    &tree,
+                )?;
+                roles.insert(stage.staged_digest.clone(), changes);
+            }
+            Err(error) => {
+                refusal = Some(PlanRefusal {
+                    code: error.code().as_str(),
+                    detail: error.detail().to_owned(),
+                    staged_digest: stage.staged_digest.clone(),
+                });
+                break;
+            }
         }
     }
     Ok(StagedApplyPlan {
@@ -181,6 +199,7 @@ pub fn plan_staged_apply(
                 staged_digest: stage.staged_digest.clone(),
                 replace: stage.replace,
                 installed: installed.contains(&stage.name),
+                roles: roles.remove(&stage.staged_digest).unwrap_or_default(),
             })
             .collect(),
         installed: installed.into_iter().collect(),

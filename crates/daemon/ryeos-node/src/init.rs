@@ -2078,6 +2078,16 @@ fn run_init_under_lock_on_storage(
         ),
         _ => BTreeSet::new(),
     };
+    // The role files each bundle changes, computed once before its copy and
+    // judged by the one check: before the copy when a judge exists, and at
+    // the bundle's act for a first phase installed before genesis.
+    let role_changes = std::rc::Rc::new(bundle_judge::RoleChanges::default());
+    let installed_root = |name: &str| {
+        opts.app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("bundles")
+            .join(name)
+    };
     let make_judge = || {
         bundle_judge::Judge::new(
             &opts.app_root,
@@ -2087,6 +2097,7 @@ fn run_init_under_lock_on_storage(
                 .context("load the node identity to judge bundles")?,
             &user_fp,
             command_registration.runtime_policy(),
+            std::rc::Rc::clone(&role_changes),
         )
     };
     let judge = if log_headed && unreadable_roles.is_empty() {
@@ -2113,6 +2124,7 @@ fn run_init_under_lock_on_storage(
                 judge
                     .judge_source(source_path)
                     .with_context(|| format!("judge the commands of bundle `{name}`"))?;
+                judge.judge_roles(name, &installed_root(name), source_path)?;
                 checked.insert(
                     name.clone(),
                     ryeos_app::bundle_transaction::tree_digest(source_path)?,
@@ -2186,6 +2198,12 @@ fn run_init_under_lock_on_storage(
                 judge
                     .judge_source(source_path)
                     .with_context(|| format!("judge the commands of bundle `{name}`"))?;
+            }
+            match $judge {
+                Some(judge) => judge.judge_roles(name, &installed_root(name), source_path)?,
+                None => {
+                    role_changes.note(name, &installed_root(name), source_path)?;
+                }
             }
             let staged_is_judged = |staging: &Path| -> Result<()> {
                 match judged_digest {
