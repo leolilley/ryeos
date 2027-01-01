@@ -1330,3 +1330,45 @@ async fn run_now_judges_the_registering_identitys_grant_as_it_stands() {
     .await;
     assert_eq!(explained["enabled"], true, "{explained:#}");
 }
+
+/// A member whose schedule capabilities are held at scope own cannot bind a
+/// schedule to a snapshot no head or retained run of its own reaches. The
+/// refusal is the one typed code, and no fire is recorded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_cannot_bind_a_snapshot_its_registrant_cannot_reach() {
+    let (h, fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start Core+Scheduling daemon");
+    let owner = SecondPrincipal::new();
+    common::fast_fixture::write_member_key(
+        &h.state_path,
+        &owner.key,
+        &fixture.node,
+        OWNER_SCOPES,
+        &[],
+    )
+    .expect("admit the owner with its scopes held at scope own");
+    let project = doctor_project(&h);
+    h.register_checkout_for_key(&owner.key, &project, "authority-schedule-project")
+        .expect("register the owner's checkout");
+
+    let mut registration = doctor_registration(&h, "unreachable-snapshot", &project);
+    registration["execution_policy"]["project"] = serde_json::to_value(
+        ryeos_engine::execution_contract::ProjectExecutionPolicy::Pinned {
+            source: ryeos_engine::execution_contract::PinnedSource::Snapshot {
+                hash: "a".repeat(64),
+            },
+            realization: ryeos_engine::execution_contract::PinnedRealization::ReadOnly,
+            child_policy: ryeos_engine::execution_contract::ChildProjectPolicy::Inherit,
+        },
+    )
+    .expect("encode the pinned project policy");
+    let (status, body) = owner
+        .exec(&h, "service:scheduler/register", registration)
+        .await;
+    assert!(
+        !status.is_success() && body.to_string().contains("pinned_snapshot_not_reachable"),
+        "binding an unreachable snapshot must be refused with the typed code: {status}: {body:#}"
+    );
+    assert_eq!(fire_count(&h, &owner, "unreachable-snapshot").await, 0);
+}

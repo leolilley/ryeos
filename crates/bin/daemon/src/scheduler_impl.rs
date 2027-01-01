@@ -243,7 +243,7 @@ impl AppSchedulerContext {
                         checkout_id,
                         pinned_realization: None,
                         normalization: ryeos_api::routes::response_modes::execute_mode::ProjectRootNormalization::CanonicalizeLive,
-                        launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 3 },
+                        launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
                     },
                 )
                 .await
@@ -267,6 +267,10 @@ impl AppSchedulerContext {
                     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
                 let state = self.0.as_ref().clone();
                 let checkout_id = format!("schedule-{thread_id}");
+                // Judged again at every fire under the registrant's live
+                // grant, so a stored hash never outlives the right to run it.
+                let scope = schedule_reach_scope(&state, &spec.execution, &spec.item_ref);
+                let principal = spec.execution.principal_id().to_owned();
                 let context = tokio::task::spawn_blocking(move || {
                     ryeos_executor::execution::project_source::resolve_pinned_snapshot_context(
                         &state,
@@ -274,8 +278,9 @@ impl AppSchedulerContext {
                         original_path,
                         &checkout_id,
                         realization,
-                        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::Pending {
-                            piece: 3,
+                        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::RequestNamed {
+                            principal_id: &principal,
+                            scope,
                         },
                     )
                 })
@@ -502,23 +507,18 @@ impl SchedulerContext for AppSchedulerContext {
                 // HEAD moves before the asynchronous fire journal binding.
                 // This does not reserve the operational COW workspace; the
                 // signed realization is still applied exactly once at dispatch.
-                let root_kind = CanonicalRef::parse(&spec.item_ref)
-                    .with_context(|| format!("invalid scheduled item ref `{}`", spec.item_ref))?
-                    .kind;
-                ryeos_executor::execution::run_bounded_project_capture(move || {
-                    // A scheduled worker execution root is held to the same
-                    // own-head-history rule as a direct launch, before any
-                    // checkout.
-                    if let Some(refusal) =
-                        ryeos_api::routes::response_modes::execute_mode::worker_execution_snapshot_refusal(
+                let reach = match source {
+                    PinnedSource::Snapshot { .. } => {
+                        ryeos_api::routes::response_modes::execute_mode::snapshot_reach_for_item(
                             &state,
-                            &root_kind,
-                            &execution.policy.project,
-                            execution.principal_id(),
+                            &spec.item_ref,
+                            handler_context.caller_grant.as_ref(),
+                            &handler_context.scopes,
                         )
-                    {
-                        bail!("{}: {refusal}", refusal.code());
                     }
+                    _ => ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
+                };
+                ryeos_executor::execution::run_bounded_project_capture(move || {
                     let state_authority = state.state_store.pinned_state_authority()?;
                     let guard = state_authority.acquire_shared_guard()?;
                     state_authority.ensure_guard(&guard)?;
@@ -529,7 +529,7 @@ impl SchedulerContext for AppSchedulerContext {
                         execution.principal_id(),
                         &checkout_id,
                         Some(PinnedContextRealization::ReadOnly),
-                        ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 3 },
+                        reach,
                     )
                     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
                     let authority = ryeos_api::routes::response_modes::execute_mode::resolve_execution_project_authority(
@@ -910,5 +910,39 @@ mod scheduled_title_tests {
         let title = &facets[ryeos_app::thread_lifecycle::TITLE_FACET_KEY];
         assert_eq!(title.chars().count(), SCHEDULED_TITLE_MAX_SCALARS);
         assert!(scheduled_title("  ").is_empty());
+    }
+}
+
+/// How far the registrant's live grant reaches for the snapshot a schedule
+/// names: the scope at which it holds the execute capability of the
+/// schedule's root item. A node-owned schedule acts as the node itself and
+/// reaches every owner; an item ref that does not parse reaches nothing.
+fn schedule_reach_scope(
+    state: &AppState,
+    execution: &ryeos_scheduler_contract::ScheduleExecution,
+    item_ref: &str,
+) -> Option<ryeos_executor::execution::snapshot_reach::ReachScope> {
+    use ryeos_executor::execution::snapshot_reach::ReachScope;
+    use ryeos_runtime::grant_check::Owner;
+    let (kind, subject) = item_ref.split_once(':')?;
+    let admitting = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
+    if matches!(
+        execution.authority,
+        ryeos_scheduler_contract::ScheduleExecutionAuthority::Node { .. }
+    ) {
+        return Some(ReachScope::Any);
+    }
+    let parts = ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(state);
+    let holds = |owner: Owner| {
+        ryeos_app::scheduled_execution_authority::live_grant_holds(
+            &parts, execution, &admitting, owner,
+        )
+    };
+    if holds(Owner::NoneDeclared) {
+        Some(ReachScope::Any)
+    } else {
+        let own =
+            ryeos_app::project_owner::owner_principal(state, execution.principal_id()).ok()?;
+        holds(Owner::Known(own)).then_some(ReachScope::Own)
     }
 }

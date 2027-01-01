@@ -49,7 +49,7 @@ const CALLS: [&str; 4] = [
 /// Files that call the chokepoint's wrappers, with how many of the calls in
 /// each are still `Pending` (a piece has not moved them).
 const SITES: &[(&str, usize)] = &[
-    ("bin/daemon/src/scheduler_impl.rs", 3),
+    ("bin/daemon/src/scheduler_impl.rs", 0),
     ("daemon/ryeos-api/src/handlers/bundle_release.rs", 1),
     (
         "daemon/ryeos-api/src/handlers/bundle_release_execution.rs",
