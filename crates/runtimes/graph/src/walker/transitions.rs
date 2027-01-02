@@ -72,6 +72,7 @@ mod tests {
 
     fn node() -> GraphNode {
         GraphNode {
+            ask: None,
             node_type: NodeType::Action,
             action: None,
             assign: None,

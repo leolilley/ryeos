@@ -20,6 +20,7 @@ use ryeos_runtime::checkpoint::CheckpointWriter;
 use ryeos_runtime::events::RuntimeEventType;
 use ryeos_runtime::{TerminalCompletion, ThreadTerminalStatus};
 
+mod ask;
 #[cfg(test)]
 mod checkpoint_authority_tests;
 mod checkpointing;
@@ -1642,6 +1643,25 @@ impl Walker {
                 }))
             }
 
+            NodeType::Ask => {
+                self.run_ask_body(
+                    RunNodeBodyContext {
+                        current,
+                        node,
+                        cfg,
+                        step,
+                        state,
+                        inputs,
+                        exec_ctx,
+                        cache,
+                        graph_run_id,
+                        retry_attempt,
+                    },
+                    start,
+                )
+                .await
+            }
+
             NodeType::Action => {
                 self.run_action_body(
                     RunNodeBodyContext {
@@ -1923,5 +1943,7 @@ fn compute_cache_key(
     Ok(lillux::cas::sha256_hex(&hasher.finalize()))
 }
 
+#[cfg(test)]
+mod ask_tests;
 #[cfg(test)]
 mod tests;

@@ -127,13 +127,61 @@ fn a_call_parks_the_run_and_the_resumed_call_gets_the_answer_not_a_new_ask() {
 
     // The successor re-drives the same call: the answer comes back, and
     // nothing is asked again.
-    let resumed = ask(&state, SUCCESSOR, &holding(), &params()).unwrap();
+    // Its prompt may render differently now; the recorded answer comes back
+    // before anything is raised.
+    let mut reworded = params();
+    reworded["prompt"] = json!("A different prompt than the one that was asked");
+    let resumed = ask(&state, SUCCESSOR, &holding(), &reworded).unwrap();
     assert_eq!(resumed["state"], "answered");
     assert_eq!(resumed["option_id"], "no");
     assert_eq!(
         events_of(&state, ryeos_state::event_types::THREAD_INPUT_REQUESTED),
         1
     );
+}
+
+#[test]
+fn a_graph_step_asks_with_its_own_source_and_only_a_bound_source_is_accepted() {
+    let (_root, _store, state) = state();
+    let owner = grant(&state, 71, &[EXECUTE, ANSWER_CAPABILITY]);
+    run_for(&state, &owner);
+    let mut graph = params();
+    graph["source"] = json!("graph_step");
+    let parked = ask(&state, ROOT, &holding(), &graph).unwrap();
+    assert_eq!(parked["state"], "parked");
+    let requested = state
+        .state_store
+        .replay_events_of_types(
+            ROOT,
+            None,
+            None,
+            10,
+            1 << 20,
+            Some(&[ryeos_state::event_types::THREAD_INPUT_REQUESTED.to_owned()]),
+        )
+        .unwrap()
+        .events
+        .remove(0)
+        .payload;
+    assert_eq!(requested["source"], "graph_step");
+    // The same question retried is the same ask; other words under the same
+    // ask are refused, never written as a second question.
+    let again = ask(&state, ROOT, &holding(), &graph).unwrap();
+    assert_eq!(again["ask_id"], parked["ask_id"]);
+    graph["prompt"] = json!("Reworded before any answer");
+    assert!(matches!(
+        ask(&state, ROOT, &holding(), &graph),
+        Err(InputRefusal::Refused { .. })
+    ));
+    assert_eq!(
+        events_of(&state, ryeos_state::event_types::THREAD_INPUT_REQUESTED),
+        1
+    );
+    graph["source"] = json!("worker");
+    assert!(matches!(
+        ask(&state, ROOT, &holding(), &graph),
+        Err(InputRefusal::Refused { .. })
+    ));
 }
 
 #[test]

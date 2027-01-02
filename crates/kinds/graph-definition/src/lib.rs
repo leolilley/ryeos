@@ -8,8 +8,10 @@ use ryeos_engine::resolution::KindComposedView;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod ask;
 mod compiled;
 
+pub use ask::{AskOption, AskSpec};
 pub use compiled::{
     CompiledCondition, CompiledConditionalEdge, CompiledEdgeSpec, CompiledGraph, CompiledNode,
     DURABLE_NODE_READS_RUN_SCOPED_ROOT,
@@ -178,6 +180,9 @@ pub struct GraphNode {
     pub node_type: NodeType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<Value>,
+    /// The question an `ask` node puts to a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<AskSpec>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -281,6 +286,7 @@ pub enum NodeType {
     Return,
     Foreach,
     Gate,
+    Ask,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -666,8 +672,13 @@ fn validate_node(name: &str, node: &GraphNode, config: &GraphConfig) -> Result<(
     if node.parallel && node.assign.is_some() && !follow_fanout {
         bail!("node `{name}` cannot combine parallel with assign");
     }
-    if node.assign.is_some() && !matches!(node.node_type, NodeType::Action | NodeType::Foreach) {
-        bail!("node `{name}` assignment is only valid on action and foreach nodes");
+    if node.assign.is_some()
+        && !matches!(
+            node.node_type,
+            NodeType::Action | NodeType::Foreach | NodeType::Ask
+        )
+    {
+        bail!("node `{name}` assignment is only valid on action, foreach and ask nodes");
     }
     if node.output.is_some() && node.node_type != NodeType::Return {
         bail!("node `{name}` output is only valid on a return node");
@@ -681,6 +692,9 @@ fn validate_node(name: &str, node: &GraphNode, config: &GraphConfig) -> Result<(
         }
         validate_fail_code(&fail.code)
             .map_err(|reason| anyhow::anyhow!("node `{name}`: {reason}"))?;
+    }
+    if node.ask.is_some() && node.node_type != NodeType::Ask {
+        bail!("node `{name}` declares ask on a node that is not an ask node");
     }
     if node.action.is_some() && matches!(node.node_type, NodeType::Gate | NodeType::Return) {
         bail!("node `{name}` cannot declare action on a gate or return node");
@@ -729,6 +743,7 @@ fn validate_node(name: &str, node: &GraphNode, config: &GraphConfig) -> Result<(
                 bail!("return node `{name}` cannot declare next");
             }
         }
+        NodeType::Ask => ask::validate_ask_node(name, node)?,
         NodeType::Action => {}
     }
 
@@ -970,6 +985,100 @@ mod tests {
 
     fn validate_view(view: &KindComposedView) -> Result<EffectiveGraphValidation> {
         validate_effective_graph("graph:test/child", view, &["graph:test/base".to_string()])
+    }
+
+    fn ask_graph(ask_node: Value) -> Value {
+        serde_json::json!({
+            "version": "1.0.0",
+            "category": "test",
+            "extends": "graph:test/base",
+            "config": {
+                "start": "confirm",
+                "state": {},
+                "nodes": {
+                    "confirm": ask_node,
+                    "finish": {"node_type": "return", "output": "${state.decision}"}
+                }
+            },
+            "requires": {
+                "capabilities": {
+                    "declared": ["ryeos.execute.tool.test/audit"]
+                }
+            }
+        })
+    }
+
+    fn ask_node() -> Value {
+        serde_json::json!({
+            "node_type": "ask",
+            "ask": {
+                "prompt": "Ship ${state.version}?",
+                "options": [{"id": "ship", "label": "Ship"}, {"id": "hold", "label": "Hold"}]
+            },
+            "assign": {"decision": "${result.option_id}"},
+            "next": {"type": "conditional", "branches": [
+                {"when": "result.option_id == \"ship\"", "to": "finish"},
+                {"to": "finish"}
+            ]}
+        })
+    }
+
+    #[test]
+    fn an_ask_node_validates_and_reads_the_answer_as_result() {
+        let mut graph = ask_graph(ask_node());
+        graph["config"]["state"] = serde_json::json!({"version": "1", "decision": ""});
+        validate_view(&view(graph, Vec::new())).unwrap();
+    }
+
+    #[test]
+    fn an_ask_node_outside_its_shape_is_refused_at_load() {
+        let refused = |change: &dyn Fn(&mut Value)| {
+            let mut node = ask_node();
+            change(&mut node);
+            validate_view(&view(ask_graph(node), Vec::new())).is_err()
+        };
+        assert!(refused(&|node| {
+            node.as_object_mut().unwrap().remove("ask");
+        }));
+        assert!(refused(&|node| {
+            node["action"] = serde_json::json!({"item_id": "tool:test/noop"});
+        }));
+        assert!(refused(&|node| node["follow"] = serde_json::json!(true)));
+        assert!(refused(&|node| node["detach"] = serde_json::json!(true)));
+        assert!(refused(
+            &|node| node["cache_result"] = serde_json::json!(true)
+        ));
+        assert!(refused(
+            &|node| node["over"] = serde_json::json!("${state.list}")
+        ));
+        assert!(refused(
+            &|node| node["retry"] = serde_json::json!({"attempts": 2, "backoff_ms": 10})
+        ));
+        assert!(refused(
+            &|node| node["ask"]["options"] = serde_json::json!([])
+        ));
+        assert!(refused(&|node| {
+            node["ask"]["options"] = serde_json::json!([
+                {"id": "a", "label": "A"}, {"id": "a", "label": "Again"}
+            ]);
+        }));
+        assert!(refused(
+            &|node| node["ask"]["options"][0]["id"] = serde_json::json!("")
+        ));
+        assert!(refused(
+            &|node| node["ask"]["prompt"] = serde_json::json!("  ")
+        ));
+        assert!(refused(&|node| {
+            node["ask"]["options"][0]["extra"] = serde_json::json!(1);
+        }));
+        // An ask declared on a node that is not an ask node.
+        let mut graph = ask_graph(ask_node());
+        graph["config"]["nodes"]["finish"]["ask"] = ask_node()["ask"].clone();
+        assert!(validate_view(&view(graph, Vec::new())).is_err());
+        // The prompt reads only state and inputs, never the answer it waits for.
+        assert!(refused(&|node| {
+            node["ask"]["prompt"] = serde_json::json!("${result.option_id}");
+        }));
     }
 
     #[test]

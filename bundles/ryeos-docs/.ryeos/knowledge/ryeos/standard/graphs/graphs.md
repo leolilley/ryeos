@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-22T17:28:27Z:c2af466f8dddb3eec36042597f494aa2f399f7491720aa8b4f37911f2506afd7:ed25519.QEEnsOUf6EkRuEsWylTlZ7ZcRWCdwe+Ib/AkPuZsAsPVGGuFEp9hPAm3BVpnzCbmp7pJDbGqtcNMfif6UV01Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2027-01-02T08:18:20Z:6471fef82893c673cb14063d44ffc2235c40bc13c58a63a936eae5894cab5cdd:ed25519.rpmq1aZI+QgVfX7+ALBBzTTXSIPQq5olrztqK1ga0RcP7N6B23eCeaYzzXXgpRy9WyG1TpWHdMgOV0fPmDxLAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, graphs, dag, state-machine]
 version: "1.1.1"
@@ -74,7 +74,7 @@ ancestor paths. Root and ancestor bytes remain visible provenance.
 ## Nodes
 
 Each node has:
-- **`node_type`** — `action` (default), `foreach`, `gate`, or `return`
+- **`node_type`** — `action` (default), `foreach`, `gate`, `ask`, or `return`
 - **`action`** — callback action to execute on action/foreach nodes
 - **`assign`** — mapping evaluated from the pre-assignment state and `result`
 - **`next`** — unconditional target or ordered conditional branches
@@ -206,6 +206,42 @@ rather than the graph's result record; the graph's state stays in its events.
 A graph that follows it reads `state._outcome.failure_code` and
 `state._outcome.failure_origin`; a graph that names a code the platform also
 uses is told apart from the platform's failure by the origin.
+
+### Asking a person: the `ask` node
+
+An `ask` node puts a question to a person and waits for the answer, even across
+a daemon restart. It declares `ask` (a `prompt` and a list of `options`, each
+with a literal `id` and a `label`), and may declare `assign` and `next` as an
+action node does. The chosen option is read as `result`: `${result.option_id}`,
+`${result.label}` and `${result.ask_id}`.
+
+```yaml
+confirm_release:
+  node_type: ask
+  ask:
+    prompt: "Ship ${state.version} to production?"
+    options:
+      - {id: ship, label: "Ship it"}
+      - {id: hold, label: "Hold"}
+  assign: {decision: "${result.option_id}"}
+  next:
+    type: conditional
+    branches:
+      - {when: 'result.option_id == "ship"', to: deploy}
+      - {to: stop}
+```
+
+The prompt is rendered once, when the question is raised. The run stops at the
+node and the question shows in the attention queue; a holder of
+`ryeos.act.thread.answer` answers through `threads/answer`, and the run resumes
+at the node with the recorded answer (the question is never raised twice, so a
+prompt that would now render differently is not raised again). There is no free
+text: the answer is one of the declared ids. An ask node takes no `action`,
+`follow`, `detach`, `retry`, `cache_result` or iteration fields. The graph must
+hold `ryeos.execute.tool.ryeos/core/ask_user` as a directive does; a graph
+without it fails the node with `input_request_not_permitted`. How many options
+and how long a prompt may be is the node's policy, judged when the question is
+raised.
 
 ### Edge Conditions
 

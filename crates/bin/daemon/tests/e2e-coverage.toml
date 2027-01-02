@@ -340,6 +340,8 @@ paths = ["bundles/graph/.ryeos/graphs/ryeos/onboarding/walkthrough.yaml"]
 
 [tests.graph_fail_node_e2e]
 
+[tests.ask_node_e2e]
+
 [tests.launch_refusal_e2e]
 
 [tests.graph_follow_e2e]

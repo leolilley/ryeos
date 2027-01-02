@@ -31,6 +31,27 @@ pub struct RequestInputParams {
     pub call_id: String,
     pub prompt: String,
     pub options: Vec<InputOption>,
+    /// Which runtime asks; a directive when it says nothing.
+    #[serde(default)]
+    pub source: RequestSource,
+}
+
+/// The runtimes that ask through the callback.
+#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestSource {
+    #[default]
+    Directive,
+    GraphStep,
+}
+
+impl From<RequestSource> for InputSource {
+    fn from(source: RequestSource) -> Self {
+        match source {
+            RequestSource::Directive => Self::Directive,
+            RequestSource::GraphStep => Self::GraphStep,
+        }
+    }
 }
 
 /// The ask id of one tool call on one run's chain.
@@ -85,7 +106,7 @@ fn ask(
             ask_id: ask_id.clone(),
             prompt: params.prompt,
             options: params.options,
-            source: InputSource::Directive,
+            source: params.source.into(),
             call_id: Some(params.call_id),
         },
     )?;

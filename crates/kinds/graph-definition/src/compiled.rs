@@ -98,6 +98,8 @@ pub struct CompiledNode {
     pub output: Option<CompiledJsonTemplate>,
     pub fail: Option<CompiledFail>,
     pub over: Option<CompiledTemplate>,
+    /// An `ask` node's prompt, rendered once when the question is raised.
+    pub ask_prompt: Option<CompiledTemplate>,
     pub facets: Option<CompiledJsonTemplate>,
     pub next: Option<CompiledEdgeSpec>,
     references: ReferenceSet,
@@ -121,9 +123,10 @@ impl CompiledNode {
         // `dispatch` becomes available only after this node's action has
         // returned daemon-owned dispatch evidence.
         let action_roots = allowed_roots(false, false, foreach_root);
-        let result_available = node.action.is_some();
-        let assign_roots = allowed_roots(result_available, result_available, foreach_root);
-        let action_condition_roots = allowed_roots(result_available, result_available, None);
+        let dispatch_available = node.action.is_some();
+        let result_available = dispatch_available || node.node_type == NodeType::Ask;
+        let assign_roots = allowed_roots(result_available, dispatch_available, foreach_root);
+        let action_condition_roots = allowed_roots(result_available, dispatch_available, None);
 
         let action = node
             .action
@@ -230,6 +233,21 @@ impl CompiledNode {
                 Ok::<_, anyhow::Error>(compiled)
             })
             .transpose()?;
+        let ask_prompt = node
+            .ask
+            .as_ref()
+            .map(|ask| {
+                let field = format!("node {name}.ask.prompt");
+                let compiled = compile_template_for(&ask.prompt, field.clone(), limits)?;
+                validate_references(
+                    &field,
+                    compiled.references(),
+                    &state_roots,
+                    input_properties,
+                )?;
+                Ok::<_, anyhow::Error>(compiled)
+            })
+            .transpose()?;
         let facets = node
             .facets
             .as_ref()
@@ -248,7 +266,7 @@ impl CompiledNode {
 
         let condition_roots = match node.node_type {
             NodeType::Gate => &state_roots,
-            NodeType::Action => &action_condition_roots,
+            NodeType::Action | NodeType::Ask => &action_condition_roots,
             NodeType::Foreach | NodeType::Return => &state_roots,
         };
         let next = node
@@ -271,6 +289,7 @@ impl CompiledNode {
                 .and_then(|fail| fail.message.as_ref())
                 .map(CompiledTemplate::references),
             over.as_ref().map(CompiledTemplate::references),
+            ask_prompt.as_ref().map(CompiledTemplate::references),
             facets.as_ref().map(CompiledJsonTemplate::references),
             next.as_ref().map(CompiledEdgeSpec::references),
         ]
@@ -287,6 +306,7 @@ impl CompiledNode {
             output,
             fail,
             over,
+            ask_prompt,
             facets,
             next,
             references,

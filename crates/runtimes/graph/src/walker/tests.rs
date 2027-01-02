@@ -24,8 +24,13 @@ fn live_dispatch_response(result: Value) -> Value {
     })
 }
 
-struct MockClient {
+pub(super) struct MockClient {
     results: Mutex<Vec<Value>>,
+    /// What the daemon answers to each `request_input`, in order; an entry
+    /// with `__error` is a refusal carrying that code.
+    pub(super) ask_replies: Mutex<Vec<Value>>,
+    /// Every question the walker put.
+    pub(super) asked: Mutex<Vec<Value>>,
     /// Commands handed back on the FIRST `claim_commands`, then drained empty.
     pending_commands: Mutex<Vec<Value>>,
     /// Recorded `(command_id, status)` for every `complete_command`.
@@ -35,9 +40,11 @@ struct MockClient {
 }
 
 impl MockClient {
-    fn new(results: Vec<Value>) -> Self {
+    pub(super) fn new(results: Vec<Value>) -> Self {
         Self {
             results: Mutex::new(results),
+            ask_replies: Mutex::new(Vec::new()),
+            asked: Mutex::new(Vec::new()),
             pending_commands: Mutex::new(Vec::new()),
             completed: Mutex::new(Vec::new()),
             finalized_status: Mutex::new(None),
@@ -94,6 +101,18 @@ impl ryeos_runtime::callback::RuntimeCallbackAPI for MockClient {
             } else {
                 Ok(live_dispatch_response(result))
             }
+        }
+    }
+    async fn request_input(&self, _: &str, request: Value) -> Result<Value, CallbackError> {
+        self.asked.lock().unwrap().push(request);
+        let reply = self.ask_replies.lock().unwrap().remove(0);
+        match reply.get("__error").and_then(Value::as_str) {
+            Some(code) => Err(CallbackError::ActionFailed {
+                code: code.to_string(),
+                message: "this run does not hold the ask permission".to_string(),
+                retryable: false,
+            }),
+            None => Ok(reply),
         }
     }
     async fn attach_process(&self, _: &str) -> Result<Value, CallbackError> {
@@ -195,7 +214,7 @@ fn make_callback(results: Vec<Value>) -> CallbackClient {
     CallbackClient::from_inner(inner, "thread-test", "/tmp/test-project", "tat-test")
 }
 
-fn make_graph(yaml: &str) -> GraphDefinition {
+pub(super) fn make_graph(yaml: &str) -> GraphDefinition {
     GraphDefinition::from_yaml_effective_fixture(yaml, Some("test.yaml")).unwrap()
 }
 

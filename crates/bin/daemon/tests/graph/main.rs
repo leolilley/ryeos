@@ -7,6 +7,7 @@
 #[path = "../common/stub_rig.rs"]
 mod stub_rig;
 
+mod ask_node_e2e;
 mod execute_cap_one_code_e2e;
 mod follow_child_caps_e2e;
 mod follow_cohort_refusal_e2e;
