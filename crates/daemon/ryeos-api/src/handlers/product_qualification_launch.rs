@@ -420,7 +420,7 @@ async fn handle_source(
                 pinned_realization: None,
                 normalization: ProjectRootNormalization::Preserve,
                 launch_timings: None,
-                reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
+                reach: ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
             })
             .await
             .map_err(|error| {

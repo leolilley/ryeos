@@ -591,7 +591,7 @@ pub fn prepare_pinned_project_external_consumer(
         project_path,
         checkout_id,
         PinnedContextRealization::ReadOnly,
-        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
+        super::snapshot_reach::PinnedSnapshotNaming::CurrentHeadOfCaller,
     )?;
     prepare_external_consumer_context(
         state,

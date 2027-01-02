@@ -503,7 +503,7 @@ pub(crate) async fn execute_pinned_graph(
                     ryeos_executor::execution::project_source::PinnedContextRealization::Cow,
                 ),
                 normalization: crate::routes::response_modes::execute_mode::ProjectRootNormalization::CanonicalizeLive,
-                launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
+                launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
             },
         )
         .await
@@ -822,7 +822,7 @@ pub(crate) async fn execute_protected_qualification(
             checkout_id: format!("bundle-qualification-{}", uuid::Uuid::new_v4()),
             pinned_realization: Some(ryeos_executor::execution::project_source::PinnedContextRealization::ReadOnly),
             normalization: crate::routes::response_modes::execute_mode::ProjectRootNormalization::CanonicalizeLive,
-            launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
+            launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
         },
     )
     .await
@@ -1340,7 +1340,7 @@ mod tests {
                 checkout_id: "release-cancel-fixture".to_owned(),
                 pinned_realization: Some(ryeos_executor::execution::project_source::PinnedContextRealization::ReadOnly),
                 normalization: crate::routes::response_modes::execute_mode::ProjectRootNormalization::CanonicalizeLive,
-                launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
+                launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
             },
         )
         .await
