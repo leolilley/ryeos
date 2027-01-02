@@ -364,8 +364,12 @@ pub struct SubstrateImageReplacement {
 
 const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v6";
 /// Offline operations whose operator-signed request may authorize a reseal of
-/// the completion.
+/// the completion. A staged bundle apply and a bundle replace change the
+/// registrations the completion seals, so the node reseals under their
+/// request.
 const COMPLETION_OPERATIONS: &[&str] = &[
+    "node.bundle.apply-staged",
+    "node.bundle.replace",
     "node.policy-apply",
     "node.reset.policy-generation",
     "node.capacity.reanchor",
