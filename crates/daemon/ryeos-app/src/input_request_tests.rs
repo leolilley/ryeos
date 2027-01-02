@@ -29,6 +29,7 @@ fn request() -> InputRequest {
         prompt: "Shall I delete the scratch branch?".to_owned(),
         options: options(),
         source: InputSource::Directive,
+        call_id: None,
     }
 }
 
@@ -220,6 +221,49 @@ fn a_parked_run_waits_for_its_answer_and_an_answer_resumes_it_once() {
     assert_eq!(
         events_of(&state, ryeos_state::event_types::RUN_RESUMED).len(),
         1
+    );
+}
+
+#[test]
+fn an_answer_given_before_the_wait_moves_still_resumes_the_successor() {
+    let (_root, _store, state, raised) = asking();
+    assert_eq!(
+        answer(&state, &answer_for(&raised, "yes")).unwrap(),
+        Answered::Resumed
+    );
+    let wait = parked_on_successor(&state);
+    assert_eq!(resume_ready(&state, &wait).unwrap(), ResumeOutcome::Resumed);
+    assert_eq!(
+        answer(&state, &answer_for(&raised, "yes")).unwrap(),
+        Answered::Replay
+    );
+    assert_eq!(
+        events_of(&state, ryeos_state::event_types::RUN_RESUMED).len(),
+        1
+    );
+}
+
+#[test]
+fn a_resume_pushed_past_one_page_of_other_resumes_is_still_found() {
+    let (_root, _store, state, raised) = asking();
+    let wait = parked_on_successor(&state);
+    let mut other = wait.clone();
+    other.stopped_thread_id = "T-other-stop".to_owned();
+    for _ in 0..205 {
+        crate::run_stop::write_resumed(&state, &other, None).unwrap();
+    }
+    assert!(matches!(
+        resume_ready(&state, &wait).unwrap(),
+        ResumeOutcome::StillWaiting(_)
+    ));
+    answer(&state, &answer_for(&raised, "yes")).unwrap();
+    for _ in 0..205 {
+        crate::run_stop::write_resumed(&state, &other, None).unwrap();
+    }
+    assert_eq!(resume_ready(&state, &wait).unwrap(), ResumeOutcome::Resumed);
+    assert_eq!(
+        answer(&state, &answer_for(&raised, "yes")).unwrap(),
+        Answered::Replay
     );
 }
 

@@ -266,6 +266,14 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
     // Hashes this call got straight back from the node's own capture or seal.
     let mut node_captured: Vec<String> = Vec::new();
     let child_project_authority = if let Some(authority) = waiter.child_project_authority.clone() {
+        // Bound by the node on an earlier call of this very follow, from the
+        // capture it took then, and read back here by the parent's own follow
+        // key: the node's own capture, not a new source.
+        node_captured.extend(
+            authority
+                .operational_snapshot_projection()
+                .map(str::to_owned),
+        );
         authority
     } else {
         let mut selected = match parent_project_authority.child_policy() {
@@ -390,7 +398,6 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         let capture_checkout_id = format!("follow-admission-{parent_thread_id}");
         let capture_node_captured = node_captured.clone();
         let capture_parent_thread_id = parent_thread_id.clone();
-        let capture_parent_snapshot = parent_snapshot_hash.clone();
         Some(
             crate::execution::run_bounded_project_capture(move || {
                 crate::execution::project_source::resolve_pinned_snapshot_context(
@@ -403,7 +410,6 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
                         &capture_snapshot_hash,
                         &capture_node_captured,
                         &capture_parent_thread_id,
-                        capture_parent_snapshot.as_deref(),
                     ),
                 )
             })
@@ -644,7 +650,6 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         &reserved_child_ids,
         child_snapshot_hash.as_deref(),
         &node_captured,
-        parent_snapshot_hash.as_deref(),
         &child_project_authority,
         &child_project_context,
         &expected_parent_context,
@@ -1350,7 +1355,6 @@ async fn prepare_follow_children(
     reserved_child_ids: &std::collections::BTreeMap<usize, String>,
     child_snapshot_hash: Option<&str>,
     node_captured: &[String],
-    parent_snapshot_hash: Option<&str>,
     child_project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
     child_project_context: &ProjectContext,
     persisted_parent_context: &PersistedParentExecutionContext,
@@ -1517,7 +1521,6 @@ async fn prepare_follow_children(
             let capture_child_thread_id = child_thread_id.clone();
             let capture_node_captured = node_captured.to_vec();
             let capture_parent_thread_id = parent_thread_id.to_owned();
-            let capture_parent_snapshot = parent_snapshot_hash.map(str::to_owned);
             let child_context = crate::execution::run_bounded_project_capture(move || {
                 crate::execution::project_source::resolve_pinned_snapshot_context(
                     &capture_state,
@@ -1529,7 +1532,6 @@ async fn prepare_follow_children(
                         &capture_snapshot_hash,
                         &capture_node_captured,
                         &capture_parent_thread_id,
-                        capture_parent_snapshot.as_deref(),
                     ),
                 )
             })

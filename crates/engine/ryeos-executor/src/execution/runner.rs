@@ -10659,8 +10659,22 @@ fn admit_resumed_live_directory(
         .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
 }
 
+/// A resume of a run that has its record names the pinned snapshot through
+/// that record. A successor prepared before its own record exists (a handoff
+/// target's preflight, a continuation) is named back until a record written
+/// before the call proves it.
+fn resume_naming(thread_id: Option<&str>) -> super::snapshot_reach::PinnedSnapshotNaming<'_> {
+    match thread_id {
+        Some(source_thread_id) => {
+            super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread { source_thread_id }
+        }
+        None => super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+    }
+}
+
 fn execution_provenance_from_resume_context(
     state: &AppState,
+    thread_id: Option<&str>,
     resume: &ResumeContext,
 ) -> Result<(ExecutionProvenance, ProjectContext)> {
     match decide_resume_provenance(resume) {
@@ -10715,10 +10729,7 @@ fn execution_provenance_from_resume_context(
                 pinned.original_project_path.clone(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
-                // The resume context here comes from a request that has no run row
-                // yet (a handoff target's preflight), so no record written before
-                // this call proves it: named back, not proven.
-                super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+                resume_naming(thread_id),
             )
             .map_err(|e| {
                 anyhow::anyhow!(
@@ -10770,10 +10781,7 @@ fn execution_provenance_from_resume_context(
                 original_path.to_path_buf(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
-                // The resume context here comes from a request that has no run row
-                // yet (a handoff target's preflight), so no record written before
-                // this call proves it: named back, not proven.
-                super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+                resume_naming(thread_id),
             )
             .map_err(|error| {
                 anyhow::anyhow!(
@@ -11138,6 +11146,35 @@ pub fn execution_params_from_sealed_root_request(
     sealed: &SealedRootExecutionRequest,
     provenance_override: Option<ExecutionProvenance>,
 ) -> Result<ExecutionParams> {
+    execution_params_from_sealed_root_request_in(
+        state,
+        thread_id,
+        Some(thread_id),
+        resume,
+        sealed,
+        provenance_override,
+    )
+}
+
+/// The same reconstruction for a successor prepared before its own run record
+/// exists. Its pinned snapshot has no record to be proven against yet.
+pub fn execution_params_from_sealed_successor_request(
+    state: &AppState,
+    thread_id: &str,
+    resume: &ResumeContext,
+    sealed: &SealedRootExecutionRequest,
+) -> Result<ExecutionParams> {
+    execution_params_from_sealed_root_request_in(state, thread_id, None, resume, sealed, None)
+}
+
+fn execution_params_from_sealed_root_request_in(
+    state: &AppState,
+    thread_id: &str,
+    recorded_thread_id: Option<&str>,
+    resume: &ResumeContext,
+    sealed: &SealedRootExecutionRequest,
+    provenance_override: Option<ExecutionProvenance>,
+) -> Result<ExecutionParams> {
     sealed.validate_current_operator_authority(state)?;
     let provenance = match sealed.candidate_evaluation_authority() {
         Some(authority) => {
@@ -11152,7 +11189,7 @@ pub fn execution_params_from_sealed_root_request(
         }
         None => match provenance_override {
             Some(provenance) => provenance,
-            None => execution_provenance_from_resume_context(state, resume)?.0,
+            None => execution_provenance_from_resume_context(state, recorded_thread_id, resume)?.0,
         },
     };
     if sealed.project_authority() != &resume.project_authority

@@ -55,7 +55,31 @@ pub(super) fn visible_provider_tools(
         visible_tools_owned.push(build_delegate_tool(spec));
         visible_tools_owned.push(build_delegate_status_tool());
     }
+    // A run that holds the capability to ask gets the in-process `ask_user`
+    // tool, offered like any tool the run's capabilities admit.
+    if dispatch_tools_available
+        && effective_caps.iter().any(|cap| {
+            ryeos_runtime::cap_matches(cap, ryeos_runtime::callback::ASK_USER_CAPABILITY)
+        })
+    {
+        visible_tools_owned.push(build_ask_user_tool());
+    }
     visible_tools_owned
+}
+
+/// Synthesize the in-process `ask_user` provider tool.
+fn build_ask_user_tool() -> ToolSchema {
+    ToolSchema {
+        name: crate::directive::ASK_USER_TOOL.to_string(),
+        item_id: "tool:ryeos/core/ask_user".to_string(),
+        description: Some(
+            "Ask a person a question and wait for their answer. Offer a closed set of \
+             options; the run stops until a person chooses one, which may take a long \
+             time, and then carries on with the option they chose as this tool's result."
+                .to_string(),
+        ),
+        input_schema: Some(crate::ask_user::input_schema()),
+    }
 }
 
 /// Synthesize the in-process `delegate` provider tool.

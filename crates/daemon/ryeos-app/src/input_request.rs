@@ -12,7 +12,7 @@
 //! Who may answer is the gate's check of [`ANSWER_CAPABILITY`] on the thread,
 //! made before [`answer`] is called; nothing here decides it again.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::launch_authority::LaunchRefusal;
@@ -31,7 +31,8 @@ pub const ANSWER_CAPABILITY: &str = "ryeos.act.thread.answer";
 pub const MAX_ID_BYTES: usize = 128;
 
 /// One option a request offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InputOption {
     pub option_id: String,
     pub label: String,
@@ -56,6 +57,9 @@ pub struct InputRequest {
     pub prompt: String,
     pub options: Vec<InputOption>,
     pub source: InputSource,
+    /// The tool call that raised the ask, when a tool call did: the record
+    /// that lets a resume tie an open call to the stop that left it open.
+    pub call_id: Option<String>,
 }
 
 /// A raise or an answer refused.
@@ -277,14 +281,22 @@ pub fn raise(state: &AppState, request: &InputRequest) -> Result<Raised, InputRe
                 &thread.chain_root_id,
                 &request.thread_id,
                 ryeos_state::event_types::THREAD_INPUT_REQUESTED,
-                json!({
-                    "ask_id": request.ask_id,
-                    "source": request.source,
-                    "prompt": request.prompt,
-                    "options": request.options,
-                    "request_digest": request_digest,
-                    "option_set_digest": option_set_digest,
-                }),
+                {
+                    let mut payload = json!({
+                        "ask_id": request.ask_id,
+                        "source": request.source,
+                        "prompt": request.prompt,
+                        "options": request.options,
+                        "request_digest": request_digest,
+                        "option_set_digest": option_set_digest,
+                    });
+                    if let (Some(call_id), Some(map)) =
+                        (request.call_id.as_deref(), payload.as_object_mut())
+                    {
+                        map.insert("call_id".to_owned(), json!(call_id));
+                    }
+                    payload
+                },
             )
             .map_err(|error| unavailable("record the request", error))?
         }
@@ -368,25 +380,24 @@ fn pending_wait(
 }
 
 /// The answer already recorded for `ask_id`: the `option_id` its resume carries.
-fn recorded_answer(
+pub(crate) fn recorded_answer(
     state: &AppState,
     chain_root_id: &str,
     ask_id: &str,
 ) -> Result<Option<String>, InputRefusal> {
-    let wanted = [ryeos_state::event_types::RUN_RESUMED.to_owned()];
-    let page = state
-        .state_store
-        .replay_events_of_types(chain_root_id, None, None, 200, 1 << 20, Some(&wanted))
-        .map_err(|error| InputRefusal::Unavailable(format!("read the run's resumes: {error:#}")))?;
-    Ok(page
-        .events
-        .iter()
-        .find(|event| event.payload["cause"]["ask_id"] == ask_id)
-        .and_then(|event| {
-            event.payload["cause"]["option_id"]
-                .as_str()
-                .map(str::to_owned)
-        }))
+    let found = crate::run_stop::find_chain_event(
+        state,
+        chain_root_id,
+        ryeos_state::event_types::RUN_RESUMED,
+        None,
+        |event| event.payload["cause"]["ask_id"] == ask_id,
+    )
+    .map_err(|error| InputRefusal::Unavailable(format!("read the run's resumes: {error:#}")))?;
+    Ok(found.and_then(|event| {
+        event.payload["cause"]["option_id"]
+            .as_str()
+            .map(str::to_owned)
+    }))
 }
 
 /// Held from reading whether an ask is answered to writing its answer, so two

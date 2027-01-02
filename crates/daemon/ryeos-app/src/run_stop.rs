@@ -391,21 +391,58 @@ pub(crate) fn write_resumed(
 /// ends its stop: a pass that wrote it and then could not launch is retried
 /// without writing it twice.
 pub(crate) fn resume_recorded(state: &AppState, wait: &RunAuthorityWait) -> Result<bool> {
-    let wanted = [ryeos_state::event_types::RUN_RESUMED.to_owned()];
-    let page = state
-        .state_store
-        .replay_events_of_types(
-            &wait.chain_root_id,
-            Some(&wait.thread_id),
-            Some(wait.stopped_event_chain_seq),
+    // The resume sits on the thread the wait named when it was written, which
+    // may be the stopped thread or its successor: the stop it ends names it.
+    find_chain_event(
+        state,
+        &wait.chain_root_id,
+        ryeos_state::event_types::RUN_RESUMED,
+        Some(wait.stopped_event_chain_seq),
+        |event| {
+            event.payload["stopped_event_chain_seq"].as_i64() == Some(wait.stopped_event_chain_seq)
+                && event.payload["stopped_thread_id"].as_str()
+                    == Some(wait.stopped_thread_id.as_str())
+        },
+    )
+    .context("read a parked run's resume")
+    .map(|found| found.is_some())
+}
+
+/// The first event of `event_type` on the chain, after `after_seq`, that
+/// `keep` accepts. It reads every page to the end, so a busy run cannot push
+/// the event it looks for past what was read.
+pub(crate) fn find_chain_event(
+    state: &AppState,
+    chain_root_id: &str,
+    event_type: &str,
+    after_seq: Option<i64>,
+    keep: impl Fn(&crate::state_store::PersistedEventRecord) -> bool,
+) -> Result<Option<crate::state_store::PersistedEventRecord>> {
+    let wanted = [event_type.to_owned()];
+    let mut after = after_seq;
+    loop {
+        let page = state.state_store.replay_events_of_types(
+            chain_root_id,
+            None,
+            after,
             200,
             1 << 20,
             Some(&wanted),
-        )
-        .context("read a parked run's resume")?;
-    Ok(page.events.iter().any(|event| {
-        event.payload["stopped_event_chain_seq"].as_i64() == Some(wait.stopped_event_chain_seq)
-    }))
+        )?;
+        if let Some(found) = page.events.iter().find(|event| keep(event)) {
+            return Ok(Some(found.clone()));
+        }
+        let Some(last) = page.events.last() else {
+            return Ok(None);
+        };
+        if !page.has_more {
+            return Ok(None);
+        }
+        if after.is_some_and(|seen| last.chain_seq <= seen) {
+            anyhow::bail!("the chain's event pages do not advance");
+        }
+        after = Some(last.chain_seq);
+    }
 }
 
 /// The launch gate's refusal codes that mean the owner's live grant no

@@ -506,6 +506,8 @@ authority = true
 
 [tests.plan_tool_e2e]
 
+[tests.ask_user_e2e]
+
 [tests.product_transport_large_content_e2e]
 authority = true
 

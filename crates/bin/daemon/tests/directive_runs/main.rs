@@ -9,6 +9,7 @@ mod fanout_budget;
 #[path = "../common/stub_rig.rs"]
 mod stub_rig;
 
+mod ask_user_e2e;
 mod delegate_e2e;
 mod directive_observing_hooks_e2e;
 mod directive_pushed_head_e2e;

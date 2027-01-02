@@ -56,6 +56,7 @@ const ROUTED_METHODS: &[&str] = &[
     "runtime.read_attachment",
     "runtime.replay_events",
     "runtime.request_continuation",
+    "runtime.request_input",
     "runtime.scoped_child_expected_source",
     "runtime.spawn_follow_child",
     "runtime.start_dedicated_session",

@@ -391,6 +391,9 @@ async fn compose_pinned_release_consumer(
                 &preparation_request,
                 &preparation_context,
                 &format!("pinned-release-products-{}", uuid::Uuid::new_v4()),
+                // The release source is the caller's own pushed head; the
+                // preparation proves it so before it resolves anything.
+                ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::CurrentHeadOfCaller,
             )?;
         let imported = prepared.select_and_import_products(
             preparation_state,
@@ -503,7 +506,7 @@ pub(crate) async fn execute_pinned_graph(
                     ryeos_executor::execution::project_source::PinnedContextRealization::Cow,
                 ),
                 normalization: crate::routes::response_modes::execute_mode::ProjectRootNormalization::CanonicalizeLive,
-                launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
+                launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
             },
         )
         .await
@@ -822,7 +825,7 @@ pub(crate) async fn execute_protected_qualification(
             checkout_id: format!("bundle-qualification-{}", uuid::Uuid::new_v4()),
             pinned_realization: Some(ryeos_executor::execution::project_source::PinnedContextRealization::ReadOnly),
             normalization: crate::routes::response_modes::execute_mode::ProjectRootNormalization::CanonicalizeLive,
-            launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
+            launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
         },
     )
     .await
@@ -1340,7 +1343,7 @@ mod tests {
                 checkout_id: "release-cancel-fixture".to_owned(),
                 pinned_realization: Some(ryeos_executor::execution::project_source::PinnedContextRealization::ReadOnly),
                 normalization: crate::routes::response_modes::execute_mode::ProjectRootNormalization::CanonicalizeLive,
-                launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
+                launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
             },
         )
         .await

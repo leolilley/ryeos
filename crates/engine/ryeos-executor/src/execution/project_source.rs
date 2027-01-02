@@ -591,7 +591,7 @@ pub fn prepare_pinned_project_external_consumer(
         project_path,
         checkout_id,
         PinnedContextRealization::ReadOnly,
-        super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
+        super::snapshot_reach::PinnedSnapshotNaming::CurrentHeadOfCaller,
     )?;
     prepare_external_consumer_context(
         state,
@@ -634,9 +634,18 @@ pub fn prepare_external_product_consumer(
     request: &ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest,
     context: &ryeos_app::handler_context::HandlerContext,
     checkout_id: &str,
+    naming: super::snapshot_reach::PinnedSnapshotNaming<'_>,
 ) -> anyhow::Result<PreparedExternalProductConsumer> {
     request.validate()?;
     ryeos_app::external_content::require_every_owner(context)?;
+    // A caller that states the snapshot is the head of its own project is held
+    // to it here: the naming passes nothing on its own word.
+    if let (Some(project), super::snapshot_reach::PinnedSnapshotNaming::CurrentHeadOfCaller) =
+        (&request.project_context, naming)
+    {
+        current_head_logical_project(state, &context.fingerprint, &project.snapshot_hash)
+            .map_err(|_| anyhow::Error::new(ProjectSourceError::PinnedSnapshotNotReachable))?;
+    }
     let project = if let Some(project) = &request.project_context {
         let authority = crate::execution::pinned_state_authority(state)?;
         let guard = authority.acquire_shared_guard()?;
@@ -653,7 +662,7 @@ pub fn prepare_external_product_consumer(
                 },
                 captured_generation: None,
                 realization: PinnedContextRealization::ReadOnly,
-                naming: super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
+                naming,
             },
         )?)
     } else {
@@ -1278,6 +1287,7 @@ impl ryeos_app::external_content::product_qualification::QualificationProjectCon
 {
     fn resolve_read_only_snapshot(
         &self,
+        verified_thread_id: &str,
         snapshot_hash: &str,
         display_path: &Path,
         operation_id: &str,
@@ -1289,7 +1299,9 @@ impl ryeos_app::external_content::product_qualification::QualificationProjectCon
             snapshot_hash,
             display_path.to_path_buf(),
             operation_id,
-            super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
+            super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+                source_thread_id: verified_thread_id,
+            },
         )
         .map_err(|error| {
             anyhow::anyhow!("resolve exact qualification verifier project snapshot: {error}")

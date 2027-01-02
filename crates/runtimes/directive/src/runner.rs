@@ -452,7 +452,8 @@ enum DelegateFinish {
 
 /// Whether one assistant message's tool-call batch carries the
 /// `directive_return` lifecycle signal or a delegation call. Such batches
-/// must run through the strict serial dispatch path: a delegate takes a spawn
+/// must run through the strict serial dispatch path (so must an `ask_user`,
+/// which can stop the run before its own result): a delegate takes a spawn
 /// and an operation id in call order, and its handle must be recorded before
 /// the next call runs. Only plain batches are eligible for the bounded
 /// concurrent window.
@@ -462,6 +463,7 @@ fn batch_is_lifecycle_bearing(calls: &[ToolOccurrence]) -> bool {
         name == DIRECTIVE_RETURN_TOOL
             || name == crate::directive::DELEGATE_TOOL
             || name == crate::directive::DELEGATE_STATUS_TOOL
+            || name == crate::directive::ASK_USER_TOOL
     })
 }
 
@@ -715,7 +717,7 @@ fn model_view(response_result: &Value) -> ModelView<'_> {
     }
 }
 
-fn callback_error_envelope(error: &ryeos_runtime::callback::CallbackError) -> String {
+pub(crate) fn callback_error_envelope(error: &ryeos_runtime::callback::CallbackError) -> String {
     let (code, retryable) = match error {
         ryeos_runtime::callback::CallbackError::ActionFailed {
             code, retryable, ..
@@ -3247,6 +3249,14 @@ impl Runner {
             hook_dispatch: None,
             effect_dispatch: None,
         }))
+    }
+
+    /// Whether the run holds the capability that admits `ask_user`.
+    fn ask_user_offered(&self) -> bool {
+        self.harness.tool_calls_available()
+            && self.harness.effective_caps().iter().any(|cap| {
+                ryeos_runtime::cap_matches(cap, ryeos_runtime::callback::ASK_USER_CAPABILITY)
+            })
     }
 
     /// The `delegate_status` tool's answer: the daemon's state and outcome
@@ -6152,6 +6162,42 @@ impl Runner {
                         }
                         None => None,
                     };
+                    // `ask_user` asks a person through the daemon. An answer is
+                    // the tool's result; a parked ask stops this run before the
+                    // call's result, so the successor re-drives the same call.
+                    let mut local_report = local_report;
+                    if local_report.is_none()
+                        && tool_name == crate::directive::ASK_USER_TOOL
+                        && self.ask_user_offered()
+                    {
+                        match crate::ask_user::ask(
+                            &self.callback,
+                            &operation_id,
+                            &raw_args,
+                            malformed.as_ref(),
+                        )
+                        .await
+                        {
+                            crate::ask_user::AskUser::Answered(answer) => {
+                                local_report = Some(Ok(answer))
+                            }
+                            crate::ask_user::AskUser::Refused(body) => {
+                                local_report = Some(Err(body))
+                            }
+                            crate::ask_user::AskUser::Parked => {
+                                state = State::Continued;
+                                continue;
+                            }
+                            crate::ask_user::AskUser::OutcomeUnknown(error) => {
+                                state = State::RecoveryRequired {
+                                    error: format!(
+                                        "runtime action {operation_id} outcome is unknown: {error}"
+                                    ),
+                                };
+                                continue;
+                            }
+                        }
+                    }
                     // `delegate` is a detached dispatch of a listed directive,
                     // admitted by the daemon like any child the key could
                     // launch; the runtime adds only its own spawn gate.
@@ -9038,6 +9084,10 @@ mod tests {
         assert!(batch_is_lifecycle_bearing(&[tool_call(
             crate::directive::DELEGATE_STATUS_TOOL
         )]));
+        assert!(batch_is_lifecycle_bearing(&[
+            tool_call("plain"),
+            tool_call(crate::directive::ASK_USER_TOOL),
+        ]));
     }
 
     fn spill_settled(text: String) -> crate::tool_images::Settled {
