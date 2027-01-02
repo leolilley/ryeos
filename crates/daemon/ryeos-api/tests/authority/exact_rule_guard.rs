@@ -19,7 +19,10 @@ const CALLS: &[&str] = &[
 /// A file allowed to contain such a call, and what ties it to an item: the
 /// text it must also contain. The authorizer and `identity.rs` define the
 /// rule; the gate reads each item's own `exact_grant` and `capability_by_value`
-/// declarations; the two handlers read the submit item's declaration.
+/// declarations; the two handlers read the submit item's declaration. The
+/// bundle install's role judge asks for a stopped-node operation's offline
+/// scope, which only an entry naming it ever meets (the offline signer's
+/// judge reads no role or wildcard), so it is tied to that prefix.
 const ALLOWED: &[(&str, &str)] = &[
     (
         "crates/engine/ryeos-runtime/src/authorizer.rs",
@@ -40,6 +43,10 @@ const ALLOWED: &[(&str, &str)] = &[
     (
         "crates/daemon/ryeos-api/src/handlers/remote_offline_operations.rs",
         "stop_requirement(",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/bundle_admission/roles.rs",
+        "OFFLINE_OPERATION_SCOPE_PREFIX",
     ),
 ];
 
