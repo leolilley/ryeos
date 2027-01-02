@@ -385,20 +385,19 @@ pub(crate) fn recorded_answer(
     chain_root_id: &str,
     ask_id: &str,
 ) -> Result<Option<String>, InputRefusal> {
-    let wanted = [ryeos_state::event_types::RUN_RESUMED.to_owned()];
-    let page = state
-        .state_store
-        .replay_events_of_types(chain_root_id, None, None, 200, 1 << 20, Some(&wanted))
-        .map_err(|error| InputRefusal::Unavailable(format!("read the run's resumes: {error:#}")))?;
-    Ok(page
-        .events
-        .iter()
-        .find(|event| event.payload["cause"]["ask_id"] == ask_id)
-        .and_then(|event| {
-            event.payload["cause"]["option_id"]
-                .as_str()
-                .map(str::to_owned)
-        }))
+    let found = crate::run_stop::find_chain_event(
+        state,
+        chain_root_id,
+        ryeos_state::event_types::RUN_RESUMED,
+        None,
+        |event| event.payload["cause"]["ask_id"] == ask_id,
+    )
+    .map_err(|error| InputRefusal::Unavailable(format!("read the run's resumes: {error:#}")))?;
+    Ok(found.and_then(|event| {
+        event.payload["cause"]["option_id"]
+            .as_str()
+            .map(str::to_owned)
+    }))
 }
 
 /// Held from reading whether an ask is answered to writing its answer, so two
