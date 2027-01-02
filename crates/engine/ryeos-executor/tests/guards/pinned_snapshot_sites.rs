@@ -49,7 +49,7 @@ const CALLS: [&str; 4] = [
 /// Files that call the chokepoint's wrappers, with how many of the calls in
 /// each are still `Pending` (a piece has not moved them).
 const SITES: &[(&str, usize)] = &[
-    ("bin/daemon/src/scheduler_impl.rs", 3),
+    ("bin/daemon/src/scheduler_impl.rs", 0),
     ("daemon/ryeos-api/src/handlers/bundle_release.rs", 1),
     (
         "daemon/ryeos-api/src/handlers/bundle_release_execution.rs",
@@ -330,5 +330,123 @@ fn spawn_naming_is_the_one_runtime_pending_source_and_warns() {
     assert!(
         warn < pending,
         "the warning comes before the Pending it reports"
+    );
+}
+
+/// A schedule's pinned snapshot is judged when it is written (register and
+/// reauthorize), at bind and at every fire, through the registrant's live grant
+/// (or the node's own, for a node-owned schedule).
+#[test]
+fn the_scheduler_judges_reach_at_write_bind_and_every_fire() {
+    let root = crates_root();
+    let text = squeezed(&root.join("bin/daemon/src/scheduler_impl.rs"));
+    assert!(
+        text.matches("schedule_admission::schedule_reach_scope(")
+            .count()
+            >= 2,
+        "bind (node-owned) and fire both judge through schedule_reach_scope"
+    );
+    assert!(
+        text.contains("PinnedSnapshotNaming::RequestNamed{"),
+        "the fire judges the named snapshot"
+    );
+    assert!(
+        text.contains("snapshot_reach_for_item("),
+        "the bind judges the registering caller"
+    );
+    for file in [
+        "daemon/ryeos-api/src/handlers/scheduler_register.rs",
+        "daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs",
+    ] {
+        assert!(
+            squeezed(&root.join(file)).contains("refuse_unreachable_pinned_snapshot("),
+            "{file} refuses an unreachable snapshot before a schedule is written"
+        );
+    }
+}
+
+/// No path that writes a schedule skips the snapshot check: each handler that
+/// runs the write-time authority check also runs the snapshot check, and the
+/// project deploy path asks for both wherever it asks for the first.
+#[test]
+fn every_schedule_writing_path_checks_the_pinned_snapshot() {
+    let root = crates_root();
+    let handlers = root.join("daemon/ryeos-api/src/handlers");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&handlers).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let text = squeezed(&path);
+        if !text.contains("refuse_authority_that_cannot_hold_at_fire(") {
+            continue;
+        }
+        // A manual fire judges the snapshot at the fire, not at a write.
+        if name == "scheduler_run_now.rs" {
+            continue;
+        }
+        checked += 1;
+        assert!(
+            text.contains("refuse_unreachable_pinned_snapshot("),
+            "{name} writes a schedule without the snapshot check"
+        );
+    }
+    assert!(
+        checked >= 2,
+        "the register and reauthorize handlers are checked"
+    );
+    // A bundle install writes schedules too.
+    let install = squeezed(&handlers.join("bundle_install/schedules.rs"));
+    assert!(
+        install.contains("refuse_unreachable_pinned_snapshot_blocking("),
+        "a bundle install writes a schedule without the snapshot check"
+    );
+    let deploy_file = squeezed(&root.join("daemon/ryeos-scheduler-service/src/project.rs"));
+    let deploy = production(&deploy_file);
+    assert_eq!(
+        deploy.matches(".require_execution_admissible(").count(),
+        deploy.matches(".require_snapshot_reachable(").count(),
+        "project deploy checks the snapshot wherever it checks the authority"
+    );
+}
+
+/// The write-time snapshot check runs on a node-state copy with no extension
+/// table (a retained deploy session keeps it). Nothing the check reads may
+/// reach into that table, so it stays true if one of them ever does.
+#[test]
+fn the_snapshot_check_never_reads_the_extension_table() {
+    let root = crates_root();
+    for file in [
+        "engine/ryeos-executor/src/execution/snapshot_reach/mod.rs",
+        "engine/ryeos-executor/src/execution/mod.rs",
+        "daemon/ryeos-app/src/project_owner.rs",
+        "daemon/ryeos-app/src/scheduled_execution_authority.rs",
+        "daemon/ryeos-app/src/launch_authority.rs",
+        "daemon/ryeos-api/src/schedule_admission.rs",
+    ] {
+        let text = squeezed(&root.join(file));
+        let text = production(&text);
+        // The one place the copy is made names the field to leave it empty.
+        let text = text.replace("extensions:std::sync::Arc::new(", "");
+        assert!(
+            !text.contains("extensions"),
+            "{file} reads the extension table, which the deploy check's node-state copy leaves empty"
+        );
+    }
+    let project_source =
+        squeezed(&root.join("engine/ryeos-executor/src/execution/project_source.rs"));
+    let start = project_source
+        .find("pubfnsnapshot_in_own_head_history(")
+        .or_else(|| project_source.find("fnsnapshot_in_own_head_history("))
+        .expect("the own-head history check is in project_source.rs");
+    let body = &project_source[start..];
+    let end = body[10..]
+        .find("pubfn")
+        .map_or(body.len().min(6000), |at| at + 10);
+    assert!(
+        !body[..end].contains("extensions"),
+        "snapshot_in_own_head_history reads the extension table"
     );
 }

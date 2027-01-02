@@ -188,6 +188,16 @@ pub async fn handle(
         Ok(refusal) => refusal,
         Err(error) => HandlerError::Internal(format!("{error:#}")),
     })?;
+    crate::schedule_admission::refuse_unreachable_pinned_snapshot(
+        state.as_ref(),
+        &resealed,
+        &spec.item_ref,
+    )
+    .await
+    .map_err(|error| match error.downcast::<HandlerError>() {
+        Ok(refusal) => refusal,
+        Err(error) => HandlerError::Internal(format!("{error:#}")),
+    })?;
     let principal_grant_hash = current_grant.principal_grant_hash.clone();
     let rec = super::scheduler_register::rewrite_schedule_authority(&scheduler, &spec, current)
         .map_err(|e| {

@@ -45,6 +45,14 @@ pub trait ProjectScheduleCaller: Send + Sync {
     /// authority the first fire would refuse. Run before the schedule is
     /// written.
     fn require_execution_admissible(&self, execution: &crate::ScheduleExecution) -> Result<()>;
+    /// Refuse, with the typed `pinned_snapshot_not_reachable` error, an
+    /// execution pinned to a snapshot its registrant cannot reach. Run with
+    /// [`Self::require_execution_admissible`], before the schedule is written.
+    fn require_snapshot_reachable(
+        &self,
+        execution: &crate::ScheduleExecution,
+        item_ref: &str,
+    ) -> Result<()>;
 }
 
 pub struct ProjectScheduleDeployRequest {

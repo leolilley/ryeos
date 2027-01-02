@@ -1074,58 +1074,6 @@ pub async fn resolve_project_context_off_thread(
     }
 }
 
-/// Stable code of the scheduler's refusal for a `worker_execution` root named
-/// on a snapshot that is not in the registrant's own head history. The
-/// schedule sites move to the reach check in the scheduler piece, which
-/// retires this code with them.
-pub const WORKER_SESSION_SNAPSHOT_NOT_REACHABLE: &str = "worker_session_snapshot_not_reachable";
-
-/// The refusal for a `worker_execution` root whose pinned source names a
-/// snapshot outside the caller's own head history, or `None` when the launch
-/// may proceed. A worker session reads and writes its whole workspace, so a
-/// snapshot hash alone must never stand in for read authority: the hash must
-/// be one of the caller's own heads or an ancestor of one. The current-head
-/// and capture-live sources resolve only the caller's own content and are not
-/// judged here. Undecidable reachability refuses. This reads refs and CAS, so
-/// it runs on a blocking thread.
-pub fn worker_execution_snapshot_refusal(
-    state: &ryeos_app::state::AppState,
-    root_kind: &str,
-    project: &ProjectExecutionPolicy,
-    caller_principal_id: &str,
-) -> Option<ryeos_executor::dispatch_error::DispatchError> {
-    if root_kind != ryeos_runtime::envelope::WORKER_EXECUTION_ITEM_KIND {
-        return None;
-    }
-    let ProjectExecutionPolicy::Pinned {
-        source: PinnedSource::Snapshot { hash },
-        ..
-    } = project
-    else {
-        return None;
-    };
-    let message = match project_source::snapshot_in_own_head_history(
-        state,
-        caller_principal_id,
-        hash,
-    ) {
-        Ok(true) => return None,
-        Ok(false) => format!(
-            "snapshot {hash} is not in the history of any of the caller's own project heads; a worker session runs only on the caller's own pushed generations"
-        ),
-        Err(error) => format!(
-            "snapshot {hash} could not be shown to be in the caller's own head history: {error}"
-        ),
-    };
-    Some(
-        ryeos_executor::dispatch_error::DispatchError::LaunchPolicyForbidden {
-            code: WORKER_SESSION_SNAPSHOT_NOT_REACHABLE.to_owned(),
-            message,
-            binding: None,
-        },
-    )
-}
-
 pub(crate) fn map_project_source_error(
     error: project_source::ProjectSourceError,
 ) -> ryeos_executor::dispatch_error::DispatchError {

@@ -194,6 +194,12 @@ pub async fn handle(
         admitted_project_root,
         owner,
     )?;
+    crate::schedule_admission::refuse_unreachable_pinned_snapshot(
+        state.as_ref(),
+        &source_record.execution,
+        &source_record.item_ref,
+    )
+    .await?;
     let body = serde_json::to_value(&source_record)?;
 
     // Write signed YAML through the same pinned source transaction used for
