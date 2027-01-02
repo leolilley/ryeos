@@ -273,6 +273,11 @@ fn a_parked_question_is_listed_for_its_owner_until_it_is_answered() {
     let principal = state.state_store.thread_owner(ROOT, ROOT).unwrap().unwrap();
     let stranger =
         ryeos_state::principal_id::PrincipalId::solo(&format!("fp:{}", "8".repeat(64))).unwrap();
+    let stops = events_of(&state, ryeos_state::event_types::RUN_STOPPED);
+    assert_eq!(
+        stops[0]["request_event_chain_seq"],
+        json!(raised.requested_event_chain_seq)
+    );
     // Until the wait moves to the successor the run has no parked head.
     parked_on_successor(&state);
     let listed = state

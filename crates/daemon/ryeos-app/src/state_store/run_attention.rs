@@ -178,7 +178,7 @@ impl StateStore {
                 self,
                 &wait.chain_root_id,
                 RUN_STOPPED,
-                None,
+                Some(wait.stopped_event_chain_seq - 1),
                 |event| event.chain_seq == wait.stopped_event_chain_seq,
             )?
             else {
@@ -191,7 +191,9 @@ impl StateStore {
                 self,
                 &wait.chain_root_id,
                 THREAD_INPUT_REQUESTED,
-                None,
+                stop.payload["request_event_chain_seq"]
+                    .as_i64()
+                    .map(|seq| seq - 1),
                 |event| event.payload["ask_id"] == ask_id.as_str(),
             )?
             else {

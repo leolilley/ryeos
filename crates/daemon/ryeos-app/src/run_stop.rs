@@ -112,6 +112,7 @@ pub fn stop_awaiting_input(
     thread_id: &str,
     item_ref: Option<&str>,
     ask_id: &str,
+    request_event_chain_seq: i64,
 ) -> Result<Stopped, LaunchRefusal> {
     let step = StoppedStep {
         thread_id,
@@ -121,7 +122,13 @@ pub fn stop_awaiting_input(
         refused_code: AWAITING_INPUT_CODE,
         message: "the run waits for an answer to its request for input",
     };
-    stop(state, step, StopReason::AwaitingInput, Some(ask_id)).map_err(|error| {
+    stop(
+        state,
+        step,
+        StopReason::AwaitingInput,
+        Some((ask_id, request_event_chain_seq)),
+    )
+    .map_err(|error| {
         LaunchRefusal::Unavailable(format!("record the stop of {thread_id}: {error:#}"))
     })
 }
@@ -130,7 +137,7 @@ fn stop(
     state: &AppState,
     step: StoppedStep<'_>,
     reason: StopReason,
-    ask_id: Option<&str>,
+    ask: Option<(&str, i64)>,
 ) -> Result<Stopped> {
     let store = &state.state_store;
     match step.when {
@@ -167,8 +174,9 @@ fn stop(
         "seen_log_seq": seen_log_seq,
         "seen_log_hash": seen_log_hash,
     });
-    if let (Some(ask_id), Some(map)) = (ask_id, payload.as_object_mut()) {
+    if let (Some((ask_id, request_seq)), Some(map)) = (ask, payload.as_object_mut()) {
         map.insert("ask_id".to_owned(), json!(ask_id));
+        map.insert("request_event_chain_seq".to_owned(), json!(request_seq));
     }
     let stopped_event_chain_seq = append_one(
         state,

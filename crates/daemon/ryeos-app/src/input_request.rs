@@ -306,6 +306,7 @@ pub fn raise(state: &AppState, request: &InputRequest) -> Result<Raised, InputRe
         &request.thread_id,
         Some(&thread.item_ref),
         &request.ask_id,
+        requested_event_chain_seq,
     )
     .map_err(|refusal| match refusal {
         LaunchRefusal::Refused { code, message } => {
