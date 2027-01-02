@@ -271,8 +271,8 @@ fn a_resume_pushed_past_one_page_of_other_resumes_is_still_found() {
 fn a_parked_question_is_listed_for_its_owner_until_it_is_answered() {
     let (_root, _store, state, raised) = asking();
     let principal = state.state_store.thread_owner(ROOT, ROOT).unwrap().unwrap();
-    let stranger =
-        ryeos_state::principal_id::PrincipalId::solo(&format!("fp:{}", "8".repeat(64))).unwrap();
+    let stranger: ryeos_state::principal_id::PrincipalId =
+        format!("pid:v1:{}", "8".repeat(64)).parse().unwrap();
     let stops = events_of(&state, ryeos_state::event_types::RUN_STOPPED);
     assert_eq!(
         stops[0]["request_event_chain_seq"],
