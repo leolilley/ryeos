@@ -225,6 +225,25 @@ fn a_parked_run_waits_for_its_answer_and_an_answer_resumes_it_once() {
 }
 
 #[test]
+fn an_answer_given_before_the_wait_moves_still_resumes_the_successor() {
+    let (_root, _store, state, raised) = asking();
+    assert_eq!(
+        answer(&state, &answer_for(&raised, "yes")).unwrap(),
+        Answered::Resumed
+    );
+    let wait = parked_on_successor(&state);
+    assert_eq!(resume_ready(&state, &wait).unwrap(), ResumeOutcome::Resumed);
+    assert_eq!(
+        answer(&state, &answer_for(&raised, "yes")).unwrap(),
+        Answered::Replay
+    );
+    assert_eq!(
+        events_of(&state, ryeos_state::event_types::RUN_RESUMED).len(),
+        1
+    );
+}
+
+#[test]
 fn a_stale_digest_an_unknown_option_and_an_unknown_ask_are_refused() {
     let (_root, _store, state, raised) = asking();
     let mut stale = answer_for(&raised, "yes");

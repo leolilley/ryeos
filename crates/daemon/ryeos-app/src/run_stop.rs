@@ -396,15 +396,18 @@ pub(crate) fn resume_recorded(state: &AppState, wait: &RunAuthorityWait) -> Resu
         .state_store
         .replay_events_of_types(
             &wait.chain_root_id,
-            Some(&wait.thread_id),
+            None,
             Some(wait.stopped_event_chain_seq),
             200,
             1 << 20,
             Some(&wanted),
         )
         .context("read a parked run's resume")?;
+    // The resume sits on the thread the wait named when it was written, which
+    // may be the stopped thread or its successor: the stop it ends names it.
     Ok(page.events.iter().any(|event| {
         event.payload["stopped_event_chain_seq"].as_i64() == Some(wait.stopped_event_chain_seq)
+            && event.payload["stopped_thread_id"].as_str() == Some(wait.stopped_thread_id.as_str())
     }))
 }
 
