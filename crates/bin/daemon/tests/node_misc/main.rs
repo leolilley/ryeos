@@ -33,6 +33,7 @@ mod install_role_change_e2e;
 mod install_schedules_e2e;
 mod item_revisions_e2e;
 mod large_object_quarantine_e2e;
+mod live_bundle_change_refused_e2e;
 mod live_session_gc_e2e;
 mod live_session_route_act_e2e;
 mod node_journal_e2e;
