@@ -165,6 +165,14 @@ pub(crate) async fn spawn_detached_child(
         .get_runtime_action_intent(operation_id)?
         .ok_or_else(|| anyhow::anyhow!("detach: reserved operation disappeared: {operation_id}"))?;
 
+    // The record read back below must be this parent's own reservation for this
+    // exact request; reserve already refuses any other, and this says so here.
+    if reserved_intent.first_caller_thread_id != parent_thread_id
+        || reserved_intent.request_hash != request_hash
+    {
+        anyhow::bail!("detach: operation {operation_id} is reserved by another caller or request");
+    }
+
     // A retry after the child birth transaction must repair lineage and launch
     // progress, never mint another child. The immutable launch metadata saved
     // with the row is sufficient for the normal recovery launcher.

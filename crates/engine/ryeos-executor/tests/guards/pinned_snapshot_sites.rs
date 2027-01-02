@@ -375,9 +375,15 @@ fn spawn_naming_builds_no_pending_and_read_back_is_pinned_to_its_keys() {
     let detach =
         squeezed(&root.join("engine/ryeos-executor/src/execution/spawn_detached_child.rs"));
     let detach = production(&detach);
+    let extend = detach
+        .find("node_captured.extend(reserved_intent.child_project_authority")
+        .expect("detach adds the read-back hash from the operation's own intent");
+    let check = detach
+        .find("reserved_intent.first_caller_thread_id!=parent_thread_id")
+        .expect("detach checks the intent belongs to this parent");
     assert!(
-        detach.contains("node_captured.extend(reserved_intent.child_project_authority"),
-        "detach adds the read-back hash from the operation's own intent"
+        check < extend,
+        "the parent check comes before the read-back"
     );
 }
 
