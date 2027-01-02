@@ -4,6 +4,8 @@ pub(crate) const ENGINE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose:
 pub mod authority;
 pub mod boot_validation;
 pub mod bundle_requirement;
+pub mod bundle_store;
+pub mod bundle_tree;
 pub mod caller_refusal {
     //! The refusal carrier lives in `ryeos-state`, below the engine, so
     //! refusals raised there reach the dispatch layer as the same type.
