@@ -1583,6 +1583,10 @@ struct ReplayedToolOccurrence {
 struct RecoveredToolBatch {
     turn: u32,
     contains_lifecycle: bool,
+    /// Starts were recorded one call at a time, each after the one before it
+    /// settled: a lifecycle-bearing batch, or one that holds an `ask_user`
+    /// call (which can stop the run before its own result).
+    serial_starts: bool,
     lifecycle_settlement: Option<RecoveredLifecycleSettlement>,
 }
 
@@ -1660,6 +1664,10 @@ fn recover_tool_state(
                 let contains_lifecycle = tool_calls
                     .iter()
                     .any(|call| call.name == DIRECTIVE_RETURN_TOOL);
+                let serial_starts = contains_lifecycle
+                    || tool_calls
+                        .iter()
+                        .any(|call| call.name == crate::directive::ASK_USER_TOOL);
                 open = tool_calls
                     .into_iter()
                     .enumerate()
@@ -1687,6 +1695,7 @@ fn recover_tool_state(
                 current_batch = Some(RecoveredToolBatch {
                     turn,
                     contains_lifecycle,
+                    serial_starts,
                     lifecycle_settlement: None,
                 });
             }
@@ -1706,10 +1715,10 @@ fn recover_tool_state(
                 if open[occurrence_index].occurrence.start_recorded {
                     anyhow::bail!("resume: duplicate tool_call_start for operation {operation_id}");
                 }
-                let contains_lifecycle = current_batch
+                let serial_starts = current_batch
                     .as_ref()
-                    .is_some_and(|batch| batch.contains_lifecycle);
-                if contains_lifecycle {
+                    .is_some_and(|batch| batch.serial_starts);
+                if serial_starts {
                     if open[..occurrence_index].iter().any(|entry| !entry.settled) {
                         anyhow::bail!(
                             "resume: lifecycle-bearing tool batch started out of serial order"
@@ -2840,6 +2849,7 @@ fn open_calls_follow_an_ask_stop(events: &[ReplayedEventRecord], open: &[ToolOcc
 /// turns); pinned inputs larger than the ceiling are refused. The result
 /// begins with a user message and every tool call in it has its result, or
 /// the rebuild fails with a [`ResumeFoldError`].
+#[cfg(test)]
 fn carry_into_successor(
     folded: Vec<FoldedMessage>,
     policy: &CarryPolicy,

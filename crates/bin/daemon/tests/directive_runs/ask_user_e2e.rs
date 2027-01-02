@@ -72,8 +72,17 @@ async fn describe(rig: &Rig, id: &str) -> String {
         .into_iter()
         .rev()
         .collect();
+    let mut threads = std::collections::BTreeSet::new();
+    for (thread, _, _) in chain_event_list(&rig.h, id).await {
+        threads.insert(thread);
+    }
+    let mut statuses = Vec::new();
+    for thread in &threads {
+        statuses.push(format!("{thread}={}", status_of(&rig.h, thread).await));
+    }
     format!(
-        "status={} chain={} model_requests={} tool_results={results} thread_failed={failed} last_request_tail={tail}",
+        "thread_statuses=[{}] status={} chain={} model_requests={} tool_results={results} thread_failed={failed} last_request_tail={tail}",
+        statuses.join(", "),
         status_of(&rig.h, id).await,
         event_histogram(&rig.h, id).await,
         requests.len(),
