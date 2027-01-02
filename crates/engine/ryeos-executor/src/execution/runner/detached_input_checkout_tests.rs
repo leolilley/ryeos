@@ -56,7 +56,7 @@ fn a_resumed_detached_child_checks_out_its_pinned_base_and_re_attaches_its_input
     record_resumed_run(&state, "T-resumed-run", &resume);
 
     let (provenance, context) =
-        execution_provenance_from_resume_context(&state, "T-resumed-run", &resume).unwrap();
+        execution_provenance_from_resume_context(&state, Some("T-resumed-run"), &resume).unwrap();
     assert_eq!(
         provenance.immutable_workspace_input_generation(),
         Some(pair),
@@ -74,7 +74,7 @@ fn a_resumed_detached_child_checks_out_its_pinned_base_and_re_attaches_its_input
     // Positive control: the same record without an input re-attaches none.
     resume.workspace_input = None;
     let (plain, _plain_context) =
-        execution_provenance_from_resume_context(&state, "T-resumed-run", &resume).unwrap();
+        execution_provenance_from_resume_context(&state, Some("T-resumed-run"), &resume).unwrap();
     assert_eq!(plain.immutable_workspace_input_generation(), None);
 }
 
@@ -135,7 +135,7 @@ fn the_process_of_a_detached_child_sees_its_input_in_a_private_root_not_its_own_
     });
     record_resumed_run(&state, "T-resumed-run", &resume);
     let (provenance, context) =
-        execution_provenance_from_resume_context(&state, "T-resumed-run", &resume).unwrap();
+        execution_provenance_from_resume_context(&state, Some("T-resumed-run"), &resume).unwrap();
     let ProjectContext::LocalPath { path: checkout } = context else {
         panic!("a pinned resume rebuilds a checkout path");
     };
@@ -236,7 +236,7 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
         record_resumed_run(&state, &format!("T-resumed-{thread_id}"), &resume);
         let (provenance, context) = execution_provenance_from_resume_context(
             &state,
-            &format!("T-resumed-{thread_id}"),
+            Some(&format!("T-resumed-{thread_id}")),
             &resume,
         )
         .unwrap();
@@ -306,14 +306,18 @@ fn a_resume_whose_own_record_does_not_name_the_snapshot_is_refused_like_a_missin
     let refusals: Vec<String> = [other.as_str(), &"e".repeat(64)]
         .into_iter()
         .map(|hash| {
-            execution_provenance_from_resume_context(&state, "T-resumed-own", &resume_for(hash))
-                .map(|_| ())
-                .expect_err("a snapshot the run's record does not name is refused")
-                .to_string()
-                .replace(hash, "<hash>")
+            execution_provenance_from_resume_context(
+                &state,
+                Some("T-resumed-own"),
+                &resume_for(hash),
+            )
+            .map(|_| ())
+            .expect_err("a snapshot the run's record does not name is refused")
+            .to_string()
+            .replace(hash, "<hash>")
         })
         .collect();
     assert_eq!(refusals[0], refusals[1], "present and missing refuse alike");
-    execution_provenance_from_resume_context(&state, "T-resumed-own", &resume_for(&base))
+    execution_provenance_from_resume_context(&state, Some("T-resumed-own"), &resume_for(&base))
         .expect("the run's own snapshot passes");
 }

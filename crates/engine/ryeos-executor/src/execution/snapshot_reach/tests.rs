@@ -186,3 +186,18 @@ mod scope_lookup {
         );
     }
 }
+
+#[test]
+fn a_spawned_hash_the_node_captured_is_named_so_and_any_other_is_the_parents_to_prove() {
+    let captured = vec!["a".repeat(64)];
+    assert!(matches!(
+        spawn_naming(&"a".repeat(64), &captured, "T-parent"),
+        PinnedSnapshotNaming::CapturedByNode
+    ));
+    assert!(matches!(
+        spawn_naming(&"b".repeat(64), &captured, "T-parent"),
+        PinnedSnapshotNaming::DerivedFromThread {
+            source_thread_id: "T-parent"
+        }
+    ));
+}

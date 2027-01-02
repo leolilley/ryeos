@@ -199,4 +199,4 @@ pub(crate) fn detached_for_retention(
 
 #[cfg(test)]
 #[path = "schedule_admission_tests.rs"]
-mod tests;
+pub(crate) mod tests;
