@@ -1287,6 +1287,7 @@ impl ryeos_app::external_content::product_qualification::QualificationProjectCon
 {
     fn resolve_read_only_snapshot(
         &self,
+        verified_thread_id: &str,
         snapshot_hash: &str,
         display_path: &Path,
         operation_id: &str,
@@ -1298,7 +1299,9 @@ impl ryeos_app::external_content::product_qualification::QualificationProjectCon
             snapshot_hash,
             display_path.to_path_buf(),
             operation_id,
-            super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
+            super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread {
+                source_thread_id: verified_thread_id,
+            },
         )
         .map_err(|error| {
             anyhow::anyhow!("resolve exact qualification verifier project snapshot: {error}")

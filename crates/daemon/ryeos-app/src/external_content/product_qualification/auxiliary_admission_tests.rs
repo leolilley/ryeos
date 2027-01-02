@@ -344,6 +344,7 @@ fn seed_auxiliary_qualification_in_context(
             binding_subject_authority: pinned
                 .map(|context| &context.plan_context.subject_resolution_authority),
             sealed_request: None,
+            verified_thread_id: None,
             project_context_resolver: None,
             pinned_admission: pinned,
         },
@@ -1069,6 +1070,7 @@ fn signed_auxiliary_fixture_reconstructs_its_current_verifier() -> Result<()> {
             logical_project_root: None,
             binding_subject_authority: None,
             sealed_request: None,
+            verified_thread_id: None,
             project_context_resolver: None,
             pinned_admission: None,
         },
@@ -1100,6 +1102,7 @@ fn verifier_resolution_refuses_under_a_held_guard_and_succeeds_without_one() -> 
         logical_project_root: None,
         binding_subject_authority: None,
         sealed_request: None,
+        verified_thread_id: None,
         project_context_resolver: None,
         pinned_admission: None,
     };
@@ -1418,6 +1421,7 @@ impl QualificationProjectContextResolver for NoSnapshotResolver {
     fn resolve_read_only_snapshot(
         &self,
         _: &str,
+        _: &str,
         _: &Path,
         _: &str,
     ) -> Result<Box<dyn QualificationProjectContextLease>> {
@@ -1459,6 +1463,7 @@ impl QualificationProjectContextLease for SnapshotLease {
 impl QualificationProjectContextResolver for SnapshotLease {
     fn resolve_read_only_snapshot(
         &self,
+        _: &str,
         snapshot_hash: &str,
         display_path: &Path,
         _: &str,
@@ -1795,6 +1800,7 @@ fn seal_complete_launch(
             logical_project_root: Some(Path::new(ADMITTED_DIRECT_PROJECT_ROOT)),
             binding_subject_authority: Some(&pinned.plan.subject_resolution_authority),
             sealed_request: None,
+            verified_thread_id: None,
             project_context_resolver: Some(&pinned.snapshot),
             pinned_admission: Some(&QualificationPinnedAdmissionContext {
                 plan_context: &pinned.plan,

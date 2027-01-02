@@ -188,6 +188,9 @@ pub(in crate::external_content) struct CurrentVerifierContext<'a> {
     /// Exact sealed launch request owning project and engine authority.
     pub(in crate::external_content) sealed_request:
         Option<&'a crate::thread_lifecycle::SealedRootExecutionRequest>,
+    /// The verified run whose own record sealed that request. A pinned
+    /// verifier snapshot is reachable only through this run's record.
+    pub(in crate::external_content) verified_thread_id: Option<&'a str>,
     pub(in crate::external_content) project_context_resolver:
         Option<&'a dyn QualificationProjectContextResolver>,
     /// Fresh selected-slot launch has already passed normal dispatch
@@ -362,6 +365,7 @@ pub fn finalize_pinned_qualification_launch(
             )),
             binding_subject_authority: Some(&plan_context.subject_resolution_authority),
             sealed_request: None,
+            verified_thread_id: None,
             project_context_resolver: Some(project_context_resolver),
             pinned_admission: Some(&QualificationPinnedAdmissionContext {
                 plan_context,
@@ -410,6 +414,7 @@ pub struct ProductQualificationResponse {
 pub trait QualificationProjectContextResolver: Send + Sync + 'static {
     fn resolve_read_only_snapshot(
         &self,
+        verified_thread_id: &str,
         snapshot_hash: &str,
         display_path: &Path,
         operation_id: &str,
@@ -929,6 +934,7 @@ fn prove_unguarded(
             .as_deref(),
             binding_subject_authority: Some(sealed.resolution_subject_authority()),
             sealed_request: Some(&sealed),
+            verified_thread_id: Some(root.thread_id.as_str()),
             project_context_resolver,
             pinned_admission: None,
         },
@@ -1427,6 +1433,7 @@ pub(crate) fn resolve_content_fixed_pin_verifier(
             logical_project_root: None,
             binding_subject_authority: None,
             sealed_request: None,
+            verified_thread_id: None,
             project_context_resolver: None,
             pinned_admission: None,
         },
@@ -4601,6 +4608,7 @@ pub(super) fn resolve_current_bundle_verifier_identity_for_evidence(
             logical_project_root: evidence.verifier.admitted_project_root.as_deref(),
             binding_subject_authority: Some(sealed.resolution_subject_authority()),
             sealed_request: Some(&sealed),
+            verified_thread_id: Some(evidence.verifier.thread_id.as_str()),
             project_context_resolver,
             pinned_admission: None,
         },
@@ -4767,7 +4775,20 @@ fn resolve_current_bundle_verifier_identity_in_generation(
                 let resolver = verifier_context
                     .project_context_resolver
                     .context("pinned qualification verifier has no snapshot resolver")?;
+                let verified_thread_id = verifier_context
+                    .verified_thread_id
+                    .context("pinned qualification verifier names no verified run")?;
+                // The verified run's own record must name this exact base
+                // generation; a mismatch refuses like any unreachable hash.
+                let recorded_base = state
+                    .state_store
+                    .with_state_db(|db| db.get_thread(verified_thread_id))?
+                    .and_then(|row| row.base_project_snapshot_hash);
+                if recorded_base.as_deref() != Some(snapshot_hash.as_str()) {
+                    bail!("pinned snapshot is not reachable");
+                }
                 let lease = resolver.resolve_read_only_snapshot(
+                    verified_thread_id,
                     snapshot_hash,
                     display_path,
                     &format!("qualification-verifier-{}", uuid::Uuid::new_v4()),
