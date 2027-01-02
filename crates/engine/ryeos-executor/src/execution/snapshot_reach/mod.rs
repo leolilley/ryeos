@@ -94,22 +94,16 @@ pub enum PinnedSnapshotNaming<'a> {
     /// that run's recorded base, result or operational snapshot. That the new
     /// run descends from the source run is the site's own proof: the spawning
     /// call's parent, or the resumed row itself.
-    DerivedFromThread {
-        source_thread_id: &'a str,
-    },
-    /// A site not yet moved to the check: exactly today's behaviour. The guard
-    /// lists every one, and the variant is deleted when the last moves.
+    DerivedFromThread { source_thread_id: &'a str },
     /// A handoff target's project snapshot, vouched for by the placement that
     /// verified it: the hash is the source run's own verified checkpoint
     /// candidate, or the target owner's own project head read by the node.
     /// Built only in `worker_placements.rs`, passed through the successor
     /// preparation, and judged here by exact equality with the hash resolved.
-    VerifiedPlacement {
-        snapshot_hash: &'a str,
-    },
-    Pending {
-        piece: u8,
-    },
+    VerifiedPlacement { snapshot_hash: &'a str },
+    /// A site not yet moved to the check: exactly today's behaviour. The guard
+    /// lists every one, and the variant is deleted when the last moves.
+    Pending { piece: u8 },
 }
 
 /// What a caller of `resolve_project_context` states about the snapshot its
