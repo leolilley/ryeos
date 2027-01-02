@@ -167,6 +167,9 @@ pub const RUNTIME_ACTION_OUTCOME_UNKNOWN_CODE: &str = "runtime_action_outcome_un
 /// run before that step. A runtime that gets it settles `continued` without
 /// committing the step, so the run resumes at the refused step.
 pub const RUN_WAITING_ON_CAPABILITY_CODE: &str = "run_waiting_on_capability";
+/// The capability that admits the directive runtime's `ask_user` tool, judged
+/// by the runtime to offer the tool and by the daemon before a request is raised.
+pub const ASK_USER_CAPABILITY: &str = "ryeos.execute.tool.ryeos/core/ask_user";
 pub const RUNTIME_ACTION_RESULT_UNAVAILABLE_CODE: &str = "runtime_action_result_unavailable";
 
 impl CallbackError {
@@ -1121,6 +1124,25 @@ pub trait RuntimeCallbackAPI: Send + Sync {
         Err(CallbackError::ActionFailed {
             code: "get_delegate_unsupported".to_string(),
             message: "this callback client cannot read a delegate".to_string(),
+            retryable: false,
+        })
+    }
+
+    /// Ask a person a question and park the run until it is answered
+    /// (`runtime.request_input`). `request` carries `call_id`, `prompt` and
+    /// `options`; the daemon derives the ask's id, judges the run's right to
+    /// ask, and answers `{"state": "answered", "option_id"}` when the ask is
+    /// already answered or `{"state": "parked", "ask_id"}` when the run is now
+    /// stopped awaiting the answer. The default is a refusal, so a client that
+    /// does not speak to the daemon never parks a run.
+    async fn request_input(
+        &self,
+        _thread_id: &str,
+        _request: Value,
+    ) -> Result<Value, CallbackError> {
+        Err(CallbackError::ActionFailed {
+            code: "request_input_unsupported".to_string(),
+            message: "this callback client cannot ask for input".to_string(),
             retryable: false,
         })
     }
