@@ -64,7 +64,14 @@ async fn describe(rig: &Rig, id: &str) -> String {
         .map(Value::to_string)
         .collect::<Vec<_>>()
         .join(" | ");
-    let failed: String = failed.chars().take(1500).collect();
+    let failed: String = failed
+        .chars()
+        .rev()
+        .take(4000)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     format!(
         "status={} chain={} model_requests={} tool_results={results} thread_failed={failed} last_request_tail={tail}",
         status_of(&rig.h, id).await,
