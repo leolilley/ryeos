@@ -555,7 +555,20 @@ pub async fn start(
         target_product_selections,
         target_launch_id: derive_target_launch_id(&source_work_id)?,
     };
-    drive_operation(state, operation, true, &invocation_root).await
+    let reach = crate::routes::response_modes::execute_mode::service_reach_scope(
+        &state,
+        &ctx,
+        "service:remote-worker-workflows/start",
+    );
+    drive_operation(
+        state,
+        operation,
+        true,
+        &invocation_root,
+        &operator_fingerprint,
+        reach,
+    )
+    .await
 }
 
 pub async fn resume(
@@ -580,7 +593,12 @@ pub async fn resume(
         .with_state_db(|db| db.get_sync_job(&job_id(&req.source_work_id)))?
         .context("remote-worker workflow recovery projection is absent")?;
     let operation: Operation = serde_json::from_value(retained.operation)?;
-    drive_operation(state, operation, false, invocation_root).await
+    let reach = crate::routes::response_modes::execute_mode::service_reach_scope(
+        &state,
+        &ctx,
+        "service:remote-worker-workflows/resume",
+    );
+    drive_operation(state, operation, false, invocation_root, &operator, reach).await
 }
 
 async fn drive_operation(
@@ -588,6 +606,8 @@ async fn drive_operation(
     operation: Operation,
     create_if_absent: bool,
     drive_root_id: &str,
+    acting_fingerprint: &str,
+    reach: Option<ryeos_executor::execution::snapshot_reach::ReachScope>,
 ) -> Result<Value> {
     let source_work_id = operation.source_work_id.clone();
     validate_operation(&operation)?;
@@ -680,6 +700,10 @@ async fn drive_operation(
             &operation.credential_profile_id,
             &operation.target_product_selections,
             recovery_family,
+            // The caller driving this call is judged, not the identity that
+            // started the operation.
+            acting_fingerprint,
+            reach,
         )?;
         let had_launch_contact = progress.target_request_digest.is_some();
         if progress
@@ -1047,6 +1071,8 @@ fn compile_workflow(
     credential_profile_id: &str,
     target_product_selections: &ryeos_state::external_content::products::composition::ProductSelectionInputs,
     recovery_family: RecoveryFamily,
+    principal_id: &str,
+    reach: Option<ryeos_executor::execution::snapshot_reach::ReachScope>,
 ) -> Result<CompiledWorkflow> {
     let canonical = CanonicalRef::parse(workflow_ref)?;
     let context = ryeos_executor::execution::project_source::resolve_read_only_snapshot_context(
@@ -1054,7 +1080,10 @@ fn compile_workflow(
         snapshot_hash,
         original_project_path.to_owned(),
         &format!("workflow-config-{}", &snapshot_hash[..16]),
-        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
+        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::RequestNamed {
+            principal_id,
+            scope: reach,
+        },
     )?;
     let authority = context
         .pinned_materialization
@@ -3241,6 +3270,56 @@ pub mod plant;
 
 #[cfg(test)]
 mod tests {
+
+    /// A second identity resuming another's operation is judged as itself: the
+    /// snapshot the starter's own run holds is not reachable at scope own, and
+    /// a snapshot nobody holds refuses the same way.
+    #[test]
+    fn a_resumer_is_judged_as_itself_not_as_the_starter() {
+        use crate::schedule_admission::tests::{grant, own_scope_grant, retained_run};
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let starter = grant(&state, 71, &own_scope_grant());
+        let resumer = grant(&state, 72, &own_scope_grant());
+        let held = "e".repeat(64);
+        retained_run(&state, "T-starter", &starter, &held);
+        let family = RecoveryFamily::Current;
+        let refusal = |principal: &str, hash: &str| {
+            compile_workflow(
+                &state,
+                "config:test/workflow",
+                hash,
+                Path::new("/work/project"),
+                &serde_json::json!({}),
+                "profile",
+                &Default::default(),
+                family,
+                principal,
+                Some(ryeos_executor::execution::snapshot_reach::ReachScope::Own),
+            )
+            .err()
+            .map(|error| {
+                matches!(
+                    error.downcast_ref::<ryeos_executor::execution::project_source::ProjectSourceError>(),
+                    Some(ryeos_executor::execution::project_source::ProjectSourceError::PinnedSnapshotNotReachable)
+                )
+            })
+        };
+        assert_eq!(
+            refusal(&resumer, &held),
+            Some(true),
+            "another identity's run"
+        );
+        assert_eq!(
+            refusal(&resumer, &"f".repeat(64)),
+            Some(true),
+            "a missing snapshot"
+        );
+        assert_eq!(
+            refusal(&starter, &held),
+            Some(false),
+            "the starter's own snapshot passes the reach check (and fails later, on the missing Config)"
+        );
+    }
     fn sealed_project_authority(
         child_policy: ryeos_state::objects::ChildProjectAuthorityPolicy,
         environment: &ryeos_state::objects::EnvironmentAuthority,

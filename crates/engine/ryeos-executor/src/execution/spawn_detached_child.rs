@@ -165,6 +165,14 @@ pub(crate) async fn spawn_detached_child(
         .get_runtime_action_intent(operation_id)?
         .ok_or_else(|| anyhow::anyhow!("detach: reserved operation disappeared: {operation_id}"))?;
 
+    // The record read back below must be this parent's own reservation for this
+    // exact request; reserve already refuses any other, and this says so here.
+    if reserved_intent.first_caller_thread_id != parent_thread_id
+        || reserved_intent.request_hash != request_hash
+    {
+        anyhow::bail!("detach: operation {operation_id} is reserved by another caller or request");
+    }
+
     // A retry after the child birth transaction must repair lineage and launch
     // progress, never mint another child. The immutable launch metadata saved
     // with the row is sufficient for the normal recovery launcher.
@@ -352,7 +360,7 @@ pub(crate) async fn spawn_detached_child(
         None
     };
     // Hashes this call got straight back from the node's own capture or seal.
-    let node_captured: Vec<String> = inherited_generation
+    let mut node_captured: Vec<String> = inherited_generation
         .iter()
         .map(|generation| generation.snapshot_hash().to_string())
         .chain(
@@ -361,6 +369,16 @@ pub(crate) async fn spawn_detached_child(
                 .map(|generation| generation.snapshot_hash().to_string()),
         )
         .collect();
+    // An authority bound by an earlier call of this very operation was bound
+    // from the node's own capture then, and is read back here by the
+    // operation id: the node's own capture, not a new source.
+    node_captured.extend(
+        reserved_intent
+            .child_project_authority
+            .as_ref()
+            .and_then(|authority| authority.operational_snapshot_projection())
+            .map(str::to_owned),
+    );
     let inherited_snapshot_hash = inherited_generation
         .as_ref()
         .map(|generation| generation.snapshot_hash().to_string())
@@ -408,7 +426,6 @@ pub(crate) async fn spawn_detached_child(
         let capture_child_thread_id = child_thread_id.clone();
         let capture_node_captured = node_captured.clone();
         let capture_parent_thread_id = parent_thread_id.clone();
-        let capture_parent_snapshot = launch_snapshot_hash.clone();
         let child_context = crate::execution::run_bounded_project_capture(move || {
             crate::execution::project_source::resolve_pinned_snapshot_context(
                 &capture_state,
@@ -420,7 +437,6 @@ pub(crate) async fn spawn_detached_child(
                     &capture_snapshot_hash,
                     &capture_node_captured,
                     &capture_parent_thread_id,
-                    capture_parent_snapshot.as_deref(),
                 ),
             )
         })

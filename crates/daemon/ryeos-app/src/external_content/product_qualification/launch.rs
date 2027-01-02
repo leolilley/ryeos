@@ -522,6 +522,7 @@ pub fn prepare_after_reservation(
                 logical_project_root: None,
                 binding_subject_authority: None,
                 sealed_request: None,
+                verified_thread_id: None,
                 project_context_resolver: None,
                 pinned_admission: None,
             },

@@ -234,32 +234,23 @@ pub fn enforce_naming(
 /// hashes this very spawn call got back from the node's own capture or seal
 /// functions, taken straight from their return values and never read back
 /// from a record, a spec or a parameter. A hash that is not one of those is
-/// the parent's own recorded snapshot (`DerivedFromThread`), or else was read
-/// back from an earlier call of the spawn, which is named `Pending` until a
-/// record written before this call can prove it.
+/// the parent's own recorded snapshot (`DerivedFromThread`). A hash bound by an
+/// earlier call of the same spawn is added to `node_captured` only after the
+/// bound authority is read back by the parent's own follow key or operation
+/// id, so it is the node's own earlier capture.
 pub fn spawn_naming<'a>(
     snapshot_hash: &str,
     node_captured: &[String],
     parent_thread_id: &'a str,
-    parent_snapshot_hash: Option<&str>,
 ) -> PinnedSnapshotNaming<'a> {
     if node_captured.iter().any(|hash| hash == snapshot_hash) {
         PinnedSnapshotNaming::CapturedByNode
-    } else if parent_snapshot_hash == Some(snapshot_hash) {
+    } else {
+        // Not captured for this parent: the parent's own record must name it,
+        // and a hash it does not name is refused.
         PinnedSnapshotNaming::DerivedFromThread {
             source_thread_id: parent_thread_id,
         }
-    } else {
-        // The one place a `Pending` is chosen at run time: the authority was
-        // bound by an earlier call of the spawn, and no record written before
-        // this call proves it yet. Today's behaviour is kept, and every time
-        // it is taken is visible. It is resolved before `Pending` is deleted.
-        tracing::warn!(
-            parent_thread_id,
-            "a spawned child's pinned snapshot was bound by an earlier call and is not yet \
-             proven against a record"
-        );
-        PinnedSnapshotNaming::Pending { piece: 2 }
     }
 }
 

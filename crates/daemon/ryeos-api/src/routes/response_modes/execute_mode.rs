@@ -1029,6 +1029,36 @@ pub fn snapshot_reach_for_item(
     ReachInput::Judged(reach_scope(state, caller_grant, caller_scopes, &admitting))
 }
 
+/// The scope at which a handler's caller holds `capability`, the one its
+/// service admitted the call under: how far a snapshot the request names is
+/// reachable for it.
+pub fn handler_reach_scope(
+    state: &ryeos_app::state::AppState,
+    ctx: &ryeos_app::handler_context::HandlerContext,
+    capability: &str,
+) -> Option<ryeos_executor::execution::snapshot_reach::ReachScope> {
+    ryeos_executor::execution::snapshot_reach::reach_scope(
+        state,
+        ctx.caller_grant.as_ref(),
+        &ctx.scopes,
+        capability,
+    )
+}
+
+/// [`handler_reach_scope`] for the capability that executes `service_ref`.
+pub fn service_reach_scope(
+    state: &ryeos_app::state::AppState,
+    ctx: &ryeos_app::handler_context::HandlerContext,
+    service_ref: &str,
+) -> Option<ryeos_executor::execution::snapshot_reach::ReachScope> {
+    let (kind, subject) = service_ref.split_once(':')?;
+    handler_reach_scope(
+        state,
+        ctx,
+        &ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute"),
+    )
+}
+
 pub async fn resolve_project_context_off_thread(
     request: ResolveProjectContextRequest,
 ) -> Result<project_source::ResolvedProjectContext, project_source::ProjectSourceError> {

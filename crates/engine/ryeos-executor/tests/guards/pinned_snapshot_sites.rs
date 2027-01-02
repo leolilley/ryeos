@@ -50,23 +50,23 @@ const CALLS: [&str; 4] = [
 /// each are still `Pending` (a piece has not moved them).
 const SITES: &[(&str, usize)] = &[
     ("bin/daemon/src/scheduler_impl.rs", 0),
-    ("daemon/ryeos-api/src/handlers/bundle_release.rs", 1),
+    ("daemon/ryeos-api/src/handlers/bundle_release.rs", 0),
     (
         "daemon/ryeos-api/src/handlers/bundle_release_execution.rs",
-        2,
+        0,
     ),
     ("daemon/ryeos-api/src/handlers/dedicated_sessions.rs", 2),
     (
         "daemon/ryeos-api/src/handlers/external_content_stranded.rs",
-        1,
+        0,
     ),
     (
         "daemon/ryeos-api/src/handlers/product_qualification_launch.rs",
-        2,
+        0,
     ),
     (
         "daemon/ryeos-api/src/handlers/remote_worker_workflows.rs",
-        1,
+        0,
     ),
     ("daemon/ryeos-api/src/handlers/threads_input.rs", 0),
     (
@@ -86,7 +86,7 @@ const SITES: &[(&str, usize)] = &[
         0,
     ),
     ("daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs", 0),
-    ("engine/ryeos-executor/src/execution/project_source.rs", 3),
+    ("engine/ryeos-executor/src/execution/project_source.rs", 0),
     ("engine/ryeos-executor/src/execution/runner.rs", 0),
     ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 0),
     (
@@ -194,8 +194,44 @@ fn node_derived_namings_are_built_only_in_their_own_source_arms() {
                 found.push((relative.clone(), text[..at].to_string()));
             }
         }
-        assert_eq!(found.len(), 1, "{variant} built {} times", found.len());
-        let (file, before) = &found[0];
+        // The arm above, then the two consumer preparations in project_source.rs
+        // (each proves the caller's own head itself) and the release
+        // execution's call into them.
+        let mut by_file: std::collections::BTreeMap<&str, usize> = Default::default();
+        for (file, _) in &found {
+            *by_file.entry(file.as_str()).or_default() += 1;
+        }
+        assert_eq!(
+            by_file,
+            std::collections::BTreeMap::from([
+                (
+                    "daemon/ryeos-api/src/handlers/bundle_release_execution.rs",
+                    1
+                ),
+                ("engine/ryeos-executor/src/execution/project_source.rs", 3),
+            ]),
+            "{variant} built at unlisted sites"
+        );
+        let project_source =
+            squeezed(&root.join("engine/ryeos-executor/src/execution/project_source.rs"));
+        let project_source = production(&project_source);
+        let preparation = project_source
+            .find("fnprepare_external_product_consumer(")
+            .expect("prepare_external_product_consumer");
+        let naming_test = project_source[preparation..]
+            .find("PinnedSnapshotNaming::CurrentHeadOfCaller")
+            .expect("the preparation branches on the own-head naming");
+        assert!(
+            project_source[preparation..preparation + naming_test]
+                .contains("current_head_logical_project(")
+                || project_source[preparation + naming_test..]
+                    .contains("current_head_logical_project("),
+            "the preparation proves the caller's own head itself"
+        );
+        let (file, before) = found
+            .iter()
+            .find(|(file, _)| file == "engine/ryeos-executor/src/execution/project_source.rs")
+            .expect("the arm");
         assert_eq!(
             file, "engine/ryeos-executor/src/execution/project_source.rs",
             "{variant} built outside project_source.rs"
@@ -223,6 +259,7 @@ fn node_derived_namings_are_built_only_in_their_own_source_arms() {
 /// new one is a visible change.
 const DERIVED_FROM_THREAD_SITES: &[(&str, usize)] = &[
     ("engine/ryeos-executor/src/execution/runner.rs", 3),
+    ("engine/ryeos-executor/src/execution/project_source.rs", 1),
     ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 1),
 ];
 
@@ -310,27 +347,80 @@ fn captured_by_node_is_built_only_where_the_node_captures() {
     }
 }
 
-/// `spawn_naming` is the one place a `Pending` is chosen at run time. It must
-/// stay the only such source, and taking that arm must log a warning naming
-/// the parent, so gates show how often it happens.
+/// `spawn_naming` builds no `Pending`: a hash that was not captured for this
+/// parent is named through the parent's own record. A hash bound by an earlier
+/// call of the same spawn joins the captured list only where the bound
+/// authority is read back by the parent's own follow key or operation id.
 #[test]
-fn spawn_naming_is_the_one_runtime_pending_source_and_warns() {
+fn spawn_naming_builds_no_pending_and_read_back_is_pinned_to_its_keys() {
     let root = crates_root();
     let text = squeezed(&root.join("engine/ryeos-executor/src/execution/snapshot_reach/mod.rs"));
     let text = production(&text);
     assert_eq!(
         text.matches("PinnedSnapshotNaming::Pending{piece:").count(),
-        1,
-        "snapshot_reach builds Pending only in spawn_naming"
+        0,
+        "snapshot_reach builds no Pending"
     );
-    let warn = text
-        .find("tracing::warn!(parent_thread_id")
-        .expect("a warn line");
-    let pending = text.find("PinnedSnapshotNaming::Pending{piece:").unwrap();
+    let follow = squeezed(&root.join("engine/ryeos-executor/src/execution/spawn_follow_child.rs"));
+    let follow = production(&follow);
+    let read_back = follow
+        .find("ifletSome(authority)=waiter.child_project_authority.clone(){")
+        .expect("the follow re-drive reads the waiter's bound authority");
     assert!(
-        warn < pending,
-        "the warning comes before the Pending it reports"
+        follow[read_back..]
+            .starts_with("ifletSome(authority)=waiter.child_project_authority.clone(){")
+            && follow[read_back..read_back + 400].contains("node_captured.extend("),
+        "follow adds the read-back hash right where it reads the waiter's record"
     );
+    let detach =
+        squeezed(&root.join("engine/ryeos-executor/src/execution/spawn_detached_child.rs"));
+    let detach = production(&detach);
+    let extend = detach
+        .find("node_captured.extend(reserved_intent.child_project_authority")
+        .expect("detach adds the read-back hash from the operation's own intent");
+    let check = detach
+        .find("reserved_intent.first_caller_thread_id!=parent_thread_id")
+        .expect("detach checks the intent belongs to this parent");
+    assert!(
+        check < extend,
+        "the parent check comes before the read-back"
+    );
+}
+
+/// The one `Pending` left is the resume of a successor prepared before its own
+/// record exists (a handoff target's preflight, a continuation). Only the
+/// successor preparation reaches it, and it sits in `resume_naming` alone.
+#[test]
+fn the_last_pending_is_the_unrecorded_successor_resume_and_nothing_else() {
+    let root = crates_root();
+    let runner = squeezed(&root.join("engine/ryeos-executor/src/execution/runner.rs"));
+    assert_eq!(
+        runner
+            .matches("PinnedSnapshotNaming::Pending{piece:")
+            .count(),
+        1,
+        "runner.rs builds Pending once"
+    );
+    let at = runner.find("PinnedSnapshotNaming::Pending{piece:").unwrap();
+    let start = runner[..at]
+        .rfind("fnresume_naming(")
+        .expect("in resume_naming");
+    assert!(
+        !runner[start..at].contains("\nfn") && at - start < 400,
+        "the Pending is inside resume_naming"
+    );
+    let mut callers = Vec::new();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    for file in files {
+        let text = squeezed(&file);
+        if text.contains("execution_params_from_sealed_successor_request(")
+            && !text.contains("pubfnexecution_params_from_sealed_successor_request(")
+        {
+            callers.push(file.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    assert_eq!(callers, ["launch.rs"], "only successor preparation");
 }
 
 /// A schedule's pinned snapshot is judged when it is written (register and

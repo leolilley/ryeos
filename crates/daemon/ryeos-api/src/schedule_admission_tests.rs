@@ -16,7 +16,11 @@ const CAPABILITY: &str = "ryeos.execute.tool.test/job";
 
 /// Write a node-signed grant for the key made from `seed`; returns its
 /// fingerprint.
-fn grant(state: &ryeos_app::state::AppState, seed: u8, content: &GrantContent) -> String {
+pub(crate) fn grant(
+    state: &ryeos_app::state::AppState,
+    seed: u8,
+    content: &GrantContent,
+) -> String {
     let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
     let verifying_key = key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
@@ -34,7 +38,7 @@ fn grant(state: &ryeos_app::state::AppState, seed: u8, content: &GrantContent) -
     fingerprint
 }
 
-fn own_scope_grant() -> GrantContent {
+pub(crate) fn own_scope_grant() -> GrantContent {
     let mut content = GrantContent::for_tests("member", &[]);
     content.capabilities.push(GrantCapability {
         scope: GrantScope::Own,
@@ -43,7 +47,7 @@ fn own_scope_grant() -> GrantContent {
     content
 }
 
-fn owner_of(
+pub(crate) fn owner_of(
     state: &ryeos_app::state::AppState,
     key: &str,
 ) -> ryeos_state::principal_id::PrincipalId {
@@ -57,7 +61,12 @@ fn owner_of(
 
 /// A retained, result-keeping run of `key`'s identity that based itself on
 /// `hash`.
-fn retained_run(state: &ryeos_app::state::AppState, thread_id: &str, key: &str, hash: &str) {
+pub(crate) fn retained_run(
+    state: &ryeos_app::state::AppState,
+    thread_id: &str,
+    key: &str,
+    hash: &str,
+) {
     let captured = "a".repeat(64);
     state
         .state_store

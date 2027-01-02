@@ -10484,12 +10484,11 @@ async fn prepare_successor_launch_in_mode(
                 "continuation successor {successor_thread_id} has no exact admitted launch capsule"
             ))
         })?;
-    let execution = crate::execution::runner::execution_params_from_sealed_root_request(
+    let execution = crate::execution::runner::execution_params_from_sealed_successor_request(
         state,
         successor_thread_id,
         resume,
         sealed_request,
-        None,
     )
     .map_err(successor_preparation_error)?;
     let project_path = execution.provenance.effective_path().to_path_buf();
