@@ -6,7 +6,7 @@
 //! ([`role_changes`]) on its own copy of the incoming tree against the copy
 //! installed now, by the digest of each file's exact bytes. A change is made
 //! only by an installer holding the node's role-change capability at scope
-//! any ([`judge_role_changes`]), the same capability a stopped node's own
+//! any, by an entry naming it exactly ([`judge_role_changes`]), the same capability a stopped node's own
 //! role edit needs, and the install's logged act carries the list. The
 //! staged apply's plan reads the same function, so what a person is shown is
 //! what is logged.
@@ -132,7 +132,10 @@ pub fn role_changes(installed: Option<&Path>, incoming: &Path) -> Result<Vec<Rol
 }
 
 /// Judge `installer` for `changes` by the one check: any change needs the
-/// role-change capability at scope any. Refused with
+/// role-change capability at scope any, held by an entry naming it exactly.
+/// A wildcard never meets it, as it never meets the stop: it would void the
+/// first holder's entry's conditions (kept, from this node's own machine).
+/// Refused with
 /// [`ROLE_CHANGE_NOT_AUTHORIZED`], naming each role and the capability.
 pub fn judge_role_changes(installer: &Installer, changes: &[RoleChange]) -> Result<(), ActRefusal> {
     if changes.is_empty() {
@@ -141,7 +144,7 @@ pub fn judge_role_changes(installer: &Installer, changes: &[RoleChange]) -> Resu
     let capability = role_change_capability();
     let checked = Authorizer::new().check(
         &installer.grant,
-        &AuthorizationPolicy::require(&capability),
+        &AuthorizationPolicy::require_all_exact(&[capability.as_str()]),
         &Target::undeclared(),
     );
     let why = match &checked {

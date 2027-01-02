@@ -3875,6 +3875,14 @@ schedules:
         ) -> Result<()> {
             Ok(())
         }
+
+        fn require_snapshot_reachable(
+            &self,
+            _: &ryeos_scheduler_contract::ScheduleExecution,
+            _: &str,
+        ) -> Result<()> {
+            Ok(())
+        }
     }
 
     /// A scheduler store, service and project directory over one temporary

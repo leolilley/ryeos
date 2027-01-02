@@ -46,6 +46,9 @@ struct ProjectScheduleCallerAdapter {
     // The engine, not AppState, for the same reason: a stored registrant
     // key's owner is resolved against the node registry it carries.
     engine: Arc<ryeos_engine::engine::Engine>,
+    // Judges a pinned snapshot's reach; a copy that shares the stores but
+    // not the extension table, so the cycle above cannot form through it.
+    reach: AppState,
 }
 
 impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
@@ -97,6 +100,18 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         crate::schedule_admission::refuse_authority_that_cannot_hold_at_fire(
             &self.authority,
             execution,
+        )
+    }
+
+    fn require_snapshot_reachable(
+        &self,
+        execution: &ryeos_scheduler_contract::ScheduleExecution,
+        item_ref: &str,
+    ) -> Result<()> {
+        crate::schedule_admission::refuse_unreachable_pinned_snapshot_blocking(
+            &self.reach,
+            execution,
+            item_ref,
         )
     }
 }
@@ -476,6 +491,7 @@ pub fn plan(
                 ctx.state,
             ),
             engine: ctx.state.engine.clone(),
+            reach: crate::schedule_admission::detached_for_retention(ctx.state),
         }),
     };
     let schedules = session.plan(request)?;
@@ -706,6 +722,14 @@ mod tests {
         fn require_execution_admissible(
             &self,
             _: &ryeos_scheduler_contract::ScheduleExecution,
+        ) -> Result<()> {
+            unreachable!("omission never writes a schedule")
+        }
+
+        fn require_snapshot_reachable(
+            &self,
+            _: &ryeos_scheduler_contract::ScheduleExecution,
+            _: &str,
         ) -> Result<()> {
             unreachable!("omission never writes a schedule")
         }

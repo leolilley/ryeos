@@ -72,6 +72,13 @@ pub(crate) fn admit_install_schedules(
             bail!(conflict(&req.schedule_id));
         }
         let record = build_source_record(&req, ctx, state, existing_record, None, owner.clone())?;
+        // A schedule pinned to a snapshot the installer cannot reach is refused
+        // like one the scheduler's register refuses.
+        crate::schedule_admission::refuse_unreachable_pinned_snapshot_blocking(
+            state,
+            &record.execution,
+            &record.item_ref,
+        )?;
         let body = serde_json::to_value(&record)?;
         if let Some(existing) = existing_record {
             if serde_json::to_value(existing)? == body {

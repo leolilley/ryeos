@@ -243,7 +243,7 @@ impl AppSchedulerContext {
                         checkout_id,
                         pinned_realization: None,
                         normalization: ryeos_api::routes::response_modes::execute_mode::ProjectRootNormalization::CanonicalizeLive,
-                        launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 3 },
+                        launch_timings: None, reach: ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
                     },
                 )
                 .await
@@ -267,6 +267,14 @@ impl AppSchedulerContext {
                     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
                 let state = self.0.as_ref().clone();
                 let checkout_id = format!("schedule-{thread_id}");
+                // Judged again at every fire under the registrant's live
+                // grant, so a stored hash never outlives the right to run it.
+                let scope = ryeos_api::schedule_admission::schedule_reach_scope(
+                    &state,
+                    &spec.execution,
+                    &spec.item_ref,
+                );
+                let principal = spec.execution.principal_id().to_owned();
                 let context = tokio::task::spawn_blocking(move || {
                     ryeos_executor::execution::project_source::resolve_pinned_snapshot_context(
                         &state,
@@ -274,14 +282,15 @@ impl AppSchedulerContext {
                         original_path,
                         &checkout_id,
                         realization,
-                        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::Pending {
-                            piece: 3,
+                        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::RequestNamed {
+                            principal_id: &principal,
+                            scope,
                         },
                     )
                 })
                 .await
                 .context("scheduled pinned materialization task stopped")?
-                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+                .map_err(scheduled_project_source_error)?;
                 ryeos_app::execution_provenance::ExecutionProvenance::root_pushed_head(
                     context.original_path,
                     context.request_engine,
@@ -502,23 +511,34 @@ impl SchedulerContext for AppSchedulerContext {
                 // HEAD moves before the asynchronous fire journal binding.
                 // This does not reserve the operational COW workspace; the
                 // signed realization is still applied exactly once at dispatch.
-                let root_kind = CanonicalRef::parse(&spec.item_ref)
-                    .with_context(|| format!("invalid scheduled item ref `{}`", spec.item_ref))?
-                    .kind;
-                ryeos_executor::execution::run_bounded_project_capture(move || {
-                    // A scheduled worker execution root is held to the same
-                    // own-head-history rule as a direct launch, before any
-                    // checkout.
-                    if let Some(refusal) =
-                        ryeos_api::routes::response_modes::execute_mode::worker_execution_snapshot_refusal(
-                            &state,
-                            &root_kind,
-                            &execution.policy.project,
-                            execution.principal_id(),
-                        )
+                let reach = match source {
+                    // A node-owned schedule is judged under the node's own
+                    // grant, never the capability list it declares for itself.
+                    PinnedSource::Snapshot { .. }
+                        if matches!(
+                            spec.execution.authority,
+                            ryeos_scheduler_contract::ScheduleExecutionAuthority::Node { .. }
+                        ) =>
                     {
-                        bail!("{}: {refusal}", refusal.code());
+                        ryeos_executor::execution::snapshot_reach::ReachInput::Judged(
+                            ryeos_api::schedule_admission::schedule_reach_scope(
+                                &state,
+                                &spec.execution,
+                                &spec.item_ref,
+                            ),
+                        )
                     }
+                    PinnedSource::Snapshot { .. } => {
+                        ryeos_api::routes::response_modes::execute_mode::snapshot_reach_for_item(
+                            &state,
+                            &spec.item_ref,
+                            handler_context.caller_grant.as_ref(),
+                            &handler_context.scopes,
+                        )
+                    }
+                    _ => ryeos_executor::execution::snapshot_reach::ReachInput::NotNamed,
+                };
+                ryeos_executor::execution::run_bounded_project_capture(move || {
                     let state_authority = state.state_store.pinned_state_authority()?;
                     let guard = state_authority.acquire_shared_guard()?;
                     state_authority.ensure_guard(&guard)?;
@@ -529,9 +549,9 @@ impl SchedulerContext for AppSchedulerContext {
                         execution.principal_id(),
                         &checkout_id,
                         Some(PinnedContextRealization::ReadOnly),
-                        ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 3 },
+                        reach,
                     )
-                    .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+                    .map_err(scheduled_project_source_error)?;
                     let authority = ryeos_api::routes::response_modes::execute_mode::resolve_execution_project_authority(
                         &execution.policy,
                         Some(&context.original_path),
@@ -859,6 +879,24 @@ impl AppSchedulerContext {
     }
 }
 
+/// A project source refusal on a scheduled fire. A snapshot the registrant
+/// cannot reach is recorded on the fire by its own fixed code; every other
+/// failure stays as it was.
+fn scheduled_project_source_error(
+    error: ryeos_executor::execution::project_source::ProjectSourceError,
+) -> anyhow::Error {
+    use ryeos_executor::execution::project_source::ProjectSourceError;
+    match error {
+        error @ ProjectSourceError::PinnedSnapshotNotReachable => {
+            anyhow::Error::new(ryeos_scheduler_contract::ScheduledLaunchRefusal::new(
+                ryeos_executor::execution::snapshot_reach::PINNED_SNAPSHOT_NOT_REACHABLE,
+                error.to_string(),
+            ))
+        }
+        error => anyhow::anyhow!(error.to_string()),
+    }
+}
+
 /// A launch refusal the schedule's owner cures (a missing content binding, a
 /// launch with no project identity) is recorded on the fire by its fixed
 /// code; a refusal of the schedule's own authority keeps its own type, and
@@ -910,5 +948,19 @@ mod scheduled_title_tests {
         let title = &facets[ryeos_app::thread_lifecycle::TITLE_FACET_KEY];
         assert_eq!(title.chars().count(), SCHEDULED_TITLE_MAX_SCALARS);
         assert!(scheduled_title("  ").is_empty());
+    }
+
+    #[test]
+    fn an_unreachable_snapshot_is_recorded_on_the_fire_by_its_typed_code() {
+        use ryeos_executor::execution::project_source::ProjectSourceError;
+        let refused =
+            scheduled_project_source_error(ProjectSourceError::PinnedSnapshotNotReachable);
+        assert_eq!(
+            ryeos_scheduler_contract::ScheduledLaunchRefusal::find(&refused)
+                .map(ryeos_scheduler_contract::ScheduledLaunchRefusal::code),
+            Some("pinned_snapshot_not_reachable")
+        );
+        let other = scheduled_project_source_error(ProjectSourceError::Other("x".to_owned()));
+        assert!(ryeos_scheduler_contract::ScheduledLaunchRefusal::find(&other).is_none());
     }
 }

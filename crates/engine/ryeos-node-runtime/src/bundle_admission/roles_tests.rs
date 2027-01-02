@@ -118,6 +118,10 @@ fn a_role_change_needs_the_role_change_capability_at_scope_any() {
     for lacking in [
         installer_holding(&[]),
         installer_holding(&[(&capability, Scope::Own)]),
+        // A wildcard never meets role change, however wide.
+        installer_holding(&[("*", Scope::Any)]),
+        installer_holding(&[("ryeos.offline.*", Scope::Any)]),
+        installer_holding(&[("ryeos.offline.node.*", Scope::Any)]),
     ] {
         let ActRefusal::Refused { code, detail } =
             judge_role_changes(&lacking, &changes).unwrap_err()
@@ -188,4 +192,51 @@ fn the_install_act_logs_the_role_changes_it_was_given_and_a_refusal_logs_nothing
     let body = entries[0].body.as_ref().expect("the body is kept");
     let logged: Vec<RoleChange> = serde_json::from_value(body.act[ROLES_FIELD].clone()).unwrap();
     assert_eq!(logged, changes);
+}
+
+#[test]
+fn a_note_never_replaces_the_logged_roles() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = StateLock::acquire(&default_lock_path(dir.path())).unwrap();
+    let key = lillux::crypto::signing_key_from_seed(&[1; 32]);
+    let applier = Applier {
+        authorized_keys_dir: None,
+        app_root: dir.path(),
+        held: &lock,
+        node_key: &key,
+        retention: Some(&RETENTION),
+        now: 10,
+    };
+    let bundle = bundle_with_roles(&[("full.yaml", "x")]);
+    let changes = role_changes(None, bundle.path()).unwrap();
+    let policy = CommandRegistrationPolicy {
+        claim_rules: Vec::new(),
+        system_source_caps: Vec::new(),
+    };
+    let mut note = serde_json::Map::new();
+    note.insert(ROLES_FIELD.to_owned(), serde_json::json!([]));
+    note.insert("phase".to_owned(), serde_json::json!("first"));
+    crate::bundle_admission::admit_installed_bundle_noting(
+        &applier,
+        Admission::Gated,
+        &installer_holding(&[(&role_change_capability(), Scope::Any)]),
+        &policy,
+        "demo",
+        bundle.path(),
+        &changes,
+        &[],
+        Some(&note),
+    )
+    .unwrap();
+    let entries = applier.entries().unwrap();
+    let body = entries[0].body.as_ref().expect("the body is kept");
+    let logged: Vec<RoleChange> = serde_json::from_value(body.act[ROLES_FIELD].clone()).unwrap();
+    assert_eq!(
+        logged, changes,
+        "the note's roles did not replace the act's"
+    );
+    assert_eq!(
+        body.act["phase"], "first",
+        "the note's own fields are added"
+    );
 }

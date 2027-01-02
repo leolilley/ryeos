@@ -197,7 +197,7 @@ const GATE_CALLS: &[(&str, &str, usize)] = &[
     (
         "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
         "judge_launch(",
-        2,
+        3,
     ),
 ];
 
