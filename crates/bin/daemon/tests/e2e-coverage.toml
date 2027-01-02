@@ -446,6 +446,8 @@ authority = true
 
 [tests.init_plan_prompt_pty_e2e]
 
+[tests.live_bundle_change_refused_e2e]
+
 [tests.live_session_route_act_e2e]
 paths = ["bundles/core/.ryeos/services/worker-executions/command.yaml"]
 
