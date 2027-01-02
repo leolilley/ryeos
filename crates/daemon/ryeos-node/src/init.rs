@@ -364,11 +364,12 @@ pub struct SubstrateImageReplacement {
 
 const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v6";
 /// Offline operations whose operator-signed request may authorize a reseal of
-/// the completion. A staged bundle apply and a bundle replace change the
-/// registrations the completion seals, so the node reseals under their
-/// request.
+/// the completion. A staged bundle apply, a staged plan's apply and a bundle
+/// replace change the registrations the completion seals, so the node
+/// reseals under their request.
 const COMPLETION_OPERATIONS: &[&str] = &[
     "node.bundle.apply-staged",
+    "node.bundle.apply-staged-plan",
     "node.bundle.replace",
     "node.policy-apply",
     "node.reset.policy-generation",
@@ -8741,8 +8742,8 @@ mod tests {
         );
     }
 
-    /// A completion the node seals under its operator's staged-apply or
-    /// replace request verifies at boot; one sealed under a request for an
+    /// A completion the node seals under its operator's staged-apply, plan
+    /// apply or replace request verifies at boot; one sealed under a request for an
     /// operation off the list is refused.
     #[test]
     fn boot_accepts_a_completion_sealed_under_a_bundle_apply_or_replace_request_only() {
@@ -8782,7 +8783,11 @@ mod tests {
             )
             .unwrap();
         };
-        for operation in ["node.bundle.apply-staged", "node.bundle.replace"] {
+        for operation in [
+            "node.bundle.apply-staged",
+            "node.bundle.apply-staged-plan",
+            "node.bundle.replace",
+        ] {
             seal_under(operation);
             verify_init_completion(&state).unwrap_or_else(|error| {
                 panic!("a completion sealed under {operation} does not verify: {error:#}")
