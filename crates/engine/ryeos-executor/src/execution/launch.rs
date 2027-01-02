@@ -10704,7 +10704,7 @@ pub async fn prepare_operator_successor_launch(
         Some(source_thread_id),
         Some(&successor_metadata),
         None,
-        super::runner::ResumeSnapshotProof::Unrecorded,
+        super::runner::ResumeSnapshotProof::Recorded(source_thread_id),
     )
     .await?;
     prepared.launch_claim = Some(
@@ -10846,7 +10846,7 @@ pub async fn prepare_operator_rebind_successor_launch(
         Some(&successor_metadata),
         None,
         Some(names),
-        super::runner::ResumeSnapshotProof::Unrecorded,
+        super::runner::ResumeSnapshotProof::Recorded(source_thread_id),
     ))
     .await?;
     let rebound = super::launch_rebind::ReboundLaunch::between(
@@ -10887,7 +10887,7 @@ pub async fn prepare_existing_operator_successor_launch(
             None,
             Some(launch_metadata),
             None,
-            super::runner::ResumeSnapshotProof::Unrecorded,
+            super::runner::ResumeSnapshotProof::Recorded(successor_thread_id),
         )
         .await?,
         // The successor already exists: it is prepared from the capsule its
@@ -10935,7 +10935,7 @@ pub async fn prepare_existing_machine_successor_launch(
         None,
         Some(launch_metadata),
         None,
-        super::runner::ResumeSnapshotProof::Unrecorded,
+        super::runner::ResumeSnapshotProof::Recorded(successor_thread_id),
     )
     .await?;
     prepared.resume_context = resume.clone();
@@ -11051,7 +11051,7 @@ async fn prepare_machine_successor_launch_with_bootstrap(
         Some(source_thread_id),
         Some(&successor_metadata),
         None,
-        super::runner::ResumeSnapshotProof::Unrecorded,
+        super::runner::ResumeSnapshotProof::Recorded(source_thread_id),
     ))
     .await?;
 

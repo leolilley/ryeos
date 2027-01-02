@@ -387,40 +387,23 @@ fn spawn_naming_builds_no_pending_and_read_back_is_pinned_to_its_keys() {
     );
 }
 
-/// The one `Pending` left is the resume of a successor prepared before its own
-/// record exists (a handoff target's preflight, a continuation). Only the
-/// successor preparation reaches it, and it sits in `resume_naming` alone.
+/// No resume is named back: every successor is proven by its source run's
+/// record or by the placement that verified it, and `runner.rs` builds no
+/// `Pending`.
 #[test]
-fn the_last_pending_is_the_unrecorded_successor_resume_and_nothing_else() {
+fn no_resume_is_left_unrecorded() {
     let root = crates_root();
     let runner = squeezed(&root.join("engine/ryeos-executor/src/execution/runner.rs"));
     assert_eq!(
         runner
             .matches("PinnedSnapshotNaming::Pending{piece:")
             .count(),
-        1,
-        "runner.rs builds Pending once"
+        0,
+        "runner.rs builds no Pending"
     );
-    let at = runner.find("PinnedSnapshotNaming::Pending{piece:").unwrap();
-    let start = runner[..at]
-        .rfind("fnresume_naming(")
-        .expect("in resume_naming");
-    assert!(
-        !runner[start..at].contains("\nfn") && at - start < 900,
-        "the Pending is inside resume_naming"
-    );
-    let mut callers = Vec::new();
-    let mut files = Vec::new();
-    sources(&root, &mut files);
-    for file in files {
-        let text = squeezed(&file);
-        if text.contains("execution_params_from_sealed_successor_request(")
-            && !text.contains("pubfnexecution_params_from_sealed_successor_request(")
-        {
-            callers.push(file.file_name().unwrap().to_string_lossy().into_owned());
-        }
-    }
-    assert_eq!(callers, ["launch.rs"], "only successor preparation");
+    assert!(!runner.contains("ResumeSnapshotProof::Unrecorded"));
+    let launch = squeezed(&root.join("engine/ryeos-executor/src/execution/launch.rs"));
+    assert!(!launch.contains("ResumeSnapshotProof::Unrecorded"));
 }
 
 /// A handoff target's snapshot is vouched for only by the placement that

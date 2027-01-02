@@ -10661,13 +10661,11 @@ fn admit_resumed_live_directory(
 
 /// How a resume's pinned snapshot is proven. A resume of a run that has its
 /// record names it through that record; a handoff target's snapshot is the one
-/// its placement verified; a successor prepared before its own record exists
-/// is named back until a record written before the call proves it.
+/// its placement verified.
 #[derive(Clone, Copy)]
 pub enum ResumeSnapshotProof<'a> {
     Recorded(&'a str),
     VerifiedPlacement(&'a str),
-    Unrecorded,
 }
 
 fn resume_naming(
@@ -10681,7 +10679,6 @@ fn resume_naming(
         ResumeSnapshotProof::VerifiedPlacement(snapshot_hash) => {
             PinnedSnapshotNaming::VerifiedPlacement { snapshot_hash }
         }
-        ResumeSnapshotProof::Unrecorded => PinnedSnapshotNaming::Pending { piece: 2 },
     }
 }
 
@@ -11170,7 +11167,8 @@ pub fn execution_params_from_sealed_root_request(
 }
 
 /// The same reconstruction for a successor prepared before its own run record
-/// exists. Its pinned snapshot has no record to be proven against yet.
+/// exists: its pinned snapshot is proven by `proof` (its source run's record,
+/// or the placement that verified it).
 pub fn execution_params_from_sealed_successor_request(
     state: &AppState,
     thread_id: &str,
