@@ -12,10 +12,11 @@ crates/daemon/ryeos-app/src/scoped_producer_authority.rs	1	requires native local
 crates/daemon/ryeos-bundle/src/preflight.rs	1	requires populated source-local core bundle	bundle-state-job-candidate: needs derived bundle binaries in the source tree, which the bundles job restores; no job runs it yet	needs:signed-artifacts
 crates/daemon/ryeos-node/src/launch_failure_slot_tests.rs	1	requires administrator authority to drop to an unprivileged account	needs isolation or a host	job:process-scope-native:1
 crates/daemon/ryeos-ui/tests/project/ui_hardening.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:test-shard:1
-crates/daemon/ryeos-ui/tests/session/ui_invocations_dispatch.rs	3	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:test-shard:3
 crates/daemon/ryeos-ui/tests/project/ui_project_authority.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:test-shard:1
 crates/daemon/ryeos-ui/tests/seat/ui_projects_seat.rs	1	requires populated handler binaries, current signed project-open affordance and development publisher key	needs a built binary	job:test-shard:1
 crates/daemon/ryeos-ui/tests/seat/ui_seat_read_policy.rs	9	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:test-shard:9
+crates/daemon/ryeos-ui/tests/session/ui_invocations_dispatch.rs	3	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:test-shard:3
+crates/engine/ryeos-engine/src/bundle_store/tests.rs	1	a timing probe, run by hand at a release build	operator-measurement	needs:operator-measurement
 crates/host-adapters/render-sandbox-adapter/src/snapshot_production/live_render.rs	1	creates billable Render sandboxes; needs RYEOS_LIVE_RENDER_* environment	paid-service	needs:paid-service
 crates/kernel/lillux/src/exec/descriptor_transfer.rs	1	requires native loopback socket binding	needs isolation or a host	job:process-scope-native:1
 crates/kernel/lillux/src/local_ipc.rs	2	native Linux SO_PEERPIDFD qualification; sandboxed kernels may deny the socket option	needs isolation or a host	job:process-scope-native:2

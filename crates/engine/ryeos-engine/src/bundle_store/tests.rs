@@ -188,9 +188,9 @@ fn only_the_store_module_names_the_store_folder() {
 
 /// Prints how long the store's check takes on each shipped bundle, so the
 /// cost of re-hashing at every generation build is measured, not guessed.
-/// Run it with `--profile perf -- --ignored --nocapture`.
+/// Run it with `--release -- --ignored --nocapture`.
 #[test]
-#[ignore = "a timing probe, run by hand at a perf build"]
+#[ignore = "a timing probe, run by hand at a release build"]
 fn timing_of_the_folder_check_on_each_shipped_bundle() {
     let bundles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
     let mut names: Vec<String> = std::fs::read_dir(&bundles)
