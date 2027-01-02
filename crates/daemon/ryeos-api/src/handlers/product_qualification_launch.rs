@@ -349,7 +349,13 @@ async fn handle_source(
                 ),
                 normalization: ProjectRootNormalization::Preserve,
                 launch_timings: None,
-                reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
+                reach: ryeos_executor::execution::snapshot_reach::ReachInput::Judged(
+                    crate::routes::response_modes::execute_mode::handler_reach_scope(
+                        state.as_ref(),
+                        &ctx,
+                        required_cap,
+                    ),
+                ),
             })
             .await
             .map_err(|error| {
@@ -1302,7 +1308,13 @@ mod tests {
             ),
             normalization: ProjectRootNormalization::Preserve,
             launch_timings: None,
-            reach: ryeos_executor::execution::snapshot_reach::ReachInput::Pending { piece: 4 },
+            reach: ryeos_executor::execution::snapshot_reach::ReachInput::Judged(
+                crate::routes::response_modes::execute_mode::handler_reach_scope(
+                    fixture.state.as_ref(),
+                    &fixture.operator,
+                    REQUIRED_CAP,
+                ),
+            ),
         })
         .await
         .unwrap();

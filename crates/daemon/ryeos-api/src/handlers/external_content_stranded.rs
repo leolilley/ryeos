@@ -46,7 +46,7 @@ fn report(state: &AppState, ctx: &HandlerContext) -> Result<StrandedReport> {
                 .published_head
                 .as_deref()
                 .context("a judged project has no published head")?;
-            heads.insert(project.clone(), read_head(state, binding, snapshot));
+            heads.insert(project.clone(), read_head(state, ctx, binding, snapshot));
         }
         listed.extend(classify(binding, standing, heads.get(&project)));
     }
@@ -64,7 +64,12 @@ fn needs_head(binding: &ProjectBinding, standing: &ProjectStanding) -> bool {
         && standing.published_head.is_some()
 }
 
-fn read_head(state: &AppState, binding: &ProjectBinding, snapshot: &str) -> HeadDeclarations {
+fn read_head(
+    state: &AppState,
+    ctx: &HandlerContext,
+    binding: &ProjectBinding,
+    snapshot: &str,
+) -> HeadDeclarations {
     let checkout = format!("external-content-stranded-{snapshot}");
     let context =
         match ryeos_executor::execution::project_source::resolve_read_only_snapshot_context(
@@ -72,7 +77,14 @@ fn read_head(state: &AppState, binding: &ProjectBinding, snapshot: &str) -> Head
             snapshot,
             PathBuf::new(),
             &checkout,
-            ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
+            ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::RequestNamed {
+                principal_id: &ctx.fingerprint,
+                scope: crate::routes::response_modes::execute_mode::service_reach_scope(
+                    state,
+                    ctx,
+                    DESCRIPTOR.service_ref,
+                ),
+            },
         ) {
             Ok(context) => context,
             Err(error) => {

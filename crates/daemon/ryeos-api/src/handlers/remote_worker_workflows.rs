@@ -555,7 +555,12 @@ pub async fn start(
         target_product_selections,
         target_launch_id: derive_target_launch_id(&source_work_id)?,
     };
-    drive_operation(state, operation, true, &invocation_root).await
+    let reach = crate::routes::response_modes::execute_mode::service_reach_scope(
+        &state,
+        &ctx,
+        "service:remote-worker-workflows/start",
+    );
+    drive_operation(state, operation, true, &invocation_root, reach).await
 }
 
 pub async fn resume(
@@ -580,7 +585,12 @@ pub async fn resume(
         .with_state_db(|db| db.get_sync_job(&job_id(&req.source_work_id)))?
         .context("remote-worker workflow recovery projection is absent")?;
     let operation: Operation = serde_json::from_value(retained.operation)?;
-    drive_operation(state, operation, false, invocation_root).await
+    let reach = crate::routes::response_modes::execute_mode::service_reach_scope(
+        &state,
+        &ctx,
+        "service:remote-worker-workflows/resume",
+    );
+    drive_operation(state, operation, false, invocation_root, reach).await
 }
 
 async fn drive_operation(
@@ -588,6 +598,7 @@ async fn drive_operation(
     operation: Operation,
     create_if_absent: bool,
     drive_root_id: &str,
+    reach: Option<ryeos_executor::execution::snapshot_reach::ReachScope>,
 ) -> Result<Value> {
     let source_work_id = operation.source_work_id.clone();
     validate_operation(&operation)?;
@@ -680,6 +691,8 @@ async fn drive_operation(
             &operation.credential_profile_id,
             &operation.target_product_selections,
             recovery_family,
+            &operation.operator_fingerprint,
+            reach,
         )?;
         let had_launch_contact = progress.target_request_digest.is_some();
         if progress
@@ -1047,6 +1060,8 @@ fn compile_workflow(
     credential_profile_id: &str,
     target_product_selections: &ryeos_state::external_content::products::composition::ProductSelectionInputs,
     recovery_family: RecoveryFamily,
+    principal_id: &str,
+    reach: Option<ryeos_executor::execution::snapshot_reach::ReachScope>,
 ) -> Result<CompiledWorkflow> {
     let canonical = CanonicalRef::parse(workflow_ref)?;
     let context = ryeos_executor::execution::project_source::resolve_read_only_snapshot_context(
@@ -1054,7 +1069,10 @@ fn compile_workflow(
         snapshot_hash,
         original_project_path.to_owned(),
         &format!("workflow-config-{}", &snapshot_hash[..16]),
-        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
+        ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::RequestNamed {
+            principal_id,
+            scope: reach,
+        },
     )?;
     let authority = context
         .pinned_materialization

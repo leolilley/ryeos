@@ -491,6 +491,11 @@ pub async fn compose(
     let preparation_state = Arc::clone(&state);
     let preparation_context = ctx.clone();
     let preparation_qualification_resolver = Arc::clone(&qualification_project_context_resolver);
+    let reach = crate::routes::response_modes::execute_mode::service_reach_scope(
+        state.as_ref(),
+        &ctx,
+        "service:external-content/compose-product",
+    );
     let (prepared, imported) = tokio::task::spawn_blocking(move || {
         let mut prepared =
             ryeos_executor::execution::project_source::prepare_external_product_consumer(
@@ -498,6 +503,10 @@ pub async fn compose(
                 &preparation_request,
                 &preparation_context,
                 &format!("product-composition-{}", uuid::Uuid::new_v4()),
+                ryeos_executor::execution::snapshot_reach::PinnedSnapshotNaming::RequestNamed {
+                    principal_id: &preparation_context.fingerprint,
+                    scope: reach,
+                },
             )?;
         let imported = prepared.select_and_import_products(
             preparation_state,

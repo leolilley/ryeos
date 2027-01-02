@@ -634,9 +634,18 @@ pub fn prepare_external_product_consumer(
     request: &ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest,
     context: &ryeos_app::handler_context::HandlerContext,
     checkout_id: &str,
+    naming: super::snapshot_reach::PinnedSnapshotNaming<'_>,
 ) -> anyhow::Result<PreparedExternalProductConsumer> {
     request.validate()?;
     ryeos_app::external_content::require_every_owner(context)?;
+    // A caller that states the snapshot is the head of its own project is held
+    // to it here: the naming passes nothing on its own word.
+    if let (Some(project), super::snapshot_reach::PinnedSnapshotNaming::CurrentHeadOfCaller) =
+        (&request.project_context, naming)
+    {
+        current_head_logical_project(state, &context.fingerprint, &project.snapshot_hash)
+            .map_err(|_| anyhow::Error::new(ProjectSourceError::PinnedSnapshotNotReachable))?;
+    }
     let project = if let Some(project) = &request.project_context {
         let authority = crate::execution::pinned_state_authority(state)?;
         let guard = authority.acquire_shared_guard()?;
@@ -653,7 +662,7 @@ pub fn prepare_external_product_consumer(
                 },
                 captured_generation: None,
                 realization: PinnedContextRealization::ReadOnly,
-                naming: super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 4 },
+                naming,
             },
         )?)
     } else {
