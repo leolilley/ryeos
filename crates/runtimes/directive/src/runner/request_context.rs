@@ -58,9 +58,9 @@ pub(super) fn visible_provider_tools(
     // A run that holds the capability to ask gets the in-process `ask_user`
     // tool, offered like any tool the run's capabilities admit.
     if dispatch_tools_available
-        && effective_caps
-            .iter()
-            .any(|cap| ryeos_runtime::cap_matches(cap, crate::ask_user::ASK_CAPABILITY))
+        && effective_caps.iter().any(|cap| {
+            ryeos_runtime::cap_matches(cap, ryeos_runtime::callback::ASK_USER_CAPABILITY)
+        })
     {
         visible_tools_owned.push(build_ask_user_tool());
     }

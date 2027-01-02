@@ -57,6 +57,9 @@ pub struct InputRequest {
     pub prompt: String,
     pub options: Vec<InputOption>,
     pub source: InputSource,
+    /// The tool call that raised the ask, when a tool call did: the record
+    /// that lets a resume tie an open call to the stop that left it open.
+    pub call_id: Option<String>,
 }
 
 /// A raise or an answer refused.
@@ -278,14 +281,22 @@ pub fn raise(state: &AppState, request: &InputRequest) -> Result<Raised, InputRe
                 &thread.chain_root_id,
                 &request.thread_id,
                 ryeos_state::event_types::THREAD_INPUT_REQUESTED,
-                json!({
-                    "ask_id": request.ask_id,
-                    "source": request.source,
-                    "prompt": request.prompt,
-                    "options": request.options,
-                    "request_digest": request_digest,
-                    "option_set_digest": option_set_digest,
-                }),
+                {
+                    let mut payload = json!({
+                        "ask_id": request.ask_id,
+                        "source": request.source,
+                        "prompt": request.prompt,
+                        "options": request.options,
+                        "request_digest": request_digest,
+                        "option_set_digest": option_set_digest,
+                    });
+                    if let (Some(call_id), Some(map)) =
+                        (request.call_id.as_deref(), payload.as_object_mut())
+                    {
+                        map.insert("call_id".to_owned(), json!(call_id));
+                    }
+                    payload
+                },
             )
             .map_err(|error| unavailable("record the request", error))?
         }

@@ -11,12 +11,6 @@
 use ryeos_runtime::callback_client::CallbackClient;
 use serde_json::{Value, json};
 
-/// The capability that admits `ask_user`: the tool's own execute capability.
-pub(crate) const ASK_CAPABILITY: &str = "ryeos.execute.tool.ryeos/core/ask_user";
-
-/// The most options the runtime sends; the node's policy bounds the rest.
-const MAX_OPTIONS_SENT: usize = 64;
-
 /// The `ask_user` tool's input schema.
 pub(crate) fn input_schema() -> Value {
     json!({
@@ -68,9 +62,6 @@ pub(crate) fn parse(raw_args: &str) -> Result<Question, String> {
         .get("options")
         .and_then(Value::as_array)
         .ok_or_else(|| "ask_user needs `options`, a list".to_string())?;
-    if listed.len() > MAX_OPTIONS_SENT {
-        return Err(format!("ask_user takes at most {MAX_OPTIONS_SENT} options"));
-    }
     let mut options = Vec::with_capacity(listed.len());
     for option in listed {
         let (Some(id), Some(label)) = (

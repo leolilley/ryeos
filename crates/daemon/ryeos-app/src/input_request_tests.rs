@@ -29,6 +29,7 @@ fn request() -> InputRequest {
         prompt: "Shall I delete the scratch branch?".to_owned(),
         options: options(),
         source: InputSource::Directive,
+        call_id: None,
     }
 }
 

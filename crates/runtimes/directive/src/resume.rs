@@ -251,7 +251,7 @@ const MAX_CONTINUATION_PATH: usize = 10_000;
 /// The event types a recovery reads. Everything else a thread records, such
 /// as launch audit and accounting transitions, is neither fetched nor counted
 /// against the replay budget.
-const RECOVERY_EVENT_TYPES: [&str; 9] = [
+const RECOVERY_EVENT_TYPES: [&str; 11] = [
     "cognition_compaction",
     "cognition_input_dropped",
     "cognition_frame",
@@ -261,6 +261,8 @@ const RECOVERY_EVENT_TYPES: [&str; 9] = [
     "tool_call_result",
     "thread_usage",
     "provider_retry",
+    "run_stopped",
+    "thread_input_requested",
 ];
 
 /// `images` is the model's image cost declaration, so the carry trim counts an
@@ -320,14 +322,11 @@ pub async fn load_resume_state(
                 );
             }
             // A run that stopped to ask a person leaves its `ask_user` call
-            // unanswered by design: the successor re-drives the call, and the
-            // daemon hands it the recorded answer. Any other open call in a
-            // continuation predecessor is a record defect.
+            // open by design: the successor re-drives the open calls in order,
+            // and the daemon hands the ask its recorded answer. Any other open
+            // call in a continuation predecessor is a record defect.
             ResumeMode::Continuation
-                if recovered_tools
-                    .pending
-                    .iter()
-                    .all(|occurrence| occurrence.call.name == crate::directive::ASK_USER_TOOL) => {}
+                if open_calls_follow_an_ask_stop(&events, &recovered_tools.pending) => {}
             ResumeMode::Continuation => {
                 return Err(ResumeFoldError::UnsettledToolBatch {
                     detail: "continuation predecessor contains an unresolved tool batch"
@@ -457,7 +456,13 @@ pub async fn load_resume_state(
                     .iter()
                     .filter_map(wrap_up_notice_reasons)
                     .fold(WrapUpDelivered::default(), WrapUpDelivered::union);
-                let mut messages = carry_into_successor(predecessor, &carry, images)?;
+                let open_calls: Vec<String> = recovered_tools
+                    .pending
+                    .iter()
+                    .map(|occurrence| occurrence.call.id.clone().unwrap_or_default())
+                    .collect();
+                let mut messages =
+                    carry_into_successor_with_open(predecessor, &carry, images, &open_calls)?;
                 // A notice counts as delivered only if the conversation the model
                 // is given still holds it: a successor whose carried start trimmed
                 // it away is told again, with the time left now.
@@ -2790,6 +2795,43 @@ impl std::fmt::Display for ResumeFoldError {
 
 impl std::error::Error for ResumeFoldError {}
 
+/// Whether a continuation predecessor's open tool calls are exactly what a
+/// run that stopped to ask a person leaves: its latest stop is
+/// `awaiting_input`, that stop's ask was raised by one of the open `ask_user`
+/// calls, and every other open call was never started, so the successor
+/// re-drives each once and in order.
+fn open_calls_follow_an_ask_stop(events: &[ReplayedEventRecord], open: &[ToolOccurrence]) -> bool {
+    let Some(stop) = events
+        .iter()
+        .rev()
+        .find(|event| event.event_type == "run_stopped")
+    else {
+        return false;
+    };
+    if stop.payload["reason"] != "awaiting_input" {
+        return false;
+    }
+    let Some(ask_id) = stop.payload["ask_id"].as_str() else {
+        return false;
+    };
+    let Some(call_id) = events
+        .iter()
+        .rev()
+        .filter(|event| event.event_type == "thread_input_requested")
+        .find(|event| event.payload["ask_id"] == ask_id)
+        .and_then(|event| event.payload["call_id"].as_str())
+    else {
+        return false;
+    };
+    let asks = open.iter().any(|occurrence| {
+        occurrence.call.name == crate::directive::ASK_USER_TOOL
+            && occurrence.operation_id == call_id
+    });
+    asks && open
+        .iter()
+        .all(|occurrence| occurrence.operation_id == call_id || !occurrence.start_recorded)
+}
+
 /// The conversation a successor starts from, taken from its predecessors'
 /// part of the path: the pinned inputs in their original order, then the most
 /// recent `carry_turns` turns and as many of them as fit the start budget.
@@ -2802,6 +2844,18 @@ fn carry_into_successor(
     folded: Vec<FoldedMessage>,
     policy: &CarryPolicy,
     images: Option<&ImageAcceptConfig>,
+) -> Result<Vec<ProviderMessage>> {
+    carry_into_successor_with_open(folded, policy, images, &[])
+}
+
+/// [`carry_into_successor`] for a predecessor whose open calls (`open_calls`,
+/// by call id) are the record's own: a run stopped to ask a person leaves
+/// them for the successor to re-drive.
+fn carry_into_successor_with_open(
+    folded: Vec<FoldedMessage>,
+    policy: &CarryPolicy,
+    images: Option<&ImageAcceptConfig>,
+    open_calls: &[String],
 ) -> Result<Vec<ProviderMessage>> {
     if folded.is_empty() {
         return Ok(Vec::new());
@@ -2867,20 +2921,7 @@ fn carry_into_successor(
     {
         messages.remove(0);
     }
-    // A run that stopped to ask a person leaves its `ask_user` call open at
-    // the end: the successor re-drives it, so it is not a broken record.
-    let open_asks: Vec<String> = messages
-        .last()
-        .filter(|message| message.role() == "assistant")
-        .map(|message| {
-            message
-                .tool_calls()
-                .filter(|call| call.name == crate::directive::ASK_USER_TOOL)
-                .map(|call| call.call_id.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    check_well_formed(&messages, &open_asks)?;
+    check_well_formed(&messages, open_calls)?;
     Ok(messages)
 }
 
@@ -3270,6 +3311,93 @@ mod tests {
         assert!(state.messages.is_empty());
         assert_eq!(state.turns_completed, 0);
         assert!(state.thread_usage.is_none());
+    }
+
+    fn open_call(name: &str, operation_id: &str, start_recorded: bool) -> ToolOccurrence {
+        ToolOccurrence {
+            call: crate::directive::ToolCall {
+                id: Some(format!("call-{operation_id}")),
+                name: name.to_string(),
+                arguments: json!({}),
+            },
+            operation_id: operation_id.to_string(),
+            turn: 1,
+            call_index: 0,
+            start_recorded,
+            counted: false,
+            spawn_counted: false,
+            malformed: None,
+        }
+    }
+
+    fn event(event_type: &str, payload: Value) -> ReplayedEventRecord {
+        ReplayedEventRecord {
+            chain_seq: 0,
+            event_type: event_type.to_string(),
+            payload,
+        }
+    }
+
+    fn ask_stop_record(reason: &str, ask_id: &str, call_id: &str) -> Vec<ReplayedEventRecord> {
+        vec![
+            event(
+                "thread_input_requested",
+                json!({"ask_id": ask_id, "call_id": call_id}),
+            ),
+            event("run_stopped", json!({"reason": reason, "ask_id": ask_id})),
+        ]
+    }
+
+    #[test]
+    fn an_open_ask_is_allowed_only_after_a_stop_that_awaits_its_own_answer() {
+        let ask = open_call("ask_user", "op-1", true);
+        let events = ask_stop_record("awaiting_input", "ask-1", "op-1");
+        assert!(open_calls_follow_an_ask_stop(&events, &[ask]));
+        // A stop for another reason, no stop at all, a request raised by some
+        // other call, and a stop that names no request leave the call a defect.
+        let ask = || open_call("ask_user", "op-1", true);
+        assert!(!open_calls_follow_an_ask_stop(
+            &ask_stop_record("owner_grant_narrowed", "ask-1", "op-1"),
+            &[ask()]
+        ));
+        assert!(!open_calls_follow_an_ask_stop(&[], &[ask()]));
+        assert!(!open_calls_follow_an_ask_stop(
+            &ask_stop_record("awaiting_input", "ask-1", "op-other"),
+            &[ask()]
+        ));
+        assert!(!open_calls_follow_an_ask_stop(
+            &[event(
+                "run_stopped",
+                json!({"reason": "awaiting_input", "ask_id": "ask-1"})
+            )],
+            &[ask()]
+        ));
+    }
+
+    #[test]
+    fn a_call_beside_the_ask_is_left_open_only_if_it_was_never_started() {
+        let events = ask_stop_record("awaiting_input", "ask-1", "op-1");
+        // `[ask_user, plain]`: the plain call never started, the successor runs it once.
+        assert!(open_calls_follow_an_ask_stop(
+            &events,
+            &[
+                open_call("ask_user", "op-1", true),
+                open_call("plain", "op-2", false)
+            ]
+        ));
+        // A started call left open is an unknown outcome, not the ask's stop.
+        assert!(!open_calls_follow_an_ask_stop(
+            &events,
+            &[
+                open_call("ask_user", "op-1", true),
+                open_call("plain", "op-2", true)
+            ]
+        ));
+        // An open call that is not the ask is a defect without the ask.
+        assert!(!open_calls_follow_an_ask_stop(
+            &events,
+            &[open_call("plain", "op-2", false)]
+        ));
     }
 
     #[tokio::test]

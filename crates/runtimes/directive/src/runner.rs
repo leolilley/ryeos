@@ -3254,11 +3254,9 @@ impl Runner {
     /// Whether the run holds the capability that admits `ask_user`.
     fn ask_user_offered(&self) -> bool {
         self.harness.tool_calls_available()
-            && self
-                .harness
-                .effective_caps()
-                .iter()
-                .any(|cap| ryeos_runtime::cap_matches(cap, crate::ask_user::ASK_CAPABILITY))
+            && self.harness.effective_caps().iter().any(|cap| {
+                ryeos_runtime::cap_matches(cap, ryeos_runtime::callback::ASK_USER_CAPABILITY)
+            })
     }
 
     /// The `delegate_status` tool's answer: the daemon's state and outcome

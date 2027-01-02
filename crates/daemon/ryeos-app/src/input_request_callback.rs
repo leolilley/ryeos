@@ -17,10 +17,7 @@ use crate::input_request::{
 };
 use crate::state::AppState;
 use ryeos_runtime::authorizer::AuthorizationPolicy;
-
-/// The capability a run holds to ask a person a question: judged like any
-/// tool, so an author or a role grants it as it grants a tool.
-pub const ASK_TOOL_CAPABILITY: &str = "ryeos.execute.tool.ryeos/core/ask_user";
+use ryeos_runtime::callback::ASK_USER_CAPABILITY;
 
 /// The code of a run that may not ask.
 pub const ASK_NOT_PERMITTED: &str = "input_request_not_permitted";
@@ -66,11 +63,11 @@ fn ask(
         .authorizer
         .check_thread(
             &ryeos_runtime::grant_check::ThreadCaps::from_minted(effective_caps),
-            &AuthorizationPolicy::require(ASK_TOOL_CAPABILITY),
+            &AuthorizationPolicy::require(ASK_USER_CAPABILITY),
         )
         .map_err(|_| InputRefusal::Refused {
             code: ASK_NOT_PERMITTED,
-            message: format!("this run does not hold `{ASK_TOOL_CAPABILITY}`"),
+            message: format!("this run does not hold `{ASK_USER_CAPABILITY}`"),
         })?;
     let thread = state
         .state_store
@@ -89,6 +86,7 @@ fn ask(
             prompt: params.prompt,
             options: params.options,
             source: InputSource::Directive,
+            call_id: Some(params.call_id),
         },
     )?;
     Ok(json!({"state": "parked", "ask_id": ask_id}))

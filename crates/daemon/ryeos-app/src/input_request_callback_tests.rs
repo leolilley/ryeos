@@ -10,7 +10,7 @@ const ROOT: &str = "T-cb-root";
 const SUCCESSOR: &str = "T-cb-successor";
 
 fn holding() -> Vec<String> {
-    vec![ASK_TOOL_CAPABILITY.to_owned()]
+    vec![ASK_USER_CAPABILITY.to_owned()]
 }
 
 fn params() -> Value {

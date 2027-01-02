@@ -167,6 +167,9 @@ pub const RUNTIME_ACTION_OUTCOME_UNKNOWN_CODE: &str = "runtime_action_outcome_un
 /// run before that step. A runtime that gets it settles `continued` without
 /// committing the step, so the run resumes at the refused step.
 pub const RUN_WAITING_ON_CAPABILITY_CODE: &str = "run_waiting_on_capability";
+/// The capability that admits the directive runtime's `ask_user` tool, judged
+/// by the runtime to offer the tool and by the daemon before a request is raised.
+pub const ASK_USER_CAPABILITY: &str = "ryeos.execute.tool.ryeos/core/ask_user";
 pub const RUNTIME_ACTION_RESULT_UNAVAILABLE_CODE: &str = "runtime_action_result_unavailable";
 
 impl CallbackError {

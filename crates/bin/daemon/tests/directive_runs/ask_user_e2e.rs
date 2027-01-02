@@ -90,10 +90,12 @@ where
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_directive_asks_waits_across_a_restart_and_carries_on_with_the_answer() {
+/// Run `script` to its ask, optionally restart the node while it waits,
+/// answer `no`, and check the run finished having sampled the model twice and
+/// asked once. Returns the rig and the chain root.
+async fn ask_and_answer(script: &str, restart: bool) -> (Rig, String) {
     let mut rig = start_rig(
-        ASK_SCRIPT,
+        script,
         RigOptions {
             exec_yaml: Some(execution()),
             ..RigOptions::default()
@@ -125,13 +127,15 @@ async fn a_directive_asks_waits_across_a_restart_and_carries_on_with_the_answer(
     assert!(offers(&rig.stub.requests().await[0].body, "ask_user"));
 
     // The node restarts while the run waits; nothing resumes it.
-    rig.h.restart().await.expect("restart the node");
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert!(
-        chain_payloads(&rig.h, &id, "run_resumed").await.is_empty(),
-        "a restart must not resume a run that waits for an answer"
-    );
-    assert_eq!(rig.stub.requests().await.len(), 1);
+    if restart {
+        rig.h.restart().await.expect("restart the node");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(
+            chain_payloads(&rig.h, &id, "run_resumed").await.is_empty(),
+            "a restart must not resume a run that waits for an answer"
+        );
+        assert_eq!(rig.stub.requests().await.len(), 1);
+    }
 
     // A person answers; the run resumes and finishes with the answer.
     let (status, body) = rig
@@ -183,6 +187,60 @@ async fn a_directive_asks_waits_across_a_restart_and_carries_on_with_the_answer(
     assert_eq!(resumed.len(), 1);
     assert_eq!(resumed[0]["cause"]["kind"], "input_answered");
     assert_eq!(resumed[0]["cause"]["option_id"], "no");
+    (rig, id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_directive_asks_waits_across_a_restart_and_carries_on_with_the_answer() {
+    let (_rig, _id) = ask_and_answer(ASK_SCRIPT, true).await;
+}
+
+/// The number of times the plain tool ran on the chain: its start and its
+/// result are each recorded once per run of the call.
+async fn plain_runs(rig: &Rig, id: &str) -> (usize, usize) {
+    let starts = chain_payloads(&rig.h, id, "tool_call_start").await;
+    let results = chain_payloads(&rig.h, id, "tool_call_result").await;
+    let count = |events: &[Value]| {
+        events
+            .iter()
+            .filter(|event| event.to_string().contains("bulk_bulk"))
+            .count()
+    };
+    (count(&starts), count(&results))
+}
+
+const ASK_THEN_PLAIN: &str = "steps:
+  - tool_calls:
+      - { id: \"ask1\", name: ask_user, arguments: { prompt: \"Delete the scratch branch?\", options: [{ id: \"yes\", label: \"Go ahead\" }, { id: \"no\", label: \"Leave it\" }] } }
+      - { id: \"plain1\", name: bulk_bulk, arguments: {} }
+  - text: done
+";
+
+const PLAIN_THEN_ASK: &str = "steps:
+  - tool_calls:
+      - { id: \"plain1\", name: bulk_bulk, arguments: {} }
+      - { id: \"ask1\", name: ask_user, arguments: { prompt: \"Delete the scratch branch?\", options: [{ id: \"yes\", label: \"Go ahead\" }, { id: \"no\", label: \"Leave it\" }] } }
+  - text: done
+";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plain_call_after_the_ask_in_one_step_runs_once_after_the_answer() {
+    let (rig, id) = ask_and_answer(ASK_THEN_PLAIN, false).await;
+    assert_eq!(
+        plain_runs(&rig, &id).await,
+        (1, 1),
+        "the call after the question never ran before the answer and ran once after"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plain_call_before_the_ask_in_one_step_runs_once_and_is_not_repeated() {
+    let (rig, id) = ask_and_answer(PLAIN_THEN_ASK, false).await;
+    assert_eq!(
+        plain_runs(&rig, &id).await,
+        (1, 1),
+        "the call before the question ran once and the resume did not repeat it"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
