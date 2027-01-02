@@ -394,7 +394,7 @@ pub(crate) fn resume_recorded(state: &AppState, wait: &RunAuthorityWait) -> Resu
     // The resume sits on the thread the wait named when it was written, which
     // may be the stopped thread or its successor: the stop it ends names it.
     find_chain_event(
-        state,
+        &state.state_store,
         &wait.chain_root_id,
         ryeos_state::event_types::RUN_RESUMED,
         Some(wait.stopped_event_chain_seq),
@@ -412,7 +412,7 @@ pub(crate) fn resume_recorded(state: &AppState, wait: &RunAuthorityWait) -> Resu
 /// `keep` accepts. It reads every page to the end, so a busy run cannot push
 /// the event it looks for past what was read.
 pub(crate) fn find_chain_event(
-    state: &AppState,
+    store: &crate::state_store::StateStore,
     chain_root_id: &str,
     event_type: &str,
     after_seq: Option<i64>,
@@ -421,7 +421,7 @@ pub(crate) fn find_chain_event(
     let wanted = [event_type.to_owned()];
     let mut after = after_seq;
     loop {
-        let page = state.state_store.replay_events_of_types(
+        let page = store.replay_events_of_types(
             chain_root_id,
             None,
             after,

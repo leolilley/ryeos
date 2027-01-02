@@ -105,6 +105,118 @@ impl StateStore {
     }
 }
 
+/// A run parked on a question for a person, as the attention queue lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingInputAttention {
+    pub chain_root_id: String,
+    /// The parked successor: the thread an answer resumes.
+    pub thread_id: String,
+    /// The thread that raised the request: the thread an answer names.
+    pub stopped_thread_id: String,
+    pub item_ref: String,
+    pub project_root: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub ask_id: String,
+    pub prompt: String,
+    pub options: Value,
+    pub request_digest: String,
+    pub option_set_digest: String,
+}
+
+impl StateStore {
+    /// Runs owned by `owner` that wait for an answer: the parked-run index
+    /// holds a wait whose stop is `awaiting_input` and whose answer has not
+    /// been recorded. Oldest stop first. A run launched as a child or by a
+    /// schedule is listed too, because nobody else will answer it.
+    pub fn pending_input_attention(
+        &self,
+        owner: &ryeos_state::principal_id::PrincipalId,
+        project_root: Option<&std::path::Path>,
+        limit: usize,
+    ) -> Result<Vec<PendingInputAttention>> {
+        use ryeos_state::event_types::{RUN_RESUMED, RUN_STOPPED, THREAD_INPUT_REQUESTED};
+        let mut raised = Vec::new();
+        for wait in self.run_authority_waits()? {
+            if raised.len() >= limit {
+                break;
+            }
+            if wait.refused_code != crate::run_stop::AWAITING_INPUT_CODE {
+                continue;
+            }
+            if self
+                .thread_owner(&wait.chain_root_id, &wait.stopped_thread_id)?
+                .as_ref()
+                != Some(owner)
+            {
+                continue;
+            }
+            let Some(head) = self.get_thread(&wait.thread_id)? else {
+                continue;
+            };
+            if let Some(root) = project_root
+                && head.project_root.as_deref() != root.to_str()
+            {
+                continue;
+            }
+            let answered = crate::run_stop::find_chain_event(
+                self,
+                &wait.chain_root_id,
+                RUN_RESUMED,
+                Some(wait.stopped_event_chain_seq),
+                |event| {
+                    event.payload["stopped_event_chain_seq"].as_i64()
+                        == Some(wait.stopped_event_chain_seq)
+                        && event.payload["stopped_thread_id"].as_str()
+                            == Some(wait.stopped_thread_id.as_str())
+                },
+            )?;
+            if answered.is_some() {
+                continue;
+            }
+            let Some(stop) = crate::run_stop::find_chain_event(
+                self,
+                &wait.chain_root_id,
+                RUN_STOPPED,
+                None,
+                |event| event.chain_seq == wait.stopped_event_chain_seq,
+            )?
+            else {
+                continue;
+            };
+            let Some(ask_id) = stop.payload["ask_id"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some(request) = crate::run_stop::find_chain_event(
+                self,
+                &wait.chain_root_id,
+                THREAD_INPUT_REQUESTED,
+                None,
+                |event| event.payload["ask_id"] == ask_id.as_str(),
+            )?
+            else {
+                continue;
+            };
+            let text = |key: &str| request.payload[key].as_str().unwrap_or_default().to_owned();
+            raised.push(PendingInputAttention {
+                chain_root_id: wait.chain_root_id.clone(),
+                thread_id: wait.thread_id.clone(),
+                stopped_thread_id: wait.stopped_thread_id.clone(),
+                item_ref: head.item_ref,
+                project_root: head.project_root,
+                created_at: request.ts.clone(),
+                updated_at: head.updated_at,
+                prompt: text("prompt"),
+                options: request.payload["options"].clone(),
+                request_digest: text("request_digest"),
+                option_set_digest: text("option_set_digest"),
+                ask_id,
+            });
+        }
+        Ok(raised)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

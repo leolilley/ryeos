@@ -1,19 +1,20 @@
-# ryeos:signed:2026-12-18T16:25:03Z:9060888623fcd70f41116de94f99122a5a8b2e10d2c9c22f0071b79cc051728b:ed25519.8dNH6IBM+iKr6B4jWorGNQzadlyn+enHYcNljTNKVdTXjkpqYOUpHm726ZgBIwr69As6e7rRYmVC/DxZNSRrAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-02T07:45:50Z:7717f44d46c5816ab3679eb29a06323e1370b56c03cc0be820ee11671fb585c8:ed25519.u/m13QK8fJSiA6Fs0c79e80t7i5ZSkTj/W8OeNm+0r8esJ+rM7Vr74aNULbxXaw9Sl8+yAS2xzQQ+Tdvx3+oAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.1.0"
 description: Which sources raise operator attention, and how thread statuses group for presentation.
 
 # Each source names one store query the attention service implements
-# (approvals_pending, candidates_ready, runs_failed) and the words its items
+# (approvals_pending, candidates_ready, runs_failed, inputs_pending) and the words its items
 # carry. `statuses` lists the thread statuses runs_failed treats as failed;
 # cancelled is left out because the operator asked for it. `count_label` is the
 # noun the bars show beside the kind's count. `acknowledgeable` says whether an
 # operator may hide the kind's items until they have new activity; an approval
 # blocks work and has no activity to renew, so it can only be decided, never
-# hidden.
+# hidden. A question waits for its answer the same way an approval does.
 sources:
   - { kind: approval, query: approvals_pending, title: Approval requested, tone: warn, count_label: approvals, acknowledgeable: false }
   - { kind: candidate, query: candidates_ready, title: Candidate ready for review, tone: warn, count_label: candidates, acknowledgeable: true }
+  - { kind: input_requested, query: inputs_pending, title: Question for you, tone: warn, count_label: questions, acknowledgeable: false }
   - { kind: failed_run, query: runs_failed, title: Run failed, tone: danger, count_label: failed, acknowledgeable: true, statuses: [failed, timed_out] }
 
 # The running list: chain heads the principal launched or follows (never

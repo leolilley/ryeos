@@ -127,7 +127,7 @@ mod thread_queries;
 use thread_queries::*;
 mod run_attention;
 mod run_authority_wait;
-pub use run_attention::{FailedRunAttention, RunOrigin};
+pub use run_attention::{FailedRunAttention, PendingInputAttention, RunOrigin};
 mod external_allocation;
 mod publications;
 mod selected_metadata;

@@ -386,7 +386,7 @@ pub(crate) fn recorded_answer(
     ask_id: &str,
 ) -> Result<Option<String>, InputRefusal> {
     let found = crate::run_stop::find_chain_event(
-        state,
+        &state.state_store,
         chain_root_id,
         ryeos_state::event_types::RUN_RESUMED,
         None,

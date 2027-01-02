@@ -268,6 +268,42 @@ fn a_resume_pushed_past_one_page_of_other_resumes_is_still_found() {
 }
 
 #[test]
+fn a_parked_question_is_listed_for_its_owner_until_it_is_answered() {
+    let (_root, _store, state, raised) = asking();
+    let principal = state.state_store.thread_owner(ROOT, ROOT).unwrap().unwrap();
+    let stranger =
+        ryeos_state::principal_id::PrincipalId::solo(&format!("fp:{}", "8".repeat(64))).unwrap();
+    // Until the wait moves to the successor the run has no parked head.
+    parked_on_successor(&state);
+    let listed = state
+        .state_store
+        .pending_input_attention(&principal, None, 10)
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].ask_id, raised.ask_id);
+    assert_eq!(listed[0].thread_id, SUCCESSOR);
+    assert_eq!(listed[0].stopped_thread_id, ROOT);
+    assert_eq!(listed[0].prompt, "Shall I delete the scratch branch?");
+    assert_eq!(listed[0].options.as_array().unwrap().len(), 2);
+    assert_eq!(listed[0].request_digest, raised.request_digest);
+    assert!(
+        state
+            .state_store
+            .pending_input_attention(&stranger, None, 10)
+            .unwrap()
+            .is_empty()
+    );
+    answer(&state, &answer_for(&raised, "yes")).unwrap();
+    assert!(
+        state
+            .state_store
+            .pending_input_attention(&principal, None, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_stale_digest_an_unknown_option_and_an_unknown_ask_are_refused() {
     let (_root, _store, state, raised) = asking();
     let mut stale = answer_for(&raised, "yes");

@@ -25,7 +25,7 @@ use ryeos_app::runtime_db::{
     DedicatedSessionApprovalProjection, DedicatedSessionCandidateAttention,
 };
 use ryeos_app::state::AppState;
-use ryeos_app::state_store::{FailedRunAttention, NewEventRecord};
+use ryeos_app::state_store::{FailedRunAttention, NewEventRecord, PendingInputAttention};
 use ryeos_engine::config_loading::{ConfigLoadContext, ConfigSpec, ResolveMode};
 use ryeos_state::principal_id::PrincipalId;
 
@@ -52,6 +52,7 @@ pub enum Query {
     ApprovalsPending,
     CandidatesReady,
     RunsFailed,
+    InputsPending,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -123,7 +124,10 @@ impl AttentionConfig {
                 (Query::RunsFailed, true) => {
                     return Err(format!("source `{}` names no failed statuses", source.kind));
                 }
-                (Query::ApprovalsPending | Query::CandidatesReady, false) => {
+                (
+                    Query::ApprovalsPending | Query::CandidatesReady | Query::InputsPending,
+                    false,
+                ) => {
                     return Err(format!("source `{}` takes no statuses", source.kind));
                 }
                 _ => {}
@@ -420,6 +424,15 @@ fn collect_raised(
                 }
                 fill_placement_projects(state, &mut items[from..])?;
             }
+            Query::InputsPending => {
+                for entry in
+                    state
+                        .state_store
+                        .pending_input_attention(owner, project_root, limit)?
+                {
+                    items.push(input_item(source, &entry));
+                }
+            }
             Query::RunsFailed => {
                 for entry in state.state_store.failed_run_attention(
                     owner,
@@ -697,6 +710,33 @@ fn candidate_item(source: &Source, entry: &DedicatedSessionCandidateAttention) -
     )
 }
 
+/// A run waiting on a person's answer. `detail` carries what an answer must
+/// name: the thread that asked, the ask and the digests that fence it.
+fn input_item(source: &Source, entry: &PendingInputAttention) -> Value {
+    let since_ms = millis_of(&entry.created_at);
+    item(
+        source,
+        &entry.ask_id,
+        &entry.chain_root_id,
+        &entry.thread_id,
+        "awaiting_input",
+        since_ms,
+        None,
+        entry.project_root.as_deref(),
+        json!({
+            "summary": entry.prompt,
+            "item_ref": entry.item_ref,
+            "thread_id": entry.stopped_thread_id,
+            "ask_id": entry.ask_id,
+            "prompt": entry.prompt,
+            "options": entry.options,
+            "request_digest": entry.request_digest,
+            "option_set_digest": entry.option_set_digest,
+        }),
+        actions(&[("open", true), ("answer", true)]),
+    )
+}
+
 fn failed_run_item(source: &Source, entry: &FailedRunAttention) -> Value {
     let since_ms = millis_of(&entry.updated_at);
     item(
@@ -756,7 +796,7 @@ mod tests {
     }
 
     #[test]
-    fn shipped_config_parses_and_names_the_three_sources() {
+    fn shipped_config_parses_and_names_the_four_sources() {
         let config = shipped_config();
         let queries = config
             .sources
@@ -768,6 +808,7 @@ mod tests {
             vec![
                 ("approval", Query::ApprovalsPending),
                 ("candidate", Query::CandidatesReady),
+                ("input_requested", Query::InputsPending),
                 ("failed_run", Query::RunsFailed),
             ]
         );
@@ -1073,6 +1114,38 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].thread_id, "T-head");
         assert_eq!(rows[0].chain_root_id, "T-root");
+    }
+
+    #[test]
+    fn a_question_item_carries_what_an_answer_must_name() {
+        let config = shipped_config();
+        let value = input_item(
+            &source(&config, "input_requested"),
+            &PendingInputAttention {
+                chain_root_id: "T-chain".into(),
+                thread_id: "T-parked".into(),
+                stopped_thread_id: "T-asked".into(),
+                item_ref: "directive:x".into(),
+                project_root: None,
+                created_at: "2026-11-17T00:00:00Z".into(),
+                updated_at: "2026-11-17T01:00:00Z".into(),
+                ask_id: "ask-1".into(),
+                prompt: "Go on?".into(),
+                options: json!([{"option_id": "yes", "label": "Yes"}]),
+                request_digest: "r".repeat(64),
+                option_set_digest: "o".repeat(64),
+            },
+        );
+        assert_eq!(value["id"], "input_requested:ask-1");
+        assert_eq!(value["state"], "awaiting_input");
+        assert_eq!(value["detail"]["thread_id"], "T-asked");
+        assert_eq!(value["detail"]["ask_id"], "ask-1");
+        assert_eq!(value["detail"]["options"][0]["option_id"], "yes");
+        assert_eq!(value["detail"]["request_digest"], "r".repeat(64));
+        assert_eq!(
+            value["actions"],
+            json!({"open": true, "answer": true, "acknowledge": false})
+        );
     }
 
     #[test]
