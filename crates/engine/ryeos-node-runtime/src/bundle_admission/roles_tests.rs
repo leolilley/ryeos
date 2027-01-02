@@ -161,6 +161,7 @@ fn the_install_act_logs_the_role_changes_it_was_given_and_a_refusal_logs_nothing
             "demo",
             bundle.path(),
             &changes,
+            &[],
         )
     };
 

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 mod roles;
 mod scan;
+mod schedules;
 pub use roles::{
     BUNDLE_ROLES_DIR, ROLE_CHANGE_NOT_AUTHORIZED, ROLES_FIELD, RoleChange, RoleChangeKind,
     judge_role_changes, role_change_capability, role_changes, role_files,
@@ -20,6 +21,9 @@ pub use roles::{
 pub use scan::{
     BundleNotAdmitted, INSTALLER_GRANT_UNAVAILABLE, Scan, scan_installed_bundles,
     unavailable_repair,
+};
+pub use schedules::{
+    SCHEDULES_DIR, SCHEDULES_FIELD, ScheduleSource, schedule_source_relative_path,
 };
 
 use anyhow::{Context as _, Result};
@@ -427,7 +431,10 @@ pub fn admission_act(
 /// refused with [`CAPABILITY_MISSING`] and nothing is written. `roles` are
 /// the role files the install changed, as [`role_changes`] computed them on
 /// the install's own copy: they are judged by [`judge_role_changes`] and,
-/// when there are any, logged in the act's [`ROLES_FIELD`].
+/// when there are any, logged in the act's [`ROLES_FIELD`]. `schedules` are
+/// the schedule sources the install registers, already judged: the act
+/// writes each, lists their ids in [`SCHEDULES_FIELD`], and publishes them
+/// with the record, all or none.
 pub fn admit_installed_bundle(
     applier: &Applier<'_>,
     admission: Admission<'_>,
@@ -436,6 +443,7 @@ pub fn admit_installed_bundle(
     bundle: &str,
     bundle_root: &Path,
     roles: &[RoleChange],
+    schedules: &[ScheduleSource],
 ) -> Result<Envelope, ActRefusal> {
     admit_installed_bundle_noting(
         applier,
@@ -445,6 +453,7 @@ pub fn admit_installed_bundle(
         bundle,
         bundle_root,
         roles,
+        schedules,
         None,
     )
 }
@@ -460,6 +469,7 @@ pub fn admit_installed_bundle_noting(
     bundle: &str,
     bundle_root: &Path,
     roles: &[RoleChange],
+    schedules: &[ScheduleSource],
     note: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<Envelope, ActRefusal> {
     judge_role_changes(installer, roles)?;
@@ -479,10 +489,21 @@ pub fn admit_installed_bundle_noting(
             })?;
             fields.insert(ROLES_FIELD.to_owned(), listed);
         }
+        if !schedules.is_empty() {
+            let ids: Vec<&str> = schedules
+                .iter()
+                .map(|schedule| schedule.id.as_str())
+                .collect();
+            fields.insert(SCHEDULES_FIELD.to_owned(), serde_json::json!(ids));
+        }
         if let Some(note) = note {
             fields.extend(note.iter().map(|(key, value)| (key.clone(), value.clone())));
         }
     }
+    // The schedule sources come first: the record's write settles the act.
+    let mut writes = schedules::schedule_writes(applier.app_root, schedules)?;
+    writes.append(&mut act.writes);
+    act.writes = writes;
     applier.apply(admission, act)
 }
 

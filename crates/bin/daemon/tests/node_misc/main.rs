@@ -30,6 +30,7 @@ mod init_rerun_e2e;
 mod init_superseded_root_e2e;
 mod install_one_path_e2e;
 mod install_role_change_e2e;
+mod install_schedules_e2e;
 mod item_revisions_e2e;
 mod large_object_quarantine_e2e;
 mod live_session_gc_e2e;
