@@ -63,20 +63,32 @@ fn install_blocking(req: Request, ctx: HandlerContext, state: &Arc<AppState>) ->
         &state.config.app_root,
         req.operator_key.as_deref(),
     )?;
+    let command_policy = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()?
+        .runtime_policy();
     let acting = ryeos_node::init::acting_operator_key::judge_acting_key(
         &state.config.app_root,
         &acting_key,
         INSTALL_SEAL_OPERATION,
         &installer.identity,
-    )?;
+    )
+    .or_else(|seal_refusal| {
+        // An installer whose own grant refuses the install hears that
+        // refusal, not the seal's: both are judged before anything is
+        // written.
+        ryeos_node::bundle_install::installer_refusal(
+            &req,
+            &state.config.app_root,
+            &command_policy,
+            &installer,
+        )?;
+        Err(seal_refusal)
+    })?;
     let retention = state
         .node_policy
         .require::<ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy>()?
         .retention();
-    let command_policy = state
-        .node_policy
-        .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()?
-        .runtime_policy();
     // Every schedule the request carries is judged before the install
     // starts; one refusal installs and registers nothing.
     #[cfg(feature = "scheduling")]

@@ -8741,6 +8741,62 @@ mod tests {
         );
     }
 
+    /// A completion the node seals under its operator's staged-apply or
+    /// replace request verifies at boot; one sealed under a request for an
+    /// operation off the list is refused.
+    #[test]
+    fn boot_accepts_a_completion_sealed_under_a_bundle_apply_or_replace_request_only() {
+        use crate::offline_operation::contract::SignedRequest;
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let node_key = load_node_signing_key(&state).unwrap();
+        let root = ryeos_engine::roots::RuntimeRoot::new(state.clone());
+        let operator = lillux::crypto::load_signing_key(
+            &crate::key_rotation::RotatedKey::Operator.key_path(&root),
+        )
+        .unwrap();
+        let operator_fingerprint = compute_fingerprint(&operator.public_key());
+        let grant_digest = lillux::sha256_hex(
+            &std::fs::read(
+                crate::offline_operation::authorized_keys_dir(&state)
+                    .join(format!("{operator_fingerprint}.toml")),
+            )
+            .unwrap(),
+        );
+        let seal_under = |operation: &str| {
+            let mut body =
+                crate::apply_authority::test_request(&node_key, &operator, operation).body;
+            body.node_fingerprint = compute_fingerprint(&node_key.public_key());
+            body.signer_grant_digest = Some(grant_digest.clone());
+            let request = SignedRequest::sign(body, &operator).unwrap();
+            seal_current_init_completion(
+                &state,
+                None,
+                crate::apply_authority::DocumentSigner::Request {
+                    node: &node_key,
+                    request: &request,
+                },
+                None,
+            )
+            .unwrap();
+        };
+        for operation in ["node.bundle.apply-staged", "node.bundle.replace"] {
+            seal_under(operation);
+            verify_init_completion(&state).unwrap_or_else(|error| {
+                panic!("a completion sealed under {operation} does not verify: {error:#}")
+            });
+        }
+        seal_under("node.bundle-set.update");
+        let refused = verify_init_completion(&state)
+            .expect_err("a completion sealed under an operation off the list verifies");
+        assert!(
+            format!("{refused:#}").contains("apply_authority_request_operation"),
+            "{refused:#}"
+        );
+    }
+
     /// What the completion in force is when an operator rotation dies after
     /// the old grant moved and before the reseal.
     #[derive(Clone, Copy)]
