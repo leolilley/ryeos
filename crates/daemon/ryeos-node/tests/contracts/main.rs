@@ -9,7 +9,6 @@
 mod rust_source_text;
 
 mod completion_document_readers_guard;
-mod completion_reseal_callers_guard;
 mod composition_host_class_matrix;
 mod first_holder_top_up_callers_guard;
 mod shipped_profile_authority_change_policy;

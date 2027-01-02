@@ -1121,7 +1121,8 @@ pub async fn execute_service_verified(
                 ryeos_engine::caller_refusal::SERVICE_REQUIRES_STOPPED_NODE,
                 format!(
                     "{service_ref} requires stopped-node authority; engine reload is unavailable; \
-                     run `ryeosd run-service {service_ref}` while daemon is stopped"
+                     run `ryeosd run-service {service_ref}` while daemon is stopped{}",
+                    running_node_path(service_ref)
                 ),
             ));
         }
@@ -1688,6 +1689,24 @@ fn service_handler_dispatch_error(
             crate::dispatch_error::DispatchError::StructuredService { code, status, body }
         }
         _ => crate::dispatch_error::DispatchError::Internal(e),
+    }
+}
+
+/// What a running node offers instead of a stopped-node bundle change: a
+/// bundle is staged with a pull and activated by the signed staged apply,
+/// which `apply --now` runs at once, and a bundle set is applied the same way.
+fn running_node_path(service_ref: &str) -> &'static str {
+    match service_ref {
+        "service:bundle/install" => {
+            "; on a running node, stage the bundle with `ryeos pull` and activate it with \
+             `ryeos node bundle-staging apply --now`"
+        }
+        "service:bundle/remove" => {
+            "; on a running node, apply a bundle set without it with `ryeos node bundle-set \
+             update`, as the staged path does, or stop the node and remove it; \
+             `ryeos node bundle-staging apply --now` applies a staged change at once"
+        }
+        _ => "",
     }
 }
 

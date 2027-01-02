@@ -24,7 +24,7 @@ mod role_change_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
-pub use install::{install, install_with_checks};
+pub use install::{install, install_with_checks, installer_refusal};
 pub use request::{
     AdmissionMode, BundleAlreadyInstalledError, InstallAdmission, InstallAuthority, InstallChecks,
     LaneInstall, LaneUpdate, Request, validate_name,
