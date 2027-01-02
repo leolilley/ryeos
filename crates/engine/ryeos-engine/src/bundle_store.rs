@@ -71,7 +71,7 @@ pub fn store_root(app_root: &Path) -> PathBuf {
 
 /// Whether `name` is a lowercase sha-256 hex digest.
 pub fn is_digest(name: &str) -> bool {
-    name.len() == 64
+    name.len() == lillux::HASH_HEX_LEN
         && name
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
