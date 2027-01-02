@@ -179,7 +179,10 @@ async fn an_install_registers_its_schedules_under_the_installer_in_its_own_act()
         ryeos_engine::trust::SignerScope::everywhere(),
     );
     let grant = |fires: bool| {
-        let mut capabilities = vec![GrantCapability::any("ryeos.execute.service.bundle/install")];
+        let mut capabilities = vec![
+            GrantCapability::any("ryeos.execute.service.bundle/install"),
+            common::fast_fixture::stopped_node_install_seal_capability(),
+        ];
         if fires {
             capabilities.push(GrantCapability::any(FIRES_WITH));
         }

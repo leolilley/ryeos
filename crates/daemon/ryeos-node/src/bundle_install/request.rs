@@ -52,6 +52,11 @@ pub struct Request {
     /// bundle's own files.
     #[serde(default)]
     pub schedules: Vec<serde_json::Value>,
+    /// The operator key the install acts with, when it is kept off the node's
+    /// volume (`--operator-key`); absent, the key on the volume. The
+    /// registration reseal is signed with it, judged on this node.
+    #[serde(default)]
+    pub operator_key: Option<PathBuf>,
 }
 
 pub fn validate_name(name: &str) -> Result<()> {
@@ -140,6 +145,10 @@ pub struct InstallAuthority<'a> {
     pub isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
     /// The state lock the registration reseal is published under.
     pub state_lock: &'a ryeos_node_runtime::state_lock::StateLockLease,
+    /// Who the registration reseal names as making the change: the acting
+    /// holder's own judged key, or the node key under the signed offline
+    /// request that asked for it.
+    pub completion_signer: crate::apply_authority::DocumentSigner<'a>,
     /// Called whenever a new bundle generation may be visible, so a process
     /// that caches engines drops them.
     pub generation_changed: &'a dyn Fn(&str),

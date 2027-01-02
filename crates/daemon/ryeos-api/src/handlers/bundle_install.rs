@@ -25,6 +25,10 @@ use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
+/// The offline operation a stopped-node install's reseal is judged under: the
+/// right that activates a staged bundle is the right that installs one.
+pub const INSTALL_SEAL_OPERATION: &str = "node.bundle.apply-staged";
+
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     // The install admits the bundle's commands under the node's authority-act
     // lock, which blocks, so the whole install runs on a blocking thread.
@@ -53,14 +57,38 @@ fn install_blocking(req: Request, ctx: HandlerContext, state: &Arc<AppState>) ->
         .clone()
         .context("bundle_install_no_installer: the call carries no identity to admit the bundle's commands as")?;
     let installer = ryeos_node_runtime::bundle_admission::Installer { identity, grant };
-    let retention = state
-        .node_policy
-        .require::<ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy>()?
-        .retention();
+    // The registration reseal names who made the change: the installer's own
+    // key, judged on this node before anything is written.
+    let acting_key = ryeos_node::init::acting_operator_key::load_acting_operator_key(
+        &state.config.app_root,
+        req.operator_key.as_deref(),
+    )?;
     let command_policy = state
         .node_policy
         .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()?
         .runtime_policy();
+    let acting = ryeos_node::init::acting_operator_key::judge_acting_key(
+        &state.config.app_root,
+        &acting_key,
+        INSTALL_SEAL_OPERATION,
+        &installer.identity,
+    )
+    .or_else(|seal_refusal| {
+        // An installer whose own grant refuses the install hears that
+        // refusal, not the seal's: both are judged before anything is
+        // written.
+        ryeos_node::bundle_install::installer_refusal(
+            &req,
+            &state.config.app_root,
+            &command_policy,
+            &installer,
+        )?;
+        Err(seal_refusal)
+    })?;
+    let retention = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy>()?
+        .retention();
     // Every schedule the request carries is judged before the install
     // starts; one refusal installs and registers nothing.
     #[cfg(feature = "scheduling")]
@@ -85,6 +113,7 @@ fn install_blocking(req: Request, ctx: HandlerContext, state: &Arc<AppState>) ->
             prospective_validator: &prospective_validator,
             isolation: Arc::clone(&state.isolation),
             state_lock: &state.controller_lifetime,
+            completion_signer: ryeos_node::apply_authority::DocumentSigner::Key(&acting),
             generation_changed: &bump,
             admission: ryeos_node::bundle_install::InstallAdmission {
                 installer: &installer,
@@ -219,6 +248,7 @@ pub fn install_staged(
             // A replacement that would strand a binding refuses.
             invalidate_bindings: Vec::new(),
             schedules: Vec::new(),
+            operator_key: None,
         },
         authority,
         &InstallChecks {
@@ -327,9 +357,10 @@ fn converge_on_installed_stage(
         Ok(_) | Err(StagingRefusal::Invalid(_)) => return Ok(None),
         Err(fault) => return Err(anyhow::Error::new(fault)),
     }
-    ryeos_node::seal_init_completion_after_bundle_registration_change(
+    ryeos_node::seal_completion_after_bundle_change(
         app_root,
         authority.state_lock,
+        authority.completion_signer,
     )
     .context("commit bundle registration into initialized state")?;
     Ok(Some(serde_json::json!({
@@ -411,6 +442,7 @@ pub fn replace_from_archive(
                 // replacement that would strand a pinned binding refuses.
                 invalidate_bindings: Vec::new(),
                 schedules: Vec::new(),
+                operator_key: None,
             },
             authority,
         )

@@ -141,8 +141,11 @@ async fn a_role_changing_install_needs_the_role_change_capability_and_logs_both_
         ryeos_engine::trust::SignerRole::Publisher,
         ryeos_engine::trust::SignerScope::everywhere(),
     );
-    let grant = |role_change: bool| {
+    let grant_with = |role_change: bool, seal: bool, logged: bool| {
         let mut capabilities = vec![GrantCapability::any("ryeos.execute.service.bundle/install")];
+        if seal {
+            capabilities.push(common::fast_fixture::stopped_node_install_seal_capability());
+        }
         if role_change {
             // The first holder's shipped shape: kept, and counted only on
             // this node's own machine, which a stopped-node call is.
@@ -159,9 +162,12 @@ async fn a_role_changing_install_needs_the_role_change_capability_and_logs_both_
             &capabilities,
         )
         .expect("rewrite the operator's grant");
-        common::fast_fixture::log_grant_as_it_stands(&node.state_path, &operator, &node_key)
-            .expect("log the operator's grant");
+        if logged {
+            common::fast_fixture::log_grant_as_it_stands(&node.state_path, &operator, &node_key)
+                .expect("log the operator's grant");
+        }
     };
+    let grant = |role_change: bool| grant_with(role_change, true, true);
     let installed_role = node
         .state_path
         .join(".ryeos/bundles")
@@ -221,6 +227,77 @@ async fn a_role_changing_install_needs_the_role_change_capability_and_logs_both_
         1,
         "the refused update logged an act"
     );
+
+    // With the role change allowed, the seal's own judgement still refuses a
+    // key that may not seal the completion, or whose grant the log does not
+    // hold, and the refusal changes nothing on the node.
+    let completion = node
+        .state_path
+        .join(".ryeos/config/onboarding/init-completion.json");
+    let bundles_dir = node.state_path.join(".ryeos/bundles");
+    let listing = |dir: &std::path::Path| {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .map(|entry| {
+                        entry
+                            .expect("read an entry")
+                            .file_name()
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+    for (seal, logged, code) in [
+        (false, true, "capability_missing"),
+        (true, false, "completion_root_grant_unrecorded"),
+    ] {
+        let completion_before = std::fs::read(&completion).expect("read the completion");
+        let bundles_before = listing(&bundles_dir);
+        let registrations_before = listing(&node.state_path.join(".ryeos/node/bundles"));
+        grant_with(true, seal, logged);
+        let refused = install(&node, wider.path(), true);
+        let shown = printed(&refused);
+        assert!(
+            !refused.status.success() && shown.contains(code),
+            "a role change the installer may make, under a key the seal refuses, was not refused with {code}: {shown}"
+        );
+        if !seal {
+            assert!(
+                shown.contains("ryeos.offline.node.bundle.apply-staged"),
+                "the refusal does not name the seal's capability: {shown}"
+            );
+        }
+        assert_eq!(
+            file_digest(&installed_role),
+            first_digest,
+            "{code}: the role file changed"
+        );
+        assert_eq!(
+            logged_role_changes(&node, &node_key).len(),
+            1,
+            "{code}: an act was logged"
+        );
+        assert_eq!(
+            std::fs::read(&completion).expect("read the completion"),
+            completion_before,
+            "{code}: the completion changed"
+        );
+        assert_eq!(
+            listing(&bundles_dir),
+            bundles_before,
+            "{code}: the bundles dir changed"
+        );
+        assert_eq!(
+            listing(&node.state_path.join(".ryeos/node/bundles")),
+            registrations_before,
+            "{code}: the registrations changed"
+        );
+    }
 
     // With the capability again, the same update installs, and its act holds
     // the files' own before and after digests.

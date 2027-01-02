@@ -1423,6 +1423,15 @@ pub fn record_operator_signer(
     Ok(())
 }
 
+/// The entry a stopped-node `bundle install` needs beside the install
+/// capability: the offline scope its init-completion reseal is judged under,
+/// in a first holder's shape (kept, counted on the node's own machine).
+pub fn stopped_node_install_seal_capability() -> ryeos_node_runtime::grant_body::GrantCapability {
+    ryeos_node_runtime::grant_body::GrantCapability::any("ryeos.offline.node.bundle.apply-staged")
+        .kept()
+        .when(ryeos_node_runtime::condition::Condition::LocalSocket {})
+}
+
 /// Like [`write_authorized_key_with_scopes`] with each capability's scope
 /// stated, for tests that judge scope own against another identity's record.
 /// `signer_sk` MUST be the node identity.

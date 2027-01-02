@@ -207,10 +207,13 @@ async fn a_node_wide_install_needs_the_capability_at_scope_any() {
             &node.state_path,
             &operator,
             &node_key,
-            &[GrantCapability {
-                scope,
-                ..GrantCapability::any(install_capability)
-            }],
+            &[
+                GrantCapability {
+                    scope,
+                    ..GrantCapability::any(install_capability)
+                },
+                common::fast_fixture::stopped_node_install_seal_capability(),
+            ],
         )
         .expect("rewrite the operator's grant");
         // The node judges only a grant its authority log holds.
@@ -263,4 +266,206 @@ async fn a_node_wide_install_needs_the_capability_at_scope_any() {
         printed(&installed)
     );
     assert!(registration.exists(), "the install left no registration");
+}
+
+/// A stopped-node install and removal reseal the node's init completion under
+/// the operator's own key, judged on the node before anything is written: a
+/// grant that holds the service but not the reseal's offline operation is
+/// refused, typed, and leaves the registrations, the authority log and the
+/// completion as they were; with it, the completion names the operator's key.
+/// The key can also be given with `--operator-key`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_node_install_and_removal_are_sealed_by_the_operators_own_judged_key() {
+    use ryeos_node_runtime::grant_body::GrantCapability;
+
+    common::require_bundles_prepared(&["core"]).expect("bundles prepared");
+    let (mut node, _fixture) = DaemonHarness::start_fast_core_only_prepared()
+        .await
+        .expect("start the node once");
+    node.stop_gracefully().await.expect("stop it");
+    let operator = node.user_key.clone().expect("the operator key");
+    let node_key = node.node_key.clone().expect("the node key");
+    let operator_fp = lillux::signature::compute_fingerprint(&operator.public_key());
+    let install_seal = common::fast_fixture::stopped_node_install_seal_capability();
+    let remove_seal = GrantCapability::any("ryeos.offline.node.bundle-set.update")
+        .kept()
+        .when(ryeos_node_runtime::condition::Condition::LocalSocket {});
+    let grant = |capabilities: &[GrantCapability]| {
+        common::fast_fixture::write_authorized_key_with_capabilities(
+            &node.state_path,
+            &operator,
+            &node_key,
+            capabilities,
+        )
+        .expect("rewrite the operator's grant");
+        common::fast_fixture::log_grant_as_it_stands(&node.state_path, &operator, &node_key)
+            .expect("log the operator's grant");
+    };
+    let source = common::workspace_root().join("bundles").join(BUNDLE);
+    let run = |args: &[&str]| {
+        std::process::Command::new(common::ryeos_binary())
+            .args(args)
+            .env("RYEOS_APP_ROOT", &node.state_path)
+            .env("RYEOSD_BIN", common::ryeosd_binary())
+            .env("HOME", node.user_space.path())
+            .env("NO_COLOR", "1")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run ryeos")
+    };
+    let registrations = node.state_path.join(".ryeos/node/bundles");
+    let completion = node
+        .state_path
+        .join(".ryeos/config/onboarding/init-completion.json");
+    let listing = || {
+        let mut names: Vec<String> = std::fs::read_dir(&registrations)
+            .expect("list the registrations")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let log_len = || {
+        ryeos_node_runtime::authority_log::AuthorityLog::open_read(
+            &node.state_path,
+            &node_key.public_key(),
+        )
+        .expect("read the authority log")
+        .entries()
+        .len()
+    };
+    let signed_by = || -> serde_json::Value {
+        let document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&completion).expect("read the completion"))
+                .expect("the completion is JSON");
+        document
+            .pointer("/body/authority")
+            .or_else(|| document.pointer("/authority"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let install_capability = GrantCapability::any("ryeos.execute.service.bundle/install");
+    let remove_capability = GrantCapability::any("ryeos.execute.service.bundle/remove");
+
+    // The service alone: refused before anything is written.
+    grant(&[install_capability.clone(), remove_capability.clone()]);
+    let (names, entries, sealed) = (listing(), log_len(), std::fs::read(&completion).unwrap());
+    let refused = run(&["bundle", "install", BUNDLE, text(&source)]);
+    let shown = printed(&refused);
+    assert!(
+        !refused.status.success(),
+        "installed without the reseal's operation: {shown}"
+    );
+    assert!(
+        shown.contains("capability_missing")
+            && shown.contains("ryeos.offline.node.bundle.apply-staged"),
+        "the refusal does not name the reseal's operation: {shown}"
+    );
+    assert_eq!(
+        listing(),
+        names,
+        "a refused install changed the registrations"
+    );
+    assert_eq!(log_len(), entries, "a refused install logged an act");
+    assert_eq!(
+        std::fs::read(&completion).unwrap(),
+        sealed,
+        "a refused install resealed"
+    );
+    assert!(!node.state_path.join(".ryeos/bundles").join(BUNDLE).exists());
+
+    // With it, the install is sealed under the operator's own key, given here
+    // with --operator-key from a file off the node's volume.
+    grant(&[
+        install_capability.clone(),
+        remove_capability.clone(),
+        install_seal.clone(),
+    ]);
+    let off_volume = tempfile::tempdir().expect("a directory off the volume");
+    let key_file = off_volume.path().join("operator.pem");
+    std::fs::write(
+        &key_file,
+        operator
+            .to_pkcs8_pem()
+            .expect("encode the operator key")
+            .as_bytes(),
+    )
+    .expect("write the operator key");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let installed = run(&[
+        "bundle",
+        "install",
+        BUNDLE,
+        text(&source),
+        "--operator-key",
+        text(&key_file),
+    ]);
+    assert!(
+        installed.status.success(),
+        "the install failed: {}",
+        printed(&installed)
+    );
+    assert_eq!(signed_by()["signed_by"], "key", "{}", signed_by());
+    assert_eq!(
+        signed_by()["key_fingerprint"],
+        operator_fp.as_str(),
+        "{}",
+        signed_by()
+    );
+
+    // Removal: without its reseal's operation it is refused and changes nothing.
+    let (names, entries, sealed) = (listing(), log_len(), std::fs::read(&completion).unwrap());
+    let refused = run(&["bundle", "remove", BUNDLE]);
+    let shown = printed(&refused);
+    assert!(
+        !refused.status.success(),
+        "removed without the reseal's operation: {shown}"
+    );
+    assert!(
+        shown.contains("capability_missing")
+            && shown.contains("ryeos.offline.node.bundle-set.update"),
+        "the refusal does not name the reseal's operation: {shown}"
+    );
+    assert_eq!(
+        listing(),
+        names,
+        "a refused removal changed the registrations"
+    );
+    assert_eq!(log_len(), entries, "a refused removal logged an act");
+    assert_eq!(
+        std::fs::read(&completion).unwrap(),
+        sealed,
+        "a refused removal resealed"
+    );
+
+    // With it, the key on the volume removes the bundle and seals.
+    grant(&[
+        install_capability,
+        remove_capability,
+        install_seal,
+        remove_seal,
+    ]);
+    let removed = run(&["bundle", "remove", BUNDLE]);
+    assert!(
+        removed.status.success(),
+        "the removal failed: {}",
+        printed(&removed)
+    );
+    assert!(!registrations.join(format!("{BUNDLE}.yaml")).exists());
+    assert_eq!(signed_by()["signed_by"], "key", "{}", signed_by());
+    assert_eq!(
+        signed_by()["key_fingerprint"],
+        operator_fp.as_str(),
+        "{}",
+        signed_by()
+    );
 }

@@ -22,6 +22,36 @@ pub fn install(req: &Request, authority: &InstallAuthority<'_>) -> Result<Value>
     install_with_checks(req, authority, &InstallChecks::none())
 }
 
+/// The refusal an install would give for its installer alone, read from the
+/// source tree and writing nothing: a claim the installer's grant does not
+/// cover, or a role change it cannot make. A caller whose other judgement
+/// refused first calls this so the installer's own refusal is the one it
+/// reports; the install itself judges the same on its own copy.
+pub fn installer_refusal(
+    req: &Request,
+    app_root: &Path,
+    policy: &ryeos_node_runtime::bundle_admission::CommandRegistrationPolicy,
+    installer: &ryeos_node_runtime::bundle_admission::Installer,
+) -> Result<()> {
+    validate_name(&req.name)?;
+    let refusal = |refusal| match refusal {
+        ryeos_node_runtime::act_applier::ActRefusal::Failed(error) => error,
+        other => anyhow::anyhow!("{other}"),
+    };
+    ryeos_node_runtime::bundle_admission::judge_installer(policy, installer, &req.source_path)
+        .map(drop)
+        .map_err(refusal)?;
+    let installed_root = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("bundles")
+        .join(&req.name);
+    let changes = ryeos_node_runtime::bundle_admission::role_changes(
+        installed_root.is_dir().then_some(installed_root.as_path()),
+        &req.source_path,
+    )?;
+    ryeos_node_runtime::bundle_admission::judge_role_changes(installer, &changes).map_err(refusal)
+}
+
 /// [`install`] with extra checks on the install's own copy (see
 /// [`InstallChecks`]).
 pub fn install_with_checks(
@@ -153,9 +183,10 @@ pub fn install_with_checks(
         )
     };
     let seal = || {
-        crate::seal_init_completion_after_bundle_registration_change(
+        crate::seal_completion_after_bundle_change(
             authority.app_root,
             authority.state_lock,
+            authority.completion_signer,
         )
         .context("commit bundle registration into initialized state")
     };

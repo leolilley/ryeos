@@ -463,6 +463,7 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Re
             StageReplace::No
         },
         admission: installer.admission(),
+        signer: ctx.sealing_signer(),
     })?;
 
     // The stage has been applied; failing to remove it is reported, never a
@@ -743,6 +744,7 @@ fn apply_plan(
                 StageReplace::No
             },
             admission: installer.admission(),
+            signer: ctx.sealing_signer(),
         }) {
             Ok(report) => report,
             Err(error) => {
