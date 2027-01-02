@@ -153,9 +153,10 @@ pub fn install_with_checks(
         )
     };
     let seal = || {
-        crate::seal_init_completion_after_bundle_registration_change(
+        crate::seal_completion_after_bundle_change(
             authority.app_root,
             authority.state_lock,
+            authority.completion_signer,
         )
         .context("commit bundle registration into initialized state")
     };

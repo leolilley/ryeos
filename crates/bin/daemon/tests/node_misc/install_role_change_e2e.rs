@@ -142,7 +142,10 @@ async fn a_role_changing_install_needs_the_role_change_capability_and_logs_both_
         ryeos_engine::trust::SignerScope::everywhere(),
     );
     let grant = |role_change: bool| {
-        let mut capabilities = vec![GrantCapability::any("ryeos.execute.service.bundle/install")];
+        let mut capabilities = vec![
+            GrantCapability::any("ryeos.execute.service.bundle/install"),
+            common::fast_fixture::stopped_node_install_seal_capability(),
+        ];
         if role_change {
             // The first holder's shipped shape: kept, and counted only on
             // this node's own machine, which a stopped-node call is.

@@ -83,6 +83,8 @@ pub struct BundleReplace<'a> {
     pub preserve_runtime_artifacts: bool,
     /// Who installs, judged before the copy and admitted by the install.
     pub admission: crate::bundle_install::InstallAdmission<'a>,
+    /// What the registration reseal is signed under: the request's.
+    pub signer: crate::apply_authority::DocumentSigner<'a>,
 }
 
 /// What `node.bundle.apply-staged` asks the host to do: install the staged
@@ -104,6 +106,8 @@ pub struct StagedBundleApply<'a> {
     pub replace: StageReplace,
     /// Who installs, judged before the copy and admitted by the install.
     pub admission: crate::bundle_install::InstallAdmission<'a>,
+    /// What the registration reseal is signed under: the request's.
+    pub signer: crate::apply_authority::DocumentSigner<'a>,
 }
 
 /// What an apply of a staged bundle does about an installed bundle of the

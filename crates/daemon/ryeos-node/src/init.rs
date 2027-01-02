@@ -64,6 +64,7 @@ use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 use ryeos_node_runtime::startup_refusal::StartupRefused;
 
+pub mod acting_operator_key;
 mod bundle_install;
 mod bundle_judge;
 mod completion_chain;
@@ -3096,8 +3097,8 @@ fn require_lower_hex_digest(label: &str, value: &str) -> Result<()> {
 
 /// Reseal the completion over the node's current state. `signer` is the
 /// operator's own key in the operator's process, or the node key under the
-/// operator-signed request that authorized the change (or, after a change an
-/// authenticated live caller made, the node key alone). `operator` names the
+/// operator-signed request that authorized the change (or the node key alone
+/// for a delegated signer's offline request). `operator` names the
 /// operator the completion records; absent, it is the configured operator.
 pub(crate) fn seal_current_init_completion(
     app_root: &Path,
@@ -3319,23 +3320,20 @@ pub fn seal_init_completion_after_policy_update(
 /// state lock the mutation held, makes the new registration set startable.
 /// A crash between the mutation and this seal leaves the node refusing until
 /// the same operation is re-run, which reseals it.
-pub fn seal_init_completion_after_bundle_registration_change(
+///
+/// `signer` is who made the change: the installing holder's own judged key
+/// (a stopped-node `bundle/install` or `bundle/remove`), or the node key under
+/// the signed offline request that asked for it (a staged apply or a
+/// replace). A stopped-node service never reseals under the node key alone.
+pub fn seal_completion_after_bundle_change(
     app_root: &Path,
     state_lock: &ryeos_node_runtime::state_lock::StateLockLease,
+    signer: crate::apply_authority::DocumentSigner<'_>,
 ) -> Result<()> {
     state_lock
         .ensure_protects_app_root(app_root)
         .context("init-completion publication requires this app root's state lock")?;
-    // A bundle registration change is made by an authenticated live caller;
-    // no operator request exists for it, so the node reseals under its own
-    // key and the completion names no request.
-    let node_key = load_node_signing_key(app_root)?;
-    seal_current_init_completion(
-        app_root,
-        None,
-        crate::apply_authority::DocumentSigner::Node(&node_key),
-        None,
-    )
+    seal_current_init_completion(app_root, None, signer, None)
 }
 
 /// Seal the exact initialized state authored by an integration-test fixture.
