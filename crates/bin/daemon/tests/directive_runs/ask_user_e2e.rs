@@ -89,6 +89,24 @@ async fn describe(rig: &Rig, id: &str) -> String {
     )
 }
 
+/// `Some(())` once every thread of the chain has settled and one of them
+/// completed.
+async fn completed_chain(rig: &Rig, id: &str) -> Option<()> {
+    let mut threads = std::collections::BTreeSet::new();
+    for (thread, _, _) in chain_event_list(&rig.h, id).await {
+        threads.insert(thread);
+    }
+    let mut completed = false;
+    for thread in &threads {
+        match status_of(&rig.h, thread).await.as_str() {
+            "completed" => completed = true,
+            "continued" => {}
+            _ => return None,
+        }
+    }
+    completed.then_some(())
+}
+
 async fn until<T, F, Fut>(rig: &Rig, id: &str, what: &str, mut probe: F) -> T
 where
     F: FnMut() -> Fut,
@@ -171,17 +189,14 @@ async fn ask_and_answer(script: &str, restart: bool) -> (Rig, String) {
         .expect("answer");
     assert!(status.is_success(), "answer refused: {status} {body}");
 
-    let finished = until(&rig, &id, "the resumed run to finish", || async {
-        let events = chain_event_list(&rig.h, &id).await;
-        let successor = events
-            .iter()
-            .map(|(thread, _, _)| thread.clone())
-            .find(|thread| thread != &id)?;
-        let (status, _) = wait_terminal(&rig.h, &successor, Duration::from_secs(1)).await;
-        (status == "completed").then_some(successor)
+    // The run finishes on whichever thread carries it: a successor cut when
+    // the run parked, or the same thread when a restart recovered it before
+    // that cut committed. Either way the chain holds one completed thread and
+    // no thread still live.
+    until(&rig, &id, "the resumed run to finish", || async {
+        completed_chain(&rig, &id).await
     })
     .await;
-    assert_ne!(finished, id);
 
     // The model was sampled once for the ask and once after the answer, whose
     // tool result is the chosen option; it was not asked to choose again.
