@@ -55,8 +55,12 @@ fn a_resumed_detached_child_checks_out_its_pinned_base_and_re_attaches_its_input
     resume.workspace_input = Some(pair.clone());
     record_resumed_run(&state, "T-resumed-run", &resume);
 
-    let (provenance, context) =
-        execution_provenance_from_resume_context(&state, Some("T-resumed-run"), &resume).unwrap();
+    let (provenance, context) = execution_provenance_from_resume_context(
+        &state,
+        ResumeSnapshotProof::Recorded("T-resumed-run"),
+        &resume,
+    )
+    .unwrap();
     assert_eq!(
         provenance.immutable_workspace_input_generation(),
         Some(pair),
@@ -73,8 +77,12 @@ fn a_resumed_detached_child_checks_out_its_pinned_base_and_re_attaches_its_input
 
     // Positive control: the same record without an input re-attaches none.
     resume.workspace_input = None;
-    let (plain, _plain_context) =
-        execution_provenance_from_resume_context(&state, Some("T-resumed-run"), &resume).unwrap();
+    let (plain, _plain_context) = execution_provenance_from_resume_context(
+        &state,
+        ResumeSnapshotProof::Recorded("T-resumed-run"),
+        &resume,
+    )
+    .unwrap();
     assert_eq!(plain.immutable_workspace_input_generation(), None);
 }
 
@@ -134,8 +142,12 @@ fn the_process_of_a_detached_child_sees_its_input_in_a_private_root_not_its_own_
         output_capture_hash: None,
     });
     record_resumed_run(&state, "T-resumed-run", &resume);
-    let (provenance, context) =
-        execution_provenance_from_resume_context(&state, Some("T-resumed-run"), &resume).unwrap();
+    let (provenance, context) = execution_provenance_from_resume_context(
+        &state,
+        ResumeSnapshotProof::Recorded("T-resumed-run"),
+        &resume,
+    )
+    .unwrap();
     let ProjectContext::LocalPath { path: checkout } = context else {
         panic!("a pinned resume rebuilds a checkout path");
     };
@@ -236,7 +248,7 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
         record_resumed_run(&state, &format!("T-resumed-{thread_id}"), &resume);
         let (provenance, context) = execution_provenance_from_resume_context(
             &state,
-            Some(&format!("T-resumed-{thread_id}")),
+            ResumeSnapshotProof::Recorded(&format!("T-resumed-{thread_id}")),
             &resume,
         )
         .unwrap();
@@ -308,7 +320,7 @@ fn a_resume_whose_own_record_does_not_name_the_snapshot_is_refused_like_a_missin
         .map(|hash| {
             execution_provenance_from_resume_context(
                 &state,
-                Some("T-resumed-own"),
+                ResumeSnapshotProof::Recorded("T-resumed-own"),
                 &resume_for(hash),
             )
             .map(|_| ())
@@ -318,6 +330,54 @@ fn a_resume_whose_own_record_does_not_name_the_snapshot_is_refused_like_a_missin
         })
         .collect();
     assert_eq!(refusals[0], refusals[1], "present and missing refuse alike");
-    execution_provenance_from_resume_context(&state, Some("T-resumed-own"), &resume_for(&base))
-        .expect("the run's own snapshot passes");
+    execution_provenance_from_resume_context(
+        &state,
+        ResumeSnapshotProof::Recorded("T-resumed-own"),
+        &resume_for(&base),
+    )
+    .expect("the run's own snapshot passes");
+}
+
+#[test]
+fn a_handoff_target_resumes_only_the_snapshot_its_placement_verified() {
+    let (_temp, _store_owner, state) =
+        crate::augmentations::compose_context_positions::tests::bound_runtime_children_fixture();
+    crate::execution::arm_private_materialization_copy_limit(32 * 1024 * 1024).unwrap();
+    let authority = crate::execution::pinned_state_authority(&state).unwrap();
+    let base = store_test_snapshot(&authority, &[("data/a.txt", "base\n")]);
+    let other = store_test_snapshot(&authority, &[("data/a.txt", "another owner\n")]);
+    let stale = tempfile::tempdir().unwrap();
+    let resume_for = |hash: &str| {
+        super::tests::resume_record(
+            ProjectContext::LocalPath {
+                path: stale.path().to_path_buf(),
+            },
+            Some(OriginalPushedHeadRef {
+                snapshot_hash: hash.to_owned(),
+                original_project_path: stale.path().to_path_buf(),
+            }),
+        )
+    };
+    let refusal = |verified: &str, resolved: &str| {
+        execution_provenance_from_resume_context(
+            &state,
+            ResumeSnapshotProof::VerifiedPlacement(verified),
+            &resume_for(resolved),
+        )
+        .map(|_| ())
+        .expect_err("a snapshot the placement did not verify is refused")
+        .to_string()
+        .replace(resolved, "<hash>")
+    };
+    assert_eq!(
+        refusal(&base, &other),
+        refusal(&base, &"e".repeat(64)),
+        "a held hash and a missing one refuse alike"
+    );
+    execution_provenance_from_resume_context(
+        &state,
+        ResumeSnapshotProof::VerifiedPlacement(&base),
+        &resume_for(&base),
+    )
+    .expect("the verified snapshot passes");
 }

@@ -171,6 +171,7 @@ pub(crate) fn refuse_unreachable_pinned_snapshot_blocking(
 /// Refuse, when a schedule is written, one pinned to a snapshot its registrant
 /// cannot reach, with the one typed code and before anything is stored. The
 /// same judgement is made again at every fire.
+#[cfg(feature = "scheduling")]
 pub(crate) async fn refuse_unreachable_pinned_snapshot(
     state: &ryeos_app::state::AppState,
     execution: &ryeos_scheduler_contract::ScheduleExecution,

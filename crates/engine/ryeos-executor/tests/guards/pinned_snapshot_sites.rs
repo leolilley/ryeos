@@ -406,7 +406,7 @@ fn the_last_pending_is_the_unrecorded_successor_resume_and_nothing_else() {
         .rfind("fnresume_naming(")
         .expect("in resume_naming");
     assert!(
-        !runner[start..at].contains("\nfn") && at - start < 400,
+        !runner[start..at].contains("\nfn") && at - start < 900,
         "the Pending is inside resume_naming"
     );
     let mut callers = Vec::new();
@@ -421,6 +421,48 @@ fn the_last_pending_is_the_unrecorded_successor_resume_and_nothing_else() {
         }
     }
     assert_eq!(callers, ["launch.rs"], "only successor preparation");
+}
+
+/// A handoff target's snapshot is vouched for only by the placement that
+/// verified it: the naming is built in one place and the only callers of the
+/// remote successor preparation are the two placement steps.
+#[test]
+fn a_verified_placement_naming_comes_only_from_the_placement_steps() {
+    let root = crates_root();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    for file in files {
+        let relative = file
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = squeezed(&file);
+        let text = text.as_str();
+        let callers = text
+            .matches("prepare_remote_machine_successor_launch(")
+            .count()
+            - text
+                .matches("pubasyncfnprepare_remote_machine_successor_launch(")
+                .count();
+        let expected =
+            usize::from(relative == "daemon/ryeos-api/src/handlers/worker_placements.rs") * 2;
+        assert_eq!(
+            callers, expected,
+            "{relative}: remote successor preparation callers"
+        );
+        let built = text
+            .matches("ResumeSnapshotProof::VerifiedPlacement(")
+            .count();
+        let expected = match relative.as_str() {
+            // the enum variant's own definition is `VerifiedPlacement(&'astr)`
+            "engine/ryeos-executor/src/execution/launch.rs" => 1,
+            "engine/ryeos-executor/src/execution/runner.rs" => 1,
+            _ if relative.ends_with("detached_input_checkout_tests.rs") => 3,
+            _ => 0,
+        };
+        assert_eq!(built, expected, "{relative}: VerifiedPlacement proofs");
+    }
 }
 
 /// A schedule's pinned snapshot is judged when it is written (register and

@@ -10432,6 +10432,7 @@ async fn prepare_successor_launch(
     previous_thread_id: Option<&str>,
     metadata_template: Option<&ryeos_app::launch_metadata::RuntimeLaunchMetadata>,
     transferred_continuation_capsule: Option<&ryeos_state::objects::AdmittedLaunchCapsule>,
+    snapshot_proof: super::runner::ResumeSnapshotProof<'_>,
 ) -> Result<PreparedSuccessorLaunch, BuildAndLaunchError> {
     Box::pin(prepare_successor_launch_in_mode(
         state,
@@ -10442,6 +10443,7 @@ async fn prepare_successor_launch(
         metadata_template,
         transferred_continuation_capsule,
         None,
+        snapshot_proof,
     ))
     .await
 }
@@ -10476,6 +10478,7 @@ async fn prepare_successor_launch_in_mode(
     metadata_template: Option<&ryeos_app::launch_metadata::RuntimeLaunchMetadata>,
     transferred_continuation_capsule: Option<&ryeos_state::objects::AdmittedLaunchCapsule>,
     rebind_names: Option<&BTreeSet<String>>,
+    snapshot_proof: super::runner::ResumeSnapshotProof<'_>,
 ) -> Result<PreparedSuccessorLaunch, BuildAndLaunchError> {
     let sealed_request = metadata_template
         .and_then(|metadata| metadata.sealed_root_request.as_ref())
@@ -10487,6 +10490,7 @@ async fn prepare_successor_launch_in_mode(
     let execution = crate::execution::runner::execution_params_from_sealed_successor_request(
         state,
         successor_thread_id,
+        snapshot_proof,
         resume,
         sealed_request,
     )
@@ -10700,6 +10704,7 @@ pub async fn prepare_operator_successor_launch(
         Some(source_thread_id),
         Some(&successor_metadata),
         None,
+        super::runner::ResumeSnapshotProof::Unrecorded,
     )
     .await?;
     prepared.launch_claim = Some(
@@ -10841,6 +10846,7 @@ pub async fn prepare_operator_rebind_successor_launch(
         Some(&successor_metadata),
         None,
         Some(names),
+        super::runner::ResumeSnapshotProof::Unrecorded,
     ))
     .await?;
     let rebound = super::launch_rebind::ReboundLaunch::between(
@@ -10881,6 +10887,7 @@ pub async fn prepare_existing_operator_successor_launch(
             None,
             Some(launch_metadata),
             None,
+            super::runner::ResumeSnapshotProof::Unrecorded,
         )
         .await?,
         // The successor already exists: it is prepared from the capsule its
@@ -10928,6 +10935,7 @@ pub async fn prepare_existing_machine_successor_launch(
         None,
         Some(launch_metadata),
         None,
+        super::runner::ResumeSnapshotProof::Unrecorded,
     )
     .await?;
     prepared.resume_context = resume.clone();
@@ -11043,6 +11051,7 @@ async fn prepare_machine_successor_launch_with_bootstrap(
         Some(source_thread_id),
         Some(&successor_metadata),
         None,
+        super::runner::ResumeSnapshotProof::Unrecorded,
     ))
     .await?;
 
@@ -11078,6 +11087,7 @@ pub async fn prepare_remote_machine_successor_launch(
     source_launch_capsule: &ryeos_state::objects::AdmittedLaunchCapsule,
     resume_rebind: &ryeos_app::worker_handoff::RemoteResumeContextRebind,
     target_accounting_scope: Option<ryeos_state::objects::AdmittedAccountingScope>,
+    verified_snapshot: &str,
 ) -> Result<PreparedMachineSuccessorLaunch, BuildAndLaunchError> {
     source_launch_capsule.validate()?;
     let (target_resume, target_sealed) =
@@ -11109,6 +11119,7 @@ pub async fn prepare_remote_machine_successor_launch(
         None,
         Some(&template),
         Some(source_launch_capsule),
+        super::runner::ResumeSnapshotProof::VerifiedPlacement(verified_snapshot),
     )
     .await?;
     // The authority pass above needs the complete transferred capsule to

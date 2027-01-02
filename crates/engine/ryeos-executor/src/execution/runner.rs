@@ -10659,22 +10659,35 @@ fn admit_resumed_live_directory(
         .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
 }
 
-/// A resume of a run that has its record names the pinned snapshot through
-/// that record. A successor prepared before its own record exists (a handoff
-/// target's preflight, a continuation) is named back until a record written
-/// before the call proves it.
-fn resume_naming(thread_id: Option<&str>) -> super::snapshot_reach::PinnedSnapshotNaming<'_> {
-    match thread_id {
-        Some(source_thread_id) => {
-            super::snapshot_reach::PinnedSnapshotNaming::DerivedFromThread { source_thread_id }
+/// How a resume's pinned snapshot is proven. A resume of a run that has its
+/// record names it through that record; a handoff target's snapshot is the one
+/// its placement verified; a successor prepared before its own record exists
+/// is named back until a record written before the call proves it.
+#[derive(Clone, Copy)]
+pub enum ResumeSnapshotProof<'a> {
+    Recorded(&'a str),
+    VerifiedPlacement(&'a str),
+    Unrecorded,
+}
+
+fn resume_naming(
+    proof: ResumeSnapshotProof<'_>,
+) -> super::snapshot_reach::PinnedSnapshotNaming<'_> {
+    use super::snapshot_reach::PinnedSnapshotNaming;
+    match proof {
+        ResumeSnapshotProof::Recorded(source_thread_id) => {
+            PinnedSnapshotNaming::DerivedFromThread { source_thread_id }
         }
-        None => super::snapshot_reach::PinnedSnapshotNaming::Pending { piece: 2 },
+        ResumeSnapshotProof::VerifiedPlacement(snapshot_hash) => {
+            PinnedSnapshotNaming::VerifiedPlacement { snapshot_hash }
+        }
+        ResumeSnapshotProof::Unrecorded => PinnedSnapshotNaming::Pending { piece: 2 },
     }
 }
 
 fn execution_provenance_from_resume_context(
     state: &AppState,
-    thread_id: Option<&str>,
+    proof: ResumeSnapshotProof<'_>,
     resume: &ResumeContext,
 ) -> Result<(ExecutionProvenance, ProjectContext)> {
     match decide_resume_provenance(resume) {
@@ -10729,7 +10742,7 @@ fn execution_provenance_from_resume_context(
                 pinned.original_project_path.clone(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
-                resume_naming(thread_id),
+                resume_naming(proof),
             )
             .map_err(|e| {
                 anyhow::anyhow!(
@@ -10781,7 +10794,7 @@ fn execution_provenance_from_resume_context(
                 original_path.to_path_buf(),
                 &checkout_id,
                 super::project_source::pinned_context_realization(&resume.project_authority)?,
-                resume_naming(thread_id),
+                resume_naming(proof),
             )
             .map_err(|error| {
                 anyhow::anyhow!(
@@ -11149,7 +11162,7 @@ pub fn execution_params_from_sealed_root_request(
     execution_params_from_sealed_root_request_in(
         state,
         thread_id,
-        Some(thread_id),
+        ResumeSnapshotProof::Recorded(thread_id),
         resume,
         sealed,
         provenance_override,
@@ -11161,16 +11174,17 @@ pub fn execution_params_from_sealed_root_request(
 pub fn execution_params_from_sealed_successor_request(
     state: &AppState,
     thread_id: &str,
+    proof: ResumeSnapshotProof<'_>,
     resume: &ResumeContext,
     sealed: &SealedRootExecutionRequest,
 ) -> Result<ExecutionParams> {
-    execution_params_from_sealed_root_request_in(state, thread_id, None, resume, sealed, None)
+    execution_params_from_sealed_root_request_in(state, thread_id, proof, resume, sealed, None)
 }
 
 fn execution_params_from_sealed_root_request_in(
     state: &AppState,
     thread_id: &str,
-    recorded_thread_id: Option<&str>,
+    proof: ResumeSnapshotProof<'_>,
     resume: &ResumeContext,
     sealed: &SealedRootExecutionRequest,
     provenance_override: Option<ExecutionProvenance>,
@@ -11189,7 +11203,7 @@ fn execution_params_from_sealed_root_request_in(
         }
         None => match provenance_override {
             Some(provenance) => provenance,
-            None => execution_provenance_from_resume_context(state, recorded_thread_id, resume)?.0,
+            None => execution_provenance_from_resume_context(state, proof, resume)?.0,
         },
     };
     if sealed.project_authority() != &resume.project_authority

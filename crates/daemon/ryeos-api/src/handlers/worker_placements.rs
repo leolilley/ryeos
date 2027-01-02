@@ -4117,6 +4117,10 @@ async fn prepare_after_staging(
         &source.launch_capsule,
         &resume_rebind,
         accounting.target_scope.clone(),
+        // The source run's own verified checkpoint candidate: the manifest was
+        // verified against the preflight's source chain head above, and the
+        // rebind carries this exact hash.
+        candidate,
     )
     .await
     .map_err(|error| anyhow::anyhow!(format!("{error:#}")))?;
@@ -4455,6 +4459,8 @@ async fn preflight_after_staging(
         &source.launch_capsule,
         &resume_rebind,
         None,
+        // The target owner's own project head, read by the node just above.
+        &target_head,
     )
     .await
     .map_err(|error| anyhow::anyhow!(format!("{error:#}")))?;
