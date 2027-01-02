@@ -64,6 +64,7 @@ use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 use ryeos_node_runtime::startup_refusal::StartupRefused;
 
+pub mod acting_operator_key;
 mod bundle_install;
 mod bundle_judge;
 mod completion_chain;
@@ -363,8 +364,13 @@ pub struct SubstrateImageReplacement {
 
 const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v6";
 /// Offline operations whose operator-signed request may authorize a reseal of
-/// the completion.
+/// the completion. A staged bundle apply, a staged plan's apply and a bundle
+/// replace change the registrations the completion seals, so the node
+/// reseals under their request.
 const COMPLETION_OPERATIONS: &[&str] = &[
+    "node.bundle.apply-staged",
+    "node.bundle.apply-staged-plan",
+    "node.bundle.replace",
     "node.policy-apply",
     "node.reset.policy-generation",
     "node.capacity.reanchor",
@@ -3096,8 +3102,8 @@ fn require_lower_hex_digest(label: &str, value: &str) -> Result<()> {
 
 /// Reseal the completion over the node's current state. `signer` is the
 /// operator's own key in the operator's process, or the node key under the
-/// operator-signed request that authorized the change (or, after a change an
-/// authenticated live caller made, the node key alone). `operator` names the
+/// operator-signed request that authorized the change (or the node key alone
+/// for a delegated signer's offline request). `operator` names the
 /// operator the completion records; absent, it is the configured operator.
 pub(crate) fn seal_current_init_completion(
     app_root: &Path,
@@ -3319,23 +3325,20 @@ pub fn seal_init_completion_after_policy_update(
 /// state lock the mutation held, makes the new registration set startable.
 /// A crash between the mutation and this seal leaves the node refusing until
 /// the same operation is re-run, which reseals it.
-pub fn seal_init_completion_after_bundle_registration_change(
+///
+/// `signer` is who made the change: the installing holder's own judged key
+/// (a stopped-node `bundle/install` or `bundle/remove`), or the node key under
+/// the signed offline request that asked for it (a staged apply or a
+/// replace). A stopped-node service never reseals under the node key alone.
+pub fn seal_completion_after_bundle_change(
     app_root: &Path,
     state_lock: &ryeos_node_runtime::state_lock::StateLockLease,
+    signer: crate::apply_authority::DocumentSigner<'_>,
 ) -> Result<()> {
     state_lock
         .ensure_protects_app_root(app_root)
         .context("init-completion publication requires this app root's state lock")?;
-    // A bundle registration change is made by an authenticated live caller;
-    // no operator request exists for it, so the node reseals under its own
-    // key and the completion names no request.
-    let node_key = load_node_signing_key(app_root)?;
-    seal_current_init_completion(
-        app_root,
-        None,
-        crate::apply_authority::DocumentSigner::Node(&node_key),
-        None,
-    )
+    seal_current_init_completion(app_root, None, signer, None)
 }
 
 /// Seal the exact initialized state authored by an integration-test fixture.
@@ -8736,6 +8739,66 @@ mod tests {
                     if refusal.reason == crate::offline_operation::contract::RefusalReason::InvalidLifetime
             ),
             "a request signed by the new operator is judged by the recorded limits"
+        );
+    }
+
+    /// A completion the node seals under its operator's staged-apply, plan
+    /// apply or replace request verifies at boot; one sealed under a request for an
+    /// operation off the list is refused.
+    #[test]
+    fn boot_accepts_a_completion_sealed_under_a_bundle_apply_or_replace_request_only() {
+        use crate::offline_operation::contract::SignedRequest;
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let node_key = load_node_signing_key(&state).unwrap();
+        let root = ryeos_engine::roots::RuntimeRoot::new(state.clone());
+        let operator = lillux::crypto::load_signing_key(
+            &crate::key_rotation::RotatedKey::Operator.key_path(&root),
+        )
+        .unwrap();
+        let operator_fingerprint = compute_fingerprint(&operator.public_key());
+        let grant_digest = lillux::sha256_hex(
+            &std::fs::read(
+                crate::offline_operation::authorized_keys_dir(&state)
+                    .join(format!("{operator_fingerprint}.toml")),
+            )
+            .unwrap(),
+        );
+        let seal_under = |operation: &str| {
+            let mut body =
+                crate::apply_authority::test_request(&node_key, &operator, operation).body;
+            body.node_fingerprint = compute_fingerprint(&node_key.public_key());
+            body.signer_grant_digest = Some(grant_digest.clone());
+            let request = SignedRequest::sign(body, &operator).unwrap();
+            seal_current_init_completion(
+                &state,
+                None,
+                crate::apply_authority::DocumentSigner::Request {
+                    node: &node_key,
+                    request: &request,
+                },
+                None,
+            )
+            .unwrap();
+        };
+        for operation in [
+            "node.bundle.apply-staged",
+            "node.bundle.apply-staged-plan",
+            "node.bundle.replace",
+        ] {
+            seal_under(operation);
+            verify_init_completion(&state).unwrap_or_else(|error| {
+                panic!("a completion sealed under {operation} does not verify: {error:#}")
+            });
+        }
+        seal_under("node.bundle-set.update");
+        let refused = verify_init_completion(&state)
+            .expect_err("a completion sealed under an operation off the list verifies");
+        assert!(
+            format!("{refused:#}").contains("apply_authority_request_operation"),
+            "{refused:#}"
         );
     }
 

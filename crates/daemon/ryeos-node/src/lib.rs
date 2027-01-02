@@ -70,8 +70,7 @@ pub use init::{
     preflight_existing_policy_generation, preflight_host_service_adapter,
     prepare_bundle_set_init_completion, prepare_prospective_init_completion,
     prospective_replacement_policy_digest, run_init, run_init_under_lock,
-    run_init_with_operator_ceremony, run_init_with_progress,
-    seal_init_completion_after_bundle_registration_change,
+    run_init_with_operator_ceremony, run_init_with_progress, seal_completion_after_bundle_change,
     seal_init_completion_after_policy_update, verify_init_completion,
 };
 pub use init_check::{InitDiagnostics, InitState, require_initialized};

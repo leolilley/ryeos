@@ -23,9 +23,21 @@ use ryeos_executor::executor::ServiceAvailability;
 pub struct Request {
     /// Bundle name (directory under `<app_root>/.ryeos/bundles/`).
     pub name: String,
+    /// The operator key the removal acts with, when it is kept off the node's
+    /// volume (`--operator-key`); absent, the key on the volume.
+    #[serde(default)]
+    pub operator_key: Option<PathBuf>,
 }
 
-pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
+/// The offline operation a stopped-node removal's reseal is judged under: the
+/// right that sets the node's exact bundle set, removals included.
+pub const REMOVE_SEAL_OPERATION: &str = "node.bundle-set.update";
+
+pub async fn handle(
+    req: Request,
+    ctx: ryeos_app::handler_context::HandlerContext,
+    state: Arc<AppState>,
+) -> Result<Value> {
     if req.name.is_empty() || req.name.len() > 64 {
         bail!(
             "invalid bundle name '{}': must be 1–64 characters",
@@ -42,6 +54,23 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
             req.name
         );
     }
+
+    // The registration reseal names who made the change: the caller's own
+    // key, judged on this node before anything is written.
+    let remover =
+        ctx.grant_at_gate().identity.clone().context(
+            "bundle_remove_no_caller: the call carries no identity to remove the bundle as",
+        )?;
+    let acting_key = ryeos_node::init::acting_operator_key::load_acting_operator_key(
+        &state.config.app_root,
+        req.operator_key.as_deref(),
+    )?;
+    let acting = ryeos_node::init::acting_operator_key::judge_acting_key(
+        &state.config.app_root,
+        &acting_key,
+        REMOVE_SEAL_OPERATION,
+        &remover,
+    )?;
 
     // The registry guard remains held through reconciliation, exact
     // post-removal planning/admission, and the final namespace mutation. It is
@@ -141,9 +170,10 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     // The registration set is pinned by the signed init completion record;
     // reseal it so the node without this bundle is startable and the next
     // stopped-node operation is admitted.
-    ryeos_node::seal_init_completion_after_bundle_registration_change(
+    ryeos_node::seal_completion_after_bundle_change(
         &state.config.app_root,
         &state.controller_lifetime,
+        ryeos_node::apply_authority::DocumentSigner::Key(&acting),
     )
     .context("commit bundle removal into initialized state")?;
 
@@ -295,11 +325,11 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/remove",
     endpoint: "bundle.remove",
     availability: ServiceAvailability::StoppedNodeOnly,
-    handler: |params, _ctx, _proof, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request =
                 serde_json::from_value(params).context("bundle.remove requires { name }")?;
-            handle(req, state).await
+            handle(req, ctx, state).await
         })
     },
 };

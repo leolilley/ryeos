@@ -2493,6 +2493,7 @@ pub(super) fn bundle_replace(ctx: &HandlerContext<'_>) -> Result<Value> {
             archive: ctx.inputs.require("archive")?,
             preserve_runtime_artifacts: arguments.preserve_runtime_artifacts,
             admission: installer.admission(),
+            signer: ctx.sealing_signer(),
         })?
     };
     // The registration digests before and after, so a receipt reader sees

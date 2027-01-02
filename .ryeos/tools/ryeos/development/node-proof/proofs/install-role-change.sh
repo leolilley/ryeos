@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2027-01-01T22:55:24Z:a08bc41a4180b0e6ae139fa9b2b478d32ce0f5ede0ad093a502a7cfed56a80c9:ed25519.bbCzLnYe6kpXnvjp30rJpvO+h2YRXISgpzLhcmQs74/ruMuLxKjo7lNDL8Ahh6PnZQKfv90u6Hq/KIl2owQpAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2027-01-02T05:10:33Z:627d01ac3d7ed5b6177353781d4adb091181769672f312ded6de9b4d4029aa0e:ed25519.gUriJxKe8/IK7xXKqBc2YFisKo312XxCHdDJZ0R0imodLgyWnMCAMe6sWoXdMINVa0hloGgPELaunr0URYQBCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -21,12 +21,16 @@
 #      prints the grant's digest before and after and that node 2's authority
 #      log holds no entry recording the rewrite.
 #   2. On stopped node 2, under the rewritten grant, the update to np-role
-#      2.0.0, which changes the role, is refused
-#      bundle_role_change_not_authorized, naming the role file and
-#      ryeos.offline.node.role-change. A start refuses an operator grant the
-#      log does not hold, so the grant as the log holds it is put back before
-#      node 2 starts again. Node 2's installed role file is unchanged and its
-#      log has no bundle_install entry for the update.
+#      2.0.0, which changes the role, is refused. Node 2's completion is
+#      sealed by its operator's own key, so a stopped-node service judges that
+#      key's grant in force against the log before it runs, and refuses the
+#      unlogged rewrite completion_root_grant_unrecorded, naming the rewritten
+#      grant's digest. (The refusal bundle_role_change_not_authorized under a
+#      logged narrowing is shown by the install_role_change e2e, whose fixture
+#      logs each rewrite; no product act can.) A start refuses an operator
+#      grant the log does not hold too, so the grant as the log holds it is
+#      put back before node 2 starts again. Node 2's installed role file is
+#      unchanged and its log has no bundle_install entry for the update.
 #   3. On node 1 the same update installs, and its bundle_install entry lists
 #      the role as changed with before and after digests equal to the
 #      digests of the role file as 1.0.0 and as 2.0.0 installed it.
@@ -317,14 +321,14 @@ if log_entries "$root2" | grep -q -e "$grant_after"; then
 else
     pass "1: node 2's log holds no entry recording the rewrite (no product act narrows an operator's own grant; entries $before_entries before, $after_entries after)"
 fi
-if ((rc != 0)) && [[ "$refusal" == *bundle_role_change_not_authorized* ]]; then
-    pass "2: node 2 refuses the update bundle_role_change_not_authorized"
+if ((rc != 0)) && [[ "$refusal" == *completion_root_grant_unrecorded* ]]; then
+    pass "2: node 2 refuses the update completion_root_grant_unrecorded: its completion is sealed by the operator's key, whose grant in force the log does not hold"
 else
     fail_check "2: node 2's install exited $rc: $(printf '%s' "$refusal" | tail -c 800)"
 fi
-[[ "$refusal" == *"\`$role_file\` (changed)"* && "$refusal" == *"$role_change"* ]] \
-    && pass "2: the refusal names $role_file (changed) and $role_change" \
-    || fail_check "2: the refusal does not name the role and the capability: $(printf '%s' "$refusal" | tail -c 600)"
+[[ "$refusal" == *"$grant_after"* ]] \
+    && pass "2: the refusal names the rewritten grant's digest $grant_after" \
+    || fail_check "2: the refusal does not name the rewritten grant's digest: $(printf '%s' "$refusal" | tail -c 600)"
 [[ "$(digest_of "$(installed_role "$root2")")" == "$v1_digest" ]] \
     && pass "2: node 2's installed role file is still the 1.0.0 file" \
     || fail_check "2: node 2's installed role file changed"
