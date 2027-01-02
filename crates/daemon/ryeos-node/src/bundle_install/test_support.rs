@@ -89,6 +89,7 @@ pub fn recovery_request(src: &Path) -> Request {
         replace: false,
         preserve_runtime_artifacts: false,
         invalidate_bindings: Vec::new(),
+        schedules: Vec::new(),
     }
 }
 

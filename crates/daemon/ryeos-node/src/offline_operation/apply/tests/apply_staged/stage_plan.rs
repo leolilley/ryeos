@@ -132,3 +132,115 @@ fn the_answer_names_its_operation_and_lists_what_it_does_not_predict() {
     }
     assert_eq!(answer["operation"], OPERATION);
 }
+
+/// Commit a stage of `name` whose tree holds `files`, and return its digest.
+fn stage_files(fx: &Fixture, name: &str, files: &[(&str, &[u8])]) -> String {
+    plant_command_registration_policy(fx);
+    let digest = tree_digest(
+        name,
+        &files
+            .iter()
+            .map(|(path, content)| TreeFile {
+                path: (*path).to_owned(),
+                hash: lillux::sha256_hex(content),
+                size: content.len() as u64,
+                mode: 0o644,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let record = StagingRecord {
+        schema: STAGING_SCHEMA.to_owned(),
+        bundle_name: name.to_owned(),
+        tree_digest: digest.clone(),
+        source: StagedSource {
+            kind: SOURCE_REMOTE.to_owned(),
+            origin: "remote:test".to_owned(),
+            publication_record_hash: None,
+            pinned_node: None,
+            manifest_hash: None,
+            index_sequence: None,
+        },
+        requested_by: "e".repeat(64),
+        requested_by_identity: None,
+        policy_generation: "4".repeat(64),
+        declared: DeclaredFacets {
+            provides_kinds: vec!["anything".to_owned()],
+            requires_kinds: Vec::new(),
+            uses_kinds: Vec::new(),
+        },
+        file_count: files.len() as u64,
+        total_bytes: files.iter().map(|(_, content)| content.len() as u64).sum(),
+        evidence: BTreeMap::new(),
+        staged_at: "2026-11-27T00:00:00Z".to_owned(),
+    };
+    let area = area(fx);
+    let temp = area.begin().unwrap();
+    for (path, content) in files {
+        let file = temp.tree().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, content).unwrap();
+    }
+    area.commit(
+        temp,
+        record,
+        &[("note.json".to_owned(), b"{}".to_vec())],
+        &StagingCaps::TEST_GENEROUS,
+        fx.node.signing_key(),
+    )
+    .unwrap();
+    digest
+}
+
+#[test]
+fn the_plan_lists_the_role_files_a_stage_changes_by_the_install_paths_own_computation() {
+    use ryeos_node_runtime::bundle_admission::{RoleChangeKind, role_changes};
+    let fx = fixture();
+    let installed = fx.path().join(".ryeos/bundles/site");
+    std::fs::create_dir_all(installed.join(".ryeos/node/roles")).unwrap();
+    std::fs::write(installed.join(".ryeos/node/roles/reader.yaml"), b"old").unwrap();
+    std::fs::write(installed.join(".ryeos/node/roles/kept.yaml"), b"same").unwrap();
+    let digest = stage_files(
+        &fx,
+        "site",
+        &[
+            (".ryeos/node/roles/reader.yaml", b"new"),
+            (".ryeos/node/roles/kept.yaml", b"same"),
+            (".ryeos/node/roles/writer.yaml", b"added"),
+        ],
+    );
+    let key = fx.node.signing_key().public_key();
+    let plan = plan_staged_apply(
+        fx.path(),
+        &key,
+        &[PlannedStage {
+            replace: true,
+            ..stage_of("site", &digest)
+        }],
+    )
+    .unwrap();
+    assert!(plan.refusal.is_none(), "{:?}", plan.refusal);
+    let shown = &plan.stages[0].roles;
+    // The install path's own function, on the stage's tree: the list the
+    // apply judges and its act logs.
+    let stage_tree = area(&fx).read_for_apply(&digest, &key).unwrap().tree();
+    assert_eq!(shown, &role_changes(Some(&installed), &stage_tree).unwrap());
+    let kinds: Vec<_> = shown
+        .iter()
+        .map(|change| (change.role.as_str(), change.change))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ("reader.yaml", RoleChangeKind::Changed),
+            ("writer.yaml", RoleChangeKind::Added),
+        ]
+    );
+    assert_eq!(shown[0].before, Some(lillux::sha256_hex(b"old")));
+    assert_eq!(shown[0].after, Some(lillux::sha256_hex(b"new")));
+    let answer = serde_json::to_value(&plan).unwrap();
+    assert_eq!(
+        answer["stages"][0]["roles"][1]["change"], "added",
+        "{answer}"
+    );
+}

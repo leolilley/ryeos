@@ -29,7 +29,7 @@ fn invalid_request(code: &str, error: anyhow::Error) -> anyhow::Error {
     anyhow::Error::new(typed_refusal(code, 400, format!("{error:#}")))
 }
 
-fn validate_schedule_id(id: &str) -> Result<()> {
+pub(crate) fn validate_schedule_id(id: &str) -> Result<()> {
     ryeos_scheduler_contract::validate_schedule_id(id)
         .map_err(|e| invalid_request("schedule_id_invalid", e))
 }
@@ -74,53 +74,8 @@ pub async fn handle(
     let _mutation_guard = scheduler.acquire_mutation().await?;
     let scheduler_db = scheduler.scheduler_db();
 
-    // Validate
-    validate_schedule_id(&req.schedule_id)?;
-    ryeos_engine::canonical_ref::CanonicalRef::parse(&req.item_ref).map_err(|e| {
-        typed_refusal(
-            "item_ref_invalid",
-            400,
-            format!("invalid item_ref: {}: {e:#}", req.item_ref),
-        )
-    })?;
-    ryeos_executor::execution::launch_preparation::validate_ref_bindings(&req.ref_bindings)?;
-    validate_expression(&req.schedule_type, &req.expression)
-        .map_err(|e| invalid_request("schedule_expression_invalid", e))?;
+    validate_request_fields(&req)?;
 
-    validate_timezone(&req.timezone).map_err(|e| invalid_request("timezone_invalid", e))?;
-
-    // All overlap policies ship day 1: allow, skip, cancel_previous.
-    parse_overlap_policy(&req.overlap_policy)
-        .map_err(|e| invalid_request("overlap_policy_invalid", e))?;
-    // All misfire policies ship day 1: skip, fire_once_now, catch_up_bounded:N, catch_up_within_secs:S.
-    parse_misfire_policy(&req.misfire_policy)
-        .map_err(|e| invalid_request("misfire_policy_invalid", e))?;
-    if req.lateness_grace_secs <= 0 {
-        return Err(typed_refusal(
-            "lateness_grace_invalid",
-            400,
-            format!(
-                "lateness_grace_secs must be positive, got: {}",
-                req.lateness_grace_secs
-            ),
-        )
-        .into());
-    }
-    if !req.params.is_object() {
-        return Err(typed_refusal("params_invalid", 400, "params must be a JSON object").into());
-    }
-    if req
-        .project_root
-        .as_deref()
-        .is_some_and(|project_root| project_root.trim().is_empty())
-    {
-        return Err(typed_refusal(
-            "project_root_invalid",
-            400,
-            "project_root must be non-empty when present",
-        )
-        .into());
-    }
     // A live schedule stores the path it will run in. The registering key must
     // be allowed to run a live project there now, and is judged again at every
     // fire, so a stored path never outlives the right to use it.
@@ -138,31 +93,6 @@ pub async fn handle(
         }
         _ => None,
     };
-
-    if req.schedule_type == "at"
-        && ryeos_scheduler::crontab::is_at_past(&req.expression, lillux::time::timestamp_millis())
-    {
-        return Err(typed_refusal(
-            "schedule_timestamp_past",
-            400,
-            "at schedule timestamp is in the past",
-        )
-        .into());
-    }
-    validate_schedule_bounds(
-        req.limits.as_ref(),
-        req.max_fires,
-        req.expires_at.as_deref(),
-    )
-    .map_err(|e| invalid_request("schedule_bounds_invalid", e))?;
-    if req
-        .expires_at
-        .as_deref()
-        .and_then(parse_iso_ts)
-        .is_some_and(|expires_at| expires_at <= lillux::time::timestamp_millis())
-    {
-        return Err(typed_refusal("expires_at_past", 400, "expires_at is in the past").into());
-    }
 
     // Check if schedule already exists (for preserving registered_at on update)
     let existing_spec = scheduler_db.get_spec(&req.schedule_id)?;
@@ -253,13 +183,149 @@ pub async fn handle(
         .into());
     }
 
+    if existing_spec.is_some() && existing_record.is_none() {
+        bail!("existing schedule projection has no signed source file");
+    }
+    let source_record = build_source_record(
+        &req,
+        &ctx,
+        state.as_ref(),
+        existing_record,
+        admitted_project_root,
+        owner,
+    )?;
+    crate::schedule_admission::refuse_unreachable_pinned_snapshot(
+        state.as_ref(),
+        &source_record.execution,
+        &source_record.item_ref,
+    )
+    .await?;
+    let body = serde_json::to_value(&source_record)?;
+
+    // Write signed YAML through the same pinned source transaction used for
+    // the verified existing-source read.
+    let (_spec_path, verified) = source_mutation.publish(&body, scheduler.identity())?;
+    let rec = verified.to_spec_record()?;
+    let was_existing = existing_spec.is_some();
+    scheduler_db.upsert_spec(&rec)?;
+
+    // Ping timer loop
+    scheduler.notify_reload(Some(req.schedule_id.clone()));
+
+    Ok(serde_json::json!({
+        "schedule_id": req.schedule_id,
+        "item_ref": req.item_ref,
+        "ref_bindings": req.ref_bindings,
+        "schedule_type": req.schedule_type,
+        "expression": req.expression,
+        "timezone": req.timezone,
+        "misfire_policy": req.misfire_policy,
+        "overlap_policy": req.overlap_policy,
+        "lateness_grace_secs": req.lateness_grace_secs,
+        "enabled": req.enabled,
+        "limits": req.limits,
+        "max_fires": req.max_fires,
+        "expires_at": req.expires_at,
+        "created": !was_existing,
+    }))
+}
+
+/// The checks of a registration request's own fields, which read nothing
+/// but the request: each field's form, the schedule's bounds, and an `at`
+/// time or end that has already passed.
+pub(crate) fn validate_request_fields(req: &Request) -> Result<()> {
+    validate_schedule_id(&req.schedule_id)?;
+    ryeos_engine::canonical_ref::CanonicalRef::parse(&req.item_ref).map_err(|e| {
+        typed_refusal(
+            "item_ref_invalid",
+            400,
+            format!("invalid item_ref: {}: {e:#}", req.item_ref),
+        )
+    })?;
+    ryeos_executor::execution::launch_preparation::validate_ref_bindings(&req.ref_bindings)?;
+    validate_expression(&req.schedule_type, &req.expression)
+        .map_err(|e| invalid_request("schedule_expression_invalid", e))?;
+
+    validate_timezone(&req.timezone).map_err(|e| invalid_request("timezone_invalid", e))?;
+
+    // All overlap policies ship day 1: allow, skip, cancel_previous.
+    parse_overlap_policy(&req.overlap_policy)
+        .map_err(|e| invalid_request("overlap_policy_invalid", e))?;
+    // All misfire policies ship day 1: skip, fire_once_now, catch_up_bounded:N, catch_up_within_secs:S.
+    parse_misfire_policy(&req.misfire_policy)
+        .map_err(|e| invalid_request("misfire_policy_invalid", e))?;
+    if req.lateness_grace_secs <= 0 {
+        return Err(typed_refusal(
+            "lateness_grace_invalid",
+            400,
+            format!(
+                "lateness_grace_secs must be positive, got: {}",
+                req.lateness_grace_secs
+            ),
+        )
+        .into());
+    }
+    if !req.params.is_object() {
+        return Err(typed_refusal("params_invalid", 400, "params must be a JSON object").into());
+    }
+    if req
+        .project_root
+        .as_deref()
+        .is_some_and(|project_root| project_root.trim().is_empty())
+    {
+        return Err(typed_refusal(
+            "project_root_invalid",
+            400,
+            "project_root must be non-empty when present",
+        )
+        .into());
+    }
+    if req.schedule_type == "at"
+        && ryeos_scheduler::crontab::is_at_past(&req.expression, lillux::time::timestamp_millis())
+    {
+        return Err(typed_refusal(
+            "schedule_timestamp_past",
+            400,
+            "at schedule timestamp is in the past",
+        )
+        .into());
+    }
+    validate_schedule_bounds(
+        req.limits.as_ref(),
+        req.max_fires,
+        req.expires_at.as_deref(),
+    )
+    .map_err(|e| invalid_request("schedule_bounds_invalid", e))?;
+    if req
+        .expires_at
+        .as_deref()
+        .and_then(parse_iso_ts)
+        .is_some_and(|expires_at| expires_at <= lillux::time::timestamp_millis())
+    {
+        return Err(typed_refusal("expires_at_past", 400, "expires_at is in the past").into());
+    }
+
+    Ok(())
+}
+
+/// The signed source record a registration by the caller `ctx` writes for
+/// `req`, with `owner` (the identity the caller acts for) as its owner:
+/// each capability the schedule fires with is judged by the one check against
+/// the caller's grant, and the authority is sealed as the caller's. An
+/// update keeps `existing`'s registration time. Reads no running scheduler.
+pub(crate) fn build_source_record(
+    req: &Request,
+    ctx: &crate::handler_context::HandlerContext,
+    state: &AppState,
+    existing: Option<&ScheduleSourceRecord>,
+    admitted_project_root: Option<String>,
+    owner: ryeos_node_runtime::grant_body::PrincipalId,
+) -> Result<ScheduleSourceRecord> {
     // Build YAML body — preserve registered_at on updates for deterministic first-fire.
     // The YAML body is the canonical source of truth for registered_at.
     // We read it from the existing file (not DB) so repeated updates don't drift the anchor.
-    let registered_at = if existing_spec.is_some() {
-        existing_record
-            .context("existing schedule projection has no signed source file")?
-            .registered_at
+    let registered_at = if let Some(existing) = existing {
+        existing.registered_at
     } else {
         lillux::time::timestamp_millis()
     };
@@ -311,18 +377,17 @@ pub async fn handle(
             })?;
     }
 
-    refuse_uncovered_item_declarations(state.as_ref(), &req, &ctx.fingerprint, &capabilities)?;
+    refuse_uncovered_item_declarations(state, req, &ctx.fingerprint, &capabilities)?;
 
     // On update the authenticated owner explicitly replaces the policy,
     // capability ceiling, and stable grant generation. Nothing is inherited
     // from ambient transport state or silently broadened.
     let registration_request_hash = ryeos_state::objects::canonical_value_digest(
-        &serde_json::to_value(&req).context("encode canonical schedule registration request")?,
+        &serde_json::to_value(req).context("encode canonical schedule registration request")?,
     )?;
-    let authority =
-        authenticated_schedule_authority(&ctx, state.as_ref(), registration_request_hash)?;
+    let authority = authenticated_schedule_authority(ctx, state, registration_request_hash)?;
     let sealed_project = ryeos_executor::execution::project_source::sealed_schedule_project(
-        state.as_ref(),
+        state,
         authority.principal_id(),
         &req.execution_policy,
     );
@@ -359,45 +424,10 @@ pub async fn handle(
         .validate(Some(&req.schedule_id))
         .map_err(|e| invalid_request("schedule_invalid", e))?;
     refuse_authority_that_cannot_hold_at_fire(
-        &ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(
-            state.as_ref(),
-        ),
+        &ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(state),
         &source_record.execution,
     )?;
-    crate::schedule_admission::refuse_unreachable_pinned_snapshot(
-        state.as_ref(),
-        &source_record.execution,
-        &source_record.item_ref,
-    )
-    .await?;
-    let body = serde_json::to_value(&source_record)?;
-
-    // Write signed YAML through the same pinned source transaction used for
-    // the verified existing-source read.
-    let (_spec_path, verified) = source_mutation.publish(&body, scheduler.identity())?;
-    let rec = verified.to_spec_record()?;
-    let was_existing = existing_spec.is_some();
-    scheduler_db.upsert_spec(&rec)?;
-
-    // Ping timer loop
-    scheduler.notify_reload(Some(req.schedule_id.clone()));
-
-    Ok(serde_json::json!({
-        "schedule_id": req.schedule_id,
-        "item_ref": req.item_ref,
-        "ref_bindings": req.ref_bindings,
-        "schedule_type": req.schedule_type,
-        "expression": req.expression,
-        "timezone": req.timezone,
-        "misfire_policy": req.misfire_policy,
-        "overlap_policy": req.overlap_policy,
-        "lateness_grace_secs": req.lateness_grace_secs,
-        "enabled": req.enabled,
-        "limits": req.limits,
-        "max_fires": req.max_fires,
-        "expires_at": req.expires_at,
-        "created": !was_existing,
-    }))
+    Ok(source_record)
 }
 
 /// Code of the 400 for a capability list the scheduler cannot accept as is.
@@ -657,7 +687,7 @@ impl<'a> ScheduleSourceMutation<'a> {
     }
 }
 
-fn is_project_managed_schedule(record: &ScheduleSourceRecord) -> bool {
+pub(crate) fn is_project_managed_schedule(record: &ScheduleSourceRecord) -> bool {
     matches!(
         &record.managed_by,
         Some(ScheduleManagedBy::ProjectAiSync { .. })

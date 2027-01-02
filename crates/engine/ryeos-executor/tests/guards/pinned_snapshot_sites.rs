@@ -397,6 +397,12 @@ fn every_schedule_writing_path_checks_the_pinned_snapshot() {
         checked >= 2,
         "the register and reauthorize handlers are checked"
     );
+    // A bundle install writes schedules too.
+    let install = squeezed(&handlers.join("bundle_install/schedules.rs"));
+    assert!(
+        install.contains("refuse_unreachable_pinned_snapshot_blocking("),
+        "a bundle install writes a schedule without the snapshot check"
+    );
     let deploy_file = squeezed(&root.join("daemon/ryeos-scheduler-service/src/project.rs"));
     let deploy = production(&deploy_file);
     assert_eq!(

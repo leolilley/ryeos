@@ -61,6 +61,19 @@ fn install_blocking(req: Request, ctx: HandlerContext, state: &Arc<AppState>) ->
         .node_policy
         .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()?
         .runtime_policy();
+    // Every schedule the request carries is judged before the install
+    // starts; one refusal installs and registers nothing.
+    #[cfg(feature = "scheduling")]
+    let schedules = schedules::admit_install_schedules(&req.schedules, &ctx, state)?;
+    #[cfg(not(feature = "scheduling"))]
+    let schedules: Vec<ryeos_node_runtime::bundle_admission::ScheduleSource> = {
+        if !req.schedules.is_empty() {
+            anyhow::bail!(
+                "bundle_install_schedules_unavailable: this node is built without a scheduler"
+            );
+        }
+        Vec::new()
+    };
     // The service gate already judged the caller for this operation.
     install(
         &req,
@@ -78,6 +91,7 @@ fn install_blocking(req: Request, ctx: HandlerContext, state: &Arc<AppState>) ->
                 policy: &command_policy,
                 retention: Some(&retention),
                 admission: ryeos_node::bundle_install::AdmissionMode::Gated,
+                schedules: Some(&schedules),
             },
         },
     )
@@ -204,6 +218,7 @@ pub fn install_staged(
             preserve_runtime_artifacts: false,
             // A replacement that would strand a binding refuses.
             invalidate_bindings: Vec::new(),
+            schedules: Vec::new(),
         },
         authority,
         &InstallChecks {
@@ -395,6 +410,7 @@ pub fn replace_from_archive(
                 // An archive install names no binding overrides: a
                 // replacement that would strand a pinned binding refuses.
                 invalidate_bindings: Vec::new(),
+                schedules: Vec::new(),
             },
             authority,
         )
@@ -514,5 +530,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     },
 };
 
+#[cfg(feature = "scheduling")]
+mod schedules;
 #[cfg(test)]
 mod tests;
