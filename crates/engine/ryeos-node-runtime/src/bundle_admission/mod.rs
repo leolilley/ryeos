@@ -496,8 +496,12 @@ pub fn admit_installed_bundle_noting(
                 .collect();
             fields.insert(SCHEDULES_FIELD.to_owned(), serde_json::json!(ids));
         }
+        // A note adds fields; it never replaces what the act records, such
+        // as the roles and schedules above.
         if let Some(note) = note {
-            fields.extend(note.iter().map(|(key, value)| (key.clone(), value.clone())));
+            for (key, value) in note {
+                fields.entry(key.clone()).or_insert_with(|| value.clone());
+            }
         }
     }
     // The schedule sources come first: the record's write settles the act.
