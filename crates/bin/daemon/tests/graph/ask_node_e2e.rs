@@ -83,6 +83,23 @@ where
     }
 }
 
+/// `Some(())` once every thread of the chain has settled and one completed.
+async fn completed_chain(rig: &Rig, id: &str) -> Option<()> {
+    let mut threads = std::collections::BTreeSet::new();
+    for (thread, _, _) in chain_event_list(&rig.h, id).await {
+        threads.insert(thread);
+    }
+    let mut completed = false;
+    for thread in &threads {
+        match stub_rig::status_of(&rig.h, thread).await.as_str() {
+            "completed" => completed = true,
+            "continued" => {}
+            _ => return None,
+        }
+    }
+    completed.then_some(())
+}
+
 async fn nodes_started(rig: &Rig, id: &str) -> Vec<String> {
     chain_payloads(&rig.h, id, "graph_step_started")
         .await
@@ -146,17 +163,9 @@ async fn a_graph_asks_waits_across_a_restart_and_carries_on_with_the_answer() {
         .expect("answer");
     assert!(status.is_success(), "answer refused: {status} {body}");
 
-    let finished = until("the resumed run to finish", || async {
-        let events = chain_event_list(&rig.h, &id).await;
-        let successor = events
-            .iter()
-            .map(|(thread, _, _)| thread.clone())
-            .find(|thread| thread != &id)?;
-        let (status, _) = wait_terminal(&rig.h, &successor, Duration::from_secs(1)).await;
-        (status == "completed").then_some(successor)
-    })
-    .await;
-    assert_ne!(finished, id);
+    // The run finishes on whichever thread carries it: a successor cut when
+    // the run parked, or the asking thread when a restart recovered it first.
+    until("the resumed run to finish", || completed_chain(&rig, &id)).await;
     let nodes = nodes_started(&rig, &id).await;
     assert!(nodes.contains(&"shipped".to_owned()), "{nodes:?}");
     assert!(!nodes.contains(&"held".to_owned()), "{nodes:?}");
