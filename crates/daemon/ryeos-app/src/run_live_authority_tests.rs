@@ -65,13 +65,24 @@ pub(crate) fn running_in_chain(
     thread_id: &str,
     acting: &str,
 ) {
+    running_item_in_chain(state, chain_root_id, thread_id, acting, ITEM);
+}
+
+/// [`running_in_chain`] for a run of the item `item`.
+pub(crate) fn running_item_in_chain(
+    state: &AppState,
+    chain_root_id: &str,
+    thread_id: &str,
+    acting: &str,
+    item: &str,
+) {
     state
         .state_store
         .create_thread_for_test(&crate::state_store::NewThreadRecord {
             thread_id: thread_id.to_owned(),
             chain_root_id: chain_root_id.to_owned(),
             kind: "runtime".to_owned(),
-            item_ref: ITEM.to_owned(),
+            item_ref: item.to_owned(),
             executor_ref: "executor:test/running-job".to_owned(),
             launch_mode: "wait".to_owned(),
             current_site_id: "site:test".to_owned(),
@@ -88,7 +99,7 @@ pub(crate) fn running_in_chain(
                 (chain_root_id == thread_id).then(|| {
                     ryeos_state::objects::CapturedThreadHistoryPolicy {
                 retention: ryeos_state::objects::ThreadHistoryRetention::Durable,
-                canonical_item_ref: ITEM.to_owned(),
+                canonical_item_ref: item.to_owned(),
                 item_content_hash: "a".repeat(64),
                 item_signer_fingerprint: Some("b".repeat(64)),
                 item_trust_class: ryeos_state::objects::CapturedItemTrustClass::Trusted,

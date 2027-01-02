@@ -130,3 +130,71 @@ async fn an_answer_that_is_not_an_option_fails_the_node() {
     assert_ne!(result.status, GraphRunStatus::Completed);
     assert!(result.error.as_deref().is_some_and(|e| e.contains("maybe")));
 }
+
+const INPUT_GRAPH: &str = r#"
+version: "1.0.0"
+category: test
+config:
+  start: confirm
+  nodes:
+    confirm:
+      node_type: ask
+      ask:
+        prompt: "Deploy build ${inputs.build}?"
+        options:
+          - {id: ship, label: "Ship it"}
+          - {id: hold, label: "Hold"}
+      assign: {decision: "${result.option_id}", ask_id: "${result.ask_id}"}
+      next:
+        type: unconditional
+        to: done
+    done:
+      node_type: return
+      output: {decision: "${state.decision}"}
+"#;
+
+fn input_walker(mock: &Arc<MockClient>) -> Walker {
+    let client =
+        CallbackClient::from_inner(mock.clone(), "thread-test", "/tmp/test-project", "tat-test");
+    Walker::new(
+        make_graph(INPUT_GRAPH),
+        "/tmp/test-project".to_string(),
+        "thread-test".to_string(),
+        client,
+        None,
+    )
+}
+
+#[tokio::test]
+async fn a_resume_whose_prompt_inputs_changed_asks_the_same_question_and_takes_the_answer() {
+    let mock = Arc::new(MockClient::new(Vec::new()));
+    *mock.ask_replies.lock().unwrap() = vec![
+        json!({"state": "parked", "ask_id": "ask-9"}),
+        json!({"state": "answered", "ask_id": "ask-9", "option_id": "ship"}),
+    ];
+    let first = input_walker(&mock)
+        .execute(json!({"inputs": {"build": 41}}), Some("run-1".to_string()))
+        .await;
+    assert_eq!(first.status, GraphRunStatus::Continued, "{:?}", first.error);
+    // The resumed run renders its prompt from inputs that changed since.
+    let second = input_walker(&mock)
+        .execute(json!({"inputs": {"build": 42}}), Some("run-1".to_string()))
+        .await;
+    assert_eq!(
+        second.status,
+        GraphRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    assert_eq!(second.result, Some(json!({"decision": "ship"})));
+    assert_eq!(second.state["ask_id"], "ask-9");
+
+    let asked = mock.asked.lock().unwrap();
+    assert_eq!(asked.len(), 2, "one call per run, no second question");
+    assert_eq!(asked[0]["prompt"], "Deploy build 41?");
+    assert_eq!(asked[1]["prompt"], "Deploy build 42?");
+    assert_eq!(
+        asked[0]["call_id"], asked[1]["call_id"],
+        "the same node occurrence is the same ask however its prompt renders"
+    );
+}

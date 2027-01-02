@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::input_request::{ANSWER_CAPABILITY, Answer, answer};
-use crate::run_live_authority::tests::{EXECUTE, grant, running_in_chain, state};
+use crate::run_live_authority::tests::{EXECUTE, grant, running_item_in_chain, state};
 use crate::run_stop::{ResumeOutcome, resume_ready};
 
 const ROOT: &str = "T-cb-root";
@@ -24,8 +24,17 @@ fn params() -> Value {
     })
 }
 
+const DIRECTIVE: &str = "directive:test/asks";
+const GRAPH: &str = "graph:test/asks";
+const RUN_DIRECTIVE: &str = "ryeos.execute.directive.test/asks";
+const RUN_GRAPH: &str = "ryeos.execute.graph.test/asks";
+
 fn run_for(state: &AppState, owner: &str) {
-    running_in_chain(state, ROOT, ROOT, owner);
+    run_of(state, owner, DIRECTIVE);
+}
+
+fn run_of(state: &AppState, owner: &str, item: &str) {
+    running_item_in_chain(state, ROOT, ROOT, owner, item);
     state
         .state_store
         .claim_thread_launch(ROOT, "claim-cb", "daemon:test")
@@ -46,7 +55,11 @@ fn events_of(state: &AppState, event_type: &str) -> usize {
 #[test]
 fn a_run_without_the_ask_capability_is_refused_and_nothing_is_written() {
     let (_root, _store, state) = state();
-    let owner = grant(&state, 71, &[EXECUTE, ANSWER_CAPABILITY]);
+    let owner = grant(
+        &state,
+        71,
+        &[EXECUTE, RUN_DIRECTIVE, RUN_GRAPH, ANSWER_CAPABILITY],
+    );
     run_for(&state, &owner);
     let refused = ask(
         &state,
@@ -71,9 +84,22 @@ fn a_run_without_the_ask_capability_is_refused_and_nothing_is_written() {
 
 #[test]
 fn a_call_parks_the_run_and_the_resumed_call_gets_the_answer_not_a_new_ask() {
+    parks_is_answered_and_is_not_asked_again(DIRECTIVE);
+}
+
+#[test]
+fn a_graph_step_whose_prompt_inputs_changed_gets_the_recorded_answer_by_its_id() {
+    parks_is_answered_and_is_not_asked_again(GRAPH);
+}
+
+fn parks_is_answered_and_is_not_asked_again(item: &str) {
     let (_root, _store, state) = state();
-    let owner = grant(&state, 71, &[EXECUTE, ANSWER_CAPABILITY]);
-    run_for(&state, &owner);
+    let owner = grant(
+        &state,
+        71,
+        &[EXECUTE, RUN_DIRECTIVE, RUN_GRAPH, ANSWER_CAPABILITY],
+    );
+    run_of(&state, &owner, item);
     let parked = ask(&state, ROOT, &holding(), &params()).unwrap();
     assert_eq!(parked["state"], "parked");
     let ask_id = parked["ask_id"].as_str().unwrap().to_owned();
@@ -87,7 +113,7 @@ fn a_call_parks_the_run_and_the_resumed_call_gets_the_answer_not_a_new_ask() {
     );
 
     // The run continues as a successor on the same chain, and a person answers.
-    running_in_chain(&state, ROOT, SUCCESSOR, &owner);
+    running_item_in_chain(&state, ROOT, SUCCESSOR, &owner, item);
     state
         .state_store
         .move_run_authority_wait(ROOT, SUCCESSOR)
@@ -143,8 +169,12 @@ fn a_call_parks_the_run_and_the_resumed_call_gets_the_answer_not_a_new_ask() {
 #[test]
 fn a_graph_step_asks_with_its_own_source_and_only_a_bound_source_is_accepted() {
     let (_root, _store, state) = state();
-    let owner = grant(&state, 71, &[EXECUTE, ANSWER_CAPABILITY]);
-    run_for(&state, &owner);
+    let owner = grant(
+        &state,
+        71,
+        &[EXECUTE, RUN_DIRECTIVE, RUN_GRAPH, ANSWER_CAPABILITY],
+    );
+    run_of(&state, &owner, GRAPH);
     let mut graph = params();
     graph["source"] = json!("graph_step");
     let parked = ask(&state, ROOT, &holding(), &graph).unwrap();
@@ -182,6 +212,63 @@ fn a_graph_step_asks_with_its_own_source_and_only_a_bound_source_is_accepted() {
         ask(&state, ROOT, &holding(), &graph),
         Err(InputRefusal::Refused { .. })
     ));
+}
+
+#[test]
+fn a_question_is_labelled_by_the_runs_own_item_not_by_the_request() {
+    let (_root, _store, state) = state();
+    let owner = grant(
+        &state,
+        71,
+        &[EXECUTE, RUN_DIRECTIVE, RUN_GRAPH, ANSWER_CAPABILITY],
+    );
+    run_for(&state, &owner);
+    let mut claims_graph = params();
+    claims_graph["source"] = json!("graph_step");
+    assert!(matches!(
+        ask(&state, ROOT, &holding(), &claims_graph),
+        Err(InputRefusal::Refused { .. })
+    ));
+    assert_eq!(
+        events_of(&state, ryeos_state::event_types::THREAD_INPUT_REQUESTED),
+        0
+    );
+    // Saying nothing takes the run's own label.
+    ask(&state, ROOT, &holding(), &params()).unwrap();
+    let requested = state
+        .state_store
+        .replay_events_of_types(
+            ROOT,
+            None,
+            None,
+            10,
+            1 << 20,
+            Some(&[ryeos_state::event_types::THREAD_INPUT_REQUESTED.to_owned()]),
+        )
+        .unwrap()
+        .events
+        .remove(0)
+        .payload;
+    assert_eq!(requested["source"], "directive");
+}
+
+#[test]
+fn a_run_that_is_neither_a_directive_nor_a_graph_does_not_ask() {
+    let (_root, _store, state) = state();
+    let owner = grant(
+        &state,
+        71,
+        &[EXECUTE, RUN_DIRECTIVE, RUN_GRAPH, ANSWER_CAPABILITY],
+    );
+    run_of(&state, &owner, "tool:test/running-job");
+    assert!(matches!(
+        ask(&state, ROOT, &holding(), &params()),
+        Err(InputRefusal::Refused { .. })
+    ));
+    assert_eq!(
+        events_of(&state, ryeos_state::event_types::THREAD_INPUT_REQUESTED),
+        0
+    );
 }
 
 #[test]

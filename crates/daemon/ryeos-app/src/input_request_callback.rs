@@ -31,16 +31,16 @@ pub struct RequestInputParams {
     pub call_id: String,
     pub prompt: String,
     pub options: Vec<InputOption>,
-    /// Which runtime asks; a directive when it says nothing.
+    /// Which runtime says it asks. The daemon labels the question from the
+    /// run's own item and refuses a request that names a different one.
     #[serde(default)]
-    pub source: RequestSource,
+    pub source: Option<RequestSource>,
 }
 
 /// The runtimes that ask through the callback.
-#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestSource {
-    #[default]
     Directive,
     GraphStep,
 }
@@ -51,6 +51,16 @@ impl From<RequestSource> for InputSource {
             RequestSource::Directive => Self::Directive,
             RequestSource::GraphStep => Self::GraphStep,
         }
+    }
+}
+
+/// The source a run's own item gives its questions: a directive's or a
+/// graph's. Any other run does not ask.
+fn source_of_item(item_ref: &str) -> Option<RequestSource> {
+    match item_ref.split_once(':')?.0 {
+        "directive" => Some(RequestSource::Directive),
+        "graph" => Some(RequestSource::GraphStep),
+        _ => None,
     }
 }
 
@@ -95,6 +105,16 @@ fn ask(
         .get_thread(thread_id)
         .map_err(|error| InputRefusal::Unavailable(format!("read the thread: {error:#}")))?
         .ok_or_else(|| InputRefusal::Unavailable(format!("thread {thread_id} is not recorded")))?;
+    let source = source_of_item(&thread.item_ref).ok_or_else(|| InputRefusal::Refused {
+        code: crate::input_request::REQUEST_INVALID,
+        message: format!("a run of `{}` does not ask a person", thread.item_ref),
+    })?;
+    if params.source.is_some_and(|named| named != source) {
+        return Err(InputRefusal::Refused {
+            code: crate::input_request::REQUEST_INVALID,
+            message: "the request names a source other than the run's own".to_owned(),
+        });
+    }
     let ask_id = ask_id_for(&thread.chain_root_id, &params.call_id);
     if let Some(option_id) = recorded_answer(state, &thread.chain_root_id, &ask_id)? {
         return Ok(json!({"state": "answered", "ask_id": ask_id, "option_id": option_id}));
@@ -106,7 +126,7 @@ fn ask(
             ask_id: ask_id.clone(),
             prompt: params.prompt,
             options: params.options,
-            source: params.source.into(),
+            source: source.into(),
             call_id: Some(params.call_id),
         },
     )?;
