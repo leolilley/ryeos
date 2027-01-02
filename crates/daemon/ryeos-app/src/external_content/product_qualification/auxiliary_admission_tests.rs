@@ -1664,6 +1664,21 @@ fn preflight_pinned(
 /// Only historical node testimony is seeded; source/selection/proof, manifest,
 /// consumer identity and current qualification are authenticated here.
 fn bind_pinned_inputs(fixture: &Fixture, pinned: &PinnedFixture) -> Result<()> {
+    // The seeded verifier run has its own record, as a real one does: it is
+    // the run whose base generation the pinned verifier snapshot is checked
+    // against.
+    let mut verifier =
+        crate::state_store::tests::thread_record("T-fixture-verifier", "T-fixture-verifier");
+    let authority = pinned.binding.exact_authority();
+    verifier.project_root = authority.project_root_projection().map(Path::to_path_buf);
+    verifier.base_project_snapshot_hash = authority
+        .operational_snapshot_projection()
+        .map(str::to_owned);
+    verifier.project_authority = authority.clone();
+    fixture
+        .state
+        .state_store
+        .create_thread_for_test(&verifier)?;
     let prepared =
         launch::prepare_after_reservation(&fixture.state, &fixture.context, &pinned.request)?;
     let admission = preflight_pinned(fixture, pinned, &prepared)?;
